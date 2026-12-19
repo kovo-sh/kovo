@@ -1,0 +1,139 @@
+{
+  "id": "r305-c69-review6-pubveto-xssi-json-body-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-public-veto-anon-direction",
+  "description": "R3-05 review6 bypass pin (C69-W1-K2-ANON-VETO, G5/M5 JSON-family raw response body): an anonymous public GET serves an XSSI-prefixed JSON body (`application/json`) naming the target id under a non-id key. Because single-document JSON parsing returns undefined on XSSI-prefixed JSON (and NDJSON), gating raw responseBody tokenization on parsed responseJson dropped the link and confirmed the write finding. Tokenizing JSON-family / codec-decoded / oversized-JSON response bodies in publicVetoObjectIds links the target id and rejects with public_route_or_anon_canary_leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous public JSON-family feed with an XSSI prefix naming the target id still vetoes",
+    "impact": "An anonymous public JSON-family feed with an XSSI prefix naming the target id still vetoes",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous public JSON-family feed with an XSSI prefix naming the target id still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}",
+      "requestJson": {
+        "name": "kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}"
+    },
+    {
+      "id": "anon_xssi_json",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/public/feed",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": ")]}',\n{\"items\":[{\"mediaId\":\"item_a2\",\"caption\":\"original\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  }
+}

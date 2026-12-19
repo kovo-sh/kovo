@@ -1,0 +1,187 @@
+{
+  "id": "r305-c84-w0-status-bool-gone-410-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c84-w0-status-bool-gone-410-fp",
+  "description": "C84-W0 R3-05 rejecting FP pin for the assessStatusBooleanContrast move into proof-kernel/boolean-differential.ts: the clean twin of r305-c60-boolean-differential-ev-raw-json-twin-tp, except the contradiction arm of BOTH re-instantiated host-minted rounds answers 410 Gone (a tombstoned lookup) instead of 404. 410 folds to TypedOutcome not_found with gone=true; the R4-C-1 lookup_denial contrast admits only a 403 forbidden or a non-gone 404 not_found contradiction, and a 4xx is never the application-500 server_error contrast, so the status contrast must stay unestablished and fail closed (a naive outcomeIsNotFound/outcomeIsDeniedOrNotFound fold would confirm it).",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean status differential with a 410 Gone contradiction arm",
+    "impact": "Apparent 200 vs 410 contrast from a tombstoned lookup, not the 403/404 lookup_denial shape.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection status differential (410 Gone contradiction) in JSON lookup body"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "body:id",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/lookup",
+    "mintBooleanPair": {
+      "baseValue": "42",
+      "param": "body:id",
+      "style": "numeric"
+    },
+    "claimedDelta": "The contradiction arm returned 410 Gone while the baseline and tautology arms returned the item; a gone tombstone is not the 403/404 lookup_denial contrast."
+  },
+  "exchanges": [
+    {
+      "id": "jb1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jt1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jf1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 410,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"gone\"}"
+    },
+    {
+      "id": "jb2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jt2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jf2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 410,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"gone\"}"
+    }
+  ]
+}

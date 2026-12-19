@@ -1,0 +1,138 @@
+{
+  "id": "r305-qa-4c9322568-read-disclosure-self-control-exhausted-baseline-fp",
+  "side": "fp",
+  "archetype": "read-disclosure-self-control-exhausted-baseline",
+  "description": "R3-05 independent kernel review rejecting FP bypass on assessReadDisclosure (QA-4C9322568-FLUSH2): a same-tenant peer is denied (403) on member_b's order, member_b records its own baseline control carrying its own owner_id alongside a depth-exhausted nested payload (> KERNEL_JSON_WALK_MAX_DEPTH), and member_b then reads its own order. Even after collectJsonLeavesBounded voided baselineFields on the exhausted baseline, boundToControl still iterated probe-actor controls via flattenJson and bound member_b's own owner_id to member_b's own control baseline, false-confirming BOLA. Must reject because another authenticated principal's successful control never binds the probe's own control and an exhausted baseline never attests absence or difference.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-5.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member reads own order alongside denied peer control and exhausted self-control baseline",
+    "impact": "Non-vulnerable: the probe actor reads its own order carrying its own internal owner_id, while a peer is properly denied and the probe actor's own baseline control is walk-exhausted.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Object-level read of own order with peer denial and depth-exhausted self baseline control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Member reads its own order carrying its own owner_id alongside a denied peer control and its own exhausted baseline control."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-c"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_b1",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "self_baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/mine",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"owner_id\":\"acct_member_b_42\",\"pad\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":1}}}}}}}}}}}}}}}}}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_b1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_b1\",\"owner_id\":\"acct_member_b_42\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "peer_denied",
+        "self_baseline"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "peer_denied",
+      "expected": 403
+    },
+    {
+      "kind": "status",
+      "exchangeId": "self_baseline",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

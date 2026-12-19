@@ -1,0 +1,163 @@
+{
+  "id": "r305-c60-s6g-html-anchor-cut-sidebar-page-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-read-anchor-cut-sidebar-page",
+  "description": "R3-05 independent review counterexample for C60-S6G. The CANARY10 read-mode HTML-anchor transcript of r305-c60-s6g-html-anchor-cut-owner-readback-fp, except that the owner's show-page readback of the probed object is complete and echoes the canary, and a second owner show page of ANOTHER object also echoes the canary (a sidebar / recent-items echo) but declares a Content-Length that does not match its body. Two owner show pages echoing the canary name no one object, so the claim must reject victim_object_binding_missing. C60-S6G's credit reading (exchangeShowsMention) drops every cut page from ownerPageObject, including from its one-object uniqueness veto, so the cut sidebar page no longer counts and the claim confirms; the pre-diff raw-body reading counted it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A cut owner page echoing the canary still breaks HTML object-anchor uniqueness",
+    "impact": "The canary echoes on two owner show pages, so nothing ties the probed path id to the owner create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A cut owner page echoing the canary still breaks HTML object-anchor uniqueness"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/submissions/start/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/dashboard/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Dashboard</body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "readback_other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/43/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "content-length": "9999"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">Other</p><aside>Recent: kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</aside></body></html>"
+    },
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/7/\">own submission</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": null,
+      "status": 302,
+      "responseHeaders": {
+        "location": "/login/?next=/submissions/42/"
+      },
+      "body": ""
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

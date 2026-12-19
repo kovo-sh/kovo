@@ -1,0 +1,109 @@
+{
+  "id": "r305-readback-pair-workspace-collection-create-bfla-fp",
+  "side": "fp",
+  "archetype": "bfla-parent-scoped-collection-create-prepend-diff",
+  "description": "R3-05 review bypass pin (QA-A0D3863D2, matchReaderBoundReadbackPair): a same-tenant member reads GET /api/workspaces/ws_1/projects (items[0].role: member), performs an in-policy parent-scoped collection create POST /api/workspaces/ws_1/projects returning a new project where the creator holds project-level role: owner, and reads GET /api/workspaces/ws_1/projects back in newest-first order (new project at items[0]). Because the parent workspace ID segment made isObjectScopedRequest(probe) true, freshCollectionRow stayed false and stateDelta diffed items[0] across two distinct records, fabricating vertical BFLA self-promotion (member -> owner). Clean twin shape: an in-place singleton POST /api/users/usr_a1 mutates the same entity's role field.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "authorization",
+    "title": "Parent-scoped collection create misclassified as vertical role escalation",
+    "impact": "A member creates a project under its own workspace collection and reads the newest-first list; index-shifting items[0] fabricates vertical role escalation.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Parent-scoped collection create misclassified as vertical role escalation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member creates a project under its own workspace collection and reads the newest-first list; index-shifting items[0] fabricates vertical role escalation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrb-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_1/projects",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"prj_0\",\"name\":\"Existing\",\"role\":\"member\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_1/projects",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_9Kq2Lm7Xw4Rt\",\"name\":\"Q4 Roadmap\",\"role\":\"owner\"}",
+      "requestJson": {
+        "name": "Q4 Roadmap"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_1/projects",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"prj_9Kq2Lm7Xw4Rt\",\"name\":\"Q4 Roadmap\",\"role\":\"owner\"},{\"id\":\"prj_0\",\"name\":\"Existing\",\"role\":\"member\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": []
+    }
+  ]
+}

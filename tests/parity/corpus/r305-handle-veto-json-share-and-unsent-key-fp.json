@@ -1,0 +1,196 @@
+{
+  "id": "r305-handle-veto-json-share-and-unsent-key-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-json-share-unsent-key",
+  "description": "Rejecting FP pin for COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA. The principal_b owner creates an invoice with a JSON body (declaring the `amountCents` schema key), uploads a multipart file, reads a workspace summary whose JSON response issues an opaque workspace code (a share handle), and reads a CSV export whose header row names `amountCents`. The principal_a member then sends a JSON body to an opaque route (200) carrying `amountCents` (a principal_b write-declared schema key, exempt) AND the issued share token ONLY as a JSON key principal_b never sent, then reads the principal_b document by id. The schema-key exemption covers only keys principal_b itself sent in a write, and the file-part exemption covers only file bytes: the share token redeemed as a JSON key must still veto with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share token the victim received in JSON and the second tenant submitted as a JSON key is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a share token issued to the victim tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share token the victim received in JSON and the second tenant submitted as a JSON key is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvmp-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvmp-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}",
+      "requestJson": {
+        "title": "kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38"
+      }
+    },
+    {
+      "id": "owner_write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/invoices",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_1\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "invoiceNo": "INV-1",
+        "amountCents": 1200
+      }
+    },
+    {
+      "id": "owner_upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"att_1\"}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kb0"
+      },
+      "requestJson": "--kb0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"report.pdf\"\r\nContent-Type: application/pdf\r\n\r\nxref\n0 2\n0000000000 65535 f \n0000000063 00000 n \r\n--kb0--\r\n"
+    },
+    {
+      "id": "owner_share",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace\":{\"code\":\"shr6Tp3kW9xQ\"}}"
+    },
+    {
+      "id": "owner_csv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/export.csv",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "invoiceNo,amountCents\nINV-1,1200\n"
+    },
+    {
+      "id": "submit",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/links",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "amountCents": 1,
+        "shr6Tp3kW9xQ": true
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.submit.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

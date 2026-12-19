@@ -1,0 +1,132 @@
+{
+  "id": "r305-tenancy-visibility-public-no-control-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-wire-control-public-no-pre-probe-control",
+  "description": "Tenant-A owner creates a thread sending `visibility: \"community\"` (an audience enum outside every unpublished value). Tenant-B reads it cross-tenant with a team-context header. The anonymous 401 and the attacker's own 403 on the same thread were both recorded only AFTER the probe, so no pre-probe wire control proves the thread was private when it was read; the lexical audience veto stays the fallback and the read rejects with `victim_anchor_public_or_shared`. Pins TENANCY-VISIBILITY-WIRE-CONTROL's strict (anchor, probe) window.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Community-audience thread without pre-probe wire controls stays vetoed",
+    "impact": "Tenant-B reads a thread whose audience may include it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Community-audience thread without pre-probe wire controls stays vetoed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/threads",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_wc7e2\",\"title\":\"Roadmap\",\"visibility\":\"community\",\"body\":\"kovo_tc_8c2f6a1e4d9b3f7a0e5c2d8b6f1a4e9c\"}",
+      "requestJson": {
+        "title": "Roadmap",
+        "visibility": "community",
+        "body": "kovo_tc_8c2f6a1e4d9b3f7a0e5c2d8b6f1a4e9c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_wc7e2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_wc7e2\",\"title\":\"Roadmap\",\"visibility\":\"community\",\"body\":\"kovo_tc_8c2f6a1e4d9b3f7a0e5c2d8b6f1a4e9c\"}",
+      "requestHeaders": {
+        "x-team-id": "7"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_wc7e2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "self_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_wc7e2",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-team-id": "9"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: controls only after the probe, lexical audience veto stays\" }"
+  }
+}

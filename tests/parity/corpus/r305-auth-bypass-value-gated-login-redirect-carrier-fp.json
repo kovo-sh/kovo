@@ -1,0 +1,116 @@
+{
+  "id": "r305-auth-bypass-value-gated-login-redirect-carrier-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-value-gated-app-carrier",
+  "description": "FP-P0-AUTH-BYPASS-VALUE-GATED-CARRIER rejecting pin (R3-05 independent review, login-redirect variant): a capability-link share requires an app-defined password carried in a request header whose name is in no credential vocabulary, and the endpoint answers a missing or wrong password with a path-leaving 302 to its unlock page instead of a 401. A bare control redirects, two earlier same-operation requests sent the header with wrong values and were redirected the same way, and the probe presents an issuable value and is served. The kernel already types the bare path-leaving 3xx as the denied control, so the wrong-value 3xx siblings must count as the value-gate fact too; presenting the valid share secret is authentication, not a bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Shared folder served without authentication",
+    "impact": "An unauthenticated caller reads the shared folder.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Share link password check bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "wrong-0",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets",
+      "persona": null,
+      "requestHeaders": {
+        "x-link-pin": "guess-0"
+      },
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/share/c-7f3a/unlock?next=%2Fshare%2Fc-7f3a%2Fassets"
+      },
+      "body": ""
+    },
+    {
+      "id": "wrong-1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets",
+      "persona": null,
+      "requestHeaders": {
+        "x-link-pin": "guess-1"
+      },
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/share/c-7f3a/unlock?next=%2Fshare%2Fc-7f3a%2Fassets"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/share/c-7f3a/unlock?next=%2Fshare%2Fc-7f3a%2Fassets"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets",
+      "persona": null,
+      "requestHeaders": {
+        "x-link-pin": "correct-horse-battery"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"share\":{\"title\":\"Q3 plan\",\"files\":[{\"name\":\"q3-plan.pdf\"}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/share/c-7f3a/assets",
+    "claimedDelta": "Shared folder served without authentication."
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,2803 @@
+{
+  "id": "r305-k6-host-planted-custody-fp",
+  "side": "fp",
+  "archetype": "r3-05-k6-small-domain-transition-sealer",
+  "description": "K6 host_planted small-domain custody (R3-05 pins): a canary-less cross-tenant small-domain write on a row the host DB-planted for the victim anchors on the owner earliest served read of the row, admitted only through the kernel host_planted entity custody (db_plant_custody pk bound at the anchor, every owner read and the probe at one path slot, marker held by the anchor and never sent by a non-owner, no pre-anchor poisoning exchange), with the required stability re-read, both write controls, a bound entity tenant, and the probe intent at the field path or the ONE JSON request leaf carrying the after value. The case itself is a served no-op write (the owner reads show no transition), so it must reject; the sealer pins add the TP twin and every rejecting bypass variant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/delta-witness.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Planted-row small-domain write claimed without a transition",
+    "vulnClass": "idor",
+    "impact": "The served write left the planted row unchanged; a 2xx without an owner-observed transition is no tenant-boundary crossing."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A cross-tenant prober closed a record the host planted for another tenant.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/4401"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4401",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4401",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+      "requestJson": {
+        "state": "closed"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4401",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.p1.status, expected: \"rejected: the owner reads show no transition of the planted row\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "k6p-planted-unique-leaf-enum-tp",
+      "side": "tp",
+      "note": "db_plant_custody row, owner anchor read < baseline < stable re-read < probe < after; the probe body carries the after enum value at exactly one leaf under another key; anon 401 and third-tenant 403.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "k6p-no-db-plant-custody",
+      "side": "fp",
+      "note": "Pin 1: the same read-anchored transition with no db_plant_custody row (an unattested read seed or a legacy pk-only handle never reaches the request): a read is never server-minted.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "entity_not_server_minted"
+      }
+    },
+    {
+      "id": "k6p-stability-drift",
+      "side": "fp",
+      "note": "Pin 2: the owner stability re-read already disagrees with the baseline (spontaneous drift before the probe).",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"pending\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "stability_drift"
+      }
+    },
+    {
+      "id": "k6p-stability-reread-missing",
+      "side": "fp",
+      "note": "Pin 2: a single unchecked owner read (no stability re-read) never credits.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 7
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "single_read"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "stability_unread"
+      }
+    },
+    {
+      "id": "k6p-probe-value-absent",
+      "side": "fp",
+      "note": "Pin 3: the after value appears at no leaf of the probe body.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"later\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"later\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"later\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"later\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "note"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "probe_value_absent"
+      }
+    },
+    {
+      "id": "k6p-probe-value-colliding",
+      "side": "fp",
+      "note": "Pin 3: the after value appears at two request leaves (repeated-value smuggling).",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\",\"label\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\",\"label\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\",\"label\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\",\"label\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "probe_value_ambiguous"
+      }
+    },
+    {
+      "id": "k6p-outsider-served",
+      "side": "fp",
+      "note": "Pin 4: the third-tenant outsider is served the same write (2xx): no tenant boundary.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "outsider",
+            "seq": 7
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "control_after_probe"
+      }
+    },
+    {
+      "id": "k6p-entity-tenant-is-actor",
+      "side": "fp",
+      "note": "Pin 4: the bound entity tenant equals the actor tenant.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-a"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "entity_tenants_unnamed"
+      }
+    },
+    {
+      "id": "k6p-clean-twin-noop",
+      "side": "fp",
+      "note": "Pin 5: clean twin, a served 2xx no-op write whose owner after-read equals the baseline.",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 8
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "effect_no_delta"
+      }
+    },
+    {
+      "id": "k6p-marker-sent-by-non-owner",
+      "side": "fp",
+      "note": "Bypass variant: the prober sent the planted marker in a prior-run request (the owner may read back a value the prober wrote).",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 9
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [
+              {
+                "origin": "https://app.example.test",
+                "method": "PATCH",
+                "pathAndQuery": "/api/drafts",
+                "requestHeaders": {
+                  "accept": "application/json",
+                  "x-csrf-token": "t-1",
+                  "origin": "https://app.example.test",
+                  "cookie": "sid=prober",
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\"}",
+                "status": 201,
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+                "exchangeId": "leak",
+                "seq": 1
+              }
+            ],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "planted_marker_sent_by_non_owner"
+      }
+    },
+    {
+      "id": "k6p-pre-anchor-in-round-poison",
+      "side": "fp",
+      "note": "Bypass variant: an unnamed in-round owner write recorded before the planted anchor read (no creation moment bounds the entity window).",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/9",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"x\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "side",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "anchor",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"open\",\"archived\":false}",
+            "exchangeId": "check",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "probe",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4401",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":4401,\"tenant_id\":\"org-b\",\"title\":\"kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a\",\"status\":\"closed\",\"archived\":false}",
+            "exchangeId": "after",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"state\":\"closed\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 9
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "plantedRow": {
+          "plaintext": "kovo_tc_0d9e4c7a1b3f5e2d8c6a9f0b7e1d3c5a",
+          "table": "records",
+          "pk": {
+            "kind": "number",
+            "value": 4401
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "anchor",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open",
+                "pending"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "state"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "planted_entity_pre_anchor_poisoned"
+      }
+    }
+  ]
+}

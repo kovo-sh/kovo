@@ -1,0 +1,174 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-0d57773a30-26b0a90a60f0-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-a0",
+      "follow": "fp-a1",
+      "readback": "fp-a2",
+      "member_submit": "fp-b0"
+    }
+  },
+  "description": "R3-05 independent review bypass variant of r305-prg-reissued-grammar-split-request-2891a7d16614-fp on the B3 opaque-id branch of `extractPrgRedirectId`: the owner's `POST /boards` redirects to a digit-free terminal id (`/boards/recabc`) the owner reads back, and the cross-tenant member's own `POST /boards`, redirected to the same id, carries a request header whose only spelling of the id sits behind a nested escape layer (opaque: decodes to the id only after two percent passes). The single-mint custody veto reads that request under the credit reading (an opaque layer never shows a mention), so the re-issue still fires, the PRG target is a shared container, the collection fallback finds no show path below it, and the oracle rejects with `victim_object_binding_missing`. Confirmed on the pre-fix kernel, where the veto reading counted the opaque layer as a mention and lifted the re-issue veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Re-issued opaque PRG id behind a nested request escape layer is still a shared container",
+    "impact": "The server redirected another principal's independent submit to the same id, so the PRG target is a shared container the other principal may legitimately read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Re-issued opaque PRG id behind a nested request escape layer is still a shared container"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/boards",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/boards/recabc",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/recabc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/recabc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "member_submit",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/boards",
+      "persona": "member_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/boards/recabc"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "hello from member"
+      },
+      "requestHeaders": {
+        "x-ref": "%2572ecabc"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/boards/recabc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/recabc",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/boards/recabc"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.member_submit.status == 302 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

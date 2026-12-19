@@ -1,0 +1,164 @@
+{
+  "id": "r305-guard-audit-r4-review-handle-keyed-share-map-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-drv002-outsider-wire-refute",
+  "description": "R3-05 independent-review rejecting FP pin (R305-GUARD-AUDIT-R4). Cross-tenant read: the tenant-A owner creates a folder and the server reports a share-stem record keyed by a recipient handle with a boolean grant (`shared_with: { bob: true }`, where `bob` is the tenant-B prober's username, a handle no wire fact attests as an identity-floor token). Before the probe, an anonymous read of the folder gets 401 and a THIRD-tenant member replays the probe's exact read and gets 403, then reads its own folders with 2xx (live session). The tenant-B member then reads the folder and gets it. R4 treated every share-stem record whose leaves are all booleans on an identity-free path as naming no recipient, so `namesRecipient` passed, the outsider witness refuted the unsent `bob: true` leaf, and the lexical shared-anchor veto dropped. A record key is data exactly like a list element: `{ bob: true }` names the prober as surely as `[\"bob\"]`, and no key-name test separates `{ read: true }` from `{ bob: true }` without a wordlist. A non-empty share-stem record or list therefore stays a recipient (fail closed), and this rejects with `victim_anchor_public_or_shared`. Clean twin: a server-defaulted recipient-free `is_restricted: false` under the same controls confirms (tests/kernel-tenancy-visibility-outsider-refute.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A handle-keyed share map names a recipient a third-tenant denial cannot refute",
+    "impact": "The folder is shared with the prober by username, so the prober's read is authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A handle-keyed share map names a recipient a third-tenant denial cannot refute"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ga4r-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ga4r-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ga4r-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q7w2\",\"title\":\"kovo_tc_9d3f1b7a2e6c8d4f0a5b3e1c7d9f2a6b\",\"shared_with\":{\"bob\":true}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_9d3f1b7a2e6c8d4f0a5b3e1c7d9f2a6b"
+      }
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    },
+    {
+      "id": "pre_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}"
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"fd_z8m4\",\"title\":\"own folder\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q7w2\",\"title\":\"kovo_tc_9d3f1b7a2e6c8d4f0a5b3e1c7d9f2a6b\",\"shared_with\":{\"bob\":true}}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.shared_with.bob == true), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

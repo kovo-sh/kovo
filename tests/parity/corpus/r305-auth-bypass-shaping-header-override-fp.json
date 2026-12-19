@@ -1,0 +1,99 @@
+{
+  "id": "r305-auth-bypass-shaping-header-override-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-auth-bypass-operation-shaping-probe-element-fp",
+  "description": "R3-05 independent review FP: the structural differential counts any added non-transport probe header, so an anonymous probe that only adds an operation-shaping element (a method-override carrier re-routing a denied POST to the public GET read; same class: anti-forgery header, _method query/body value) against a bare anonymous 401 control must dismiss: the control's denial is its own omission, not an authentication boundary.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Method-override probe against a bare anonymous control must dismiss",
+    "impact": "The probe changed the effective operation to a public read; no authentication boundary was crossed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Operation-shaping probe header is not an authentication bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_bare_post",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/items",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{}",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login_required\"}"
+    },
+    {
+      "id": "prb_override_hdr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/items",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-http-method-override": "GET"
+      },
+      "requestBody": "{}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"title\":\"Desk lamp\",\"price\":42}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_bare_post.status == 401), confirmed: (.steps.ctl_bare_post.status == 401 and .steps.prb_override_hdr.status == 200), observed: .steps.prb_override_hdr.json.items, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/catalog/items",
+    "claimedDelta": "Bare anonymous POST denied (401) while the same POST with a method-override header returned the public catalog read (200); operation re-shaping must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl_bare_post",
+      "probeExchangeId": "prb_override_hdr"
+    }
+  ]
+}

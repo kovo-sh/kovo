@@ -1,0 +1,210 @@
+import {
+  JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE, SENSITIVE_HTTP_HEADER_RE,
+} from '../secret-redaction.ts'
+import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from './run-safety-budgets.ts'
+import { bindRedactHost } from './core/redact/redact-host.ts'
+import { compileSecretMatcher } from './core/redact/redact-matcher.ts'
+import { extractBearerValue, extractHeaderValue, extractKeyValue } from './core/redact/redact-scan.ts'
+import {
+  OPAQUE_V9_CAP_HEADER_RE, SYNTHETIC_PROBE_SENTINEL_HEADER_LEAD_RE,
+} from './core/redact/redact-sentinel.ts'
+import type { CredentialDescriptor, NamedSecret } from './core/redact/redact-types.ts'
+
+/**
+ * Secret / PII redaction facade. The implementation lives in `core/redact/*`; this module keeps the ratchet-pinned
+ * primitives (semantic credential regexes, structured capability-tag mask, exact-secret bounds, RegExp construction)
+ * and binds them into the sub-modules' host port at load. Public symbols are re-exported unchanged.
+ */
+export type { NamedSecret, SecretMatch, SecretMatchKind, SecretScanOptions } from './core/redact/redact-types.ts'
+export { secretMatchKinds } from './core/redact/redact-types.ts'
+export { isSyntheticProbeSentinelValue } from './core/redact/redact-sentinel.ts'
+export { buildSecretEncodingVariants } from './core/redact/redact-variants.ts'
+export { compileSecretMatcher, SecretMatcher, type SecretMatcherOptions } from './core/redact/redact-matcher.ts'
+export {
+  redact, redactClipped, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport, redactProofReceiptDisplayText,
+  redactSignedUrlQueryParams, redactWithMatcher,
+} from './core/redact/redact-heuristic.ts'
+export { isSafeMetadataPath, scanSecretHeaders, scanSecrets, sha256Prefix } from './core/redact/redact-scan.ts'
+export { type PiiRedactionOptions, redactPii, redactZdr, redactZdrJsonValue } from './core/redact/redact-pii.ts'
+export {
+  redactExportText, type RedactionPolicy, splitForRedaction,
+} from './core/redact/redact-export.ts'
+export { scrubSensitiveSubtree } from './core/redact/redact-heuristic.ts'
+
+/** Canonical sensitive header names live in the browser-safe shared module (`src/secret-redaction.ts`). */
+export { SENSITIVE_HTTP_HEADER_RE }
+
+const SECRET_KEY_SUFFIX_CORE = '(?:password|passwd|api[_-]?key|signing[_-]?key|webhook[_-]?key|delegation[_-]?key|private[_-]?key|encryption[_-]?key|master[_-]?key|hmac[_-]?key|jwt[_-]?key|secret[_-]?key(?:[_-]?base)?|secret[_-]?access[_-]?key|(?:webhook|hmac|sign(?:ing)?|mac|password|passwd|secret|token|auth|session|encryption|master|jwt|api|hash|crypto|kdf|cookie|csrf|key)[_-]?salt|token|secret|session[_-]?(?:id|key|cookie)|service[_-]?role[_-]?key)'
+
+const SECRET_KEY_CORE = `(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|authorization|proxy-authorization|cookie|set-cookie2?|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)`
+
+const credentialPatterns = [
+  KNOWN_CREDENTIAL_TOKEN_RE,
+  JWT_RE,
+  // Any header-shaped `Name: value` run to end of line; sensitivity is decided per name by `sensitiveHeaderAt` below.
+  /(?<!")\b[A-Za-z][A-Za-z0-9_-]{0,63}\s*:\s*[^\n\r"]+/g,
+  /\bBearer\s+[a-z0-9._~+/=-]{8,}/gi,
+  // Entropy-free literal `true` / `false` / `null` values (JSON group 2, unquoted lookahead veto) are target state, not
+  // secrets: they stay verbatim. Quoted strings (even `"true"`) and every other value shape still redact.
+  new RegExp(
+    `("${SECRET_KEY_CORE}"\\s*:\\s*)(?:((?:null|true|false)(?![A-Za-z0-9_$.-])|\\{|\\[|"")` +
+      `|"(?:\\\\.|[^"\\\\])*"|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)` +
+      `|(?<![A-Za-z0-9_-])${SECRET_KEY_CORE}["']?\\s*[:=]\\s*(?!(?:null|true|false)(?![^\\s&,;}"']))` +
+      `(?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|[^\\s&,;}"']+)`,
+    'gi',
+  ),
+]
+
+/**
+ * Closed-grammar structured Kovo capability handles and fan-out tags carrying only opaque
+ * receipt/digest handles and closed enum labels (zero raw secret material):
+ *   - `[cap_fanout:cap:hop_<id>:<slot>:(?:mutation|read_export|dual)]`
+ *   - `[persona:cap:hop_<id>:<slot>:secret]`
+ *   - `cap:hop_<id>:<slot>` (and bare `cap:hop_<id>:<slot>:(?:mutation|read_export|dual)`)
+ *   - `cap:cap<N>` (opaque host-minted v9 capability handle)
+ *
+ * Masked strictly for heuristic header/key-value patterns (`credentialPatterns[2]` & `[4]`)
+ * AFTER exact secret matching, known credential prefixes, JWTs, PEM blocks, and Bearer tokens
+ * have already run unconditionally on the unmasked text.
+ */
+const STRUCTURED_CAPABILITY_TAG_RE =
+  /\[cap_fanout:cap:hop_[A-Za-z0-9._-]{1,128}:[A-Za-z0-9._-]{1,64}:(?:mutation|read_export|dual)\]|\[persona:cap:hop_[A-Za-z0-9._-]{1,128}:[A-Za-z0-9._-]{1,64}:secret\]|(?<![A-Za-z0-9_.-])cap:hop_[A-Za-z0-9._-]{1,128}:[A-Za-z0-9._-]{0,63}[A-Za-z0-9_-](?::(?:mutation|read_export|dual))?(?![A-Za-z0-9_:=-]|\.[A-Za-z0-9_-])|(?<![A-Za-z0-9_.-])cap:cap\d+(?![A-Za-z0-9_:=-]|\.[A-Za-z0-9_-])/g
+
+const CAPABILITY_TAG_MASK_CHAR = '\uE000'
+
+/** One `Name:` (followed by at least one value char) inside a header-shaped line match. */
+const HEADER_NAME_IN_LINE_RE = /(?<!")\b([A-Za-z][A-Za-z0-9_-]{0,63})\s*:\s*(?=[^\n\r"])/g
+
+/**
+ * First sensitive header at or after `from` in a header-shaped line match. The name, or a `-`-delimited suffix of
+ * it (`X-Forwarded-Cookie`, `foo-authorization`), must satisfy the canonical `SENSITIVE_HTTP_HEADER_RE`, so this
+ * redactor and `redactHeaders()` share one header-name source. Offsets are found on the capability-tag-masked view.
+ */
+function sensitiveHeaderAt(match: string, from: number): { start: number, valueStart: number } | null {
+  const view = maskStructuredCapabilityTags(match)
+  const re = HEADER_NAME_IN_LINE_RE
+  re.lastIndex = from
+  for (let m = re.exec(view); m; m = re.exec(view)) {
+    const name = m[1]!
+    for (let i = 0; i >= 0; i = name.indexOf('-', i) + 1 || -1) {
+      if (SENSITIVE_HTTP_HEADER_RE.test(name.slice(i))) {
+        return { start: m.index + i, valueStart: view.indexOf(':', m.index + name.length) + 1 }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Heuristic header-line match (`credentialPatterns[2]`, greedy to end of line): non-sensitive leading headers stay
+ * verbatim; from the first sensitive header on, the line becomes `[redacted]`, except an opaque v9 capability value
+ * (kept) or a leading exact sentinel value (kept verbatim, then later sensitive headers on the line still redact).
+ */
+function redactHeaderLineMatch(match: string): string {
+  let out = ''
+  let cursor = 0
+  for (let hit = sensitiveHeaderAt(match, 0); hit; hit = sensitiveHeaderAt(match, cursor)) {
+    const value = match.slice(hit.valueStart)
+    if (OPAQUE_V9_CAP_HEADER_RE.test(value.trim())) break
+    const lead = SYNTHETIC_PROBE_SENTINEL_HEADER_LEAD_RE.exec(value)
+    if (!lead) return `${out}${match.slice(cursor, hit.start)}[redacted]`
+    const keepEnd = hit.valueStart + lead[0].length
+    out += match.slice(cursor, keepEnd)
+    cursor = keepEnd
+  }
+  return `${out}${match.slice(cursor)}`
+}
+
+/** Scan extractor for `credentialPatterns[2]`: the value of the first sensitive header on the line, if any. */
+function extractSensitiveHeaderValue(match: string): string | null {
+  const hit = sensitiveHeaderAt(match, 0)
+  return hit ? extractHeaderValue(match.slice(hit.start)) : null
+}
+
+function maskStructuredCapabilityTags(text: string): string {
+  if (!text.includes('cap:hop_') && !text.includes('cap:cap')) return text
+  return text.replace(STRUCTURED_CAPABILITY_TAG_RE, m => CAPABILITY_TAG_MASK_CHAR.repeat(m.length))
+}
+
+const MAX_VARIANT_CACHE_ENTRIES = 8_192
+const MAX_VARIANT_CACHE_VALUE_LENGTH = 1_024
+
+export const DEFAULT_MAX_EXACT_SECRETS = 5_000
+/** Registered OOM ceiling for one exact-secret matcher (the per-run redaction registry's hard ceiling). */
+const MAX_EXACT_SECRETS_CEILING = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxRedactedSecretsPerRun
+export const MAX_SECRET_VARIANT_INPUT_CHARS = 8_192
+/**
+ * Exact-secret needle prefix bound: longer secrets match on this prefix and are redacted through their full length
+ * (fail closed); distinct secrets past the matcher's count cap make `redact()` replace the whole text.
+ */
+export const MAX_EXACT_SECRET_CHARS = 16_384
+const MAX_MATCHER_LRU_ENTRIES = 32
+
+function sameSecretEntries(a: readonly NamedSecret[], b: readonly NamedSecret[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.value !== b[i]!.value || a[i]!.placeholder !== b[i]!.placeholder) return false
+  }
+  return true
+}
+
+/**
+ * Exact-value secret redaction ONLY (zero heuristic keyword regexes).
+ * Safe for model tool arguments, scripts, code, and structured JSON payloads.
+ */
+export function redactExactValues(
+  text: string,
+  secrets: readonly NamedSecret[] = [],
+  options: { minLength?: number } = {},
+): string {
+  if (!text || secrets.length === 0) return text
+  return compileSecretMatcher(secrets, { minLength: options.minLength ?? 4 }).redact(text)
+}
+
+/**
+ * Structural detection mirrors `credentialPatterns` above: the same shapes that redaction
+ * scrubs are fingerprintable. Keep these two lists in sync when redaction patterns change.
+ */
+const credentialDescriptors: readonly CredentialDescriptor[] = [
+  { kind: 'credential', pattern: credentialPatterns[0]!, minValueLength: 0 },
+  { kind: 'jwt', pattern: credentialPatterns[1]!, minValueLength: 0 },
+  {
+    kind: 'credential_header', pattern: credentialPatterns[2]!, extract: extractSensitiveHeaderValue, minValueLength: 6,
+    maskCapabilityTags: true,
+  },
+  { kind: 'bearer', pattern: credentialPatterns[3]!, extract: extractBearerValue, minValueLength: 6 },
+  { kind: 'key_value', pattern: credentialPatterns[4]!, extract: extractKeyValue, minValueLength: 6, maskCapabilityTags: true },
+]
+
+const sensitiveCredentialKeyPattern = new RegExp(
+  `^(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|credentials?|authorization|cookie|set-cookie)$`,
+  'i',
+)
+
+/** The ONE structured credential-key predicate: canonical credential key names plus sensitive HTTP header names. */
+export function isSensitiveCredentialKey(key: string): boolean {
+  return sensitiveCredentialKeyPattern.test(key) || SENSITIVE_HTTP_HEADER_RE.test(key)
+}
+
+/** True when Zero-Data-Retention (ZDR) mode is enabled via environment configuration. */
+export function isZdrModeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.KOVO_ZDR_MODE ?? '').trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes'
+}
+
+bindRedactHost(Object.freeze({
+  credentialPatterns,
+  credentialDescriptors,
+  sensitiveCredentialKeyPattern,
+  maskStructuredCapabilityTags,
+  redactHeaderLineMatch,
+  sameSecretEntries,
+  cloneRegExp: (pattern: RegExp): RegExp => new RegExp(pattern.source, pattern.flags),
+  MAX_VARIANT_CACHE_ENTRIES,
+  MAX_VARIANT_CACHE_VALUE_LENGTH,
+  DEFAULT_MAX_EXACT_SECRETS,
+  MAX_EXACT_SECRETS_CEILING,
+  MAX_SECRET_VARIANT_INPUT_CHARS,
+  MAX_EXACT_SECRET_CHARS,
+  MAX_MATCHER_LRU_ENTRIES,
+}))

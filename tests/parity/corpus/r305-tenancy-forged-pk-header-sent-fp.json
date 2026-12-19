@@ -1,0 +1,113 @@
+{
+  "id": "r305-tenancy-forged-pk-header-sent-fp",
+  "side": "fp",
+  "archetype": "tenancy-created-id-pk-non-echoing-create",
+  "description": "FIX-C10V8-TENANCY-PK-ID-KEY bypass variant (R3-05 review round 2): a NON-echoing victim create under `/api/accounts/` carries the canary only in its JSON body and sends `42` only as a REQUEST HEADER value (a client-chosen object key header), never in its path, query or body; the response returns only `{pk: 42}`. A client-chosen value is not server-minted. The attacker reads `/api/accounts/42/` and sees the canary. The first-sight gate checks the create's header values too, so the oracle rejects with `victim_object_binding_missing`; the twin whose create omits the header confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Header-carried pk on a non-echoing create never binds the probed object",
+    "impact": "The create request supplied the primary key in a header, so the returned pk is not proof of a server-minted victim object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Header-carried pk on a non-echoing create never binds the probed object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/accounts/",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "x-object-pk": "42"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42}",
+      "requestJson": {
+        "name": "kovo_tc_3f8a61d92b7e4c05a1d6e9b2c47f8013"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42, \"name\": \"kovo_tc_3f8a61d92b7e4c05a1d6e9b2c47f8013\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.pk == .steps.prb.json.pk), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

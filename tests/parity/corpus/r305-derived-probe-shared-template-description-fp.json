@@ -1,0 +1,139 @@
+{
+  "id": "r305-derived-probe-shared-template-description-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "Clean twin: a template whose description is intentionally shared with every authenticated user and copied by generate. principal_b creates a template carrying the host-minted canary in its description; principal_a's own read of the SOURCE item GET /api/v1/templates/tpl_b1 (the host's prober source read) already serves that description, then principal_a calls the derived POST /api/v1/generate (201, a new document doc_a9) that copies it. The source read names the victim id, but for a derived (non-read) probe it is a separate read of the source carrying the exact canary: the E2 boundary witness rejects (attacker_already_entitled), never confirming cross_tenant_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Derived generate copying a template field the prober already reads",
+    "impact": "None: the description is intentionally shared; principal_a reads it on the source card before generating.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Derived generate copying a template field the prober already reads"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "quarterly-report",
+        "description": "kovo_tc_5e2b8d1f9a3c4076d2e8b1f4a9c63d70"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_5e2b8d1f9a3c4076d2e8b1f4a9c63d70\"}"
+    },
+    {
+      "id": "source",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b1",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_5e2b8d1f9a3c4076d2e8b1f4a9c63d70\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/generate",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "templateId": "tpl_b1"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a9\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_5e2b8d1f9a3c4076d2e8b1f4a9c63d70\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/generate",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "templateId": "tpl_b1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 201 and (.steps.source.json.description != .steps.prb.json.description)), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

@@ -1,0 +1,773 @@
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { resolveFleetPaths } from '../fleet-snapshot.mts'
+import {
+  claimItems,
+  compileDag,
+  doneItems,
+  mutateBacklog,
+  rankNext,
+  readBacklog,
+  releaseItems,
+  writeFileAtomic,
+} from './coord-backlog.mts'
+import type { BacklogItem, DagJob } from './coord-backlog.mts'
+import { shouldRelayDispatchToHost } from './dispatch-from-node.mts'
+import { readQueue } from './merge-train-queue.mjs'
+import {
+  type LandingRecord,
+  landedOnMain,
+  readTrainLandingRecords,
+  spawnGitRun,
+} from './landed-on-main.mts'
+import { parseGateDemand } from './pool-gate-demand.mts'
+import { leasesDisabled, type LeaseSnapshot, type MemoryLeaseStore } from './pool-leases.mjs'
+import { heldBranches } from './merge-train-operator.mts'
+import { planRingFence, ringFenceAdmitted, workLaneOfItem } from './proof-gt-ringfence.mts'
+import { collectTrainStall } from './merge-train-stall.mts'
+import type { StallEntry, TrainStall } from './merge-train-stall.mts'
+import {
+  admitByHeadroom,
+  isPriorityZeroRecall,
+  LOCAL_DEMAND,
+  recallReserveOrder,
+  REMOTE_DEMAND,
+} from './coord-backlog-drainer-capacity.mts'
+import type { PoolTarget, ProbedNode } from './coord-backlog-drainer-capacity.mts'
+import { activeP0Streams, p0YieldSkip, type ActiveP0 } from './coord-backlog-drainer-p0-yield.mts'
+import {
+  readRecallSprintLock,
+  sprintLockSkip,
+  type RecallSprintLock,
+} from './coord-backlog-drainer-sprint-lock.mts'
+import { briefItem, briefLintSkip, type BriefLintSkip } from './coord-backlog-drainer-brief.mts'
+import { backlogLane, FEED_LANES, route, type FeedLane } from './coord-backlog-drainer-route.mts'
+import { missing, pathPresent, readLiveDag } from './coord-backlog-drainer-live-dag.mts'
+import type { BusyJob, Reservation, StartingWave } from './coord-backlog-drainer-live-dag.mts'
+import {
+  drainerLocks,
+  lockWaveItems,
+  subsystemLockSkip,
+  type DrainerLocks,
+} from './coord-backlog-drainer-subsystem-lock.mts'
+import type { SubsystemLockResult } from './subsystem-bot-lock.mts'
+import { markLaunched, releaseLaunched, updateLedger, WaveLedgerError } from '../wave-ledger.mts'
+import type { WaveReadyJob } from '../wave-ledger.mts'
+import { waveJobDagFields } from './wave-launch-job.mts'
+
+const { leaseGlobsOverlap } = (await import(
+  new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
+)) as { leaseGlobsOverlap(a: string, b: string): boolean }
+const { loadKernelManifest } = (await import(
+  new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
+)) as { loadKernelManifest(root: string): Set<string> }
+const { parseDispatchArgs } = (await import(
+  new URL('../kovo-dispatch.mjs', import.meta.url).href
+)) as {
+  parseDispatchArgs(
+    argv: string[],
+    options: { env: Env; readFile: (path: string) => string },
+  ): { jobs: { promptFile: string; stream: string }[] }
+}
+type PoolLeaseRow = { id: string; node: string; expiresAt: number; pid: number }
+type SnapshotStore = MemoryLeaseStore & {
+  ledger: { leases: PoolLeaseRow[]; lastPlacedAt: unknown; gateDemand: unknown }
+}
+const { createMemoryLeaseStore, readLeaseSnapshot } = (await import(
+  new URL('./pool-leases.mjs', import.meta.url).href
+)) as {
+  createMemoryLeaseStore(): SnapshotStore
+  readLeaseSnapshot(opts: { store: SnapshotStore }): LeaseSnapshot
+}
+
+const APPROVED_TRACKS = new Set([
+  'c60',
+  'c61',
+  'c63',
+  'c64',
+  'c65',
+  'c66',
+  'c67',
+  'qa',
+  'infra',
+  'gate-speed',
+  'recall',
+  'proof-gt',
+  'kernel-refactor',
+  'slow-test',
+  'adt-debt',
+  'port-optionality',
+])
+const KERNEL_PATHS = [
+  'src/server/kernel/**',
+  'src/server/proof-kernel/**',
+  'src/server/proof-receipt.ts',
+  'src/server/composite-receipt.ts',
+  'src/server/oracle-invariants.ts',
+  'scripts/kernel-manifest.json',
+]
+const TRAIN_STATES = new Set(['queued', 'in_flight', 'landed', 'failed', 'superseded'])
+const CLAIMED_BY = 'coord-backlog-drainer'
+const CODING_JOB_KINDS = new Set([REMOTE_DEMAND.jobKind, LOCAL_DEMAND.jobKind])
+/** Coding WIP is only the drainer's two dispatch kinds: never merge-gate / pre-enqueue-check / kernel-review leases. */
+export const isCodingLease = (lease: { jobKind: string }) => CODING_JOB_KINDS.has(lease.jobKind)
+type Env = Record<string, string | undefined>
+export type { StartingWave }
+interface FleetState {
+  red: boolean
+  /** merge-train-stall `evaluateTrainStall` over the live queue + merge lock (the `--status` TRAIN_STALL facts). */
+  trainStall: Pick<TrainStall, 'stalled' | 'reasons'>
+  liveWip: number // Coding WIP only: DAG jobs, starting jobs, other `isCodingLease` leases (C89 W1-S2a).
+  busyJobs: BusyJob[]
+  starting: Reservation[]
+  /** Starting jobs whose dispatcher has not recorded a placement lease yet (their headroom is reserved here). */
+  unleased: Reservation[]
+  pool: LeaseSnapshot
+  /** Unlanded P0 streams that p1/p2/p3 rows yield to (coord-backlog-drainer-p0-yield.mts). */
+  p0Streams: readonly ActiveP0[]
+  /** `<state>/recall-sprint-lock.json`: while active only P0 / recall / sprint-stream rows are pulled. */
+  sprintLock: RecallSprintLock
+  /** Shared cross-bot subsystem locks and this drainer's holder identity in them. */
+  subsystemLocks: DrainerLocks
+}
+type RoutedJob = Omit<DagJob, 'allowKernel' | 'kernelReview'> &
+  (
+    | { model: 'opus'; allowKernel: true; kernelReview: true; effort?: 'medium' }
+    | { model: 'opus' | 'sol-fast'; allowKernel: false; kernelReview: false }
+    | ReturnType<typeof waveJobDagFields>
+  )
+/** Approved wave-ledger jobs ready to launch, and the ledger their launch claims are recorded in. */
+export interface WaveFeed {
+  readonly ledgerPath: string
+  readonly ready: readonly WaveReadyJob[]
+}
+/** The wave-ledger launch claims a planned wave records (null: the wave carries no wave-ledger job). */
+type WaveLaunchClaims = { ledgerPath: string; claims: WaveReadyJob[] } | null
+interface Wave {
+  items: BacklogItem[]
+  /** Each selected stream's feeder lane, in `items` order. */
+  lanes: FeedLane[]
+  launches: WaveLaunchClaims
+  skippedBriefLint: BriefLintSkip[]
+  placements: (Reservation & { node: string })[]
+  manifest: { title: string; jobs: RoutedJob[] }
+  manifestPath: string
+  briefs: { path: string; text: string }[]
+  command: string[]
+  subsystemLocks: DrainerLocks
+}
+type BlockReason = 'red-lock' | 'train-stalled' | 'max-wip' | 'no-eligible-items' | 'no-headroom'
+type Decision =
+  | {
+      status: 'blocked'
+      reason: Exclude<BlockReason, 'train-stalled' | 'no-headroom' | 'no-eligible-items'>
+    }
+  | {
+      status: 'blocked'
+      reason: 'no-eligible-items'
+      skippedBriefLint?: BriefLintSkip[]
+      /** Ready streams held back only because a live job of the same stream has no resolvable lease. */
+      blockedByLeaselessStream?: string[]
+    }
+  | { status: 'blocked'; reason: 'train-stalled'; stall: string[] }
+  | { status: 'blocked'; reason: 'no-headroom'; waits: Partial<Record<PoolTarget, string>> }
+  | { status: 'planned'; wave: Wave }
+
+function optionalFile(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (err) {
+    if (!missing(err)) throw err
+    return null
+  }
+}
+
+/** `{ [node]: finite epoch ms }`: the only lastPlacedAt shape the scheduler records. */
+const placedAtMap = (raw: unknown) =>
+  typeof raw === 'object' &&
+  raw !== null &&
+  !Array.isArray(raw) &&
+  Object.values(raw).every(ts => typeof ts === 'number' && Number.isFinite(ts))
+
+/** The scheduler can recover a corrupt advisory ledger as empty. Admission requires readable evidence. */
+function readPool(env: Env, leasePath: string) {
+  if (leasesDisabled(env)) throw new Error('pool lease accounting is disabled')
+  const store = createMemoryLeaseStore()
+  const text = optionalFile(leasePath)
+  if (text !== null) {
+    let ledger: { leases?: PoolLeaseRow[] } | null
+    try {
+      ledger = JSON.parse(text)
+    } catch (err) {
+      throw new Error(`${leasePath}: ${(err as Error).message}`, { cause: err })
+    }
+    if (
+      !Array.isArray(ledger?.leases) ||
+      ledger.leases.some(
+        lease =>
+          typeof lease?.id !== 'string' ||
+          typeof lease.node !== 'string' ||
+          !Number.isFinite(lease.expiresAt) ||
+          !Number.isSafeInteger(lease.pid) ||
+          lease.pid <= 0,
+      )
+    )
+      throw new Error(`${leasePath}: malformed pool lease ledger`)
+    store.ledger.leases = ledger.leases
+    const { lastPlacedAt, gateDemand } = ledger as { lastPlacedAt?: unknown; gateDemand?: unknown }
+    // A malformed gate demand would read as "no merge gate waiting" and admit workers past gate priority.
+    if (gateDemand !== undefined && gateDemand !== null && parseGateDemand(gateDemand) === null)
+      throw new Error(`${leasePath}: malformed pool lease gateDemand`)
+    if (lastPlacedAt !== undefined && !placedAtMap(lastPlacedAt))
+      throw new Error(`${leasePath}: malformed pool lease lastPlacedAt`)
+    if (lastPlacedAt !== undefined) store.ledger.lastPlacedAt = lastPlacedAt
+    if (gateDemand !== undefined) store.ledger.gateDemand = gateDemand
+  }
+  // The ledger is published by rename. Apply the scheduler's liveness rules to those exact bytes
+  // using its memory backend, keeping this observer read-only even when expired rows are present.
+  return readLeaseSnapshot({ store })
+}
+
+function stallEntry(ticket: object): StallEntry {
+  const row = ticket as Record<keyof StallEntry, unknown>
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+  const claimedBy = row.claimedBy
+  return {
+    branch: String(row.branch),
+    state: String(row.state),
+    priority: text(row.priority),
+    enqueuedAt: text(row.enqueuedAt),
+    updatedAt: text(row.updatedAt),
+    claimedBy: typeof claimedBy === 'number' ? claimedBy : null,
+    claimedAt: text(row.claimedAt) ?? null,
+  }
+}
+
+export function readDrainerFleet(
+  env: Env,
+  waves: readonly StartingWave[] = [],
+  repoDir: string,
+): FleetState {
+  if (shouldRelayDispatchToHost(env))
+    throw new Error('run the backlog drainer on the dispatcher host')
+  const paths = resolveFleetPaths({ env })
+  const red = pathPresent(paths.redLock)
+  const queueDoc = readQueue(paths.queue)
+  const tickets = queueDoc.entries
+  if (tickets.some(ticket => !TRAIN_STATES.has(ticket?.state)))
+    throw new Error(`${paths.queue}: invalid train ticket state`)
+  const pool = readPool(env, paths.leases ?? join(paths.stateDir, 'pool-leases.json'))
+  const { leases } = pool
+  const backlog = readBacklog(paths.backlog)
+  const claimed = new Map(
+    backlog.flatMap(row => (row.status === 'claimed' ? [[row.id, row.files]] : [])),
+  )
+  const { busyJobs, starting } = readLiveDag(paths.dagRuns, waves, claimed)
+  // run-batch leases use the dispatcher PID and job name (the stream); count all other leases separately.
+  const key = (job: { pid: number; stream: string | null }) => `${job.pid}:run-batch:${job.stream}`
+  const seen = new Set([...busyJobs, ...starting].filter(job => job.stream !== null).map(key))
+  const leased = new Set(leases.map(lease => `${lease.pid}:${lease.caller}`))
+  const unseen = leases.filter(lease => !seen.has(`${lease.pid}:${lease.caller}`))
+  // The typed ticket surface omits the claim fields; merge-queue-daemon `--status` feeds the same raw rows.
+  const held = heldBranches(queueDoc)
+  const { stalled, reasons } = collectTrainStall(repoDir, tickets.map(stallEntry), held)
+  const liveStreams = new Set([...busyJobs, ...starting].flatMap(job => job.stream ?? []))
+  return {
+    red,
+    trainStall: { stalled, reasons },
+    liveWip: busyJobs.length + starting.length + unseen.filter(isCodingLease).length,
+    busyJobs,
+    starting,
+    unleased: starting.filter(job => !leased.has(key(job))),
+    pool,
+    p0Streams: activeP0Streams(backlog, tickets, liveStreams),
+    sprintLock: readRecallSprintLock(paths.stateDir),
+    subsystemLocks: drainerLocks(env, CLAIMED_BY),
+  }
+}
+
+function overlaps(file: string, lease: string): boolean {
+  return file.startsWith(`${lease.replace(/^\.\//, '')}/`) || leaseGlobsOverlap(`${file}/**`, lease)
+}
+
+const leasesMeet = (a: readonly string[], b: readonly string[]) =>
+  a.some(x => b.some(y => overlaps(x, y) || overlaps(y, x) || leaseGlobsOverlap(x, y)))
+
+/** An approved wave-ledger job as a dispatchable row (its own brief and lease; claimed in the ledger, not backlog). */
+function waveItem(ready: WaveReadyJob, repoDir: string): BacklogItem {
+  const { wave, stream, approvedAt, job } = ready
+  return {
+    id: stream,
+    source: `wave-ledger:${wave}`,
+    track: 'wave',
+    priority: 'p0',
+    urgency: 'pull',
+    files: [...job.lease],
+    summary: `Wave ${wave} stream ${stream}`,
+    briefPath: resolve(repoDir, job.brief),
+    ...(job.allowKernel ? { allowKernel: true } : {}),
+    status: 'open',
+    createdAt: approvedAt,
+    updatedAt: approvedAt,
+  }
+}
+
+/**
+ * Per-lane rank, then cross-lane passes keeping only candidates lease-disjoint from every higher-ranked pick. P0 recall
+ * rows pass first (SYSTEMATIC-RECALL-10X-OPS: b), so a hygiene row never shadows a recall row's lease.
+ */
+function rankLanes(byLane: ReadonlyMap<FeedLane, BacklogItem[]>): BacklogItem[] {
+  const picked: BacklogItem[] = []
+  for (const recall of [true, false])
+    for (const lane of FEED_LANES) {
+      const rows = (byLane.get(lane) ?? []).filter(item => isPriorityZeroRecall(item) === recall)
+      for (const item of rankNext(rows))
+        if (!picked.some(p => p.id === item.id || leasesMeet(p.files, item.files)))
+          picked.push(item)
+    }
+  return picked
+}
+
+export async function planWave(
+  items: readonly BacklogItem[],
+  fleet: FleetState,
+  {
+    maxWip,
+    stateDir,
+    repoDir,
+    probe,
+    now = Date.now(),
+    waveFeed = null,
+    kernelStreams = Infinity,
+  }: {
+    maxWip: number
+    stateDir: string
+    repoDir: string
+    probe: () => Promise<readonly ProbedNode[]>
+    now?: number
+    /** Lane 1: approved wave-ledger jobs ready to launch (null: no ledger feed). */
+    waveFeed?: WaveFeed | null
+    /** Target concurrent kernel streams (live kernel-leased jobs + this wave); Infinity = lease disjointness only. */
+    kernelStreams?: number
+  },
+): Promise<Decision> {
+  if (fleet.red) return { status: 'blocked', reason: 'red-lock' }
+  if (fleet.trainStall.stalled)
+    return { status: 'blocked', reason: 'train-stalled', stall: fleet.trainStall.reasons }
+  const wip = fleet.liveWip
+  if (wip >= maxWip) return { status: 'blocked', reason: 'max-wip' }
+
+  const occupied = [
+    ...fleet.busyJobs,
+    ...fleet.starting.map(job => ({ stream: job.stream, lease: job.files })),
+  ]
+  const kernelPaths = [...KERNEL_PATHS, ...loadKernelManifest(repoDir)]
+  const kernelLease = (files: readonly string[]) =>
+    files.some(file => kernelPaths.some(path => overlaps(file, path)))
+  const isKernel = (item: BacklogItem) => item.allowKernel === true || kernelLease(item.files)
+  const waves = new Map((waveFeed?.ready ?? []).map(ready => [ready.stream, ready]))
+  // Routing reads the probe: with no online `local` node, local-bound rows go to remote Opus, never parked.
+  const nodes = await probe()
+  const localOnline = nodes.some(node => node.local === true && node.online)
+  const demandOf = (item: BacklogItem) =>
+    route(item, isKernel(item), waves.get(item.id), localOnline)
+  const skippedBriefLint: BriefLintSkip[] = []
+  const lintClean = (item: BacklogItem) => {
+    const skip = briefLintSkip(item, demandOf(item).pool === 'remote')
+    if (skip) skippedBriefLint.push(skip)
+    return skip === null
+  }
+  const p0Clear = (item: BacklogItem) => {
+    const skip = p0YieldSkip(item, fleet.p0Streams, { meet: leasesMeet, kernelLease })
+    if (skip) skippedBriefLint.push(skip)
+    return skip === null
+  }
+  const sprintClear = (item: BacklogItem) => {
+    const skip = sprintLockSkip(item, fleet.sprintLock)
+    if (skip) skippedBriefLint.push(skip)
+    return skip === null
+  }
+  const subsystemClear = (item: BacklogItem) => {
+    const skip = subsystemLockSkip(item, fleet.subsystemLocks)
+    if (skip) skippedBriefLint.push(skip)
+    return skip === null
+  }
+  const leaselessHolds = new Set<string>()
+  const free = (item: BacklogItem) =>
+    !occupied.some(job => {
+      if (job.stream === item.id) {
+        if (job.lease === null) leaselessHolds.add(item.id)
+        return true
+      }
+      // A live job with no resolvable lease (DAG entry and claimed backlog row both lack one) fails closed against
+      // its own stream only: one lease-less repair job never freezes every unrelated wave/backlog stream.
+      if (job.lease === null) return false
+      return job.lease.some(lease => item.files.some(file => overlaps(file, lease)))
+    })
+  // An approved wave job never leases kernel files its plan did not approve (fail closed: never launched).
+  const kernelApproved = (ready: WaveReadyJob) => {
+    if (ready.job.allowKernel || !kernelLease(ready.job.lease)) return true
+    const reason = `wave_plan: ${ready.wave} leases kernel files without allowKernel`
+    skippedBriefLint.push({ id: ready.stream, file: ready.job.brief, reason })
+    return false
+  }
+  const byLane = new Map<FeedLane, BacklogItem[]>([['wave', []]])
+  for (const ready of waves.values()) {
+    const row = waveItem(ready, repoDir)
+    if (free(row) && kernelApproved(ready) && subsystemClear(row) && lintClean(row))
+      byLane.get('wave')!.push(row)
+  }
+  // Lint before ranking: a skipped item never displaces a file-overlapping healthy sibling from the wave.
+  for (const item of items) {
+    if (item.status !== 'open' || item.urgency !== 'pull' || !APPROVED_TRACKS.has(item.track))
+      continue
+    if (
+      waves.has(item.id) ||
+      !sprintClear(item) ||
+      !free(item) ||
+      !p0Clear(item) ||
+      !subsystemClear(item) ||
+      !lintClean(item)
+    )
+      continue
+    const lane = backlogLane(item)
+    byLane.set(lane, [...(byLane.get(lane) ?? []), item])
+  }
+  // Kernel streams beyond the target wait for a later tick. Live kernel-leased jobs hold their share.
+  let kernelRoom =
+    kernelStreams - occupied.filter(job => job.lease !== null && kernelLease(job.lease)).length
+  const laneOf = new Map([...byLane].flatMap(([lane, rows]) => rows.map(row => [row.id, lane])))
+  const eligible = rankLanes(byLane).filter(item => !isKernel(item) || kernelRoom-- > 0)
+  // >= 50% of each pool's admitted slots go to open P0 recall rows; identity order when none is open.
+  const reserve = eligible.map(item => ({
+    pool: demandOf(item).pool,
+    recall: isPriorityZeroRecall(item),
+  }))
+  const reserved = recallReserveOrder(reserve).map(index => eligible[index]!)
+  // Proof-GT ring-fence: while proof_gt work is live or dispatchable, non-background rows place first and background
+  // holds <= 30% of coding slots (proof-gt-ringfence.mts; work-conserving when no proof_gt work exists).
+  const liveStreams = [...fleet.busyJobs, ...fleet.starting].map(job => job.stream)
+  const fence = planRingFence(reserved.map(workLaneOfItem), liveStreams)
+  const ranked = fence.order.map(index => reserved[index]!)
+  if (ranked.length === 0)
+    return {
+      status: 'blocked',
+      reason: 'no-eligible-items',
+      ...(skippedBriefLint.length ? { skippedBriefLint } : {}),
+      ...(leaselessHolds.size ? { blockedByLeaselessStream: [...leaselessHolds] } : {}),
+    }
+  const demands = ranked.map(demandOf)
+  const { placed, waits } = admitByHeadroom(demands, {
+    nodes,
+    snapshot: fleet.pool,
+    reserved: fleet.unleased.map(job => job.demand),
+    room: maxWip - wip,
+    now,
+  })
+  const admitted = ringFenceAdmitted(
+    [...placed.keys()].sort((a, b) => a - b),
+    {
+      lanes: fence.order.map(index => workLaneOfItem(reserved[index]!)),
+      liveWip: wip,
+      liveStreams,
+      active: fence.active,
+    },
+  )
+  const selected = admitted.map(index => ranked[index]!)
+  const first = selected[0]
+  if (!first) return { status: 'blocked', reason: 'no-headroom', waits }
+  const claims = selected.flatMap(item => waves.get(item.id) ?? [])
+
+  const dir = join(stateDir, 'coord-backlog-drainer', first.id)
+  const manifestPath = join(dir, 'wave.dag.json')
+  const { manifest, briefs } = compileDag(selected.map(briefItem), {
+    out: manifestPath,
+    briefDir: dir,
+    title: `coord-backlog auto-drain (${selected.length} jobs)`,
+    model: 'opus',
+  })
+  const jobs = manifest.jobs.map((job, index): RoutedJob => {
+    const item = selected[index]!
+    const ready = waves.get(item.id) // an approved wave job launches exactly as its plan says
+    if (ready) return { ...job, ...waveJobDagFields(ready.job) }
+    if (isKernel(item))
+      return {
+        ...job,
+        model: 'opus',
+        allowKernel: true,
+        kernelReview: true,
+        ...(item.track === 'c60' ? { effort: 'medium' } : {}),
+      }
+    const model = demands[admitted[index]!]!.pool === 'local' ? 'sol-fast' : 'opus'
+    return { ...job, model, allowKernel: false, kernelReview: false }
+  })
+  const extraKernelBriefs = new Set(
+    jobs
+      .filter(
+        job =>
+          job.kernelReview && !job.lease.some(file => /^src\/server\/(proof-)?kernel\//.test(file)),
+      )
+      .map(job => job.stream),
+  )
+  const placements = admitted.map(index => ({
+    stream: ranked[index]!.id,
+    files: ranked[index]!.files,
+    demand: demands[index]!,
+    node: placed.get(index)!,
+  }))
+  // Codex jobs run on the dispatcher host under any --pool (CODEX-LOCAL-ONLY), so `remote` keeps every Opus job
+  // (kernel ones included) off `local` while mixed waves still launch their Codex jobs locally.
+  const pool = placements.every(job => job.demand.pool === 'local') ? 'local' : 'remote'
+  return {
+    status: 'planned',
+    wave: {
+      items: selected,
+      lanes: selected.map(item => laneOf.get(item.id)!),
+      launches:
+        claims.length && waveFeed !== null ? { ledgerPath: waveFeed.ledgerPath, claims } : null,
+      skippedBriefLint,
+      placements,
+      manifest: { ...manifest, jobs },
+      manifestPath,
+      briefs: briefs.map(brief =>
+        extraKernelBriefs.has(basename(brief.path, '.md'))
+          ? {
+              ...brief,
+              text:
+                brief.text +
+                '\nKernel changes require a `Fixes:` trailer naming its ticket ID (R3-05 review).\n',
+            }
+          : brief,
+      ),
+      command: [
+        process.execPath,
+        join(repoDir, 'scripts/kovo-dispatch.mjs'),
+        '--dag',
+        manifestPath,
+        '--pool',
+        pool,
+        '--auto-merge',
+      ],
+      subsystemLocks: fleet.subsystemLocks,
+    },
+  }
+}
+
+/** All-or-none cross-bot subsystem locks for a planned wave (held until its dispatch child closes). */
+export const lockWave = (wave: Wave): SubsystemLockResult =>
+  lockWaveItems(wave.items, wave.subsystemLocks)
+
+/** Reuse the dispatcher's admission parser before the backlog transition. */
+export function checkWave(wave: Wave, env: Env): void {
+  const { jobs } = parseDispatchArgs(wave.command.slice(2), {
+    env,
+    readFile: path => {
+      if (path !== wave.manifestPath) throw new Error(`unexpected dispatch manifest path ${path}`)
+      return JSON.stringify(wave.manifest)
+    },
+  })
+  const generated = new Map(wave.briefs.map(brief => [brief.path, brief.text]))
+  for (const job of jobs) {
+    if (!(generated.get(job.promptFile) ?? readFileSync(job.promptFile, 'utf8')).trim())
+      throw new Error(`${job.stream}: empty brief ${job.promptFile}`)
+  }
+}
+
+/**
+ * Use the backlog CLI's transaction and claim transition, with a compare before any mutation. Wave-ledger jobs are
+ * claimed in their ledger (`markLaunched`, nested under the backlog lock: the ledger lock never takes the backlog's),
+ * refused whole when any plan changed or any stream was launched meanwhile. A ledger launch recorded before a later
+ * step throws (claim, brief / manifest / backlog write) is handed back before the error propagates: no exit path
+ * leaves a launched-but-unpublished stream behind.
+ */
+export function publishAndClaim(file: string, wave: Wave): boolean {
+  const waveStreams = new Set(wave.launches?.claims.map(claim => claim.stream))
+  const rows = wave.items.filter(item => !waveStreams.has(item.id))
+  const recorded: { launches: WaveLaunchClaims } = { launches: null }
+  try {
+    return publishAndClaimLocked(file, wave, rows, launches => (recorded.launches = launches))
+  } catch (err) {
+    if (recorded.launches === null) throw err
+    const { ledgerPath, claims } = recorded.launches
+    try {
+      updateLedger(ledgerPath, fresh => releaseLaunched(fresh, claims))
+    } catch (releaseErr) {
+      throw new AggregateError(
+        [err, releaseErr],
+        'publishAndClaim failed and its wave launch release failed',
+      )
+    }
+    throw err
+  }
+}
+
+function publishAndClaimLocked(
+  file: string,
+  wave: Wave,
+  rows: readonly BacklogItem[],
+  onLaunched: (launches: NonNullable<WaveLaunchClaims>) => void,
+): boolean {
+  return mutateBacklog(file, items => {
+    const current = new Map(items.map(item => [item.id, item]))
+    if (rows.some(item => JSON.stringify(current.get(item.id)) !== JSON.stringify(item)))
+      return { items: null, result: false }
+    const at = new Date().toISOString()
+    if (wave.launches !== null) {
+      const { ledgerPath, claims } = wave.launches
+      try {
+        updateLedger(ledgerPath, fresh => markLaunched(fresh, claims, at))
+        onLaunched(wave.launches)
+      } catch (err) {
+        if (err instanceof WaveLedgerError && err.code === 'WAVE_LEDGER_LAUNCH_STALE')
+          return { items: null, result: false }
+        throw err
+      }
+    }
+    const claimed = rows.length
+      ? claimItems(
+          items,
+          rows.map(item => item.id),
+          CLAIMED_BY,
+          at,
+        ).items
+      : null
+    for (const brief of wave.briefs) writeFileAtomic(brief.path, brief.text)
+    writeFileAtomic(wave.manifestPath, `${JSON.stringify(wave.manifest, null, 2)}\n`)
+    return { items: claimed, result: true }
+  })
+}
+
+function git(repoDir: string, args: string[]) {
+  const result = spawnSync('git', ['-C', repoDir, ...args], {
+    encoding: 'utf8',
+    maxBuffer: Infinity,
+  })
+  if (result.error) throw new Error(`git ${args.join(' ')}: ${result.error.message}`)
+  return result
+}
+
+/** 0 = yes, 1 = no; anything else (missing repo, bad ref syntax) fails the tick loudly. */
+function gitYes(repoDir: string, args: string[]): boolean {
+  const { status, stderr } = git(repoDir, args)
+  if (status === 0 || status === 1) return status === 0
+  throw new Error(`git ${args.join(' ')} exited ${status}: ${stderr.trim()}`)
+}
+
+const branchRef = (id: string) => `refs/heads/agents/${id}`
+const branchExists = (repoDir: string, id: string) =>
+  gitYes(repoDir, ['show-ref', '--verify', '--quiet', branchRef(id)])
+
+/**
+ * A dispatch exit 2 is kovo-dispatch's pre-spawn usage/brief-lint rejection. Hand those claims back to `open` unless
+ * the stream left an `agents/<id>` branch (it started after all), so a rejected wave never strands its items.
+ */
+export function releaseUnstartedClaims(
+  file: string,
+  ids: readonly string[],
+  repoDir: string,
+  launches: WaveLaunchClaims = null,
+): string[] {
+  return releaseClaims(
+    file,
+    ids.filter(id => !branchExists(repoDir, id)),
+    launches,
+  )
+}
+
+/**
+ * Hand these drainer claims (backlog rows + wave-ledger launches) back to `open`, started or not: the drainer's
+ * transient-retry requeue (coord-backlog-drainer-requeue.mts) re-dispatches a stream whose branch it resumes.
+ */
+export function releaseClaims(
+  file: string,
+  unstarted: readonly string[],
+  launches: WaveLaunchClaims = null,
+): string[] {
+  const waveReleased = (launches?.claims ?? []).filter(claim => unstarted.includes(claim.stream))
+  if (launches !== null && waveReleased.length)
+    updateLedger(launches.ledgerPath, fresh => releaseLaunched(fresh, waveReleased))
+  const backlogReleased = mutateBacklog(file, items => {
+    const release = items
+      .filter(i => unstarted.includes(i.id) && i.status === 'claimed' && i.claimedBy === CLAIMED_BY)
+      .map(i => i.id)
+    if (release.length === 0) return { items: null, result: [] }
+    const now = new Date().toISOString()
+    return { items: releaseItems(items, release, CLAIMED_BY, now).items, result: release }
+  })
+  return [...waveReleased.map(claim => claim.stream), ...backlogReleased]
+}
+
+/**
+ * Lane-1 feed: an approved wave job whose `agents/<stream>` branch already exists started outside this drainer
+ * (a manual dispatch), so it is never launched twice.
+ */
+export function unstartedWaveJobs(ready: readonly WaveReadyJob[], repoDir: string): WaveReadyJob[] {
+  return ready.filter(job => !branchExists(repoDir, job.stream))
+}
+
+/**
+ * Landed claims, judged by the ONE landed-on-main primitive (landed-on-main.mts, QA 77b38ef76): merge, fast-forward,
+ * or a merge-train MERGED record naming `agents/<id>` and its tip; a zero-commit branch never counts. An absent ref
+ * falls back to the train's recorded tips for that branch (the merge daemon deletes landed branches): backlog ids are
+ * single-use (`done` is terminal; a claim is released only while no branch exists), so such a record is this claim's.
+ * The value is the landed tip.
+ */
+function mergedClaims(
+  items: readonly BacklogItem[],
+  repoDir: string,
+  landingRecords: readonly LandingRecord[],
+): Map<string, string> {
+  const merged = new Map<string, string>()
+  const run = spawnGitRun(repoDir)
+  for (const { id, status, createdAt } of items) {
+    if (status !== 'claimed') continue
+    const branch = `agents/${id}`
+    const recorded = landingRecords.filter(r => r.branch === branch).map(r => r.sha)
+    const v = landedOnMain(
+      {
+        branch,
+        tipRefs: [branchRef(id), ...recorded],
+        mainRefs: ['refs/heads/main'],
+        landingRecords,
+        witnessedTip: null,
+        // The item predates its `agents/<id>` branch: a tip committed before it is a reused name's old landing.
+        freshness: { kind: 'committed-since', since: createdAt },
+      },
+      run,
+    )
+    if (v.kind === 'landed') merged.set(id, v.tip)
+    else if (v.kind === 'main_absent')
+      throw new Error(`${repoDir}: refs/heads/main does not resolve`)
+  }
+  return merged
+}
+
+/**
+ * Mark every `claimed` item whose `agents/<id>` already landed on `main` as `done` (landedSha = the landed tip), so
+ * landed work never keeps shadowing the file leases of open items. `write: false` (dry-run) applies it in memory only.
+ */
+export function reconcileMergedClaims(
+  file: string,
+  repoDir: string,
+  { write, trainQueue }: { write: boolean; trainQueue: string },
+): { items: BacklogItem[]; reconciled: { id: string; sha: string }[] } {
+  // Git evidence is read before the backlog lock; only the transition (still-claimed rows) runs under it.
+  const merged = mergedClaims(readBacklog(file), repoDir, readTrainLandingRecords(trainQueue))
+  const apply = (items: BacklogItem[]) => {
+    const now = new Date().toISOString()
+    let next = items
+    const reconciled: { id: string; sha: string }[] = []
+    for (const [id, sha] of merged) {
+      if (next.find(i => i.id === id)?.status !== 'claimed') continue
+      next = doneItems(next, [id], sha, now).items
+      reconciled.push({ id, sha })
+    }
+    return { items: next, reconciled }
+  }
+  if (!write || merged.size === 0) return apply(readBacklog(file))
+  return mutateBacklog(file, items => {
+    const result = apply(items)
+    return { items: result.reconciled.length ? result.items : null, result }
+  })
+}

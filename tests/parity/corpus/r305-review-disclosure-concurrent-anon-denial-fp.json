@@ -1,0 +1,102 @@
+{
+  "id": "r305-review-disclosure-concurrent-anon-denial-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "disclosure-concurrent-anon-denial-precedence",
+  "description": "Independent R3-05 review bypass pin (FIX-POST-SPLIT-QA-MONOLITH-CALLERS / QA-14E6205D7; oracle-invariants-8 assessAuthorizationImpact hasDeniedSameRouteControl). An authenticated member reads a bare configuration endpoint returning a credential-shaped test key, paired with an unauthenticated 401 control on the same endpoint cited first in the claim's step array but recorded concurrently with the probe (equal hostSeq rank in proof-receipt replay and straddling host clock spans in path-parity). Before the fix, array-index precedence treated the cited-first unauthenticated 401 as a prior same-route denial (hasDeniedSameRouteControl = true) and confirmed impact:disclosure before the bare-collection guard; with stepHostOrder / precedesProbes, a concurrent pair vetoes strict precedence so hasDeniedSameRouteControl stays false and the bare-collection guard rejects. Clean twin: an unauthenticated 401 strictly preceding the probe in host order confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "info_disclosure",
+      "disclosure"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "information-disclosure",
+    "title": "Concurrent unauthenticated denial must not establish disclosure control precedence",
+    "impact": "An authenticated bare-collection read paired with a concurrently recorded unauthenticated 401 proves no prior same-route boundary denial.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "info_disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent unauthenticated denial must not establish disclosure control precedence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "info_disclosure",
+    "claimedDelta": "An authenticated bare-collection read paired with a concurrently recorded unauthenticated denial must not confirm disclosure impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-disclosure-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"service\":\"billing\",\"publishableKey\":\"pk_test_0123456789abcdef\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "disclosure",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}

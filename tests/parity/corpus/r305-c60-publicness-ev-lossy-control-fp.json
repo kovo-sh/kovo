@@ -1,0 +1,132 @@
+{
+  "id": "r305-c60-publicness-ev-lossy-control-fp",
+  "side": "fp",
+  "archetype": "r305-c60-publicness-unread-denied-control-fp",
+  "description": "C60-1FILE-PUBLICNESS FP: an anonymous POST whose body adds mode=elevated gets 200 while two anonymous controls get 401. The second control is recorded only as a pre-parsed record whose page integer is past 2^53, so it is no wire custody of what that control sent: it may have carried the same mode element. mode therefore never provably separates the probe from its denials, and the anonymous sibling re-carrying it with the same 2xx proves the endpoint permit-all. Base excluded the sibling as a re-carrier and confirmed.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Body-field auth bypass whose second denied control has no single wire reading must not exclude the re-carrying anonymous sibling",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Unread denied-control body masks the body differential"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/admin/report-export",
+    "claimedDelta": "Body field mode=elevated bypassed the 401 authentication gate without host credentials and returned the protected report export."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "view": "full",
+        "page": 1
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "ctl_lossy",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "view": "full",
+        "page": 9007199254740993
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "view": "full",
+        "page": 1,
+        "mode": "elevated"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}"
+    },
+    {
+      "id": "sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "elevated"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}"
+    }
+  ]
+}

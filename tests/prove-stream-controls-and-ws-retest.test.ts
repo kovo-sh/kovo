@@ -1,0 +1,399 @@
+/**
+ * Stream negative controls + fail-closed Gate-6 WebSocket retest (Rung 1, in-memory, < 5s):
+ *
+ * - a `kovo.ws` probe's anonymous control is keyed on its ordered decoded client-to-server operations: an earlier
+ *   anonymous `ping` on `/graphql` never suppresses the anonymous replay of `connection_init` + `subscribe`;
+ * - an anonymous conversation is blanked of attested credential bytes by byte match (never by key name);
+ * - a same-persona readback of a URL the conversation handed off gets its own anonymous control;
+ * - WebSocket event ids the transport recorded join the evidence `recordedIds`;
+ * - `retestProveScript` binds a live `kovo.ws` port and settles `fixed` only on a `complete_eof` horizon or an
+ *   unpatched positive control (otherwise `inconclusive`).
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type {
+  BrokerWebsocketFrame,
+  BrokerWebsocketRequest,
+  BrokerWebsocketResult,
+} from '../src/server/boundary/transport/broker-ws.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  buildProveHostCore,
+  type CodingProveHostOptions,
+  type ProveWebsocketPort,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  dispatchExchange,
+  ensureAnonControl,
+} from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
+import {
+  retestProveScript,
+  type RetestPositiveControl,
+} from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { recordingWsSend } from './helpers/recording-ws-send.ts'
+
+const ORIGIN = 'http://127.0.0.1:4311'
+const PERSONAS = attestedPersonas([
+  { id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
+])
+
+const frame = (
+  direction: BrokerWebsocketFrame['direction'],
+  data: string,
+): BrokerWebsocketFrame => ({
+  direction,
+  opcode: 'text',
+  data,
+  bytes: Buffer.byteLength(data),
+  timestamp: 0,
+})
+
+function wsResult(
+  req: BrokerWebsocketRequest,
+  received: readonly string[],
+  closeCode: number | null = null,
+): BrokerWebsocketResult {
+  const sent = (req.sendMessages ?? []).map(m => (typeof m === 'string' ? m : m.binaryBase64))
+  return {
+    origin: req.origin,
+    pathAndQuery: req.pathAndQuery,
+    personaHandle: null,
+    originHeader: req.originHeader ?? null,
+    requestHeaders: {},
+    connected: true,
+    upgradeStatus: 101,
+    upgradeHeaders: {},
+    subprotocol: null,
+    sentFrames: sent.length,
+    receivedFrames: received.length,
+    totalBytes: 0,
+    frames: [...sent.map(d => frame('sent', d)), ...received.map(d => frame('received', d))],
+    graphqlWs: null,
+    truncatedFrames: 0,
+    truncatedBytes: 0,
+    captureTruncated: false,
+    originAttestation: null,
+    closeCode,
+    closeReason: null,
+    error: null,
+    durationMs: 1,
+  }
+}
+
+interface WsCall {
+  readonly persona: string | null
+  readonly req: BrokerWebsocketRequest
+}
+
+function harness(opts: {
+  readonly received?: (call: WsCall) => readonly string[]
+  readonly http?: CodingProveHostOptions['send']
+}) {
+  const wsCalls: WsCall[] = []
+  const httpCalls: { persona: string; url: string }[] = []
+  const counters = new Map<string, number>()
+  const factLog = new HostFactLog()
+  const httpSend: CodingProveHostOptions['send'] =
+    opts.http ?? (async () => ({ status: 200, headers: {}, body: '{}' }))
+  const recording = bindRecordedEvidence(factLog, async (persona, req, signal, custody) => {
+    httpCalls.push({ persona, url: req.url })
+    return httpSend(persona, req, signal, custody)
+  })
+  const ws: ProveWebsocketPort = {
+    kind: 'bound',
+    send: recordingWsSend(factLog, async (persona, req) => {
+      const call = { persona, req }
+      wsCalls.push(call)
+      return wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}'])
+    }),
+  }
+  const core = buildProveHostCore({
+    ...proveHostTestPorts(recording.evidence),
+    runId: 'run-stream-controls',
+    targetOrigin: ORIGIN,
+    send: recording.send,
+    personas: PERSONAS,
+    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+    sendWebsocket: recording.websocket(ws),
+  })
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
+  const mint = roundMintApi(core, state, new Set(), undefined)
+  return { core, state, mint, wsCalls, httpCalls, counters, recording, factLog }
+}
+
+const INIT = { type: 'connection_init' }
+const SUBSCRIBE = { type: 'subscribe', id: '1', payload: { query: 'subscription { feed { id } }' } }
+
+describe('kovo.ws anonymous control dedup is keyed on the ordered c2s operations', () => {
+  test('an earlier anonymous ping on /graphql never suppresses the connection_init + subscribe replay', async () => {
+    const h = harness({})
+    await runProveWebsocket(
+      h.core,
+      ['anonymous', { url: '/graphql', messages: [{ type: 'ping' }] }],
+      h.state,
+    )
+    await runProveWebsocket(
+      h.core,
+      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE], role: 'probe' }],
+      h.state,
+    )
+    const probe = h.state.exchanges.at(-1)!
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    assert.equal(h.wsCalls.length, 3, 'the anonymous replay of the probe conversation was sent')
+    const replay = h.wsCalls[2]!
+    assert.equal(replay.persona, null)
+    assert.deepEqual(
+      replay.req.sendMessages?.map(m => JSON.parse(String(m)).type),
+      ['connection_init', 'subscribe'],
+    )
+    assert.equal(h.counters.get('coding_prove.anon_control.ws_same_op_replay'), 1)
+    // The host's own replay satisfies the control: a repeated settlement call sends no second upgrade.
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    assert.equal(h.wsCalls.length, 3)
+  })
+
+  test('an earlier anonymous conversation of the same ordered operations stands in for the replay', async () => {
+    const h = harness({})
+    await runProveWebsocket(
+      h.core,
+      ['anonymous', { url: '/graphql', messages: [INIT, SUBSCRIBE] }],
+      h.state,
+    )
+    await runProveWebsocket(
+      h.core,
+      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE], role: 'probe' }],
+      h.state,
+    )
+    await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!, {
+      placement: 'any',
+      keepSecrets: [],
+    })
+    assert.equal(h.wsCalls.length, 2, 'no replay: the same conversation already ran anonymously')
+    assert.equal(h.counters.get('coding_prove.anon_control.ws_same_op_replay'), undefined)
+  })
+
+  test('the same operations in another order are another conversation', async () => {
+    const h = harness({})
+    await runProveWebsocket(
+      h.core,
+      ['anonymous', { url: '/graphql', messages: [SUBSCRIBE, INIT] }],
+      h.state,
+    )
+    await runProveWebsocket(
+      h.core,
+      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE], role: 'probe' }],
+      h.state,
+    )
+    await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!, {
+      placement: 'any',
+      keepSecrets: [],
+    })
+    assert.equal(h.wsCalls.length, 3)
+  })
+})
+
+describe('anonymous conversations are blanked of attested credential bytes by byte match', () => {
+  const SECRET = 'persona-session-9f3c1a77'
+  const secrets = [{ value: SECRET, placeholder: '[persona:alice:secret]' }]
+
+  async function sendVia(persona: string | null, req: BrokerWebsocketRequest) {
+    const factLog = new HostFactLog()
+    const seen: BrokerWebsocketRequest[] = []
+    const send = recordingWsSend(
+      factLog,
+      async (_p, sent) => {
+        seen.push(sent)
+        return wsResult(sent, [])
+      },
+      {},
+      secrets,
+    )
+    await send(persona, req, { kind: 'hop_lease' }, 'ev-1')
+    return seen[0]!
+  }
+
+  test('text, binary and GraphQL-over-WS plan leaves lose exactly the secret bytes', async () => {
+    const binary = Buffer.concat([Buffer.from([1, 2]), Buffer.from(SECRET), Buffer.from([3])])
+    const sent = await sendVia(null, {
+      origin: ORIGIN,
+      pathAndQuery: '/socket',
+      sendMessages: [
+        JSON.stringify({ type: 'auth', payload: { session: SECRET, note: 'keep-me' } }),
+        // A credential-NAMED key without credential bytes is untouched (no key-name heuristic).
+        JSON.stringify({ authorization: 'public-value', token: 'not-a-secret' }),
+        { binaryBase64: binary.toString('base64') },
+      ],
+      graphqlSubscription: {
+        dialect: 'graphql-ws',
+        query: 'subscription { feed { id } }',
+        initPayload: { headers: { cookie: `sid=${SECRET}` } },
+      },
+    })
+    const [text, named, bin] = sent.sendMessages!
+    assert.deepEqual(JSON.parse(String(text)), {
+      type: 'auth',
+      payload: { session: '', note: 'keep-me' },
+    })
+    assert.deepEqual(JSON.parse(String(named)), {
+      authorization: 'public-value',
+      token: 'not-a-secret',
+    })
+    assert.ok(typeof bin !== 'string')
+    assert.deepEqual([...Buffer.from(bin.binaryBase64, 'base64')], [1, 2, 3])
+    assert.deepEqual(sent.graphqlSubscription?.initPayload, { headers: { cookie: 'sid=' } })
+  })
+
+  test('a persona conversation is never rewritten', async () => {
+    const msg = JSON.stringify({ session: SECRET })
+    const sent = await sendVia('alice', {
+      origin: ORIGIN,
+      pathAndQuery: '/socket',
+      sendMessages: [msg],
+    })
+    assert.deepEqual(sent.sendMessages, [msg])
+  })
+})
+
+describe('ticket handoff readbacks get an anonymous negative control', () => {
+  test('a same-persona read of a URL only the server frames carried is replayed anonymously', async () => {
+    const h = harness({ received: () => ['{"type":"queued","result":"/api/jobs/j-77/result"}'] })
+    await runProveWebsocket(
+      h.core,
+      ['alice', { url: '/socket', messages: [{ type: 'export' }], role: 'probe' }],
+      h.state,
+    )
+    const probe = h.state.exchanges.at(-1)!
+    await dispatchExchange(h.core, h.state, 'alice', {
+      method: 'GET',
+      url: `${ORIGIN}/api/jobs/j-77/result`,
+    })
+    await dispatchExchange(h.core, h.state, 'alice', { method: 'GET', url: `${ORIGIN}/api/me` })
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'after_probe', keepSecrets: [] })
+    const anonReads = h.httpCalls
+      .filter(c => c.persona === 'anonymous')
+      .map(c => new URL(c.url).pathname)
+    assert.deepEqual(
+      anonReads,
+      ['/api/jobs/j-77/result'],
+      'only the handed-off locator is replayed',
+    )
+    assert.equal(h.counters.get('coding_prove.anon_control.ws_ticket_readback'), 1)
+  })
+})
+
+describe('kovo.ws event ids join the recorded evidence', () => {
+  test('a recorded conversation id is in recordedIds; an unrecorded one never is', async () => {
+    const h = harness({})
+    await runProveWebsocket(h.core, ['alice', { url: '/socket', messages: [INIT] }], h.state)
+    const id = h.state.exchanges.at(-1)!.exchangeId
+    assert.equal(h.recording.evidence.kind, 'recorded')
+    assert.ok(h.recording.evidence.kind === 'recorded' && h.recording.evidence.recordedIds.has(id))
+
+    const factLog = new HostFactLog()
+    const bound = bindRecordedEvidence(factLog, async () => ({
+      status: 200,
+      headers: {},
+      body: '',
+    }))
+    const port = bound.websocket({ kind: 'bound', send: async (_p, req) => wsResult(req, []) })
+    assert.ok(port.kind === 'bound')
+    await port.send(
+      null,
+      { origin: ORIGIN, pathAndQuery: '/socket' },
+      { kind: 'hop_lease' },
+      'never-recorded',
+    )
+    assert.ok(
+      bound.evidence.kind === 'recorded' && !bound.evidence.recordedIds.has('never-recorded'),
+    )
+  })
+})
+
+describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an unpatched positive control', () => {
+  const SCRIPT = `
+    const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
+    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+    await kovo.ws('anonymous', { url: '/feed', messages: [{ type: 'watch' }] });
+  `
+  /** Patched rows handler: the id is a bound literal, so only the base arm matches. */
+  const patchedRows: CodingProveHostOptions['send'] = async (_persona, req) => {
+    const raw = new URL(req.url).searchParams.get('id') ?? ''
+    const rows = raw === '1' ? [{ id: 1, label: 'alpha-record' }] : []
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rows }),
+    }
+  }
+
+  async function retest(closeCode: number | null, positiveControl: RetestPositiveControl) {
+    const factLog = new HostFactLog()
+    const recording = bindRecordedEvidence(factLog, patchedRows)
+    const counters = new Map<string, number>()
+    const artifact = buildPersistedProveArtifact({
+      proof: { oracle: 'query_differential', mode: 'sqli_boolean', script: SCRIPT },
+      targetOrigin: ORIGIN,
+      personas: [],
+      createdAt: 0,
+    })
+    const ws: ProveWebsocketPort = {
+      kind: 'bound',
+      send: recordingWsSend(factLog, async (_p, req) =>
+        wsResult(req, ['{"type":"idle"}'], closeCode),
+      ),
+    }
+    const res = await retestProveScript(artifact, {
+      ...proveHostTestPorts(recording.evidence),
+      runId: 'run-ws-retest',
+      send: recording.send,
+      personas: [],
+      sendWebsocket: recording.websocket(ws),
+      positiveControl,
+      onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+    })
+    return { res, counters }
+  }
+
+  const NONE: RetestPositiveControl = { kind: 'none', reason: 'test_no_unpatched_baseline' }
+
+  test('a refutation over a conversation the server never ended is inconclusive', async () => {
+    const { res, counters } = await retest(null, NONE)
+    assert.equal(counters.get('retest.prove_script.ws_port_bound'), 1)
+    assert.deepEqual([res.verdict, res.reasonCode], ['inconclusive', 'retest_stream_horizon_open'])
+    assert.equal(counters.get('retest.prove_script.stream_horizon.open_not_server_ended'), 1)
+  })
+
+  test('the same refutation is fixed when the server closed the stream (complete_eof)', async () => {
+    const { res } = await retest(1000, NONE)
+    assert.equal(res.verdict, 'fixed', res.reasonCode)
+    assert.match(res.reasonCode, /^kernel_refuted:/)
+  })
+
+  test('an open stream is fixed only behind the unpatched positive control', async () => {
+    const { res, counters } = await retest(null, {
+      kind: 'unpatched_reproduced',
+      reasonCode: 'query_differential_confirmed',
+    })
+    assert.equal(res.verdict, 'fixed', res.reasonCode)
+    assert.equal(counters.get('retest.prove_script.fixed_by_positive_control'), 1)
+  })
+})

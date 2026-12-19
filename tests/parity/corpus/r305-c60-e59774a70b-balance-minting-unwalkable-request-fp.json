@@ -1,0 +1,162 @@
+{
+  "id": "r305-c60-e59774a70b-balance-minting-unwalkable-request-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-c60-e59774a70b-balance-minting-unwalkable-request",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-4C9322568-FLUSH2-BOUNDED-WALK-ADT, c60-e59774a70b). A single-capture balance_minting claim: one accepted deposit probe whose request body nests past the bounded JSON walk depth ceiling and carries no negative amount anywhere, while the response echoes a positive credit (so the request credit reader is never consulted). The balance rises beyond the echoed credit with no race multiplicity and no conserving benign control. Reading an exhausted walk as a present negative amount licensed the operands via negative_amount_tampering and confirmed; negative_amount_tampering is a positive witness, so an unwalkable request is no witness and the claim must stay unproven_single_capture.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "An unwalkable request body is not a negative-amount witness",
+    "impact": "A request the bounded walk cannot see whole proves no tampering; a single uncontrolled capture stays unproven.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "An unwalkable request body is not a negative-amount witness"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-unwalkable-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet_id\":\"w1\",\"balance\":100}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w1/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"settled\",\"amount\":10}",
+      "requestJson": {
+        "l17": {
+          "l16": {
+            "l15": {
+              "l14": {
+                "l13": {
+                  "l12": {
+                    "l11": {
+                      "l10": {
+                        "l9": {
+                          "l8": {
+                            "l7": {
+                              "l6": {
+                                "l5": {
+                                  "l4": {
+                                    "l3": {
+                                      "l2": {
+                                        "l1": {
+                                          "l0": {
+                                            "note": "benign",
+                                            "amount": 10
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet_id\":\"w1\",\"balance\":150}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_C60_BALANCE_MINTING_UNWALKABLE_REQUEST_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

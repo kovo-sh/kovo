@@ -1,0 +1,220 @@
+/**
+ * Kernel exchange views of a `CodingProveHost` recorded round exchange (`layer: verify`): the pure field projections
+ * each settlement oracle consumes (tenancy canary, intra-tenant RBAC, protocol-state arm custody, and the shared
+ * compute-expr / query-differential view).
+ */
+import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
+import type { ComputeExprExchange } from '../../kernel/oracles/compute-expr.ts'
+import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
+import type { QueryDiffExchange } from '../../kernel/oracles/query-differential.ts'
+import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import { roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+import {
+  credentialStamp,
+  roundCredentialStampOf,
+  type RoundCredentialCustody,
+} from './prove-round-credential-custody.ts'
+
+/** Ordered query pairs of a URL (or its search params) with every repeated key kept: the lossless wire view. */
+export function queryPairsOf(url: URL | URLSearchParams): readonly (readonly [string, string])[] {
+  const params = url instanceof URL ? url.searchParams : url
+  return Object.freeze([...params].map(([k, v]) => Object.freeze([k, v] as const)))
+}
+
+/** Ordered query pairs of a recorded `pathAndQuery` (fragment dropped; repeated keys kept). */
+export function queryPairsOfPathAndQuery(
+  pathAndQuery: string,
+): readonly (readonly [string, string])[] {
+  const beforeFragment = pathAndQuery.split('#', 1)[0] ?? ''
+  const at = beforeFragment.indexOf('?')
+  return queryPairsOf(new URLSearchParams(at < 0 ? '' : beforeFragment.slice(at + 1)))
+}
+
+/**
+ * Legacy single-value projection of {@link queryPairsOf} (a repeated key keeps its LAST value) for the kernel's
+ * `query` record field; `pathAndQuery` keeps the ordered pairs losslessly beside it, and {@link kernelPathOf} hands
+ * them to the kernel whenever the record cannot carry every pair. Built by own-property definition (never `out[k] =`
+ * assignment), so a key that decodes to a prototype-setter name (`__proto__`) is an own data property instead of a
+ * silently dropped setter call.
+ */
+export function queryRecordOf(url: URL): Readonly<Record<string, string>> {
+  return Object.fromEntries(queryPairsOf(url))
+}
+
+/** True iff `query` holds every wire pair as its own property with the same value and no key repeats. */
+function queryRecordIsLossless(
+  pairs: readonly (readonly [string, string])[],
+  query: Readonly<Record<string, string>>,
+): boolean {
+  const keys = new Set(pairs.map(([k]) => k))
+  return (
+    keys.size === pairs.length && pairs.every(([k, v]) => Object.hasOwn(query, k) && query[k] === v)
+  )
+}
+
+/** The wire request body as sent (repeated JSON keys intact); host-encoded structure only when no wire bytes exist. */
+export const wireRequestBodyOf = (
+  ex: Pick<RecordedRoundExchange, 'requestBody' | 'requestJson'>,
+): unknown => ex.requestBody ?? ex.requestJson
+
+/**
+ * H0b: the kernel `path` of a recorded exchange. Whenever the single-value `query` record cannot carry every wire pair
+ * (a repeated key, or a pair the record lacks or holds with another value, such as a prototype-named key a plain
+ * object dropped), the path carries the ordered raw wire query (`pathAndQuery`, every occurrence kept) beside it: the
+ * kernel's duplicate-key veto (`hasQueryConflict`) and its raw-query / request-reflection readers see every value,
+ * while every pathname reader already splits at `?`. Otherwise the path stays the bare pathname.
+ */
+function kernelPathOf(ex: Pick<RecordedRoundExchange, 'path' | 'pathAndQuery' | 'query'>): string {
+  const pairs = queryPairsOfPathAndQuery(ex.pathAndQuery)
+  return queryRecordIsLossless(pairs, ex.query) ? ex.path : ex.pathAndQuery
+}
+
+/**
+ * C60-S5B wire custody of one `protocol-state` arm: the lossless wire request body as sent (the kernel's sealed view
+ * reads it over the folded `requestJson` record, so a repeated JSON key stays visible) plus this round's host
+ * `[sentOrder, doneOrder]` event stamps (unstamped when the round's host never dispatched the exchange).
+ */
+export const protocolArmWireOf = (
+  state: RoundState,
+  ex: Pick<RecordedRoundExchange, 'exchangeId' | 'requestBody'>,
+): Pick<ProtocolReadArm, 'requestBody' | 'sentOrder' | 'doneOrder'> => ({
+  ...(ex.requestBody !== undefined ? { requestBody: ex.requestBody } : {}),
+  ...roundHostOrder(state, ex.exchangeId),
+})
+
+/**
+ * The kernels read credential identity off the request header plane (`credentialHeaderEntries`, the fact builder's
+ * `hasAuthHeaders`), but the round records the script's headers: the transport injects the persona credential. Project
+ * the broker attestation onto that plane: each broker-attested host-added header the kernel's own credential predicate
+ * accepts (forwarding vocabulary, or an attested custody name such as the collapsed persona-vault label; never a
+ * shaping, routing or anti-forgery header) carries `value` (never a secret). An unattested or credential-free hop
+ * (no attested fingerprint: anonymous, or an authenticated persona label whose wire gained no credential header) stays
+ * credential-free, so the kernels fail closed.
+ */
+function stampAttestedCredential(ex: RecordedRoundExchange, value: string): RecordedRoundExchange {
+  const attested = ex.wireRequest?.hostAddedHeaders ?? []
+  const isCredential = exchangeAuthHeaderPredicate({ attestedAuthHeaders: attested })
+  const missing = attested.filter(n => isCredential(n) && !Object.hasOwn(ex.requestHeaders, n))
+  if (!ex.credentialFingerprint || missing.length === 0) return ex
+  const stamped = Object.fromEntries(missing.map(n => [n, value]))
+  return { ...ex, requestHeaders: { ...ex.requestHeaders, ...stamped } }
+}
+
+/** Authz (C59) view: the stamp is the hop's attested credential fingerprint (equal fingerprints = the same credential). */
+export const withAttestedCredential = (ex: RecordedRoundExchange): RecordedRoundExchange =>
+  stampAttestedCredential(ex, credentialStamp('authz', ex.credentialFingerprint ?? ''))
+
+/**
+ * Tenancy kernel view: the credential plane carries the hop's host-attested credential custody
+ * ({@link RoundCredentialCustody}, read off its immutable run fact by the caller), and `attestedAuthHeaders` names the
+ * custody headers the broker attested, so the fact builder's `hasAuthHeaders` holds iff the wire really carried a
+ * credential header on that hop. The stamp is never a persona label (two labels backed by one credential are one
+ * principal; a rotated credential is a new one) and never the whole-jar per-hop fingerprint while a vault binding
+ * exists (a jar that churns on every response would refute every same-principal write readback through
+ * `requestPlaneParityGap`). An `unattested` hop stays credential-free.
+ */
+export function toTenancyExchange(
+  raw: RecordedRoundExchange,
+  custody: RoundCredentialCustody,
+): TenancyCanaryExchange {
+  const stamp = roundCredentialStampOf(custody)
+  const ex = stamp === null ? raw : stampAttestedCredential(raw, stamp)
+  return {
+    exchangeId: ex.exchangeId,
+    seq: ex.seq,
+    origin: ex.origin,
+    method: ex.method,
+    path: kernelPathOf(ex),
+    query: ex.query,
+    requestHeaders: ex.requestHeaders,
+    requestBody: wireRequestBodyOf(ex),
+    status: ex.status,
+    responseHeaders: ex.responseHeaders,
+    responseBody: ex.responseBody,
+    responseJson: ex.responseJson,
+    ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
+    actorPersona: ex.actorPersona,
+    actorTenant: ex.actorTenant,
+    actorRole: ex.actorRole,
+    credentialFingerprint: ex.credentialFingerprint,
+    ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
+  }
+}
+
+/** `seqOffset` shifts round seqs past host witnesses injected ahead of the round (kernel seqs are >= 0, monotonic). */
+export function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraTenantRbacExchange {
+  return {
+    exchangeId: ex.exchangeId,
+    seq: ex.seq + seqOffset,
+    origin: ex.origin,
+    method: ex.method,
+    path: kernelPathOf(ex),
+    query: ex.query,
+    requestHeaders: ex.requestHeaders,
+    requestBody: wireRequestBodyOf(ex),
+    status: ex.status,
+    responseHeaders: ex.responseHeaders,
+    responseBody: ex.responseBody,
+    responseJson: ex.responseJson,
+    actorPersona: ex.actorPersona,
+    actorTenant: ex.actorTenant,
+    actorRole: ex.actorRole,
+    credentialFingerprint: ex.credentialFingerprint,
+  }
+}
+
+/**
+ * The one outcome-oracle view (`compute_expr` / `query_differential`): raw wire fields plus the recorded origin, so the
+ * kernel's C-BIND-2D origin/operation binding sees each arm's real origin (a round may span several allowed origins).
+ */
+export function toOutcomeOracleExchange(
+  ex: RecordedRoundExchange,
+): ComputeExprExchange & QueryDiffExchange {
+  return {
+    exchangeId: ex.exchangeId,
+    seq: ex.seq,
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    status: ex.status,
+    requestHeaders: ex.requestHeaders,
+    requestBody: ex.requestBody,
+    requestJson: ex.requestJson,
+    responseHeaders: ex.responseHeaders,
+    responseBody: ex.responseBody,
+    responseJson: ex.responseJson,
+  }
+}
+
+/**
+ * Kernel fact view of a round exchange (raw recorded wire, host persona / tenant / role stamps, host `order`); an
+ * anonymous hop carries no actor or tenant, and the kernel decodes the raw request body itself. Callers project the
+ * broker credential first (`withAttestedCredential`).
+ */
+export function roundFactOf(
+  ex: RecordedRoundExchange,
+  order: HostOrderFields,
+): RawFactExchangeInput {
+  const anonymous = ex.actorPersona === 'anonymous'
+  return {
+    exchangeId: ex.exchangeId,
+    seq: ex.seq,
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    actorPersona: anonymous ? null : ex.actorPersona,
+    tenant: anonymous ? null : ex.actorTenant,
+    role: ex.actorRole,
+    status: ex.status,
+    requestHeaders: ex.requestHeaders,
+    attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
+    requestBody: ex.requestBody ?? null,
+    responseHeaders: ex.responseHeaders,
+    responseBody: ex.responseBody,
+    responseJson: ex.responseJson,
+    ...order,
+  }
+}

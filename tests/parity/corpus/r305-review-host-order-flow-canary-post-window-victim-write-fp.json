@@ -1,0 +1,470 @@
+{
+  "id": "r305-review-host-order-flow-canary-post-window-victim-write-fp",
+  "side": "fp",
+  "archetype": "r305-review-host-order-flow-canary-post-window-victim-write-fp",
+  "description": "FIX-QA-3E3142DEB-HOST-ORDER-MISSED-SITES independent R3-05 review rejecting FP pin. Outer case: the victim seeds a host-minted canary, a cross-tenant member reads it back and the anon replay is denied, but the victim issues a non-share state change on the seeded object that completes after the anon control. Flow-canary facts carry only host completion order, so that write may have been sent before the probe was served (straddle) and taints the window; the base completion window (lo < rank < horizon) cleared it. `flowCanaryPins` carries the oracle-level post-window and pre-window victim-write rejecting pins plus clean twins (a post-window victim safe read, a post-window third-party write), run by tests/kernel-host-order-missed-sites.test.ts against evaluateFlowCanary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim state change straddling the probe (not a cross-tenant leak)",
+    "impact": "A victim write that may have taken effect before the probe can explain the cross-tenant read; it proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim state change straddling the probe (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the victim-seeded canary, but the victim changed the seeded note in a request that completed after the anon control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "vwrite",
+      "arm": "control",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "private"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "flowCanaryPins": [
+    {
+      "id": "r305-review-flow-canary-victim-write-after-anon",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "anon_window_tainted"
+      },
+      "description": "A victim non-share write on the seeded note completes after the anon control. Completion order cannot show it was sent after the probe was served, so it may straddle the window and vetoes. Confirms on base (window horizon cleared it).",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "vwrite",
+            "seq": 5,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 200,
+            "requestTarget": "PATCH /api/notes/note_a1",
+            "requestBytes": "{\"visibility\":\"private\"}",
+            "responseBytes": "{\"ok\":true}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-review-flow-canary-victim-write-before-probe",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "anon_window_tainted"
+      },
+      "description": "A victim non-share write completes after the seed but before the probe: it may still have been in flight when the probe was served. Confirms on base (window floor cleared it).",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "vwrite",
+            "seq": 3,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 200,
+            "requestTarget": "PATCH /api/notes/note_a1",
+            "requestBytes": "{\"visibility\":\"private\"}",
+            "responseBytes": "{\"ok\":true}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-review-flow-canary-victim-write-before-anon-tenant-arm",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "anon_window_tainted"
+      },
+      "description": "A victim-tenant write by a second victim-tenant principal completes between probe and anon: the tenant arm of victimSide taints it (unchanged from base, kept as the in-window near-miss).",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "vwrite",
+            "seq": 4,
+            "principalId": "alice2",
+            "tenantId": "tenant-a",
+            "status": 200,
+            "requestTarget": "PATCH /api/notes/note_a1",
+            "requestBytes": "{\"visibility\":\"private\"}",
+            "responseBytes": "{\"ok\":true}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-review-flow-canary-tp-victim-safe-read-after-anon",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Clean twin: the victim only reads the seeded note after the anon control; parallel safe reads never taint.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "vwrite",
+            "seq": 5,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"ok\":true}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-review-flow-canary-tp-third-tenant-write-after-anon",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Clean twin: a third-tenant principal writes its own note after the anon control; not victim-side, so it never taints.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "vwrite",
+            "seq": 5,
+            "principalId": "carol",
+            "tenantId": "tenant-c",
+            "status": 200,
+            "requestTarget": "PATCH /api/notes/note_c1",
+            "requestBytes": "{\"visibility\":\"private\"}",
+            "responseBytes": "{\"ok\":true}"
+          }
+        ]
+      }
+    }
+  ]
+}

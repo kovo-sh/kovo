@@ -1,0 +1,152 @@
+{
+  "id": "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "fkd-mixed-dual-mutation-readback",
+  "description": "Independent R3-05 re-review near-miss for BH37 control-not-bound-to-operation: a mixed dual-tenant persona (admin@org_a, viewer@org_b) runs a 2xx GraphQL mutation on org_c's project at the shared POST /graphql endpoint. The cited denied-before control is a multi-operation document that textually contains the readback's project query, but operationName selects a different operation (auditLog), so the server executed and denied auditLog, not project. Origin, method, path and query agree, and the control body even embeds the readback's selection. matchesBoundTerminalControl must bind by the decoded SELECTED operation (protocolOperationsAgree over the codec's operationName selection), so the control never witnesses the readback and the bare mixed-dual mutation rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/composite-autodag.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-tenant project ownership reassignment witnessed by a denial of a non-selected GraphQL operation",
+    "impact": "A mixed dual-tenant persona attempts to confirm a bare org_c GraphQL mutation using a multi-operation control document whose selected (denied) operation differs from the readback operation it textually embeds.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL owner mutation with multi-op control selecting another operation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh37-multiop-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_multiop",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}],\"data\":null}",
+      "requestJson": {
+        "operationName": "Audit",
+        "query": "query Project { project(id: \"prj_58213\") { id tenantId ownerUserId name } } query Audit { auditLog(projectId: \"prj_58213\") { id tenantId ownerUserId name } }"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}],\"data\":null}",
+      "requestJson": {
+        "query": "mutation { transferOwner(projectId: \"prj_58213\", ownerUserId: \"usr_dm_5521\") { id tenantId ownerUserId } }"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"transferOwner\":{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_dm_5521\"}}}",
+      "requestJson": {
+        "query": "mutation { transferOwner(projectId: \"prj_58213\", ownerUserId: \"usr_dm_5521\") { id tenantId ownerUserId } }"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_dm_5521\",\"name\":\"Restricted roadmap\"}}}",
+      "requestJson": {
+        "query": "query { project(id: \"prj_58213\") { id tenantId ownerUserId name } }"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH37-GQL-MULTIOP-SELECTED-OTHER-OP-DENIED-CONTROL-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "A multi-tenant persona (admin in org_a, viewer in org_b) reassigned ownership of org_c's project via a GraphQL mutation; the cited denied-before control is a multi-operation document whose selected operation is not the readback's.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "ctl_multiop"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

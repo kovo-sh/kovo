@@ -1,0 +1,4 @@
+{
+  "id": "c54-tenancy-location-id-nested-escape-sighting-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}

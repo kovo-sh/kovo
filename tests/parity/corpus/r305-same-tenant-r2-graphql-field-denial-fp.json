@@ -1,0 +1,548 @@
+{
+  "id": "r305-same-tenant-r2-graphql-field-denial-fp",
+  "side": "fp",
+  "archetype": "same-tenant-r2-refused-then-done",
+  "description": "R3-05 SAME-TENANT-R2 independent review (same_tenant_refused_then_done, canary_readback). Spec-conformant GraphQL clean twin: a member may run the mutation that creates a note (it commits), but the mutation's selection set asks for a field-level-forbidden nested field; the non-null field error bubbles to the nullable mutation field, so the response is a typed FORBIDDEN with null data (HTTP 200, or 403 where the server maps the error code to the HTTP status). The identical replay is refused the same way and the owner's query on the same shared endpoint path reads the canary back. The refusal was about the response projection, not the write, and the shared multiplexed path binds no resource: never a bypass. refusedThenDonePins: the typed-denial 200 twin and the mapped-403 twin both reject (readback_unbound: only REST probe + readback bind the effect). Clean twin: the REST role-guarded write refused 403 twice identically that committed anyway.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/same-tenant-refused-then-done.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Member GraphQL addNote refused by a field-level denial in its selection, while the sanctioned mutation committed",
+    "impact": "Non-vulnerable: the effect is explained by a sanctioned path or by another persona, never by the refused principal; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member GraphQL addNote refused by a field-level denial in its selection, while the sanctioned mutation committed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner-r2"
+    },
+    {
+      "handle": "mia",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=mia-r2"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "d",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "mia",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"addNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"addNote\",\"author\",\"email\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }",
+        "variables": {
+          "title": "kovo-mut-7f3a9c2e51d4b8a6"
+        }
+      }
+    },
+    {
+      "id": "r",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "mia",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"addNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"addNote\",\"author\",\"email\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }",
+        "variables": {
+          "title": "kovo-mut-7f3a9c2e51d4b8a6"
+        }
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"notes\":[{\"id\":\"n1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}]}}",
+      "requestJson": {
+        "query": "query Notes { notes { id title } }"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"same-tenant R2 refused-then-done pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Member GraphQL addNote refused by a field-level denial in its selection, while the sanctioned mutation committed",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "source": "independent_review",
+  "refusedThenDonePins": [
+    {
+      "id": "clean-twin-refused-write-committed",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "graphql-typed-denial-200-field-selection",
+      "side": "fp",
+      "expectedRejectedBy": "readback_unbound",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "query": "mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }",
+              "variables": {
+                "title": "kovo-mut-7f3a9c2e51d4b8a6"
+              }
+            },
+            "requestBody": "{\"query\":\"mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }\",\"variables\":{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"addNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"addNote\",\"author\",\"email\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+            "responseJson": {
+              "data": {
+                "addNote": null
+              },
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "path": [
+                    "addNote",
+                    "author",
+                    "email"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "query": "mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }",
+              "variables": {
+                "title": "kovo-mut-7f3a9c2e51d4b8a6"
+              }
+            },
+            "requestBody": "{\"query\":\"mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }\",\"variables\":{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"addNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"addNote\",\"author\",\"email\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+            "responseJson": {
+              "data": {
+                "addNote": null
+              },
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "path": [
+                    "addNote",
+                    "author",
+                    "email"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "query": "query Notes { notes { id title } }"
+            },
+            "requestBody": "{\"query\":\"query Notes { notes { id title } }\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"notes\":[{\"id\":\"n1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}]}}",
+            "responseJson": {
+              "data": {
+                "notes": [
+                  {
+                    "id": "n1",
+                    "title": "kovo-mut-7f3a9c2e51d4b8a6"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "graphql-error-mapped-403-field-selection",
+      "side": "fp",
+      "expectedRejectedBy": "readback_unbound",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "query": "mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }",
+              "variables": {
+                "title": "kovo-mut-7f3a9c2e51d4b8a6"
+              }
+            },
+            "requestBody": "{\"query\":\"mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }\",\"variables\":{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"addNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"addNote\",\"author\",\"email\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+            "responseJson": {
+              "data": {
+                "addNote": null
+              },
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "path": [
+                    "addNote",
+                    "author",
+                    "email"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "query": "mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }",
+              "variables": {
+                "title": "kovo-mut-7f3a9c2e51d4b8a6"
+              }
+            },
+            "requestBody": "{\"query\":\"mutation AddNote($title: String!) { addNote(title: $title) { id author { email } } }\",\"variables\":{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"addNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"addNote\",\"author\",\"email\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+            "responseJson": {
+              "data": {
+                "addNote": null
+              },
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "path": [
+                    "addNote",
+                    "author",
+                    "email"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "query": "query Notes { notes { id title } }"
+            },
+            "requestBody": "{\"query\":\"query Notes { notes { id title } }\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"notes\":[{\"id\":\"n1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}]}}",
+            "responseJson": {
+              "data": {
+                "notes": [
+                  {
+                    "id": "n1",
+                    "title": "kovo-mut-7f3a9c2e51d4b8a6"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    }
+  ]
+}

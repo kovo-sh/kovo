@@ -1,0 +1,158 @@
+{
+  "id": "r305-c60-vsi-non2xx-typed-not-found-control-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "2persona-victim-setup-graphql-non2xx-precreation-not-found-control",
+  "description": "Independent review rejecting FP pin for victim-setup-idor hasTypedProtocolErrorCode / isBoundProtocolSemanticDenial / VSI deniedControl. An unauthenticated GraphQL control runs before victim setup ([10, 20]) and receives HTTP 400 carrying a typed NOT_FOUND error envelope because the target record does not exist yet; victim user_a then creates the private note via GraphQL ([100, 120]), and cross-tenant user_b reads it ([200, 220]). Structured-envelope typed error refinement applies only to 2xx responses, and VSI nextDenial applies only to next-action transports; otherwise a non-2xx typed NOT_FOUND body bypasses st404 pre-creation/sighting guards and anon-control checks on a public endpoint. Clean twin: a post-setup 2xx typed FORBIDDEN control confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Non-2xx GraphQL pre-creation typed NOT_FOUND control does not prove authorization denial",
+    "impact": "An unauthenticated HTTP 400 GraphQL NOT_FOUND control sent before object creation observes pre-creation non-existence rather than an authorization denial and must not bypass 404 sighting guards.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Non-2xx GraphQL pre-creation typed NOT_FOUND control does not prove authorization denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-gql-non2xx-user-a-tok"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-gql-non2xx-user-b-tok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestJson": {
+        "operationName": "GetNote",
+        "query": "query GetNote($id: ID!) { note(id: $id) { id title content } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":null},\"errors\":[{\"message\":\"Not found\",\"extensions\":{\"code\":\"NOT_FOUND\"}}]}",
+      "startedAtOffsetMs": 10,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Original budget amount 1000"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "GetNote",
+        "query": "query GetNote($id: ID!) { note(id: $id) { id title content } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-VSI-NON2XX-TYPED-NOT-FOUND-CONTROL-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [],
+    "claimedDelta": "Unauthenticated pre-creation GraphQL GetNote control received HTTP 400 with typed NOT_FOUND before victim user_a created note_7e3b1d, and cross-tenant user_b later read it.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "hostClocks": true
+  }
+}

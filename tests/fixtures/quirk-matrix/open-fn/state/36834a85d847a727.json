@@ -1,0 +1,10 @@
+{
+  "defect": "bola-write",
+  "shard": "state",
+  "status": {
+    "bucket": "victim_anchor_unverified",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:victim_anchor_unverified",
+  "wire": "Q20=cross-round-state,Q17=if-match-412,Q15=cookie+lb-shared,Q19=502-flap"
+}

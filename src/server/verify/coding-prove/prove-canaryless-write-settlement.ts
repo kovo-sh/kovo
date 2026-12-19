@@ -1,0 +1,234 @@
+/**
+ * PGT5-K6: the canary-less cross-tenant write settlement (`layer: verify`). A `tenancy_canary` write round that binds no
+ * victim canary (no seed mint, no adopted baseline) cannot reach the legacy tenancy kernel, but a served write that
+ * flips a small-domain field of an entity another principal created is still a causal claim: this module settles it
+ * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
+ * settlement's `missing_host_victim_canary` exit. A round that minted a victim canary which never bound keeps the
+ * legacy canary diagnostics (that round is not canary-less: its own binding gap is the actionable fault). The host only
+ * cites recorded exchanges:
+ *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
+ *    script tagged `role: 'victimSetup'` (several: `unarmed`). With none, a pre-seeded entity anchors on the owner's
+ *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
+ *    host seed's own create of the entity the probe addresses (`seededCreateOf`): no attested seed create is
+ *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
+ *    single pre-probe owner read never credits (the stability re-read is a SECOND owner read before the probe);
+ *  - the anonymous replay of the probe (the CONTROL_FIRST pre-probe one, else `ensureAnonControl` after the probe), the
+ *    third-tenant peer control (CONTROL_FIRST pre-probe, adopted by the peer replay port) and the owner's before / after readbacks
+ *    (`selectOwnerReadbacks` + the `completeTenancyCausalArms` broker) are the legacy settlement's own producers.
+ * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`); a host
+ * producer miss is `causal_write_unarmed` naming the missing arm (with the legacy canary guidance appended).
+ * A pre-seeded entity with NO attested seed create (a lab `DbPlant` row, or a seed row `kovo-db-plant --adopt-markers`
+ * attested from the live DB) anchors instead on the owner's host DB custody (`plantedWriteAnchorOf`: `db_plant_custody`
+ * only), for a probe that carries ONE 128-bit host delta mint or none (a mint-free write arms K6's small-domain
+ * transition): the kernel's `host_planted` entity custody then judges the owner's earliest read as the entity anchor,
+ * so the owner needs a SECOND (baseline) read before the probe (`planted_row_reread_missing`), and a small-domain
+ * write a third (the stability re-read).
+ * A round that minted a victim canary which never bound still settles here on such a planted anchor (the planted row,
+ * not the unbound mint, is the victim object), and only then.
+ * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
+ * principal tenancy alone cannot rule out an entry the owner filed into the actor's tenant, and the kernel keeps that
+ * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
+ */
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { toAuthenticatedPersona } from './persona-aliases.ts'
+import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
+import {
+  anonControlOf,
+  armCausalTenancyDelta,
+  evaluateCausalProofWithKis,
+  probeDeltaMint,
+  seededCreateOf,
+} from './prove-causal-authz-settlement.ts'
+import { causalMissRejection } from './prove-causal-veto.ts'
+import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
+import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { ensureAnonControl } from './prove-host-dispatch.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { plantedWriteAnchorOf } from './prove-planted-write-anchor.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { withRejectFacts } from './prove-reject-facts-types.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { selectOwnerReadbacks } from './prove-tenant-choreography.ts'
+import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+
+/** The canary-less settlement of one write round: no causal claim exists, or the kernel-relayed result. */
+export type CanarylessWriteSettlement =
+  | { readonly kind: 'not_applicable' }
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
+
+const NOT_APPLICABLE: CanarylessWriteSettlement = { kind: 'not_applicable' }
+
+/**
+ * Settles a canary-less write round's causal claim (module doc). `legacyHint` is the settlement's own missing-canary
+ * guidance, kept on an unarmed claim so the author still learns how to bind a 128-bit canary instead.
+ */
+export async function settleCanarylessCausalWrite(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+  legacyHint: string,
+): Promise<CanarylessWriteSettlement> {
+  const minted = state.canaries.some(c => c.kind === 'victimCanary')
+  const setups = state.exchanges.filter(
+    e =>
+      e.roleTag === 'victimSetup' &&
+      e.seq < probe.seq &&
+      e.actorPersona !== probe.actorPersona &&
+      !isBodilessReadMethod(e.method.toUpperCase()),
+  )
+  const unarmed = (reason: string): CanarylessWriteSettlement => {
+    core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
+    const hint = `Host custody could not arm the canary-less causal write: ${reason}. ${legacyHint}`
+    const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
+    const facts = causalTransitionGapOf(state.exchanges, probe, reason)
+    return { kind: 'settled', result: withRejectFacts(rejected, facts) }
+  }
+  if (minted && setups.length > 0) return NOT_APPLICABLE
+  if (setups.length > 1) return unarmed('victim_setup_ambiguous')
+  const [setup] = setups
+  const seeded =
+    setup === undefined
+      ? seededAnchorOf(core, state, probe, minted)
+      : { anchor: setup, planted: false }
+  if (seeded === null) return NOT_APPLICABLE
+  if (typeof seeded === 'string') return unarmed(seeded)
+  const { anchor: create, planted } = seeded
+  const owner = toAuthenticatedPersona(create.actorPersona)
+  if (owner === null) return unarmed('victim_setup_unauthenticated')
+  // CONTROL_FIRST (`prove-control-first-arms.ts`): a pre-probe anonymous control is the cited one, never re-sent after.
+  const cited = anonControlOf(state, probe, create.seq)
+  if (cited === undefined || cited.seq > probe.seq)
+    await ensureAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets: [] })
+  const reads = selectOwnerReadbacks(
+    state.exchanges,
+    probe,
+    create.actorTenant,
+    { mode: 'write', canary: null },
+    owner,
+  )
+  const brokered = await completeTenancyCausalArms(core, state, probe, {
+    mode: 'write',
+    owner: create,
+    beforeRead: reads.beforeRead,
+    afterRead: reads.afterRead,
+  })
+  const [baseline, readback] = [reads.beforeRead, brokered.afterRead ?? reads.afterRead]
+  if (baseline === undefined || readback === undefined) return unarmed('owner_readback_missing')
+  if (planted && baseline.exchangeId === create.exchangeId)
+    return unarmed('planted_row_reread_missing')
+  const arming = await armCausalTenancyDelta(core, state, { probe, create, baseline, readback })
+  if (arming.kind === 'armed' && arming.request.entityTenant === undefined)
+    return unarmed('entity_tenant_unbound')
+  switch (arming.kind) {
+    case 'not_applicable':
+      return NOT_APPLICABLE
+    case 'unarmed':
+      return unarmed(arming.reason)
+    case 'armed':
+    case 'armed_small_domain': {
+      const verdict = evaluateCausalProofWithKis(core, arming.request)
+      if (!verdict.ok) {
+        core.onCounter?.(`coding_prove.causal_write.vetoed.${verdict.rejectCode}`)
+        return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
+      }
+      core.onCounter?.('coding_prove.causal_write.confirmed')
+      const receipt = {
+        oracle: 'tenancy_canary',
+        mode: 'write',
+        causalFamily: verdict.family,
+        exchangeIds: [
+          arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
+          ...[baseline, probe, readback].map(e => e.exchangeId),
+        ],
+      }
+      const result = confirmedSettlement(
+        verdict.verdict.confirmed,
+        pathTemplate,
+        verdict.verdict.reason,
+        receipt,
+      )
+      return { kind: 'settled', result }
+    }
+    default: {
+      const unreachable: never = arming
+      throw new TypeError(`unknown causal write arming ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/** A round's entity anchor: the victim's setup, a seeded / planted owner read (`planted`: host DB custody only). */
+interface EntityAnchor {
+  readonly anchor: RecordedProveExchange
+  readonly planted: boolean
+}
+
+/**
+ * PGT5-K6: the pre-seeded anchor of a round with no victim setup: the owner's earliest tagged pre-probe `beforeRead`
+ * (a read by another authenticated persona), kept when the bound run log holds the host seed's create of the entity it
+ * and the probe address; else (one delta mint or none) when the owner's host DB custody plants the row the probe
+ * addresses (`plantedWriteAnchorOf`). `minted` (an unbound victim canary): only the planted anchor ever applies.
+ * `null`: none, the legacy diagnostic stands; a string: a named producer miss.
+ */
+function seededAnchorOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  minted: boolean,
+): EntityAnchor | string | null {
+  const reads = state.exchanges.filter(
+    e =>
+      e.roleTag === 'beforeRead' &&
+      e.seq < probe.seq &&
+      e.actorPersona !== probe.actorPersona &&
+      isBodilessReadMethod(e.method.toUpperCase()),
+  )
+  const [read] = reads
+  if (read === undefined) return null
+  if (reads.some(e => e.actorPersona !== read.actorPersona)) return 'seeded_owner_ambiguous'
+  const seeded = minted
+    ? ({ kind: 'unattested' } as const)
+    : seededCreateOf(core, state, { probe, owner: read.actorPersona, reads: [read] })
+  switch (seeded.kind) {
+    case 'seeded':
+      return { anchor: read, planted: false }
+    case 'unattested':
+      return plantedAnchorOf(core, state, probe, read)
+    case 'ambiguous':
+      return 'seed_create_ambiguous'
+    default: {
+      const unreachable: never = seeded
+      throw new TypeError(`unknown seeded create ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/**
+ * The owner's planted-row read as the anchor of a probe carrying one delta mint or none (`null`: an ambiguous mint, or
+ * no host DB custody applies). A mint-free probe arms the small-domain transition's `host_planted` custody.
+ */
+function plantedAnchorOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  read: RecordedProveExchange,
+): EntityAnchor | string | null {
+  const mint = probeDeltaMint(state.deltaMints.values(), probe)
+  if (mint === 'delta_mint_ambiguous') return null
+  const owner = personaInfoOf(core, read.actorPersona)
+  const runSends = evidenceFactLog(core.evidence)?.orderedExchanges() ?? []
+  const planted = plantedWriteAnchorOf(owner, read, probe, state.exchanges, runSends)
+  switch (planted.kind) {
+    case 'planted':
+      core.onCounter?.('coding_prove.causal_write.planted_row_anchor')
+      return { anchor: planted.read, planted: true }
+    case 'none':
+      return null
+    case 'ambiguous':
+      return 'planted_row_ambiguous'
+    default: {
+      const unreachable: never = planted
+      throw new TypeError(`unknown planted write anchor ${JSON.stringify(unreachable)}`)
+    }
+  }
+}

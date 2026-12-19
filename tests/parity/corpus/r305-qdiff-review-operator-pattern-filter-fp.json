@@ -1,0 +1,190 @@
+{
+ "id": "r305-qdiff-review-operator-pattern-filter-fp",
+ "side": "fp",
+ "archetype": "query-differential-host-pair-operator-pattern-fp",
+ "description": "R3-05 review of fix-qdiff-operand-token-asymmetry: the v2 host booleanPair mints true `hi>=lo` vs false `hi=lo`, so the arms no longer share one character multiset / byte length and only the false arm carries a digit-equals-digit (or quote-equals-quote) adjacency. A clean endpoint that coerces the id to an integer for a parametrized lookup and answers an empty 200 list when a naive input filter sees that comparison adjacency returns baseline == true != false with fresh token-symmetric operands every round, and query_differential confirms although no predicate is evaluated (the legacy a=a / a=b pair hit the filter on both arms and stayed rejected on main). Host-minted arms must be pattern-symmetric (same operator on both arms, equal length and character multiset). Run by tests/qdiff-host-pair-pattern-symmetry.test.ts.",
+ "covers": {
+  "files": [
+   "src/server/proof-kernel/boolean-differential.ts",
+   "src/server/kernel/oracles/query-differential.ts",
+   "src/server/proof-receipt.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Host boolean arms differ in operator pattern on a filtered integer-coercing endpoint",
+  "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Host boolean arms differ in operator pattern on a filtered integer-coercing endpoint"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the item lookup.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/items?id=7"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%20865%3E%3D685",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%20865%3D685",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%20933%3D393",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%20933%3E%3D393",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"pattern-symmetric host arms\" }"
+ },
+ "qdiffPins": [
+  {
+   "id": "r305-qdiff-review-operator-pattern-filter-v2-arms",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "Oracle-plane record of the clean filtered endpoint under v2 host arms. The request/response plane is indistinguishable from a vulnerable twin, so it must never be producible by a host mint: the fix belongs to the minted arm shape, and this input documents what the v2 mint lets a clean app emit.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/items?id=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%20865%3E%3D685",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%20865%3D685",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%20933%3E%3D393",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%20933%3D393",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   }
+  }
+ ]
+}

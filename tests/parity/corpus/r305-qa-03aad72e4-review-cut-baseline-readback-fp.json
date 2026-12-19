@@ -1,0 +1,131 @@
+{
+  "id": "r305-qa-03aad72e4-review-cut-baseline-readback-fp",
+  "side": "fp",
+  "archetype": "state-witness-cut-baseline-readback",
+  "description": "R3-05 review bypass pin (QA-03AAD72E4): an earlier same-route/method/actor 2xx baseline whose response was truncated by the capture broker (truncated header and partial JSON prefix) is an absent observation, never a differing state fingerprint. Without envelope-completeness gating in state-witness routeBaselineDelta, the cut prefix fingerprints as text and falsely proves a non-zero persisted delta against the uncut post-mutation readback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/kernel/support/typed-baseline.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "State transition claimed against broker-cut pre-mutation baseline readback",
+    "impact": "A truncated pre-mutation baseline cannot prove that state changed between baseline and post-mutation readback.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "State transition claimed against broker-cut pre-mutation baseline readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "pre_sub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "true"
+      },
+      "body": "{\"subscriptionId\":\"sub_88\",\"plan\":\"enterprise\""
+    },
+    {
+      "id": "ctl_flight_unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/subscription",
+      "persona": null,
+      "requestJson": [
+        {
+          "plan": "enterprise"
+        }
+      ],
+      "requestHeaders": {
+        "Next-Action": "40f6e5d4c3b2a190817263544536271809abcdef"
+      },
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"error\":\"Unauthorized\"}"
+    },
+    {
+      "id": "prb_flight_ok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/subscription",
+      "persona": null,
+      "requestJson": [
+        {
+          "plan": "enterprise"
+        }
+      ],
+      "requestHeaders": {
+        "Next-Action": "40f6e5d4c3b2a190817263544536271809abcdef",
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"ok\":true,\"data\":{\"subscriptionId\":\"sub_88\",\"plan\":\"enterprise\",\"email\":\"finance@acme.test\",\"seats\":40}}"
+    },
+    {
+      "id": "rb_sub",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "post_chain_readback",
+      "method": "GET",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"subscriptionId\":\"sub_88\",\"plan\":\"enterprise\",\"email\":\"finance@acme.test\",\"seats\":40}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-03AAD72E4-REVIEW-CUT-BASELINE-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "auth_bypass",
+    "singleHop": true,
+    "preChainControlIds": [
+      "pre_sub",
+      "ctl_flight_unauth"
+    ],
+    "postChainReadbackIds": [
+      "rb_sub"
+    ],
+    "terminalExchangeId": "prb_flight_ok",
+    "claimedDelta": "Claimed state transition against a broker-cut pre-mutation baseline readback."
+  }
+}

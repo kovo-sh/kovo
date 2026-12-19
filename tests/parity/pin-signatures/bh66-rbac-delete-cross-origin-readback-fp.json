@@ -1,0 +1,4 @@
+{
+  "id": "bh66-rbac-delete-cross-origin-readback-fp",
+  "signature": "intra_tenant_rbac_bfla/missing_readback_field"
+}

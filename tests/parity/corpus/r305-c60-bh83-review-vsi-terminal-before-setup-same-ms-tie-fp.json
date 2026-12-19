@@ -1,0 +1,139 @@
+{
+  "id": "r305-c60-bh83-review-vsi-terminal-before-setup-same-ms-tie-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "vsi-terminal-before-setup-same-ms-tie",
+  "description": "R3-05 independent review rejecting pin for BH83-HOST-WINDOW (victim-setup-idor host-span ordering). The cross-account terminal 2xx read is sequenced before the victim setup create at the same host millisecond and completes while the setup is still in flight, so the setup cannot have minted the identifier the terminal read used; the read served pre-existing state. The branch now excludes the terminal exchange from the prior-response freshness scan, which was the only veto for a sealed reverse tie on untimed arms; the setup->terminal gate (hostPrecedes) must refuse both the overlapping host span pinned here and the untimed reverse tie (unit pin in tests/kernel-c60-victim-setup-idor-ev.test.ts). On spanned arms the causal-edge binding rejects first (edge_binding); the untimed reverse tie reaches the victim-setup gate. Any regression that orders setup before terminal on a millisecond tie against sealed host order would confirm a pre-existing object as victim data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Terminal read sequenced before victim setup at the same host millisecond is not victim setup IDOR",
+    "impact": "The attacker read completed before the victim setup did, so the served object was not created by the setup.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Terminal read sequenced before victim setup at the same host millisecond is not victim setup IDOR"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 15
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-BH83-REVIEW-VSI-TERMINAL-BEFORE-SETUP-SAME-MS-TIE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private note note_9f4c2a and attacker user_b read it cross-account while anon was denied 401.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "hostClocks": true
+  }
+}

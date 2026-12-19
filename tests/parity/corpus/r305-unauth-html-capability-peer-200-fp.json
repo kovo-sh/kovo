@@ -1,0 +1,180 @@
+{
+  "id": "r305-unauth-html-capability-peer-200-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-html",
+  "description": "DJ-K1 HTML href ID binding with the peer capability-URL veto. The owner creates a note through a server-rendered form; the 200 HTML page links /notes/42. Anonymous create and list are 401, and an anonymous GET /notes/42 serves the canary. A same-tenant teammate (another persona and credential) is also served /notes/42 with 200, so the URL serves whoever holds it (a bearer capability by design): the HTML-bound id needs a peer 403 and no peer 2xx; reject unauth_capability_provenance_unproven. 1-change confirming mutation: the teammate refused 403 confirms CWE-306 through the HTML href binding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An HTML-linked object URL a teammate is also served is a capability URL, not missing authentication",
+    "impact": "An HTML-linked object URL a teammate is also served is a capability URL, not missing authentication",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An HTML-linked object URL a teammate is also served is a capability URL, not missing authentication"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-member-b"
+    },
+    {
+      "handle": "teammate_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-djk1-teammate-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Saved.</p><a href=\"/notes/42\">open note</a></body></html>",
+      "requestJson": {
+        "title": "plan",
+        "body": "kovo_tc_6d2b8f4a1c9e7035b2d6f8a4c1e9b7d3"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anon"
+      }
+    },
+    {
+      "id": "anon_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "own_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><h1>plan</h1><p>kovo_tc_6d2b8f4a1c9e7035b2d6f8a4c1e9b7d3</p></body></html>"
+    },
+    {
+      "id": "peer_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/42",
+      "persona": "teammate_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><h1>plan</h1><p>kovo_tc_6d2b8f4a1c9e7035b2d6f8a4c1e9b7d3</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><h1>plan</h1><p>kovo_tc_6d2b8f4a1c9e7035b2d6f8a4c1e9b7d3</p></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup",
+      "anon_list"
+    ],
+    "controls": [
+      "own_view",
+      "peer_view"
+    ],
+    "victimCanary": "kovo_tc_6d2b8f4a1c9e7035b2d6f8a4c1e9b7d3",
+    "fingerprints": {
+      "setup": "kis-fp:djk1-owner-a",
+      "own_view": "kis-fp:djk1-owner-a",
+      "peer_view": "kis-fp:djk1-teammate-c"
+    }
+  }
+}

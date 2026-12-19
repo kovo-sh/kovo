@@ -1,0 +1,183 @@
+{
+  "id": "r305-n3-302-redirect-witness-collection-filter-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "R3-05 revision (JUDGE-N3-302) clean twin: the N3-302 forbidden-redirect witness must not admit a collection route as an alias of the created object. Teammate `owner_b` submits a server-rendered form create (`POST /expense`, canary in the form) answering `302 Location: /expense/42`; the owner follows it and reads it back, both HTML pages echoing the canary. Same-tenant peer `member_a`, on the probe's own session, reads the canonical `/expense/42` and is answered `302 Location: /forbidden`, whose same-session follow is refused a strict `403` (a valid N3-302 owner-exclusive witness). It lists its own `/expense/since` and then reads `/expense/since/42`: a team-visible COLLECTION filter (rows created since id 42) whose numeric segment equals the created id, the canary among several teammates' rows. The segment directly before `42` is not the owner's collection segment, so nothing attests that the route addresses the created object; peer collection reads stay closed (C62) and the claim rejects `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A forbidden-redirect witness never turns a collection filter route into an alias of the created object",
+    "impact": "A `/<collection>/<word>/<id>` filter route over a team-visible list shows a teammate's record legitimately, even when the canonical record page is owner-exclusive.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A forbidden-redirect witness never turns a collection filter route into an alias of the created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/expense",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/expense/42",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Expense</h1><p class=\"title\">kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7</p></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Expense</h1><p class=\"title\">kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7</p></body></html>"
+    },
+    {
+      "id": "peer_canon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/42",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/forbidden"
+      },
+      "body": ""
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/forbidden",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>403 Forbidden</h1></body></html>"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/since",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": 7, \"title\": \"own expense\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/expense/since/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Team expenses</h1><table><tr><td>Taxi</td></tr><tr><td>Hotel</td></tr><tr><td>kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7</td></tr><tr><td>Lunch</td></tr></table></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/since/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Login required</body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.peer_canon.status == 302 and .steps.peer_denied.status == 403 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

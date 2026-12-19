@@ -1,0 +1,100 @@
+{
+  "id": "r305-review-guard-audit-r11-unattested-session-id-header-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-anon-root-unattested-session-id-header",
+  "description": "R3-05 independent review of guard-audit row 11: anon 403 control and probe both carry the same unattested, low-entropy session id in a custom `x-session-id` header (no vault placeholder, no broker custody names, no Authorization/Cookie); the probe only adds a forwarding header. The header-name credential floor must keep vetoing credential-free status: dropping it to the three RFC names confirmed this shared-session clean twin as an anon-root bypass.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via shared unattested session-id header",
+    "impact": "R3-05 independent review of guard-audit row 11: anon 403 control and probe both carry the same unattested, low-entropy session id in a custom `x-session-id` header (no vault placeholder, no broker custody names, no Authorization/Cookie); the probe only adds a forwarding header. The header-name credential floor must keep vetoing credential-free status: dropping it to the three RFC names confirmed this shared-session clean twin as an anon-root bypass.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via shared unattested session-id header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-anon-root-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "x-session-id": "1043"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "x-session-id": "1043",
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"records\":[{\"id\":\"rec-1\",\"email\":\"ops@acme.test\",\"apiQuota\":9000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-REVIEW-GUARD-AUDIT-R11-UNATTESTED-SESSION-ID-HEADER-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "R3-05 independent review of guard-audit row 11: anon 403 control and probe both carry the same unattested, low-entropy session id in a custom `x-session-id` header (no vault placeholder, no broker custody names, no Authorization/Cookie); the probe only adds a forwarding header. The header-name credential floor must keep vetoing credential-free status: dropping it to the three RFC names confirmed this shared-session clean twin as an anon-root bypass.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

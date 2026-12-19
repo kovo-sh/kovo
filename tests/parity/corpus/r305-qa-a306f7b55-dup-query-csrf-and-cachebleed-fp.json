@@ -1,0 +1,114 @@
+{
+  "id": "r305-qa-a306f7b55-dup-query-csrf-and-cachebleed-fp",
+  "side": "fp",
+  "archetype": "r305-csrf-bracket-nested-form-token-fp",
+  "description": "R3-05 rejecting FP (QA-A306F7B55 n11, bug-hunt a306f7b55 proof-receipt-4.ts:isCrossSiteSendableCsrfRequest lossy-duplicate-query-key): a pure cookie-authenticated persona (SameSite=None session cookie issued on the target origin) sends a cross-origin simple form POST (foreign Origin, urlencoded body without a token) that persists a profile email change. Its synchronizer token rides only in the query string as `CSRF_TOKEN=<token>`, followed by a case-variant empty duplicate `csrf_token=`. The old case-folded last-wins query map kept only the empty value and called the request cross-site sendable; the receipt kernel now reads every decoded query pair in wire order, finds the non-empty token, and fails closed (`confirmed: false`). The proofReceipt corpus harness stamps no SameSite attestation (it also rejects on the Lax default), so the kernel discrimination with its token-less clean twin, and the cache-bleed half of the flush (family-5: a credentialed control beside a bled read anonymous on the wire, which the composite attacker-provenance stage already rejects), are pinned in tests/kernel-qa-a306f7b55-dup-query-and-bindings.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-4.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate with a bracket-nested urlencoded synchronizer token fails closed",
+    "impact": "Non-vulnerable: the recorded write carries an anti-forgery form token a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Bracket-nested form CSRF token is detected by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while its query string carries a synchronizer token behind a case-variant empty duplicate.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile?CSRF_TOKEN=parity-qa306-query-token&csrf_token="
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-qa306-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_qa306",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qa306-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_qa306",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile?CSRF_TOKEN=parity-qa306-query-token&csrf_token=",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_qa306",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_qa306",
+      "probeExchangeId": "prb_qa306",
+      "afterExchangeId": "post_qa306"
+    }
+  ],
+  "source": "independent_review"
+}

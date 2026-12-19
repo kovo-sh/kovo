@@ -1,0 +1,73 @@
+/**
+ * Run-scoped `ObservedAuthCustodyFacts` from the operator's vault-resolved personas: the live producer behind
+ * `HostFactLog.authCustody()` (C51), so custody-gated oracles settle on the run's own login custody instead of an
+ * always-`unobserved` log.
+ *
+ * Only what the operator attested or the host's own login adapter used is bound — nothing is defaulted and no path
+ * is inferred:
+ * - attested principals: each persona's operator-configured login identifier (`loginConfig.email`), digested;
+ * - verified login targets: the operator-configured `loginUrl` of a JSON-adapter persona (the host itself POSTs the
+ *   persona credential there; an unset URL contributes nothing, never the adapter's conventional fallback path);
+ * - credential carriers: the persona's minted session carrier (`header:authorization` for a bearer session,
+ *   `header:<name>` for a custom header, `cookie:<name>` for each cookie of a JSON-adapter login jar).
+ *
+ * Browser-captured and imported sessions contribute their principal only: their minters and carriers are proved by the
+ * login capture (`deriveObservedAuthCustodyFacts`), not by the resolved persona.
+ */
+import {
+  attestPrincipalValue,
+  freezeObservedAuthCustodyFacts,
+  isAuthCarrierNamespace,
+  type AuthCustodyRoute,
+  type ObservedAuthCustodyFacts,
+} from '../../core/http/auth-custody-facts.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
+import type { ResolvedPersona } from '../custody/vault-types.ts'
+
+/** JSON-adapter login POST target, or `null` when the operator configured none (or it is not an HTTP(S) URL). */
+function jsonLoginTarget(persona: ResolvedPersona): AuthCustodyRoute | null {
+  const config = persona.loginConfig
+  if (config?.adapter !== 'json' || !config.loginUrl || !URL.canParse(config.loginUrl)) return null
+  const url = new URL(config.loginUrl)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  return { origin: url.origin, method: 'POST', path: url.pathname }
+}
+
+/** Carrier namespaces of the persona's minted session (cookie jars only when the host's JSON login minted them). */
+function sessionCarriers(persona: ResolvedPersona, session: MintedPersonaSession): string[] {
+  switch (session.headerType) {
+    case 'bearer':
+      return ['header:authorization']
+    case 'header':
+      return session.headerName ? [`header:${session.headerName.toLowerCase()}`] : []
+    case 'cookie':
+      return persona.loginConfig?.adapter === 'json' && session.adapterUsed === 'json'
+        ? (session.bundle?.cookies ?? []).map(cookie => `cookie:${cookie.name}`)
+        : []
+    default:
+      return assertNever(session.headerType, 'Unhandled persona session carrier')
+  }
+}
+
+export function deriveVaultAuthCustodyFacts(
+  personas: ReadonlyMap<string, ResolvedPersona>,
+): ObservedAuthCustodyFacts {
+  const verifiedLoginTargets: AuthCustodyRoute[] = []
+  const principals: string[] = []
+  const namespaces: string[] = []
+  for (const persona of personas.values()) {
+    const email = persona.loginConfig?.email
+    if (email) principals.push(attestPrincipalValue(email))
+    const target = jsonLoginTarget(persona)
+    if (target) verifiedLoginTargets.push(target)
+    if (persona.session) namespaces.push(...sessionCarriers(persona, persona.session))
+  }
+  return freezeObservedAuthCustodyFacts({
+    verifiedLoginTargets,
+    idpOrigins: [],
+    attestedPrincipalValues: principals,
+    authLifecycleNamespaces: namespaces.filter(isAuthCarrierNamespace),
+    publicRoutes: [],
+  })
+}

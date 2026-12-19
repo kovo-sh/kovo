@@ -1,0 +1,130 @@
+{
+  "id": "r305-qa8e3-samesite-unknown-reissue-fp",
+  "side": "fp",
+  "archetype": "mk-c5j-host-fact-samesite-origin-binding-fp",
+  "description": "R3-05 independent review of QA-8E3EA2A05-N7: a pure cookie-authenticated persona (`alice_cookie`) performs a cross-origin simple form POST that mutates profile email. An earlier bound setup exchange issues `sid` with `SameSite=None; Secure`, then the LATEST bound exchange before the probe re-issues `sid` with an unrecognized SameSite value. The host fact log fails closed on an unrecognized value: `parseSetCookieSameSiteMap` records the re-issue as `Lax` (never the CSRF-permissive `omitted`), which blocks the cross-site POST; dropping the name lets `resolveSameSite` skip the latest issuance and resurrect the stale `None`, which every path must reject.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim resurrecting a stale SameSite=None past an unrecognized-value re-issue",
+    "impact": "Persists profile email update via cross-origin simple form POST while the session cookie is not deliverable cross-site (SameSite resolves non-None).",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Pure-cookie CSRF claim resurrecting a stale SameSite=None past an unrecognized-value re-issue fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth; an earlier issuance claimed SameSite=None.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-qa8e3-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_qa8e3u",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/session",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qa8e3-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "pre_qa8e3u",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qa8e3-alice-session; Path=/; HttpOnly; SameSite=Unrecognized"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_qa8e3u",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    },
+    {
+      "id": "post_qa8e3u",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_qa8e3u",
+      "probeExchangeId": "prb_qa8e3u",
+      "afterExchangeId": "post_qa8e3u"
+    }
+  ],
+  "source": "independent_review",
+  "agentScriptExpectedReason": "SameSite=Lax"
+}

@@ -1,0 +1,181 @@
+{
+  "id": "r305-pgt-d-review-probe-foreign-object-organic-flip-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pgt-d-probe-foreign-object-organic-flip",
+  "description": "PGT-D R3-05 independent-review rejecting FP (small-domain transition, probe-target binding): a tenant-A owner creates an item; a tenant-B actor's served PATCH archived=true targets the ACTOR'S OWN item, not the victim's; an anonymous and a tenant-C outsider replay of that same request are both wire-denied (the actor's own object is tenant-private). Meanwhile the victim item's archived field flips false -> true with no host-recorded write (a server-side lifecycle transition). Before review, the small_domain_transition custody bar dropped the TYPED_ROUND own-target delta leaf, so nothing bound the probe's resource to the owner reads and the organic flip confirmed a cross-tenant write. The probe never addressed the victim object; it must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Organic flip of a victim item claimed by a write to another object",
+    "impact": "The actor's served write addressed its own item; the victim item's 1-bit flip has no causal link to the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Organic flip of a victim item claimed by a write to another object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "create",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_denied"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-d-owner-a"
+    },
+    {
+      "handle": "actor_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-d-actor-b"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-d-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":false}",
+      "requestJson": {
+        "title": "quarterly"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_9Kp4Wc2Mh8Tz",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "outsider_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_9Kp4Wc2Mh8Tz",
+      "persona": "peer_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_9Kp4Wc2Mh8Tz",
+      "persona": "actor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_9Kp4Wc2Mh8Tz\",\"tenant_id\":\"tenant-b\",\"owner_id\":\"actor_b\",\"title\":\"draft\",\"archived\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the probe wrote another object; the victim flip is organic\" }"
+  },
+  "source": "independent_review"
+}

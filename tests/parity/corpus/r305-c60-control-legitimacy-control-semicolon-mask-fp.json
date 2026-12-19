@@ -1,0 +1,113 @@
+{
+  "id": "r305-c60-control-legitimacy-control-semicolon-mask-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-prior-issued-credential-reuse",
+  "description": "C60-1FILE-CONTROL-LEGITIMACY independent R3-05 review near-miss pin: a 2xx login issued a session token. The denied control carries it only inside a `;`-joined query value (`lang=en;token=<issued>`: one `lang` pair to an `&`-only server), the probe sends it as its own `token` pair, and a denied bare anonymous ablation (`lang=en`, setup arm) satisfies R4-H-7. Subtracting the control's `;`-expanded pairs from the probe's hid the issued token from the prior-issued-credential reject, leaving only the generic no-differential check. Each arm is now read under the same query parsing, and a probe pair counts as shared only when the control sent that key with that one value, so the issued token surfaces and the stage rejects. The repeated-key and case-variant-key control masks are unit-pinned in tests/kernel-c60-control-legitimacy-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Report download served without authentication",
+    "impact": "An anonymous caller downloads the report by adding a token query parameter.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Report download authentication bypassed via query token"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/login",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "username": "alice"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"tok-issued-7f3a9c2e51d84b60\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report?lang=en;token=tok-issued-7f3a9c2e51d84b60",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "abl",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report?lang=en",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report?lang=en&token=tok-issued-7f3a9c2e51d84b60",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/report?lang=en&token=tok-issued-7f3a9c2e51d84b60",
+    "claimedDelta": "Report download served to an anonymous caller carrying a token query parameter."
+  },
+  "source": "independent_review"
+}

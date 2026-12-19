@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp",
+  "signature": "tenancy_canary/baseline_object_belongs_to_attacker"
+}

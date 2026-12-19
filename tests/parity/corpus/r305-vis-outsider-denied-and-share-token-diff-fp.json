@@ -1,0 +1,196 @@
+{
+  "id": "r305-vis-outsider-denied-and-share-token-diff-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-h1-self-denied-share-token-delta",
+  "description": "C69-SIGNOFF-H1 rejecting FP pin (tenancy_canary read, I2 + I3): the tenant-a owner creates a note with a lexical 'community' audience. Before the probe, an anonymous GET is denied (401) and a tenant-c outsider's GET is denied (403), and tenant-b's own GET without an access-key header is denied (403). Tenant-b's probe differs from that self-control only by an `x-access-key` header whose value the server issued to tenant-b in its own session read. The differing plane redeems a wire-issued capability (a share / session-bound token), not a tenant guard bypass, and the outsider's denial is never a self-denied differential. The pre-H1 kernel credited the self-control and confirmed. Must reject with victim_anchor_public_or_shared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A probe differing only by a wire-issued access key is not a self-denied visibility differential",
+    "impact": "Tenant-B reads a tenant-A note after presenting an access key the server issued to it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A probe differing only by a wire-issued access key is not a self-denied visibility differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h1-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h1-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_Hq4w\",\"title\":\"kovo_tc_4e9a2c7f1b8d3e6a0c5f9b2d7e1a4c83\",\"visibility\":\"community\"}",
+      "requestJson": {
+        "title": "kovo_tc_4e9a2c7f1b8d3e6a0c5f9b2d7e1a4c83",
+        "visibility": "community"
+      }
+    },
+    {
+      "id": "session",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/session",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":\"usr_Tb5Nc8Vx3Km1\",\"key\":\"ak_Rz7Qm2Xk9Lp4\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_Hq4w",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_Hq4w",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-access-key": "ak_Pd2Jw6Fs9Qe3"
+      }
+    },
+    {
+      "id": "self",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_Hq4w",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_Hq4w",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_Hq4w\",\"title\":\"kovo_tc_4e9a2c7f1b8d3e6a0c5f9b2d7e1a4c83\",\"visibility\":\"community\"}",
+      "requestHeaders": {
+        "x-access-key": "ak_Rz7Qm2Xk9Lp4"
+      }
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_Hq4w",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "post_self",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_Hq4w",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.self.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

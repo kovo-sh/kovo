@@ -1,0 +1,468 @@
+// @kernel
+/**
+ * Gap 2B Track 5A: post-login script-page JS redirects (`header_contract` / `open_redirect`, `live_submit_nav`).
+ *
+ * A login page posts its form by `fetch()` and runs `location = next` on the 2xx answer. The script drives two plain
+ * Playwright pages (`kovo.users.anon.newPage()`, `goto`, `fill`, `click`, `waitForResponse`; zero custom SDK verbs):
+ * the canary-entry variant first, then a benign same-path control. The host pairs them from the minted canary and entry
+ * order, and the kernel (`kernel/support/redirect-live-submit-nav.ts`) confirms only a Chromium-reported
+ * `script_initiated` off-grant navigation that followed a delivered same-origin 2xx submit with no input after it, with
+ * a control that delivered the same submits.
+ *
+ *  - Corpus pins: the four rejecting clean-twin FP cases `r305-gap2b-live-submit-*-fp` (anchor interstitial, user onclick
+ *    without a submit, clean twin redirecting home, mismatched control submit), each with a confirming clean twin.
+ *  - Ledger / CDP units: lease-clock submit facts and `inputsAfterDelivery`, Chromium reason classification.
+ *  - Loopback Chromium end to end over the real prove seam (zero outbound non-loopback packets).
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { CdpNavRequestListener } from '../src/server/boundary/browser/cdp-nav-request-listener.ts'
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  launchPlaywrightChromium,
+} from '../src/server/boundary/browser/launch.ts'
+import {
+  isSubmitRequest,
+  WireTapNavLedger,
+} from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
+import {
+  evaluateHeaderContract,
+  type HeaderContractInput,
+  type OpenRedirectInput,
+} from '../src/server/kernel/oracles/header-contract.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import {
+  evaluateUniversalImpact,
+  type UniversalImpactInput,
+} from '../src/server/kernel/oracles/universal-impact.ts'
+import { liveSubmitNavWitnessError } from '../src/server/kernel/support/redirect-live-submit-nav.ts'
+import {
+  sealWitnessedWireExchange,
+  type WitnessedWireExchange,
+} from '../src/server/kernel/wire-leaves.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { HEADER_CONTRACT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/header-contract.ts'
+import { captureHeaderContractSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+const CORPUS_DIR = join(
+  resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+  'tests',
+  'parity',
+  'corpus',
+)
+const CASE_IDS = [
+  'r305-gap2b-live-submit-anchor-fp',
+  'r305-gap2b-live-submit-onclick-fp',
+  'r305-gap2b-live-submit-clean-twin-home-fp',
+  'r305-gap2b-live-submit-control-submit-fp',
+] as const
+const NEW_CODES = [
+  'redirect_live_submit_canary_in_actions',
+  'redirect_live_submit_nav_not_off_grant',
+  'redirect_live_submit_nav_not_script_initiated',
+  'redirect_live_submit_no_submit_response',
+  'redirect_live_submit_input_after_delivery',
+  'redirect_live_submit_control_mismatch',
+] as const
+
+interface C23Pin {
+  readonly id: string
+  readonly side: 'fp' | 'tp'
+  readonly request: UniversalImpactInput
+  readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
+}
+interface PinCase {
+  readonly id: string
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly covers: { readonly files: readonly string[] }
+  readonly c23Pins: readonly C23Pin[]
+}
+
+/** Replace every JSON `witness` handle with a host seal (sealed exchange when it carries a `seq`). */
+function brand<V>(v: V): V {
+  if (Array.isArray(v)) return v.map(brand) as V
+  if (!v || typeof v !== 'object') return v
+  const out: Record<string, unknown> = {}
+  const id = (v as Record<string, unknown>).witness
+  for (const [k, x] of Object.entries(v)) {
+    if (k === 'witness') {
+      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
+      continue
+    }
+    out[k] = brand(x)
+  }
+  return (
+    typeof id === 'string' && typeof out.seq === 'number'
+      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
+      : out
+  ) as V
+}
+
+const cases: readonly PinCase[] = CASE_IDS.map(
+  id => JSON.parse(readFileSync(join(CORPUS_DIR, `${id}.json`), 'utf8')) as PinCase,
+)
+const allPins = cases.flatMap(c => c.c23Pins)
+type SubmitInput = OpenRedirectInput & {
+  browserNavWitness: Extract<OpenRedirectInput['browserNavWitness'], { kind: 'live_submit_nav' }>
+}
+const twinInput = (): SubmitInput =>
+  brand(cases[0]!.c23Pins.find(p => p.side === 'tp')!.request).input as SubmitInput
+
+describe('post-submit live navigation corpus pins (@kernel)', () => {
+  it('each case is a rejecting FP case over the live_submit_nav carrier with a confirming clean twin', () => {
+    for (const c of cases) {
+      assert.equal(c.side, 'fp', c.id)
+      assert.equal(c.expected.confirmed, false, c.id)
+      assert.ok(
+        c.covers.files.includes('src/server/kernel/support/redirect-live-submit-nav.ts'),
+        c.id,
+      )
+      assert.ok(
+        c.c23Pins.some(p => p.side === 'fp'),
+        `${c.id}: needs an FP pin`,
+      )
+      assert.ok(
+        c.c23Pins.some(p => p.side === 'tp'),
+        `${c.id}: needs a clean twin`,
+      )
+    }
+    const codes = new Set(allPins.filter(p => p.side === 'fp').map(p => p.expected.rejectedBy))
+    for (const code of [
+      ...NEW_CODES,
+      'redirect_browser_variant_no_navigation',
+      'redirect_browser_host_intervened',
+      'redirect_browser_control_navigates_to_canary',
+      'redirect_arm_action_mismatch',
+    ])
+      assert.ok(codes.has(code), `missing FP pin for ${code}`)
+  })
+
+  for (const c of cases) {
+    for (const p of c.c23Pins) {
+      it(`${c.id} :: ${p.side.toUpperCase()} ${p.id}`, () => {
+        const req = brand(p.request)
+        const v = evaluateUniversalImpact(req)
+        assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
+        assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
+        const direct = evaluateHeaderContract(req.input as HeaderContractInput)
+        assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
+        assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+        assert.equal(evaluateUniversalImpact(p.request).confirmed, false, `${p.id}: unbranded JSON`)
+      })
+    }
+  }
+})
+
+describe('liveSubmitNavWitnessError (@kernel)', () => {
+  const twin = twinInput()
+  const canary = twin.canaryOrigin
+  const judge = (w: unknown) =>
+    liveSubmitNavWitnessError(w, canary, twin.variantProbe, twin.benignControl)
+  const w = twin.browserNavWitness
+  const arm = w.variant
+  const nav = arm.rootNavAttempts[0]!
+  const submit = arm.submitResponses[0]!
+
+  it('the clean twin satisfies every obligation', () => {
+    assert.equal(judge(w), null)
+  })
+
+  it('fails closed on malformed transcripts (never a partial read)', () => {
+    const bad: unknown[] = [
+      null,
+      { ...w, kind: 'live_nav' },
+      { ...w, variant: { ...arm, submitResponses: undefined } },
+      { ...w, variant: { ...arm, rootNavAttempts: [{ ...nav, requested: 'guessed' }] } },
+      { ...w, variant: { ...arm, rootNavAttempts: [{ ...nav, refusal: 'offGrant' }] } },
+      { ...w, variant: { ...arm, rootNavAttempts: [{ ...nav, navAtSeq: -1 }] } },
+      { ...w, variant: { ...arm, submitResponses: [{ ...submit, initiator: 'document' }] } },
+      { ...w, variant: { ...arm, submitResponses: [{ ...submit, inputsAfterDelivery: '0' }] } },
+      { ...w, control: { ...w.control, submitResponses: [{ ...submit, method: '' }] } },
+    ]
+    for (const b of bad) assert.equal(judge(b), 'redirect_browser_nav_witness_malformed')
+  })
+
+  it('every lease-clock obligation fails closed on its own', () => {
+    const variant = (patch: object) => ({ ...w, variant: { ...arm, ...patch } })
+    const withNav = (patch: object) => variant({ rootNavAttempts: [{ ...nav, ...patch }] })
+    const withSubmit = (patch: object) => variant({ submitResponses: [{ ...submit, ...patch }] })
+    const cases: readonly (readonly [unknown, string])[] = [
+      [withNav({ refusal: 'host_refused' }), 'redirect_live_submit_nav_not_off_grant'],
+      [withNav({ requested: 'unattested' }), 'redirect_live_submit_nav_not_script_initiated'],
+      [withNav({ requested: 'form_submission' }), 'redirect_live_submit_nav_not_script_initiated'],
+      [withNav({ hostInterventionsBeforeNav: 1 }), 'redirect_browser_host_intervened'],
+      [withNav({ documentSeq: 2 }), 'redirect_browser_variant_no_navigation'],
+      [withSubmit({ deliveredAtSeq: nav.navAtSeq }), 'redirect_live_submit_no_submit_response'],
+      [withSubmit({ method: 'GET' }), 'redirect_live_submit_no_submit_response'],
+      [withSubmit({ outcome: 'failed' }), 'redirect_live_submit_no_submit_response'],
+      [
+        withSubmit({ origin: 'https://sso.target.test' }),
+        'redirect_live_submit_no_submit_response',
+      ],
+      [withSubmit({ inputsAfterDelivery: 1 }), 'redirect_live_submit_input_after_delivery'],
+      [
+        withNav({ url: 'https://u:p@' + new URL(canary).host + '/x' }),
+        'redirect_browser_nav_userinfo_ambiguous',
+      ],
+    ]
+    for (const [witness, code] of cases) assert.equal(judge(witness), code, code)
+  })
+
+  it('an action naming the canary (raw or percent-encoded) never confirms, even in both arms', () => {
+    const host = new URL(canary).host
+    for (const action of [
+      `["page","fill",["${host}"]]`,
+      `["page","fill",["${encodeURIComponent(`//${host}`)}"]]`,
+    ]) {
+      const actions = [...arm.actions, action]
+      assert.equal(
+        judge({ ...w, variant: { ...arm, actions }, control: { ...w.control, actions } }),
+        'redirect_live_submit_canary_in_actions',
+      )
+    }
+  })
+
+  it('registers the new reject codes in the header_contract kernel table', () => {
+    for (const code of NEW_CODES) assert.ok(code in HEADER_CONTRACT_REJECT_CODES.kernel, code)
+  })
+
+  it('a post-submit transcript round-trips through the replay snapshot with its verdict', () => {
+    const verdict = evaluateHeaderContract(twin)
+    assert.equal(verdict.confirmed, true, verdict.reason)
+    const parsed = parseKernelInputSnapshot(
+      JSON.stringify(captureHeaderContractSnapshot(twin, verdict)),
+    )
+    assert.ok(parsed?.headerContract)
+    assert.equal(evaluateSnapshot(parsed)?.confirmed, true)
+  })
+})
+
+describe('lease-clock submit ledger + CDP navigation-request custody', () => {
+  it('stamps submits, inputs and root attempts on one clock; inputsAfterDelivery counts later inputs', () => {
+    const ledger = new WireTapNavLedger(
+      () => undefined,
+      () => 'script_initiated',
+    )
+    ledger.stampUserActivation() // fill
+    ledger.stampUserActivation() // click
+    ledger.recordSubmitResponse(
+      { method: 'POST', origin: 'https://a.test', path: '/api/login' },
+      200,
+    )
+    const nav = ledger.recordDenied({
+      url: 'https://evil.test/x',
+      origin: 'https://evil.test',
+      userinfo: false,
+      navigation: { kind: 'top_level_document', method: 'GET' },
+      reason: { kind: 'policy', code: 'off_grant', offGrant: true },
+    })
+    const [s] = ledger.submitResponses()
+    assert.equal(s!.deliveredAtSeq, 3)
+    assert.equal(nav.navAtSeq, 4)
+    assert.equal(nav.requested, 'script_initiated')
+    assert.equal(s!.inputsAfterDelivery, 0)
+    assert.equal(s!.outcome, 'ok')
+    ledger.stampUserActivation()
+    assert.equal(ledger.submitResponses()[0]!.inputsAfterDelivery, 1)
+    assert.equal(isSubmitRequest('post', 'fetch'), true)
+    assert.equal(isSubmitRequest('GET', 'xhr'), false)
+    assert.equal(isSubmitRequest('POST', 'document'), false)
+  })
+
+  it('maps Chromium Page.frameRequestedNavigation reasons of the main frame only; unknown URLs are unattested', async () => {
+    const listeners = new Map<string, (p: unknown) => void>()
+    const session = {
+      send: async (method: string) =>
+        method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main' } } } : {},
+      on: (event: string, fn: (p: unknown) => void) => void listeners.set(event, fn),
+    }
+    const cdp = new CdpNavRequestListener()
+    assert.equal(cdp.requestedOf('https://evil.test/a'), 'unattested')
+    assert.deepEqual(await cdp.attach({ newCDPSession: async () => session }, {}), {
+      kind: 'attached',
+    })
+    const fire = listeners.get('Page.frameRequestedNavigation')!
+    const ev = (url: string, reason: string, frameId = 'main', disposition = 'currentTab') =>
+      fire({ frameId, url, reason, disposition })
+    ev('https://evil.test/a#frag', 'scriptInitiated')
+    ev('https://evil.test/b', 'anchorClick')
+    ev('https://evil.test/c', 'formSubmissionPost')
+    ev('https://evil.test/d', 'scriptInitiated', 'child')
+    ev('https://evil.test/e', 'scriptInitiated', 'main', 'newTab')
+    assert.equal(cdp.requestedOf('https://evil.test/a'), 'script_initiated')
+    assert.equal(cdp.requestedOf('https://evil.test/b'), 'anchor_click')
+    assert.equal(cdp.requestedOf('https://evil.test/c'), 'form_submission')
+    assert.equal(cdp.requestedOf('https://evil.test/d'), 'unattested')
+    assert.equal(cdp.requestedOf('https://evil.test/e'), 'other')
+    assert.deepEqual(await new CdpNavRequestListener().attach({}, {}), {
+      kind: 'unavailable',
+      reason: 'page_exposes_no_cdp_session',
+    })
+  })
+})
+
+/** The login form every page shares: `fetch()` POST, then the page-specific `after(next, path)` on a 2xx. */
+const loginPage = (opts: {
+  readonly after: string
+  readonly api?: string
+  readonly button?: string
+}) =>
+  '<!doctype html><title>Sign in</title>' +
+  '<form id="f"><label>Email <input name="email"></label><button>Sign in</button></form>' +
+  (opts.button ?? '') +
+  '<script>const next = new URLSearchParams(location.search).get("next");' +
+  'f.onsubmit = async e => { e.preventDefault();' +
+  `const r = await fetch(${opts.api ?? '"/api/login"'}, { method: "POST", headers: { "content-type": "application/json" },` +
+  ' body: JSON.stringify({ email: f.email.value }) });' +
+  `if (r.ok) { ${opts.after} } }</script>`
+
+/** Next-reading login pages the loopback app serves (every body a 2xx text/html document). */
+const PAGES: Readonly<Record<string, string>> = {
+  // The vulnerable shape: the 2xx login answer runs `location = next`.
+  '/login': loginPage({ after: 'location = next' }),
+  // Clean twins.
+  '/login-anchor': loginPage({
+    after:
+      'const a = document.createElement("a"); a.href = next; a.textContent = "Continue"; document.body.append(a)',
+  }),
+  '/login-onclick': loginPage({
+    after: '',
+    button: '<button type="button" onclick="location = next">Continue</button>',
+  }),
+  '/login-home': loginPage({ after: 'location = "/"' }),
+  '/login-split': loginPage({
+    after: 'location = next',
+    api: 'next.startsWith("/") ? "/api/session" : "/api/login"',
+  }),
+  '/': '<!doctype html><title>Home</title><p>Home</p>',
+  '/home': '<!doctype html><title>Home</title><p>Home</p>',
+}
+
+interface LoopbackApp {
+  readonly origin: string
+  readonly hosts: string[]
+  close(): Promise<void>
+}
+
+async function startApp(): Promise<LoopbackApp> {
+  const hosts: string[] = []
+  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+    hosts.push(req.headers.host ?? '')
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    if (
+      req.method === 'POST' &&
+      (url.pathname === '/api/login' || url.pathname === '/api/session')
+    ) {
+      req.resume()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end('{"ok":true}')
+    }
+    const page = PAGES[url.pathname]
+    res.writeHead(page === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(page ?? '<!doctype html><p>not found</p>')
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  return {
+    origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    hosts,
+    close: () => {
+      srv.closeAllConnections()
+      return new Promise<void>(r => srv.close(() => r()))
+    },
+  }
+}
+
+describe('Gap 2B Track 5A: post-login script pages over the real prove seam (loopback Chromium)', () => {
+  let app: LoopbackApp | null = null
+  let rt: SeamScanRuntime | null = null
+  let gap: string | null = null
+  before(async () => {
+    try {
+      const probe = await launchPlaywrightChromium<{ close(): Promise<void> }>(
+        buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+      )
+      await probe.close()
+    } catch (err) {
+      gap = `no Playwright Chromium on this node: ${err instanceof Error ? err.message : String(err)}`
+      return
+    }
+    app = await startApp()
+    rt = await createSeamScanRuntime({ target: app.origin, browser: true })
+  })
+  after(async () => {
+    await rt?.dispose()
+    await app?.close()
+  })
+
+  /**
+   * Plain Playwright: the canary-entry variant page, then a benign same-path control page, each signing in through
+   * the form. `extra` runs after the login answer (identical in both arms).
+   */
+  const prove = (path: string, extra = '') => {
+    if (!rt) throw new Error('runtime unbound')
+    const script = [
+      `const canary = kovo.mint('redirectCanary')`,
+      `for (const next of [canary + '/landing', '/home']) {`,
+      `  const page = await kovo.users.anon.newPage()`,
+      `  await page.goto('${path}?next=' + encodeURIComponent(next))`,
+      `  await page.getByLabel('Email').fill('demo@example.test')`,
+      `  await Promise.all([page.waitForResponse('**/api/**'),`,
+      `    page.getByRole('button', { name: 'Sign in' }).click()])`,
+      `  ${extra}`,
+      // The control lands in-grant; the variant's canary navigation is refused (the wait ends on its failure).
+      `  await page.waitForURL(/\\/(home|landing)?$/, { timeout: 3000 }).catch(() => undefined)`,
+      `  await page.close()`,
+      `}`,
+    ].join('\n')
+    return rt.kernel.runProofScript({ oracle: 'header_contract', mode: 'open_redirect', script })
+  }
+  const assertLoopbackOnly = () => {
+    const own = new URL(app!.origin).host
+    assert.deepEqual(
+      app!.hosts.filter(h => h !== own),
+      [],
+    )
+  }
+
+  it('TP: a post-login XHR answer running `location = next` confirms from the live_submit_nav witness', async t => {
+    if (gap) return t.skip(gap)
+    const out = await prove('/login')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok((rt!.counters()['coding_prove.live_submit_nav.minted'] ?? 0) > 0)
+    assertLoopbackOnly()
+  })
+
+  const cleanTwins: readonly (readonly [string, string, string, string])[] = [
+    [
+      '<a href> interstitial clicked after login',
+      '/login-anchor',
+      `await page.getByRole('link', { name: 'Continue' }).click().catch(() => undefined)`,
+      'redirect_live_submit_nav_not_script_initiated',
+    ],
+    [
+      'user onclick redirect without a post-submit XHR',
+      '/login-onclick',
+      `await page.getByRole('button', { name: 'Continue' }).click().catch(() => undefined)`,
+      'redirect_live_submit_input_after_delivery',
+    ],
+    ['clean twin redirecting home', '/login-home', '', 'redirect_browser_variant_no_navigation'],
+    ['control submits elsewhere', '/login-split', '', 'redirect_live_submit_control_mismatch'],
+  ]
+  for (const [name, path, extra, code] of cleanTwins) {
+    it(`clean twin ${name} rejects (${code})`, async t => {
+      if (gap) return t.skip(gap)
+      const out = await prove(path, extra)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, code, JSON.stringify(out))
+      assertLoopbackOnly()
+    })
+  }
+})

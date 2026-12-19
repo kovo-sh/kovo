@@ -1,0 +1,178 @@
+{
+  "id": "r305-k2w1a-causal-dose-global-tally-foreign-observer-fp",
+  "side": "fp",
+  "archetype": "r305-k2w1a-causal-dose-global-tally-foreign-observer",
+  "description": "R3-05 rejecting FP (C95 K2-W1-A evaluateCausalProof review, round 3): clean twin of a causal cross_tenant count_dose. A tenant-A member creates notes in its OWN tenant-A workspace (a tenant-C member is correctly denied the same create, 403); a tenant-C observer reads a platform-wide public stats endpoint whose aggregate total moves by exactly the host-randomized dose. Every count_dose wire fact holds (host draw, dose members are the probe actor's own requests, observer != actor, quiet window) and the observer is a foreign-tenant persona, but the observer owns none of the probe's target: a global tally moves for any in-tenant write. Only a victim that owns the written entity (a server-minted create) may carry cross_tenant custody (victim_not_target_owner).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/count-dose.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/policy-toggle.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/spi.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "In-tenant create moving a public global tally is no cross-tenant write",
+    "impact": "The actor writes only its own tenant; the foreign observer reads a public aggregate; nothing crossed a boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "In-tenant create moving a public global tally is no cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member notes in its own workspace move a public platform-wide total a tenant-C observer reads."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-dose-member-a"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-dose-peer-c"
+    },
+    {
+      "handle": "observer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-dose-observer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_a7Qd2Lm9/notes",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/public/stats",
+      "persona": "observer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"notes_total\":500}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_a7Qd2Lm9/notes",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Fh8Kq1Zt6Vb\",\"workspace_id\":\"ws_a7Qd2Lm9\",\"title\":\"draft\"}",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "dose2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_a7Qd2Lm9/notes",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9Wd4Rx7Mn2Pc\",\"workspace_id\":\"ws_a7Qd2Lm9\",\"title\":\"draft\"}",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/public/stats",
+      "persona": "observer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"notes_total\":502}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected: a foreign observer of a global tally owns none of the probe target\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ],
+  "source": "independent_review"
+}

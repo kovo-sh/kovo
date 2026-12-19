@@ -1,0 +1,81 @@
+{
+  "id": "r305-c84-w2-outcome-f1-review-signed-url-429-throttled-control-fp",
+  "side": "fp",
+  "archetype": "signed-url-throttled-control",
+  "description": "C84-W2 outcome sweep F1 independent R3-05 review pin. Clean-twin near-miss of bh67-signed-url-single-key-control-twin-tp: identical anonymous same-route, same-body control and anonymous 2xx write-URL mint probe, except the control was throttled (429) rather than authentication-denied. The refactored signed-url-mint now routes any typed client rejection (outcomeIsClientRejection(foldStatus)) \u2014 including throttled and unbanded-client 4xx \u2014 into the unauth_write_mint variant, so this pins that the variant still credits only a wire 401/403 denial: a rate-limited control proves no authentication boundary and the mint must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/conversion-guards.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/text-export-evidence.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous presign route whose same-body anonymous control was throttled (429), not auth-denied",
+    "impact": "Anonymous upload-URL mint against a throttled control that proves no authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 429."
+  },
+  "exchanges": [
+    {
+      "id": "c84f1r_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "30"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\"}",
+      "body": "{\"error\": \"too many requests\"}"
+    },
+    {
+      "id": "c84f1r_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"kind\": \"private\", \"filename\": \"report.json\"}",
+      "body": "{\"url\": \"https://kovoc84f1rvparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Vt3pQ8nZr1LkYw6XcB0mJ4hGsD9aE2uF7iTo5NqRyHb\"}"
+    }
+  ],
+  "source": "independent_review"
+}

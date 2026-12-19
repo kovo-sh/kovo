@@ -1,0 +1,22 @@
+{
+  "defect": "missing-role-gate",
+  "family": "intra_rbac",
+  "pk": "int-seq",
+  "roles": "member-admin",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "rsc-flight",
+  "twins": [
+    "deny-404",
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "text-plain-json",
+    "denialShape": "ok-error-envelope",
+    "idEcho": "none",
+    "idLocation": "canonical"
+  }
+}

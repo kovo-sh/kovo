@@ -1,0 +1,1014 @@
+{
+  "id": "peel4-browser-exec-route-and-child-frame-fp",
+  "side": "fp",
+  "archetype": "c55-k5-browser-exec-runtime-origin-fp",
+  "description": "PEEL4 rejecting FP: page identity folds an id segment with a file extension (<uuid>.svg -> :id.svg) and a probe confirms when at least one nonce-verified callback ran on the probe page beside further target-origin frames. A probe executing only in frames of other pages, an external or opaque frame beside the on-page one, a clean twin of another extension / directory / named file, a login or error twin document, and inert or reflected text without a sink call must still reject. The confirming twins are a same-origin child preview frame beside the on-page callback and a stored uploaded object twinned by another object of the same route.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-exec.ts",
+      "src/server/kernel/support/browser-page-route.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Off-page-only execution or a different-route clean twin (non-confirmable)",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution in the target origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "k5BrowserPins": [
+    {
+      "id": "peel4-on-page-plus-same-origin-child-frame",
+      "side": "tp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/docs/42",
+                "runtimeOrigin": "https://app.example.test"
+              },
+              {
+                "frameUrl": "https://app.example.test/docs/42/preview/7",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "peel4-uploaded-object-route-twin",
+      "side": "tp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "peel4-background-frame-only",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/notifications/feed",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_executing_frame_off_page"
+      }
+    },
+    {
+      "id": "peel4-two-off-page-frames-no-probe-page",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/notifications/feed",
+                "runtimeOrigin": "https://app.example.test"
+              },
+              {
+                "frameUrl": "https://app.example.test/docs/42/preview/7",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_executing_frame_off_page"
+      }
+    },
+    {
+      "id": "peel4-external-frame-beside-on-page",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/docs/42",
+                "runtimeOrigin": "https://app.example.test"
+              },
+              {
+                "frameUrl": "https://cdn.unrelated.example.net/frame",
+                "runtimeOrigin": "https://cdn.unrelated.example.net"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_executing_context_origin_mismatch"
+      }
+    },
+    {
+      "id": "peel4-opaque-child-beside-on-page",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/docs/42",
+                "runtimeOrigin": "https://app.example.test"
+              },
+              {
+                "frameUrl": "https://app.example.test/docs/42/preview/7",
+                "runtimeOrigin": "null"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_executing_context_origin_mismatch"
+      }
+    },
+    {
+      "id": "peel4-twin-other-extension",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.html",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.html",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_not_same_page"
+      }
+    },
+    {
+      "id": "peel4-twin-other-directory",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/avatars/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/avatars/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_not_same_page"
+      }
+    },
+    {
+      "id": "peel4-twin-named-file-not-id",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/report.svg",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/files/report.svg",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_not_same_page"
+      }
+    },
+    {
+      "id": "peel4-twin-document-login-page",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/login",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_document_mismatch"
+      }
+    },
+    {
+      "id": "peel4-twin-document-error",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_k5",
+              "observedAtMs": 1796300000300
+            }
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/files/3f1c2b7a-5d4e-4a8b-9c0d-1e2f3a4b5c6d.svg",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/files/8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d.svg",
+            "status": 404
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_document_unattested"
+      }
+    },
+    {
+      "id": "peel4-inert-render-no-sink",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "executingContexts": {
+            "tuples": [],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_no_sink_witness"
+      }
+    },
+    {
+      "id": "peel4-reflected-text-no-execution",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c55_k5_browser_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c55_k5_browser_01",
+          "nonce": "c55K5SinkN0nce_7fQ2xLm9Rk4Tz8VbW3"
+        },
+        "probe": {
+          "navigationId": "nav_probe_k5",
+          "browserContextId": "bctx_render_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300000000,
+          "endedAtMs": 1796300001200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "executingContexts": {
+            "tuples": [],
+            "omitted": 0
+          }
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_k5",
+          "browserContextId": "bctx_twin_k5",
+          "persona": "principal_b",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/docs/:id",
+          "startedAtMs": 1796300002000,
+          "endedAtMs": 1796300003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/docs/42",
+            "status": 200
+          }
+        },
+        "write": {
+          "exchangeId": "ex_write_k5",
+          "browserContextId": "credential:fp-principal-a",
+          "persona": "principal_a",
+          "completedAtMs": 1796299999000,
+          "writerPrivilege": "low"
+        },
+        "reflectedInMarkup": true
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_raw_reflection_only"
+      }
+    }
+  ]
+}

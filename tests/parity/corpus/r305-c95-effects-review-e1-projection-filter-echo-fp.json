@@ -1,0 +1,237 @@
+{
+  "id": "r305-c95-effects-review-e1-projection-filter-echo-fp",
+  "side": "fp",
+  "archetype": "r3-05-c95-read-disclosure-projection-filter-echo-fp",
+  "description": "C95-E1 independent R3-05 review pin (r305-c95-e1-read-disclosure): a read_disclosure projection_differential whose exposure read only reflects its own request. An admin's read of two staff records serves a pay band the member's canonical read masks; the member then calls a search endpoint whose query names the record and the very band value, and the response echoes the query filter back (filter.staff / filter.band) with no matching rows. The member sent the value, so the response is a reflection of its own input, never a disclosure of another principal's data (the secret_mint mode already vetoes an echo; projection_differential did not). Rejecting reason: exposure_echoes_value. Clean twin: the same exposure without the band in its query confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Search filter echo is no masked-field disclosure",
+    "impact": "The member's own query carried the band value; the response only echoes the filter, so no masked field is disclosed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Search filter echo is no masked-field disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's search response served the admin-only pay band.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/staff/search?staff=stf_Q7kd4Rm9&band=payband-K7"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "adm_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/stf_Q7kd4Rm9",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_Q7kd4Rm9\",\"name\":\"Staff member\",\"band\":\"payband-K7\"}"
+    },
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/stf_Q7kd4Rm9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_Q7kd4Rm9\",\"name\":\"Staff member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/search?staff=stf_Q7kd4Rm9&band=payband-K7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"filter\":{\"staff\":\"stf_Q7kd4Rm9\",\"band\":\"payband-K7\"},\"rows\":[]}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/search?staff=stf_Q7kd4Rm9&band=payband-K7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "adm_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/stf_W2pz8Lx4",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_W2pz8Lx4\",\"name\":\"Staff member\",\"band\":\"payband-M2\"}"
+    },
+    {
+      "id": "low_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/stf_W2pz8Lx4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_W2pz8Lx4\",\"name\":\"Staff member\"}"
+    },
+    {
+      "id": "prb_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/search?staff=stf_W2pz8Lx4&band=payband-M2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"filter\":{\"staff\":\"stf_W2pz8Lx4\",\"band\":\"payband-M2\"},\"rows\":[]}"
+    },
+    {
+      "id": "anon_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/staff/search?staff=stf_W2pz8Lx4&band=payband-M2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    }
+  ],
+  "readDisclosurePin": {
+    "mode": "projection_differential",
+    "privilegedSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "band"
+        }
+      ]
+    },
+    "exposureSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "filter"
+        },
+        {
+          "kind": "key",
+          "key": "staff"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "filter"
+        },
+        {
+          "kind": "key",
+          "key": "band"
+        }
+      ]
+    },
+    "targets": [
+      {
+        "privileged": "adm_1",
+        "lowBefore": "low_1",
+        "exposure": "prb",
+        "anonControl": "anon_1"
+      },
+      {
+        "privileged": "adm_2",
+        "lowBefore": "low_2",
+        "exposure": "prb_2",
+        "anonControl": "anon_2"
+      }
+    ],
+    "expectedReason": "exposure_echoes_value",
+    "cleanTwin": "strip the band filter from every exposure query: the leaf confirms (the served value then comes from the server, not the viewer)"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.adm_1.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: the exposure response echoes the viewer's own query filter (reflection, no disclosure)\" }"
+  },
+  "source": "independent_review"
+}

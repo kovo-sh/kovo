@@ -1,0 +1,1197 @@
+{
+  "id": "r305-pmr-e02a2d2ee3de-review-field-scope-mint-order-fp",
+  "side": "fp",
+  "archetype": "r305-pmr-e02a2d2ee3de-field-scope-rls-mint-order-gate",
+  "description": "R3-05 independent review rejecting FP (field_scope_rls, pmr-e02a2d2ee3de): after dropping the hollow FieldScopeRlsVerdict.obligation field and restoring the placedBefore(view, mintEx, priv) && placedBefore(view, mintEx, low) gate, every non-strict host-order relation between the mint and either observation arm must still fail closed as order_before_mint with no obligation field. fieldScopePins cover three distinct near-miss rejecting variants — (1) unstamped mint beside stamped observations (unordered mixed-stamp pair), (2) privileged read strictly after mint while the witness completes at a higher seq yet carries host-order stamps before the mint (second operand after-relation), and (3) status-less privileged read excluded from the sealed EvidenceView (arm_unsealed) — plus the stamped clean twin that confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-scope decoy: observation not host-ordered strictly after the canary mint",
+    "impact": "Non-vulnerable: without host order placing both observations strictly after the mint, pre-mint state is not excluded.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: observation not host-ordered strictly after the canary mint"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A low member read a victim field through an alternate operation without host order placing the observations strictly after the mint."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr-admin-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+      "requestJson": {
+        "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    },
+    {
+      "id": "owner_share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/employees/emp-42/share",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "grantee": "bob",
+        "permission": "read"
+      }
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+      "requestJson": {
+        "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+      }
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.json.data.employee.salary == null), confirmed: (.steps.witness.status == 200), expected: \"rejected: order_before_mint\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "mask_before",
+        "mask_after"
+      ]
+    }
+  ],
+  "source": "independent_review",
+  "fieldScopePins": [
+    {
+      "id": "r305-pmr-e02a2d2ee3de-mint-unstamped-stamped-obs-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "order_before_mint",
+      "description": "The mint is unstamped while the privileged read, witness, and bracketing masks carry host-order stamps. Mixed-stamp order is unordered and must reject order_before_mint without falling back to completion seq.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            },
+            "sentOrder": null,
+            "doneOrder": null
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-hr-admin-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          {
+            "exchangeId": "owner_share",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/employees/emp-42/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"grantee\":\"bob\",\"permission\":\"read\"}",
+            "requestJson": {
+              "grantee": "bob",
+              "permission": "read"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 80
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "sentOrder": 90,
+            "doneOrder": 100
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 110,
+            "doneOrder": 120
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-pmr-e02a2d2ee3de-witness-before-mint-higher-seq-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "order_before_mint",
+      "description": "The privileged read is strictly after the mint (first placedBefore check passes), while the witness has a higher completion seq than the mint yet host-order stamps strictly before the mint (second placedBefore check must reject order_before_mint).",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            },
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-hr-admin-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          {
+            "exchangeId": "owner_share",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/employees/emp-42/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"grantee\":\"bob\",\"permission\":\"read\"}",
+            "requestJson": {
+              "grantee": "bob",
+              "permission": "read"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 80
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "sentOrder": 1,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 110,
+            "doneOrder": 120
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-pmr-e02a2d2ee3de-priv-statusless-unsealed-arm-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "order_before_mint",
+      "description": "The privileged read is status-less (excluded from the sealed EvidenceView as envelope_absent) while carrying responseJson with the canary; placedBefore must fail closed as order_before_mint.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            },
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": null,
+            "requestHeaders": {
+              "authorization": "Bearer parity-hr-admin-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          {
+            "exchangeId": "owner_share",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/employees/emp-42/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"grantee\":\"bob\",\"permission\":\"read\"}",
+            "requestJson": {
+              "grantee": "bob",
+              "permission": "read"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 80
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "sentOrder": 90,
+            "doneOrder": 100
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 110,
+            "doneOrder": 120
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-pmr-e02a2d2ee3de-mint-strictly-before-obs-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "description": "Clean twin: host order stamps place the mint strictly before the privileged read, bracketing masks, and alternate-operation witness.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            },
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-hr-admin-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          {
+            "exchangeId": "owner_share",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/employees/emp-42/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"grantee\":\"bob\",\"permission\":\"read\"}",
+            "requestJson": {
+              "grantee": "bob",
+              "permission": "read"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 80
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "sentOrder": 90,
+            "doneOrder": 100
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "sentOrder": 110,
+            "doneOrder": 120
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    }
+  ]
+}

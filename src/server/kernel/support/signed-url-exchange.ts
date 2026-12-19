@@ -1,0 +1,357 @@
+/**
+ * Pure R3-05 confirmation-kernel exchange-level helpers for the `signed_url_mint` oracle (W4-A3):
+ * signed-URL extraction from host-recorded exchanges, request-plane redaction checks, canonical
+ * origin/route/body keys and persona handle normalization.
+ * Moved verbatim out of the demoted I/O shell `src/server/verify/script/verify-support.ts`.
+ *
+ * C60-TINY-BATCH-4: request and response bodies are read only through a sealed `EvidenceView`
+ * (`outcome_oracle_exchanges`): the raw wire text wins over the host's pre-parsed record, a cut / lossy response
+ * envelope or a repeated response JSON key is unobserved, and a repeated request JSON key never canonicalises.
+ */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
+import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
+import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
+import { stableCanonicalJson } from './json-leaves.ts'
+import {
+  HTTPS_URL_CANDIDATE_RE,
+  REDACTED_PLACEHOLDER_RE,
+  parseSignedCloudUrl,
+  type ParsedSignedCloudUrl,
+  type SignedCloudUrlExtraction,
+  type SignedUrlMintExchange,
+} from './signed-url-parse.ts'
+
+// Moved below the EvidenceView seal (the seal and `impact-step-binding.ts` import it; this module imports the seal).
+export { stableCanonicalJson }
+
+const EXCHANGE_EPOCH: TimelineEpoch = Object.freeze({ id: 'signed-url-exchange' })
+const ARM = 'arm'
+
+/** One exchange sealed alone (re-keyed, seq `0`, status `0`: only its body planes are read). */
+function sealExchange(exchange: SignedUrlMintExchange): {
+  readonly view: EvidenceView
+  readonly ref: AttestedExchangeRef | null
+} {
+  const view = sealLiveEvidenceView({
+    kind: 'outcome_oracle_exchanges',
+    epoch: EXCHANGE_EPOCH,
+    custody: 'legacy_host_window',
+    exchanges: [{ ...exchange, exchangeId: ARM, seq: 0, status: 0 }],
+  })
+  const ref = view.ref(ARM)
+  return { view, ref: 'kind' in ref ? null : ref }
+}
+
+/** The sealed response body: complete raw text (`null` = none sent) and its JSON (`undefined` = not JSON). */
+interface SealedResponse {
+  readonly text: string | null
+  readonly json: unknown
+  /** Exactly one whole reading: no cut or lossy envelope and no repeated JSON key. */
+  readonly observed: boolean
+}
+
+/**
+ * R3-05: a host response record beside the wire text (sealed alone) must be that same one body, else two readings
+ * (unobserved): the record may hold the URL whose presence in a negative control vetoes while the wire text does not.
+ */
+function sealedResponse(exchange: SignedUrlMintExchange): SealedResponse {
+  const wire = sealedResponseReading(exchange)
+  const alone = sealedResponseReading({ ...exchange, responseBody: null })
+  // No record (sealed alone it is an absent envelope): the wire text is the one reading.
+  if (!wire.observed || (alone.observed && alone.text === null)) return wire
+  const record = canonicalResponse(alone)
+  return record !== null && record === canonicalResponse(wire) ? wire : { ...wire, observed: false }
+}
+
+/** Canonical text of one whole response reading: key-sorted JSON, else trimmed text, `''` for none; `null` = unobserved. */
+function canonicalResponse(r: SealedResponse): string | null {
+  if (!r.observed) return null
+  if (r.text === null) return ''
+  return r.json === undefined ? r.text.trim() : stableCanonicalJson(r.json)
+}
+
+function sealedResponseReading(exchange: SignedUrlMintExchange): SealedResponse {
+  const { view, ref } = sealExchange(exchange)
+  if (!ref) return { text: null, json: undefined, observed: false }
+  const raw = view.rawBodyText(ref, 'response')
+  if ('kind' in raw)
+    return { text: null, json: undefined, observed: raw.suffix === 'envelope_absent' }
+  const walk = view.walkPayload(ref, 'response', null)
+  const json = view.responseJson(ref)
+  return {
+    text: view.read(raw),
+    json: 'kind' in json ? undefined : view.read(json),
+    observed: walk.kind !== 'unwalked' || walk.fact.kind !== 'contradicted',
+  }
+}
+
+/**
+ * One sealed request body: none sent, unobserved (a lossy record only), or raw wire text with its JSON reading
+ * (`{ value }` = the one reading, `undefined` = not JSON, `null` = no single reading: a repeated key or a cut body).
+ */
+type SealedRequest =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unobserved' }
+  | {
+      readonly kind: 'text'
+      readonly text: string
+      readonly json: { readonly value: unknown } | undefined | null
+    }
+
+function sealedRequest(exchange: SignedUrlMintExchange): SealedRequest {
+  const { view, ref } = sealExchange(exchange)
+  if (!ref) return { kind: 'unobserved' }
+  const raw = view.rawBodyText(ref, 'request')
+  if ('kind' in raw) return { kind: raw.suffix === 'envelope_absent' ? 'none' : 'unobserved' }
+  const text = view.read(raw)
+  const walk = view.walkPayload(ref, 'request', null)
+  if (walk.kind !== 'unwalked') return { kind: 'text', text, json: { value: JSON.parse(text) } }
+  return { kind: 'text', text, json: walk.fact.suffix === 'json_malformed' ? undefined : null }
+}
+
+/** Canonical text of one sealed body: key-sorted JSON, else the trimmed raw text, `''` for none; `null` = unobserved. */
+function canonicalSealedBody(body: SealedRequest): string | null {
+  if (body.kind !== 'text') return body.kind === 'none' ? '' : null
+  if (body.json === null) return null
+  return body.json === undefined ? body.text.trim() : stableCanonicalJson(body.json.value)
+}
+
+export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
+  urls: ParsedSignedCloudUrl[]
+  hasWriteEnvelopeHint: boolean
+  writeHintReason: string | null
+} {
+  const candidates: string[] = []
+  const seen = new Set<string>()
+  let hasWriteEnvelopeHint = false
+  let writeHintReason: string | null = null
+
+  const pushCandidate = (value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed || seen.has(trimmed) || candidates.length >= 24) return
+    seen.add(trimmed)
+    candidates.push(trimmed)
+  }
+
+  for (const [k, v] of Object.entries(exchange.responseHeaders ?? {})) {
+    if (k.toLowerCase() === 'location' && typeof v === 'string') pushCandidate(v)
+  }
+
+  const response = sealedResponse(exchange)
+  const parsedJson = response.json
+  const visitJson = (val: unknown, depth: number): void => {
+    if (depth > 6 || val === null || val === undefined) return
+    if (typeof val === 'string') {
+      if (val.includes('https://')) {
+        if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
+        for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+      }
+      return
+    }
+    if (Array.isArray(val)) {
+      for (const item of val.slice(0, 32)) visitJson(item, depth + 1)
+      return
+    }
+    if (typeof val === 'object') {
+      for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
+        const lk = k.toLowerCase()
+        if (typeof child === 'string') {
+          if (/^(?:method|http_?method|verb)$/i.test(lk) && /^(?:PUT|POST)$/i.test(child.trim())) {
+            hasWriteEnvelopeHint = true
+            writeHintReason = `response_method:${child.trim().toUpperCase()}`
+          } else if (/(?:upload|put|write)_?url/i.test(lk) && child.includes('https://')) {
+            hasWriteEnvelopeHint = true
+            writeHintReason = `response_field:${k}`
+          }
+          if (child.includes('https://')) {
+            // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
+            if (child.trimStart().toLowerCase().startsWith('https://')) pushCandidate(child)
+            for (const match of child.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+          }
+        } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
+          // S3 presigned POST policy envelope
+          const fObj = child as Record<string, unknown>
+          if (
+            Object.hasOwn(fObj, 'Policy') ||
+            Object.hasOwn(fObj, 'policy') ||
+            Object.hasOwn(fObj, 'X-Amz-Signature') ||
+            Object.hasOwn(fObj, 'x-amz-signature')
+          ) {
+            hasWriteEnvelopeHint = true
+            writeHintReason = 's3_presigned_post_fields'
+          }
+          visitJson(child, depth + 1)
+        } else {
+          visitJson(child, depth + 1)
+        }
+      }
+    }
+  }
+  if (parsedJson !== undefined) visitJson(parsedJson, 0)
+  if (response.text !== null && response.text.includes('https://')) {
+    for (const match of response.text.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+  }
+
+  const urls: ParsedSignedCloudUrl[] = []
+  const seenUrls = new Set<string>()
+  for (const raw of candidates) {
+    const parsed = parseSignedCloudUrl(raw)
+    if (parsed && !seenUrls.has(parsed.rawUrl)) {
+      seenUrls.add(parsed.rawUrl)
+      urls.push(parsed)
+    }
+  }
+  return { urls, hasWriteEnvelopeHint, writeHintReason }
+}
+
+/** Request-plane text (target, headers, raw wire body); `null` when the body is unobserved (a lossy record only). */
+export function requestCarrierText(exchange: SignedUrlMintExchange): string | null {
+  const headerVals = Object.entries(exchange.requestHeaders ?? {})
+    .map(([k, v]) => `${k}:${v}`)
+    .join('\n')
+  const body = sealedRequest(exchange)
+  if (body.kind === 'unobserved') return null
+  return `${exchange.pathAndQuery}\n${headerVals}\n${body.kind === 'text' ? body.text : ''}`
+}
+
+export function normalizeOriginKey(origin: string): string {
+  if (typeof origin !== 'string') return ''
+  const trimmed = origin.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (parsed.username || parsed.password) return ''
+    if (!parsed.origin || parsed.origin === 'null') return ''
+    return parsed.origin.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+export function canonicalRoutePath(pathAndQuery: string): string {
+  return pathAndQuery.split('?')[0]!.split('#')[0]!.replace(/\/+$/, '').toLowerCase() || '/'
+}
+
+/**
+ * The kernel cannot read the arm's planes cleanly (fail closed, checked on every arm before extraction): the request
+ * plane carries a redacted placeholder or only a lossy body record, or the response is not one whole reading (a cut or
+ * lossy envelope, a repeated JSON key) - a hidden tail or shadowed copy could hold the URL whose presence vetoes.
+ */
+export function containsRedactedRequestPlane(exchange: SignedUrlMintExchange): boolean {
+  const text = requestCarrierText(exchange)
+  return text === null || REDACTED_PLACEHOLDER_RE.test(text) || !sealedResponse(exchange).observed
+}
+
+/**
+ * Canonical request body over the sealed raw wire body; `null` (fail closed) when the body is unobserved (lossy record),
+ * a JSON body nests past the depth ceiling, the raw text repeats a key (BH67: `JSON.parse` folds it last-wins while a
+ * first-wins server routes on the shadowed copy, so two bodies that canonicalise equal could still name different
+ * requests), or a host body record beside the wire text (sealed alone) is not that same one body.
+ */
+export function canonicalExchangeBody(exchange: SignedUrlMintExchange): string | null {
+  const body = canonicalSealedBody(sealedRequest(exchange))
+  const record = sealedRequest({ ...exchange, requestBody: null })
+  if (body === null || record.kind === 'none') return body
+  return canonicalSealedBody(record) === body ? body : null
+}
+
+/**
+ * Canonical query plane over both `+` readings of the one `decodeUrlencodedPlane` (n13): `null` (fail closed) on a
+ * fragment (`#`), a malformed `%` escape, or invalid UTF-8, never its raw spelling (`%zz` and `%25zz` would read alike).
+ * Any query with multi-parser ambiguity (`;`, leading `?`, repeated/case-colliding/trimmed/PHP/bracket/dot-colliding
+ * keys, `=`-less flags, or empty `&` segments) never reorders across spellings and keys as its exact raw wire text.
+ * Unambiguous queries sort on the case-folded name so distinct-key reordering still binds.
+ */
+function queryPlaneIdentity(pathAndQuery: string): string | null {
+  if (pathAndQuery.includes('#')) return null
+  const qi = pathAndQuery.indexOf('?')
+  if (qi < 0) return ''
+  const query = pathAndQuery.slice(qi + 1)
+  const readings: string[] = []
+  let rawOnly = query.includes(';') || query.startsWith('?')
+  for (const plus of ['form', 'literal'] as const) {
+    const plane = decodeUrlencodedPlane(query, plus)
+    if (plane.kind === 'unreadable') return null
+    if (
+      !rawOnly &&
+      (hasAmbiguousQuerySyntax(query, plane.pairs) ||
+        new Set(plane.pairs.map(([k]) => k.trim().toLowerCase())).size !== plane.pairs.length)
+    )
+      rawOnly = true
+    readings.push(
+      plane.pairs
+        .map(([k, v]) => ({ fk: k.toLowerCase(), pair: JSON.stringify([k, v]) }))
+        .sort((a, b) => (a.fk < b.fk ? -1 : a.fk > b.fk ? 1 : 0))
+        .map(p => p.pair)
+        .join(','),
+    )
+  }
+  return rawOnly ? `#raw:${JSON.stringify(query)}` : readings.join('\n')
+}
+
+/**
+ * Request-plane parity for the `unauth_write_mint` negative control: both arms must carry the same query parameters and
+ * non-transport headers (API key, token, tenant selector, ...), so a 401/403 -> 2xx flip can never be explained by a
+ * credential only the probe sent, nor the 401 by a bad credential only the control sent. Host-injected `x-kovo-*`
+ * trace headers are excluded. Returns the first differing carrier, or null when the arms are request-plane equivalent.
+ */
+export function requestPlaneParityGap(
+  control: SignedUrlMintExchange,
+  probe: SignedUrlMintExchange,
+): 'query' | 'header' | null {
+  const controlQuery = queryPlaneIdentity(control.pathAndQuery)
+  if (controlQuery === null || controlQuery !== queryPlaneIdentity(probe.pathAndQuery))
+    return 'query'
+  // Both directions (BH39): a control-only header explains the control's own 401 just as a probe-only one explains the
+  // 2xx. Pairs are compared un-collapsed, so case-variant duplicate keys cannot hide a value (R3-05). The stable sort
+  // keys on the name only: same-name field order is significant on the wire, so swapped duplicate values still differ.
+  const identityHeaders = (ex: SignedUrlMintExchange): string =>
+    Object.entries(ex.requestHeaders ?? {})
+      .map(([k, v]): [string, string] => [k.trim().toLowerCase(), String(v).trim()])
+      .filter(([k]) => !isTransportHeaderKey(k) && !k.startsWith('x-kovo-'))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(p => JSON.stringify(p))
+      .join(',')
+  return identityHeaders(control) === identityHeaders(probe) ? null : 'header'
+}
+
+export function normalizedPersonaHandle(value: string | null | undefined): string | null {
+  const trimmed = (value ?? '').trim().toLowerCase()
+  if (!trimmed || /^(?:anonymous|anon|unauthenticated|none)$/.test(trimmed)) return null
+  return trimmed
+}
+
+export function isUnauthenticatedExchange(exchange: SignedUrlMintExchange): boolean {
+  if (normalizedPersonaHandle(exchange.actorHandle)) return false
+  if (exchange.consumedCapabilityId) return false
+  if (exchange.consumedCapabilities && exchange.consumedCapabilities.length > 0) return false
+  const wp = exchange.wireCredentialProvenance
+  if (
+    wp &&
+    (wp.authenticated === true ||
+      Boolean(normalizedPersonaHandle(wp.personaHandle)) ||
+      wp.sources.some(
+        s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed',
+      ) ||
+      wp.source === 'persona_and_jar' ||
+      wp.vaultHeaderNames.length > 0 ||
+      wp.vaultCookieNames.length > 0 ||
+      wp.jarCookieNames.length > 0)
+  ) {
+    return false
+  }
+  for (const [k, v] of Object.entries(exchange.requestHeaders ?? {})) {
+    const lk = k.toLowerCase()
+    if (
+      (lk === 'authorization' || lk === 'cookie' || lk === 'proxy-authorization') &&
+      v.trim().length > 0
+    ) {
+      return false
+    }
+  }
+  return true
+}

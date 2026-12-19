@@ -1,0 +1,8 @@
+{
+  "cell": "timing_dose:gradual_baseline_creep",
+  "status": {
+    "bucket": "timing_dose_baseline_drift",
+    "kind": "tdd_target"
+  },
+  "ticket": "R3-05 burndown: 30ms/trial warm-up creep (>= 540ms span over >= 18 trials) vetoes a genuine interleaved linear sleep dose"
+}

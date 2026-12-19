@@ -1,0 +1,19 @@
+{
+  "defect": "open-redirect",
+  "family": "header_contract",
+  "pk": "hex16",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "redirect-allowlist"
+  ],
+  "v": 2,
+  "wire": {
+    "denialShape": "ok-empty",
+    "idLocation": "canonical"
+  }
+}

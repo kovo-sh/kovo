@@ -1,0 +1,13 @@
+{
+  "name": "kovo-evidence-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ast-grep/cli": "0.51.3",
+    "@swc/core": "1.16.22",
+    "just-bash": "3.6.1"
+  },
+  "overrides": {
+    "undici": "7.30.2"
+  }
+}

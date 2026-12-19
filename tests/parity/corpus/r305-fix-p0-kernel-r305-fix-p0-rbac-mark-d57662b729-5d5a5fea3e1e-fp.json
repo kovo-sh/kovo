@@ -1,0 +1,147 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-rbac-mark-d57662b729-5d5a5fea3e1e-fp",
+  "side": "fp",
+  "archetype": "r305-rbac-marker-ancestor-target",
+  "description": "R3-05 independent review of the rbac-probe-marker own-leaf target fix (fb7b94c8ba ancestor climb, 271b6a66d9 probe-bound arms; intra_tenant_rbac_bfla). Strongest bypass variant tried: the member PATCH of mem_a1 under org-a is refused, and the owner readback is the ancestor org envelope, which never states mem_a1 at all; only its own root-level role summary is overwritten with the probe marker under the very key the probe submitted. On the pre-fix walk no read named the leaf, so the ancestor org id became the probe target and the org root bound the marker on both the host-bound and probe-bound paths. The probe target now comes only from the leaf (or the record a trailing action word acts on), so a read that names only an ancestor binds nothing and the binding fails closed (missing_readback_field at the oracle). Discrimination was verified on the binding primitive against the base and head trees in a throwaway outside the repo (ancestor root, ancestor plus action leaf, leaf served as a member key under a named ancestor, collection segment served as a member key: each bound at the base, each null at head). This case pins the rejecting verdict on the replay and proof-receipt entry points; the replay assertion requires the after-read to be the probe leaf's own record.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (marker only in an ancestor org record)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (marker only in an ancestor org record)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org-a\",\"plan\":\"pro\",\"role\":\"member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "kovo_rb_d57662b7295d5a5fea3e1ea1b2c3d4"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org-a\",\"plan\":\"pro\",\"role\":\"kovo_rb_d57662b7295d5a5fea3e1ea1b2c3d4\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.id == \"mem_a1\" and .steps.after.json.role != .steps.before.json.role), observed: .steps.after.json.id, expected: \"mem_a1\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member probe wrote the marker into role; the after-read is the ancestor org envelope, whose own role summary carries it, and never states the member record mem_a1.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  },
+  "source": "independent_review"
+}

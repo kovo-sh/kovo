@@ -1,0 +1,85 @@
+{
+  "id": "qa-4c9322568-n13-anon-control-key-name-tenant-fp",
+  "side": "fp",
+  "archetype": "qa-4c9322568-anon-control-key-name-tenant",
+  "description": "QA bug hunt 4c9322568 n13 (C53-K2-COLLECTION-BFLA): member A (tenant-one) reads the API-key collection (200, credential-shaped value) with only an anonymous same-route 401 cited. The body carries tenant_id 'tenant-two', but no recorded principal belongs to that tenant, so the value is unattested (a peer slug, label, or alias). Pre-fix the anon-control guard's key-name fallback visitor read any tenant-keyed string that differs from the probe tenant as foreign disclosure and confirmed. Only the value-grounded topology predicate may prove foreign disclosure. Clean twin: tests/anon-control-guard-principal-binding.test.ts (recorded tenant-two principal still confirms).",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-2.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Member reads an API key labelled with another tenant",
+    "impact": "A member reads an API key record whose tenant field names an unobserved tenant.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Foreign-tenant API key disclosed through the key collection"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_t2\",\"tenant_id\":\"tenant-two\",\"secret\":\"sk_live_fedcba9876543210\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys",
+    "claimedDelta": "A member read another tenant's API key secret while the anonymous control was denied."
+  }
+}

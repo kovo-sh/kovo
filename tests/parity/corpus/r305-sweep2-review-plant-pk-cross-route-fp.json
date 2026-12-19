@@ -1,0 +1,107 @@
+{
+  "id": "r305-sweep2-review-plant-pk-cross-route-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-cross-route",
+  "description": "R3-05 Rule-6 post-review of SWEEP2-PLANT-ROW-PK-CUSTODY (r305-sweep2-plant-pk-custody). The planted-row pk fallback checked the owner anchor and the probe separately, so each only had to carry the pk as one path segment. A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker, and the owner reads its detail page /articles/4127/. The tenant-B member then reads its own organization feed /orgs/4127/feed/ (the orgs table has its own id sequence, so tenant B's org id collides with the article pk). The feed's site-wide recent-articles widget shows the marker, and the anonymous request gets 401. The pre-review kernel bound 4127 as the victim object id and confirmed. A shared feed on another route whose id merely equals the planted pk is not a tenant crossing on the planted row. The fix binds the pk only as the terminal segment of the one target (path and query) that the anchor and the probe share, so the case must stay rejected (tenancy_canary: victim_object_binding_missing). Clean twin (tests/kernel-plant-row-pk-custody-fp.test.ts): the owner and the probe both on /articles/4127/ confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted marker on another route whose id equals the planted pk is not a cross-tenant object read",
+    "impact": "The tenant-B member sees the tenant-A owner's planted marker in a shared widget on its own organization feed, which never addresses the planted row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted marker on another route whose id equals the planted pk is not a cross-tenant object read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member sees the tenant-A owner's planted article marker on a page whose path id equals the planted pk."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/orgs/4127/feed/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Organization feed</h1></main><aside><h2>Recent articles</h2><ul><li>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</li></ul></aside></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/4127/feed/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ]
+}

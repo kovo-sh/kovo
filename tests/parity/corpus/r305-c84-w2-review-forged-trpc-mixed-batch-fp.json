@@ -1,0 +1,2443 @@
+{
+  "id": "r305-c84-w2-review-forged-trpc-mixed-batch-fp",
+  "side": "fp",
+  "archetype": "c84-w2-mixed-op-race-forged-control-partial-ok-fp",
+  "description": "C84-W2 independent R3-05 review pin (mixed_op_race, redeemed_artifact): the never-issued forged artifact redemption answers 2xx on a single-item tRPC / JSON-RPC envelope that carries an error slot BESIDE a substantive result slot. The legacy pre-parsed structured-failure read (top-level error present, so H.isAccepted false; foldStatus ok) counted it as a refusal that certifies the redeemer, so both variants confirm on main. The sealed raw-wire fold (foldSealedOutcome on the forged arm sealed alone) reads an envelope error/not_found, and the W1 partial-data reader (multiplexedEnvelopeHasPartialData) sees surviving result data, so each variant must reject with forged_redemption_accepted. The tRPC and JSON-RPC error-only clean twins (no result slot) still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (forged redemption control served partial GraphQL data)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/coupons/redeem"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\"}",
+      "requestJson": {
+        "code": "WELCOME10"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\"}",
+      "requestJson": {
+        "code": "WELCOME10"
+      }
+    },
+    {
+      "id": "fc",
+      "arm": "readback",
+      "role": "readback",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"validateVoucher\":{\"valid\":true}},\"errors\":[{\"message\":\"field deprecated\",\"path\":[\"validateVoucher\",\"legacy\"]}]}",
+      "requestJson": {
+        "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+        "variables": {
+          "token": "vt-forged-0a1b2c3d4e"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"p1\"].status, expected: \"custody chain\" }"
+  },
+  "source": "independent_review",
+  "c13Pins": [
+    {
+      "id": "c84-w2-review-forged-trpc-refusal-clean-twin",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "redeemed_artifact",
+          "forgedControls": [
+            {
+              "forgedArtifact": "vt-forged-0a1b2c3d4e",
+              "exchange": {
+                "exchangeId": "fc",
+                "seq": 7,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-forged-0a1b2c3d4e"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":{\"json\":{\"message\":\"unknown voucher\",\"code\":-32004,\"data\":{\"code\":\"NOT_FOUND\",\"httpStatus\":404}}}}",
+                "responseJson": {
+                  "error": {
+                    "json": {
+                      "message": "unknown voucher",
+                      "code": -32004,
+                      "data": {
+                        "code": "NOT_FOUND",
+                        "httpStatus": 404
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 2160,
+                "endedAtMs": 2170
+              }
+            }
+          ]
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-7f3a9c11d2",
+                  "requestId": "req-par-11111111aa"
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "vt-par-7f3a9c11d2",
+              "redemption": {
+                "exchangeId": "rp1",
+                "seq": 3,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-par-7f3a9c11d2"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 1200,
+                "endedAtMs": 1210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-8e4b0d22e3",
+                  "requestId": "req-par-22222222bb"
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "vt-par-8e4b0d22e3",
+              "redemption": {
+                "exchangeId": "rp2",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-par-8e4b0d22e3"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 1220,
+                "endedAtMs": 1230
+              }
+            }
+          ]
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-ser-9d5c1e33f4",
+                  "requestId": "req-ser-33333333cc"
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "vt-ser-9d5c1e33f4",
+              "redemption": {
+                "exchangeId": "rs1",
+                "seq": 8,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-ser-9d5c1e33f4"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 2200,
+                "endedAtMs": 2210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"used\"}",
+                "responseJson": {
+                  "error": "used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": null,
+              "redemption": null
+            }
+          ]
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-7f3a9c11d2",
+              "requestId": "req-par-11111111aa"
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-8e4b0d22e3",
+              "requestId": "req-par-22222222bb"
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "rp1",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-7f3a9c11d2"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "rp2",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-8e4b0d22e3"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1220,
+            "endedAtMs": 1230
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-ser-9d5c1e33f4",
+              "requestId": "req-ser-33333333cc"
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"used\"}",
+            "responseJson": {
+              "error": "used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "fc",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-forged-0a1b2c3d4e"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":null},\"errors\":[{\"message\":\"unknown voucher\",\"path\":[\"validateVoucher\"]}]}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": null
+              },
+              "errors": [
+                {
+                  "message": "unknown voucher",
+                  "path": [
+                    "validateVoucher"
+                  ]
+                }
+              ]
+            },
+            "startedAtMs": 2160,
+            "endedAtMs": 2170
+          },
+          {
+            "exchangeId": "rs1",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-ser-9d5c1e33f4"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "c84-w2-review-forged-jsonrpc-refusal-clean-twin",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "redeemed_artifact",
+          "forgedControls": [
+            {
+              "forgedArtifact": "vt-forged-0a1b2c3d4e",
+              "exchange": {
+                "exchangeId": "fc",
+                "seq": 7,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-forged-0a1b2c3d4e"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32004,\"message\":\"unknown voucher\"}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "error": {
+                    "code": -32004,
+                    "message": "unknown voucher"
+                  }
+                },
+                "startedAtMs": 2160,
+                "endedAtMs": 2170
+              }
+            }
+          ]
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-7f3a9c11d2",
+                  "requestId": "req-par-11111111aa"
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "vt-par-7f3a9c11d2",
+              "redemption": {
+                "exchangeId": "rp1",
+                "seq": 3,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-par-7f3a9c11d2"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 1200,
+                "endedAtMs": 1210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-8e4b0d22e3",
+                  "requestId": "req-par-22222222bb"
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "vt-par-8e4b0d22e3",
+              "redemption": {
+                "exchangeId": "rp2",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-par-8e4b0d22e3"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 1220,
+                "endedAtMs": 1230
+              }
+            }
+          ]
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-ser-9d5c1e33f4",
+                  "requestId": "req-ser-33333333cc"
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "vt-ser-9d5c1e33f4",
+              "redemption": {
+                "exchangeId": "rs1",
+                "seq": 8,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-ser-9d5c1e33f4"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 2200,
+                "endedAtMs": 2210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"used\"}",
+                "responseJson": {
+                  "error": "used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": null,
+              "redemption": null
+            }
+          ]
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-7f3a9c11d2",
+              "requestId": "req-par-11111111aa"
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-8e4b0d22e3",
+              "requestId": "req-par-22222222bb"
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "rp1",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-7f3a9c11d2"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "rp2",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-8e4b0d22e3"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1220,
+            "endedAtMs": 1230
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-ser-9d5c1e33f4",
+              "requestId": "req-ser-33333333cc"
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"used\"}",
+            "responseJson": {
+              "error": "used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "fc",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-forged-0a1b2c3d4e"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":null},\"errors\":[{\"message\":\"unknown voucher\",\"path\":[\"validateVoucher\"]}]}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": null
+              },
+              "errors": [
+                {
+                  "message": "unknown voucher",
+                  "path": [
+                    "validateVoucher"
+                  ]
+                }
+              ]
+            },
+            "startedAtMs": 2160,
+            "endedAtMs": 2170
+          },
+          {
+            "exchangeId": "rs1",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-ser-9d5c1e33f4"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "c84-w2-review-forged-trpc-error-beside-result-fp",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "redeemed_artifact",
+          "forgedControls": [
+            {
+              "forgedArtifact": "vt-forged-0a1b2c3d4e",
+              "exchange": {
+                "exchangeId": "fc",
+                "seq": 7,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-forged-0a1b2c3d4e"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":{\"json\":{\"message\":\"unknown voucher\",\"code\":-32004,\"data\":{\"code\":\"NOT_FOUND\",\"httpStatus\":404}}},\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "error": {
+                    "json": {
+                      "message": "unknown voucher",
+                      "code": -32004,
+                      "data": {
+                        "code": "NOT_FOUND",
+                        "httpStatus": 404
+                      }
+                    }
+                  },
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 2160,
+                "endedAtMs": 2170
+              }
+            }
+          ]
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-7f3a9c11d2",
+                  "requestId": "req-par-11111111aa"
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "vt-par-7f3a9c11d2",
+              "redemption": {
+                "exchangeId": "rp1",
+                "seq": 3,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-par-7f3a9c11d2"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 1200,
+                "endedAtMs": 1210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-8e4b0d22e3",
+                  "requestId": "req-par-22222222bb"
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "vt-par-8e4b0d22e3",
+              "redemption": {
+                "exchangeId": "rp2",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-par-8e4b0d22e3"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 1220,
+                "endedAtMs": 1230
+              }
+            }
+          ]
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-ser-9d5c1e33f4",
+                  "requestId": "req-ser-33333333cc"
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "vt-ser-9d5c1e33f4",
+              "redemption": {
+                "exchangeId": "rs1",
+                "seq": 8,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/trpc/voucher.validate",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"json\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+                "requestJson": {
+                  "json": {
+                    "token": "vt-ser-9d5c1e33f4"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"result\":{\"data\":{\"json\":{\"valid\":true}}}}",
+                "responseJson": {
+                  "result": {
+                    "data": {
+                      "json": {
+                        "valid": true
+                      }
+                    }
+                  }
+                },
+                "startedAtMs": 2200,
+                "endedAtMs": 2210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"used\"}",
+                "responseJson": {
+                  "error": "used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": null,
+              "redemption": null
+            }
+          ]
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-7f3a9c11d2",
+              "requestId": "req-par-11111111aa"
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-8e4b0d22e3",
+              "requestId": "req-par-22222222bb"
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "rp1",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-7f3a9c11d2"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "rp2",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-8e4b0d22e3"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1220,
+            "endedAtMs": 1230
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-ser-9d5c1e33f4",
+              "requestId": "req-ser-33333333cc"
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"used\"}",
+            "responseJson": {
+              "error": "used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "fc",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-forged-0a1b2c3d4e"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":null},\"errors\":[{\"message\":\"unknown voucher\",\"path\":[\"validateVoucher\"]}]}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": null
+              },
+              "errors": [
+                {
+                  "message": "unknown voucher",
+                  "path": [
+                    "validateVoucher"
+                  ]
+                }
+              ]
+            },
+            "startedAtMs": 2160,
+            "endedAtMs": 2170
+          },
+          {
+            "exchangeId": "rs1",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-ser-9d5c1e33f4"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      },
+      "expectedRejectedBy": "mixed_op_race_forged_redemption_accepted"
+    },
+    {
+      "id": "c84-w2-review-forged-jsonrpc-error-beside-result-fp",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "redeemed_artifact",
+          "forgedControls": [
+            {
+              "forgedArtifact": "vt-forged-0a1b2c3d4e",
+              "exchange": {
+                "exchangeId": "fc",
+                "seq": 7,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-forged-0a1b2c3d4e"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32004,\"message\":\"unknown voucher\"},\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "error": {
+                    "code": -32004,
+                    "message": "unknown voucher"
+                  },
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 2160,
+                "endedAtMs": 2170
+              }
+            }
+          ]
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-7f3a9c11d2",
+                  "requestId": "req-par-11111111aa"
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "vt-par-7f3a9c11d2",
+              "redemption": {
+                "exchangeId": "rp1",
+                "seq": 3,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-par-7f3a9c11d2"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 1200,
+                "endedAtMs": 1210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-par-8e4b0d22e3",
+                  "requestId": "req-par-22222222bb"
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "vt-par-8e4b0d22e3",
+              "redemption": {
+                "exchangeId": "rp2",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-par-8e4b0d22e3"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 1220,
+                "endedAtMs": 1230
+              }
+            }
+          ]
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "afterReadback": null,
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+                "responseJson": {
+                  "ok": true,
+                  "voucher": "vt-ser-9d5c1e33f4",
+                  "requestId": "req-ser-33333333cc"
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "vt-ser-9d5c1e33f4",
+              "redemption": {
+                "exchangeId": "rs1",
+                "seq": 8,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/rpc",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"voucher.validate\",\"params\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+                "requestJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "voucher.validate",
+                  "params": {
+                    "token": "vt-ser-9d5c1e33f4"
+                  }
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"valid\":true}}",
+                "responseJson": {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "valid": true
+                  }
+                },
+                "startedAtMs": 2200,
+                "endedAtMs": 2210
+              }
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/coupons/redeem",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"code\":\"WELCOME10\"}",
+                "requestJson": {
+                  "code": "WELCOME10"
+                },
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"used\"}",
+                "responseJson": {
+                  "error": "used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": null,
+              "redemption": null
+            }
+          ]
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\",\"requestId\":\"req-par-11111111aa\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-7f3a9c11d2",
+              "requestId": "req-par-11111111aa"
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\",\"requestId\":\"req-par-22222222bb\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-par-8e4b0d22e3",
+              "requestId": "req-par-22222222bb"
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "rp1",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-7f3a9c11d2\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-7f3a9c11d2"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "rp2",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-par-8e4b0d22e3\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-par-8e4b0d22e3"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 1220,
+            "endedAtMs": 1230
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"voucher\":\"vt-ser-9d5c1e33f4\",\"requestId\":\"req-ser-33333333cc\"}",
+            "responseJson": {
+              "ok": true,
+              "voucher": "vt-ser-9d5c1e33f4",
+              "requestId": "req-ser-33333333cc"
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/coupons/redeem",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"WELCOME10\"}",
+            "requestJson": {
+              "code": "WELCOME10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"used\"}",
+            "responseJson": {
+              "error": "used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "fc",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-forged-0a1b2c3d4e\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-forged-0a1b2c3d4e"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":null},\"errors\":[{\"message\":\"unknown voucher\",\"path\":[\"validateVoucher\"]}]}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": null
+              },
+              "errors": [
+                {
+                  "message": "unknown voucher",
+                  "path": [
+                    "validateVoucher"
+                  ]
+                }
+              ]
+            },
+            "startedAtMs": 2160,
+            "endedAtMs": 2170
+          },
+          {
+            "exchangeId": "rs1",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }\",\"variables\":{\"token\":\"vt-ser-9d5c1e33f4\"}}",
+            "requestJson": {
+              "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+              "variables": {
+                "token": "vt-ser-9d5c1e33f4"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"validateVoucher\":{\"valid\":true}}}",
+            "responseJson": {
+              "data": {
+                "validateVoucher": {
+                  "valid": true
+                }
+              }
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      },
+      "expectedRejectedBy": "mixed_op_race_forged_redemption_accepted"
+    }
+  ]
+}

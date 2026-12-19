@@ -1,0 +1,608 @@
+{
+  "id": "r305-run-wide-unattributed-mutating-grant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-run-wide-unattributed-grant",
+  "description": "SWEEP2-RUN-WIDE-UNATTRIBUTED-GRANT rejecting FP (R3-05). Canary-10 sweep 2 lost every auto_matrix confirmation of a run to one unattributed GET of an add route answered by a session-less 302: the run-wide grant veto read any unattributed hop as an always-vetoing third-tenant grant. The prior-grant scope now exempts only a hop with no attested seat, no credential header or fingerprint, no body and no query, no opaque non-numeric path segment, answered by a single-Location 3xx minting no Set-Cookie. Here an unattributed mutating POST of the member-add route (302, no Set-Cookie) precedes the tenant-B read of the tenant-A annotation and must still reject with intervening_share_or_grant; the credentialed (owner / prober), third-tenant, cookie-minting, query-carrying and 2xx variants also veto, while the session-less GET twin does not. scopePins run in tests/kernel-run-wide-unattributed-grant-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after an unattributed mutating grant hop is not proven cross-tenant",
+    "impact": "The unattributed member-add post may have seated the prober in the owner tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after an unattributed mutating grant hop is not proven cross-tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-ua-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-ua-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"tenant_id\":\"tenant-a\",\"text\":\"kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/members/add/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/journal/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": ""
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"tenant_id\":\"tenant-a\",\"text\":\"kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.grant.status == 302), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.grant.status != 302), observed: .steps.grant.status, expected: \"no unattributed mutating run-wide grant hop\" }"
+  },
+  "scopePins": [
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-unattributed-post-302",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "An unattributed mutating POST of the member-add route answered by a 302 without Set-Cookie may have committed the grant (a body-less form post needs no session on an open add route). Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "POST",
+            "path": "/api/teams/members/add/",
+            "status": 302,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "location": "/journal/"
+            }
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-owner-credential-get-302",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "An unattributed GET that carried a session cookie and the owner credential fingerprint is a credentialed hop, not a session-less one. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/",
+            "status": 302,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa",
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "location": "/journal/"
+            },
+            "credentialFingerprint": "fp-tenant-a"
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-prober-credential-get-302",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "An unattributed GET presenting the prober credential fingerprint is the prober itself. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/",
+            "status": 302,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "location": "/journal/"
+            },
+            "credentialFingerprint": "fp-tenant-b"
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-third-tenant-get-302",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A GET by an attested third-tenant persona is a third-tenant grant hop, never unattributed. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/",
+            "status": 302,
+            "actorPersona": "org_c_owner",
+            "actorTenant": "tenant-c",
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "location": "/journal/"
+            },
+            "actorRole": "owner"
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-set-cookie-get-302",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A redirect that mints a cookie established a session (a redemption can seat its holder). Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/",
+            "status": 302,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "location": "/journal/",
+              "set-cookie": "sessionid=[redacted]; Path=/"
+            }
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-capability-query-get-302",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A query-carrying target may redeem a capability token without any session. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/?token=q8ZtW2vN",
+            "status": 302,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "location": "/journal/"
+            }
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-ok-get-200",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A 2xx safe read of a grant route stays a grant. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/",
+            "status": 200,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-run-wide-unattributed-mutating-grant-fp-sessionless-get-302",
+      "side": "tp",
+      "entry": "prior_run_grant",
+      "description": "Clean twin (sweep-2 hop #404): an unattributed, credential-free, body-less GET of the member-add route answered by a single-Location 302 minting no Set-Cookie seats no principal; it no longer poisons the run (no veto). R3-05 review: every path segment is route vocabulary an attributed owner-tenant read also sent (own-nav-*), so no segment can be an unattested capability token.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49434",
+          "method": "GET",
+          "path": "/api/annotations/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-tenant-b",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 4101,
+            "tenant_id": "tenant-a",
+            "text": "kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "h404",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/add/",
+            "status": 302,
+            "actorPersona": null,
+            "actorTenant": null,
+            "requestHeaders": {
+              "accept": "text/html",
+              "user-agent": "kovo-qa"
+            },
+            "responseHeaders": {
+              "location": "/journal/"
+            }
+          },
+          {
+            "exchangeId": "own-nav-members",
+            "seq": 10,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/members/",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner",
+            "credentialFingerprint": "fp-tenant-a",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          },
+          {
+            "exchangeId": "own-nav-add",
+            "seq": 10,
+            "origin": "http://127.0.0.1:49434",
+            "method": "GET",
+            "path": "/api/teams/add/",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner",
+            "credentialFingerprint": "fp-tenant-a",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            }
+          }
+        ]
+      },
+      "owner": "tenant-a",
+      "expected": {
+        "vetoed": false
+      }
+    }
+  ]
+}

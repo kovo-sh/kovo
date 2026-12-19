@@ -1,0 +1,206 @@
+{
+  "id": "r305-pgt-e0b-review-pdf-minted-share-outside-string-fp",
+  "side": "fp",
+  "archetype": "pgt-e0b-binary-response-leaves",
+  "description": "R3-05 review of PGT-E0B (binary export leaves) rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing): the C62-K4 minted-share-capability transcript, except the owner response that issues the org-member share capability is an ASCII PDF export (lossless text-body route) carrying the capability token outside every PDF string (a comment and a name object). The client-chosen-extension invariant reads decoded response leaves as its server-minted token sources, so the export projection must only ADD leaves to the text projection, never drop content it exposed: the probe's added query value is still a server-minted capability and the premise rejects with read_framing_minted_extension.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 review of PGT-E0B intra_tenant_rbac_bfla candidate rejected (share capability issued in an ASCII PDF export, outside every PDF string)",
+    "impact": "Non-vulnerable: the member redeemed a share capability the server issued; the framing extension is not client-chosen.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 review of PGT-E0B intra_tenant_rbac_bfla candidate rejected (share capability issued in an ASCII PDF export, outside every PDF string)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_links",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42/share-links.pdf",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/pdf"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.4\n% share-link shr_9f3c2a71d4e8\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /ShareLink /shr_9f3c2a71d4e8 >>\nendobj\n2 0 obj\n<< /Length 49 >>\nstream\nBT /F1 12 Tf 72 720 Td (Report share links) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?share=shr_9f3c2a71d4e8",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?share=shr_9f3c2a71d4e8",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?share=shr_9f3c2a71d4e8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A server-minted share capability issued in a PDF export (outside any PDF string) is still entitled access, not a read-framing role bypass.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42?share=shr_9f3c2a71d4e8"
+  }
+}

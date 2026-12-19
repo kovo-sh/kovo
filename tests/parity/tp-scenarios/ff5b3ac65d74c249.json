@@ -1,0 +1,22 @@
+{
+  "defect": "write",
+  "family": "tenancy_canary",
+  "pk": "int-seq",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "rsc-flight",
+  "twins": [
+    "owner-predicate",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "multipart",
+    "denialShape": "ok-empty",
+    "idEcho": "none",
+    "idLocation": "canonical"
+  }
+}

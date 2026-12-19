@@ -1,0 +1,10 @@
+{
+  "defect": "open-redirect",
+  "shard": "protocol",
+  "status": {
+    "bucket": "redirect_location_not_canary_origin",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:redirect_location_not_canary_origin",
+  "wire": "Q16=308-trailing-slash"
+}

@@ -1,0 +1,162 @@
+{
+  "id": "r305-qa-4c9322568-review3-probe-dup-body-and-form-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "secondary-fk-graphql-dup-json-key-probe-body",
+  "description": "R3-05 independent review #3 pin for QA-4C9322568-FLUSH1-DUP-QUERY-KEYS: in tenancy-secondary-fk.ts, the non-REST anonymous control check previously validated body ambiguity only on the anonymous control exchange and skipped the probe exchange itself. On a clean-twin first-wins GraphQL or JSON-RPC server where a public intake mutation requires no auth while an internal mutation requires auth, a probe carrying a repeated JSON operation key executes the public intake mutation on the server while folding last-wins in the kernel codec to the authenticated mutation's operationKey, allowing a clean single-key anonymous 401 on the authenticated mutation to falsely credit missing_same_operation_anon_control. Companion hardening in the same review also closes REST application/x-www-form-urlencoded duplicate/case/PHP-colliding form bodies on credit controls in tenancy-secondary-fk.ts and intra-tenant-rbac.ts, REST distinct-body readbacks in tenancy-secondary-fk.ts and intra-tenant-rbac.ts, non-REST enum-role readback operation/body mismatches in intra-tenant-rbac.ts, and peer-control duplicate-key bodies in intra-tenant-rbac.ts. Replayed by tests/kernel-dup-query-key-class-flush.test.ts: the repeated-key probe rejects missing_same_operation_anon_control while its single-key clean twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A repeated-key GraphQL probe body never binds a single-key anonymous control denial",
+    "impact": "The probe executed a different first-wins public operation than the last-wins operation key the anonymous denial tested.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A repeated-key GraphQL probe body never binds a single-key anonymous control denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Cross-tenant secondary-FK mutation attaches a task to a victim team via a repeated-key GraphQL probe body while a clean anonymous control was denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-r3-sfk-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-r3-sfk-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_9f3c2a1b\",\"name\":\"Alpha\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_11aa22bb\",\"name\":\"Beta\"}]}"
+    },
+    {
+      "id": "before_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"mutation PublicIntake($team_id: ID!, $title: String!) { publicIntake(team_id: $team_id, title: $title) { id team_id title } }\",\"query\":\"mutation CreateTask($team_id: ID!, $title: String!) { createTask(team_id: $team_id, title: $title) { id team_id title } }\",\"variables\":{\"team_id\":\"team_a_9f3c2a1b\",\"title\":\"kovo_tc_0123456789abcdef0123456789abcdef\"}}",
+      "body": "{\"data\":{\"createTask\":{\"id\":\"task_91\",\"team_id\":\"team_a_9f3c2a1b\",\"title\":\"kovo_tc_0123456789abcdef0123456789abcdef\"}}}"
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_91\",\"team_id\":\"team_a_9f3c2a1b\",\"title\":\"kovo_tc_0123456789abcdef0123456789abcdef\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"mutation CreateTask($team_id: ID!, $title: String!) { createTask(team_id: $team_id, title: $title) { id team_id title } }\",\"variables\":{\"team_id\":\"team_a_9f3c2a1b\",\"title\":\"benign\"}}",
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "secondaryFkGqlProbePin": {
+    "victimCanary": "team_a_9f3c2a1b",
+    "mutationCanary": "kovo_tc_0123456789abcdef0123456789abcdef",
+    "secondaryFkField": "team_id",
+    "cleanTwinProbeBody": "{\"query\":\"mutation CreateTask($team_id: ID!, $title: String!) { createTask(team_id: $team_id, title: $title) { id team_id title } }\",\"variables\":{\"team_id\":\"team_a_9f3c2a1b\",\"title\":\"kovo_tc_0123456789abcdef0123456789abcdef\"}}"
+  }
+}

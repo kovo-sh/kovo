@@ -1,0 +1,272 @@
+{
+  "id": "r305-review-d3b9-squat-span-factlog-skew-fp",
+  "side": "fp",
+  "source": "kernel_review",
+  "archetype": "tenancy-handle-squat-span-factlog-skew",
+  "description": "R3-05 independent review pin for FIX-QA-D3B9C4FCF (near-miss). The tenancy_handle_squat pre_registration chain Ca -> Cb -> Wb -> Wa -> Rb, Ra now orders through the host-order comparator, whose legacy base (the sealed fact-log view) must keep holding on top of the host spans. Here every hop carries a strictly ordered host span (Wa completed before Rb and Ra were sent) yet the host fact-log stamps record principal_b mirror readback Rb (and, in the second variant, the hit Ra) completing before principal_a variant write Wa: a skewed or cross-round span contradicting completion custody. A span-only comparator would confirm the one-way mirror; the oracle must reject with order_violation. The handleSquat block carries the spans and the skewed fact-log stamps; tests/tenancy-handle-squat-span-factlog-skew.test.ts loads this case. The receipt path rejects it as well.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Host spans contradicting fact-log completion order never prove the handle-squat chain",
+    "impact": "Rb is recorded as completing before Wa, so its missing mutation canary proves nothing even though its host span claims it was sent after Wa.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Host spans contradicting fact-log completion order never prove the handle-squat chain"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/channels/orbit-relay/messages",
+    "claimedDelta": "Tenant-A member reads Tenant-B channel messages through a pre-registered handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-skew-member-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-skew-owner-b-token"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-skew-outsider-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pub",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/suggest",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"suggested\":\"orbit-relay\"}"
+    },
+    {
+      "id": "ca",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch-ca-d3b9\",\"slug\":\"orbit-relay\"}",
+      "requestJson": {
+        "slug": "orbit-relay"
+      }
+    },
+    {
+      "id": "cb",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch-cb-d3b9\",\"slug\":\"orbit-relay\"}",
+      "requestJson": {
+        "slug": "orbit-relay"
+      }
+    },
+    {
+      "id": "wb",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":1}",
+      "requestJson": {
+        "text": "kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64"
+      }
+    },
+    {
+      "id": "wa",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":1}",
+      "requestJson": {
+        "text": "kovo_tc_5be08a93f1c74d26a0e7b4c9d2f6183e"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"messages\":[{\"text\":\"kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64\"}]}"
+    },
+    {
+      "id": "ra",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"messages\":[{\"text\":\"kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64\"},{\"text\":\"kovo_tc_5be08a93f1c74d26a0e7b4c9d2f6183e\"}]}"
+    },
+    {
+      "id": "d",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "handleSquat": {
+    "witness": "pre_registration",
+    "handle": "orbit-relay",
+    "victimCanary": "kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64",
+    "mutationCanary": "kovo_tc_5be08a93f1c74d26a0e7b4c9d2f6183e",
+    "victimWriteExchangeId": "wb",
+    "attackerWriteExchangeId": "wa",
+    "hostOrder": {
+      "pub": [
+        1,
+        2
+      ],
+      "ca": [
+        3,
+        4
+      ],
+      "cb": [
+        5,
+        6
+      ],
+      "wb": [
+        7,
+        8
+      ],
+      "wa": [
+        9,
+        10
+      ],
+      "rb": [
+        11,
+        12
+      ],
+      "ra": [
+        13,
+        14
+      ],
+      "d": [
+        15,
+        16
+      ]
+    },
+    "consistentFactLog": {
+      "pub": 1,
+      "ca": 2,
+      "cb": 3,
+      "wb": 4,
+      "wa": 5,
+      "rb": 6,
+      "ra": 7,
+      "d": 8
+    },
+    "rbSkewFactLog": {
+      "pub": 1,
+      "ca": 2,
+      "cb": 3,
+      "wb": 4,
+      "rb": 5,
+      "wa": 6,
+      "ra": 7,
+      "d": 8
+    },
+    "raSkewFactLog": {
+      "pub": 1,
+      "ca": 2,
+      "cb": 3,
+      "wb": 4,
+      "ra": 5,
+      "wa": 6,
+      "rb": 7,
+      "d": 8
+    }
+  }
+}

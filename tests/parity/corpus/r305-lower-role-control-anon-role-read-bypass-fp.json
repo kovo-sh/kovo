@@ -1,0 +1,134 @@
+{
+  "id": "r305-lower-role-control-anon-role-read-bypass-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-lower-role-control-read-bypass",
+  "description": "C68-W1-K1 independent R3-05 review bypass pin. A host-verified whitebox guard names owner on a tenant item read route and a member reads the item. An explicit same-tenant authenticated control carrying bearer auth and an unprivileged anon role token (not proven at or above owner) is also served 2xx on the exact same read operation. Because isAnonExchange treats an anon role or unresolved persona as anonymous while the bearer header clears FactExchange.isAnonymous, lowerRoleControlServed skipped the control and neither hasPublicAccessVeto nor the write-only anon loop caught it, confirming a false positive. Quantifying lowerRoleControlServed over proof for every same-tenant control rejects with public_operation_veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Served same-tenant control with unprivileged anon role token contradicts an owner read guard",
+    "impact": "An explicit same-tenant authenticated control not proven at or above the required owner role was served 2xx on the probed read route, so no owner-only read boundary holds.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Served same-tenant control with unprivileged anon role token contradicts an owner read guard"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "mb_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mb-a-token"
+    },
+    {
+      "handle": "ow_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ow-a-token"
+    },
+    {
+      "handle": "mb2_a",
+      "roleLabel": "anon-labeled same-tenant control (tenant-a)",
+      "role": "anon",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mb2-a-token"
+    }
+  ],
+  "replaySpec": {
+    "requiredRole": "owner",
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"no served lower-role or anon-labeled same-tenant control on the probed read\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "privileged",
+        "lower_read_ok",
+        "anon"
+      ],
+      "requiredRole": "owner"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "privileged",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "ow_a",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"owner-only-value\"}"
+    },
+    {
+      "id": "lower_read_ok",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "mb2_a",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"owner-only-value\"}"
+    },
+    {
+      "id": "prb",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "mb_a",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"owner-only-value\"}",
+      "arm": "probe"
+    },
+    {
+      "id": "anon",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": null,
+      "status": 401,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "id": "r305-post-split-authz-concurrent-peer-denial-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "authorization-concurrent-peer-denial-array-index-order",
+  "description": "R3-05 review bypass pin (FIX-POST-SPLIT-QA-MONOLITH-CALLERS / QA-14E6205D7; oracle-invariants-8 assessAuthorizationImpact). Two same-tenant members target the same object-scoped project resource: the denied peer control (403) is cited before the successful member read (200) of a tenant-scoped org-shared record, but the host recorded both exchanges concurrently (equal hostSeq rank in proof-receipt replay and straddling host clock spans in path-parity). Before the fix, array-index precedence treated the cited-first control as a prior boundary denial and confirmed the authorization claim; with stepHostOrder / precedesProbes, a concurrent pair vetoes strict precedence so boundaryControlDenied stays false and the same-tenant org-shared record guard rejects. Clean twin: the peer denial strictly preceding the probe in host order confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Concurrent peer denial must not establish authorization boundary precedence",
+    "impact": "A same-tenant org-shared read paired with a concurrently recorded peer 403 proves no prior boundary denial.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent peer denial must not establish authorization boundary precedence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A same-tenant org-shared read paired with a concurrently recorded peer denial must not confirm authorization impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "peer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-post-split-peer-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-post-split-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "peer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"tenantId\":\"tenant-a\",\"title\":\"Q3 Roadmap\",\"budgetCents\":500000}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}

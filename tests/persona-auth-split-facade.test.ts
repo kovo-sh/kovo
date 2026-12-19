@@ -1,0 +1,126 @@
+/**
+ * `persona-auth.ts` facade contract after the auth-strategy split: the facade keeps exactly its historical
+ * runtime exports, each re-export is the very binding owned by its `persona-auth-*.ts` sub-module (no copies),
+ * and the extracted strategies / refreshers still run through the manager-owned primitives (facade MFA copy,
+ * `PersonaAuthError` identity, run-refresher host).
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import * as facade from '../src/server/boundary/auth/persona-auth.ts'
+import * as browser from '../src/server/boundary/auth/persona-auth-browser.ts'
+import * as cookies from '../src/server/boundary/auth/persona-auth-cookies.ts'
+import * as pool from '../src/server/boundary/auth/persona-auth-pool.ts'
+import * as tokens from '../src/server/boundary/auth/persona-auth-tokens.ts'
+import * as types from '../src/server/boundary/auth/persona-auth-types.ts'
+import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import { Store } from '../src/server/store.ts'
+
+/** Runtime (value) exports of `persona-auth.ts` before the split — the facade must keep exactly these. */
+const FACADE_VALUE_EXPORTS = [
+  'PersonaAuthError',
+  'PersonaAuthManager',
+  'PersonaSessionCloneImpl',
+  'PersonaSessionPool',
+  'classifyAddress',
+  'cookieRecordsFromHeader',
+  'createPinnedLookup',
+  'describeLoginAdapter',
+  'detectSessionExpiry',
+  'fingerprintLoginShell',
+  'formatChromiumSandboxError',
+  'generateTotp',
+  'isChromiumSandboxFailure',
+  'isHostInScope',
+  'isInsecureNoSandboxEnabled',
+  'isOriginInScope',
+  'launchDefaultChromium',
+  'launchPlaywrightChromium',
+  'normalizeTotpSeed',
+  'personaPoolKey',
+  'reauthSucceeded',
+  'registrableDomain',
+  'scanJwtCandidatesLinear',
+]
+
+test('persona-auth facade keeps its exact runtime export surface', () => {
+  assert.deepEqual(Object.keys(facade).sort(), [...FACADE_VALUE_EXPORTS].sort())
+})
+
+test('every moved facade export is the sub-module binding itself (re-export, never a copy)', () => {
+  const owners: Array<[string, Record<string, unknown>]> = [
+    ['PersonaAuthError', types],
+    ['generateTotp', tokens],
+    ['normalizeTotpSeed', tokens],
+    ['isHostInScope', cookies],
+    ['isOriginInScope', cookies],
+    ['PersonaSessionPool', pool],
+    ['PersonaSessionCloneImpl', pool],
+    ['personaPoolKey', pool],
+    ['launchDefaultChromium', browser],
+  ]
+  const facadeExports = facade as unknown as Record<string, unknown>
+  for (const [name, owner] of owners) {
+    assert.equal(typeof owner[name], 'function', `${name} must be owned by its sub-module`)
+    assert.equal(
+      facadeExports[name],
+      owner[name],
+      `${name} must be re-exported by identity from its sub-module`,
+    )
+  }
+})
+
+test('extracted JSON strategy still raises the facade-owned MFA remediation copy through the manager', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-split-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const targetOrigin = 'https://app.split.example'
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Split Facade',
+    seeds: [targetOrigin],
+    environment: 'public',
+  })
+  const persona = createProjectPersona(storage, {
+    requestId: randomUUID(),
+    projectId,
+    handle: 'split_user',
+    roleLabel: 'User',
+    originAllowlist: [targetOrigin],
+    authKind: 'login',
+    loginConfig: {
+      adapter: 'json',
+      email: 'split@app.split.example',
+      loginUrl: `${targetOrigin}/api/auth/login`,
+    },
+    secret: 'Password123!',
+    canaryMarkers: [],
+  })
+  const manager = new facade.PersonaAuthManager({
+    resolveHost: async () => ['93.184.216.34'],
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ok: false, error: 'needs_second_factor' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  })
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, persona.id),
+    err =>
+      err instanceof facade.PersonaAuthError &&
+      err.code === 'MFA_REQUIRED' &&
+      err.message.includes('import a cookie/token (imported adapter)') &&
+      err.message.includes('split@app.split.example'),
+  )
+})
+
+test('run-refresher delegates route through the manager host before touching storage', async () => {
+  const manager = new facade.PersonaAuthManager()
+  const unusedStorage = {} as unknown as Store
+  assert.deepEqual(await manager.startRunRefreshers(unusedStorage, 'run-split', 'p', []), [])
+  manager.stopAll()
+})

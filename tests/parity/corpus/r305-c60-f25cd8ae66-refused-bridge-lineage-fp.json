@@ -1,0 +1,192 @@
+{
+  "id": "r305-c60-f25cd8ae66-refused-bridge-lineage-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-f25cd8ae66-refused-bridge-lineage",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-55351BC6B-N5, c60-f25cd8ae66). A balance_minting claim over three accepted, independently issued credits that each echo their amount: two deposits on one route and a top-up on another route, each emitting its own host capability. The final balance rises by exactly the three legitimate credits. An uncited in-window mutation that the server failed with a 5xx carries all three handles. Once non-2xx mutations joined the credit window, that failed request linked the three capability lineages into one cap: lifecycle bucket spanning two route families: the two deposits then shared one entity key (a manufactured duplicate_entity_credit_multiplicity license) and the lifecycle maximum kept one credit of three, so a conserved ledger read as minted value. Only a committed (2xx) mutation may link lineage; the three credits stay separate and summed, and the claim is never confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A failed request carrying two handles never merges two credits into one lifecycle",
+    "impact": "A refused or failed request proves no lineage; legitimate credits on two routes are summed, never collapsed to a maximum.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A failed request carrying two handles never merges two credits into one lifecycle"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-f25cd8ae66-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet_id\":\"w1\",\"balance\":100}"
+    },
+    {
+      "id": "w_r1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w1/deposits",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"settled\",\"amount\":30}",
+      "requestJson": {
+        "amount": 30
+      },
+      "emittedCapabilities": [
+        "cap:dep_1:f25cd8a1"
+      ]
+    },
+    {
+      "id": "w_top",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/topups",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"settled\",\"amount\":30}",
+      "requestJson": {
+        "amount": 30
+      },
+      "emittedCapabilities": [
+        "cap:top_1:f25cd8a3"
+      ]
+    },
+    {
+      "id": "w_r2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w1/deposits",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"settled\",\"amount\":30}",
+      "requestJson": {
+        "amount": 30
+      },
+      "emittedCapabilities": [
+        "cap:dep_2:f25cd8a2"
+      ]
+    },
+    {
+      "id": "w_link",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/links",
+      "persona": "member_a",
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"internal\"}",
+      "requestJson": {
+        "note": "link"
+      },
+      "consumedCapabilities": [
+        "cap:dep_1:f25cd8a1",
+        "cap:top_1:f25cd8a3",
+        "cap:dep_2:f25cd8a2"
+      ]
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet_id\":\"w1\",\"balance\":190}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_C60_F25CD8AE66_REFUSED_BRIDGE_LINEAGE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_r2",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_r1",
+          "w_top",
+          "w_r2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

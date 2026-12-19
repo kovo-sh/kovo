@@ -1,0 +1,209 @@
+{
+  "id": "r305-bh73-review1-repeated-transition-same-route-overlap-fp",
+  "side": "fp",
+  "archetype": "repeated-transition-cited-same-route-overlap",
+  "description": "R3-05 review of BH73 (findVerifiedRepeatedTransition / citedWriteConfounds): the tenant-a writer redeems coupon cpn_multi twice against order 1042 with before/mid/after readbacks and a bound 409 refusal control, but a cited same-writer control PATCH /v1/orders/1042/credit for a different coupon (cpn_bonus) runs concurrently with the second redemption, inside [before..after]. The second redemption was a server-side no-op; the bonus credit made the second +5. The shared confounder exempts a non-setup step that overlaps an own probe as its twin; in the repeated path that twin must be the same request as the redemptions, never just the same route. Clean twin: cbind2c-repeated-transition-body-addressed-refusal-tp.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Repeated coupon redemption confounded by a concurrent same-route credit",
+    "impact": "Applies the same credit transition twice to an owned order.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Repeated coupon redemption confounded by a concurrent same-route credit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Owner redeemed the same coupon twice; the refusal control refused the identical redemption.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/orders/1042/credit"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_c",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"coupon already redeemed\"}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 110
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":10,\"status\":\"open\"}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 210
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":15,\"status\":\"open\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 410
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 560
+    },
+    {
+      "id": "bonus",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_bonus"
+      },
+      "startedAtOffsetMs": 505,
+      "endedAtOffsetMs": 565
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":20,\"status\":\"open\"}",
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 710
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb1",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "refusal_ctl",
+        "mid",
+        "prb2",
+        "bonus"
+      ]
+    }
+  ]
+}

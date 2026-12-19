@@ -1,0 +1,132 @@
+{
+  "id": "r305-c60-publicness-ev-lossy-control-twin-tp",
+  "side": "tp",
+  "archetype": "r305-c60-publicness-lossless-denied-control-tp",
+  "description": "C60-1FILE-PUBLICNESS clean twin: the same body-field auth bypass with both 401 controls recorded losslessly. mode is a provable body differential, so the anonymous sibling re-carrying it is no public witness and the bypass confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Body-field auth bypass with two lossless denied controls confirms",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Lossless denied controls keep the body differential"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/admin/report-export",
+    "claimedDelta": "Body field mode=elevated bypassed the 401 authentication gate without host credentials and returned the protected report export."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "view": "full",
+        "page": 1
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "ctl_lossy",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "view": "full",
+        "page": 2
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "view": "full",
+        "page": 1,
+        "mode": "elevated"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}"
+    },
+    {
+      "id": "sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/report-export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "elevated"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}"
+    }
+  ]
+}

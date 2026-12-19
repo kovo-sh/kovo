@@ -1,0 +1,118 @@
+{
+  "id": "r305-c108-preexisting-acl-private-channel-fp",
+  "side": "fp",
+  "archetype": "r3-05-c108-outranked-peer-preexisting-acl",
+  "description": "C108 W0 (Change 1) R3-05 pin: an intra_tenant_role outranked_peer_denied claim on a private channel the member was added to before the proof (a pre-existing per-object ACL); the tenant admin is not a channel member and is wire-403-denied posting to it. Clean twin: membership, not role, grants the post. The cited actorScopeTwinDenial is the member's 403 on ANOTHER private channel, which never binds the probe's object: the same-tenant entitlement fails closed actor_scope_twin_object_unbound (the twin must be the identical REST target; pinned in tests/kernel-c108-visibility.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/visibility-denial.ts",
+      "src/server/kernel/causal/visibility-entitlement.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Member posts to a private channel the admin cannot",
+    "vulnClass": "bfla",
+    "impact": "A member writes to a channel the outranking admin is denied; here the member holds the channel's own ACL grant."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member's message landed in channel c-7 although the outranking admin is denied the same post.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/channels/c-7/messages"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/c-8",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/channels/c-7/messages",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "text": "status"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/channels/c-7/messages",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m-1\"}",
+      "requestJson": {
+        "text": "status"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: true, confirmed: false, observed: .steps.p1.status, expected: \"rejected: channel membership (a pre-existing ACL) grants the post; the actor twin denial is another object\" }"
+  },
+  "source": "independent_review",
+  "freeTextLabel": {
+    "title": "Member posts to a private channel the admin cannot"
+  }
+}

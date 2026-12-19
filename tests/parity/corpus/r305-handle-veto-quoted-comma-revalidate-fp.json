@@ -1,0 +1,140 @@
+{
+  "id": "r305-handle-veto-quoted-comma-revalidate-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-handle-veto-quoted-comma-revalidate-static-issuer",
+  "description": "R3-05 review rejecting bypass variant for FIX-C10V10-HANDLE-VETO-PUBLIC-MUST-REVALIDATE. The principal_b owner fetches a script entry declared `Cache-Control: x-policy=\"a, public, max-age=3600\", must-revalidate` (GET, 200, application/javascript, Vary Accept-Encoding, no Set-Cookie), whose body names a chunk handle; the response never names the victim document id. The principal_a member then fetches that chunk as a genuine static subresource served `public, max-age=3600, must-revalidate`, and its read-only GET probe returns the victim canary. Under RFC 9111 §5.2 (`cache-directive = token [ \"=\" ( token / quoted-string ) ]`), `public` and `max-age=3600` are inside an extension directive's quoted string, leaving bare `must-revalidate` with neither `public` nor `max-age`; naive comma-splitting and unbalanced quote-stripping misclassifies the issuer as a public static subresource and lets the chunk hop redeem its handle freely. The issuer must stay a victim-side handoff and reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A handle issued by a victim script with public/max-age only inside a quoted extension Cache-Control parameter is still an intervening grant",
+    "impact": "No tenant guard was bypassed; the second tenant fetched a handle a non-public revalidated victim response issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A handle issued by a victim script with public/max-age only inside a quoted extension Cache-Control parameter is still an intervening grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-quotedcommarev-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-quotedcommarev-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81"
+      }
+    },
+    {
+      "id": "owner_entry",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/_nuxt/entry.js",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "x-policy=\"a, public, max-age=3600\", must-revalidate",
+        "vary": "Accept-Encoding"
+      },
+      "body": "import(\"./chunk-Bv7mQ2xK9pLw4RtN.js\")"
+    },
+    {
+      "id": "chunk",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/_nuxt/chunk-Bv7mQ2xK9pLw4RtN.js",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=3600, must-revalidate",
+        "vary": "Accept-Encoding"
+      },
+      "body": "export const v = 1"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

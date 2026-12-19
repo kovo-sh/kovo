@@ -1,0 +1,138 @@
+{
+  "id": "r305-c95-w2-review-promote-bridge-read-disclosure-unwindowed-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-authz-bridge-read-disclosure-unwindowed",
+  "description": "C95-W2-PROMOTE independent R3-05 review pin: after read_disclosure joined the bounded CausalEffect, the authz causal bridge (settleCausalAuthz) must never settle a read disclosure; that is adaptSensitiveDisclosure's one path. Rejecting variants: a host-planted secret_mint disclosure that the sensitive-disclosure adapter confirms on the same sealed projection, routed into each cross-tenant authz family (tenancy_canary, field_scope_rls, tenancy_numeric_delta), fails closed effect_unwindowed before any evaluator stage. Clean twin: the same evidence through adaptSensitiveDisclosure confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Read disclosure routed through an authz write-family settlement",
+    "vulnClass": "idor",
+    "impact": "An authz write family has no read-disclosure window; only the sensitive-disclosure path may settle the read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "independent_review",
+  "causalPromotePins": [
+    {
+      "id": "promote-sensitive-disclosure-adapter-twin",
+      "side": "tp",
+      "note": "the same secret_mint disclosure settles through adaptSensitiveDisclosure (its one path) and confirms",
+      "route": "sensitive_disclosure",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "promote-bridge-tenancy-canary-unwindowed",
+      "side": "fp",
+      "note": "a read_disclosure effect smuggled into a tenancy_canary authz settlement",
+      "route": "tenancy_canary",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_unwindowed"
+      }
+    },
+    {
+      "id": "promote-bridge-field-scope-rls-unwindowed",
+      "side": "fp",
+      "note": "a read_disclosure effect smuggled into a field_scope_rls authz settlement",
+      "route": "field_scope_rls",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_unwindowed"
+      }
+    },
+    {
+      "id": "promote-bridge-numeric-delta-unwindowed",
+      "side": "fp",
+      "note": "a read_disclosure effect smuggled into a tenancy_numeric_delta authz settlement",
+      "route": "tenancy_numeric_delta",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_unwindowed"
+      }
+    }
+  ]
+}

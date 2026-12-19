@@ -1,0 +1,247 @@
+{
+  "id": "r305-c88-w0-k1-t5-binary-shared-child-fp",
+  "side": "fp",
+  "archetype": "c68-rbac-parent-entity-read-gate",
+  "description": "C88-W0-K1 T5-binary rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate, binary exact-byte arm). The owner uploads an org-level template PDF (POST /api/templates, raw application/pdf body) and attaches it to document E. The member is denied GET /api/documents/E (403, replayed after the probe), alive in between, and is served GET /api/documents/E/template with bytes identical to the owner read; the child route is anonymous-denied. The bytes are a shared child asset: they were uploaded outside E and are not custody of E, so the exact-byte parity never licenses the parent gate: rejects as parent_read_gate_no_custody_leaf.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C88-W0-K1 intra_tenant_rbac_bfla candidate rejected (T5-binary: shared-child binary asset is not custody of the denied parent entity)",
+    "impact": "Non-vulnerable: a binary child asset uploaded outside the denied parent entity (shared template) carries no custody of that entity.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C88-W0-K1 intra_tenant_rbac_bfla candidate rejected (T5-binary: shared-child binary asset is not custody of the denied parent entity)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c88w0k1-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c88w0k1-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A shared-child binary asset uploaded outside the denied parent entity cannot confirm parent_entity_read_gate by exact bytes.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_7c41e9/template"
+  },
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"title\":\"q3\"}",
+      "requestJson": {
+        "title": "q3"
+      }
+    },
+    {
+      "id": "owner_template",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/pdf"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_51a0\"}",
+      "requestJson": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a contract template rev 4 clause set alpha\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "owner_attach",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"templateId\":\"tpl_51a0\"}",
+      "requestJson": {
+        "templateId": "tpl_51a0"
+      }
+    },
+    {
+      "id": "own_parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"title\":\"q3\"}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/template",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a contract template rev 4 clause set alpha\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/template",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a contract template rev 4 clause set alpha\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/template",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

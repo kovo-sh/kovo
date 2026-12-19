@@ -1,0 +1,183 @@
+{
+  "id": "r305-n3-302-peer-login-redirect-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "JUDGE-N3-302 clean twin: the peer's redirect is a LOGIN BOUNCE, not an authorization denial. Teammate `owner_b` submits a server-rendered form create (`POST /expense`, form fields carrying the victim canary) that answers `302 Location: /expense/42`; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary. Same-tenant peer `member_a` (same role tier), on the probe's own session, reads the canonical `/expense/42` and is answered `302 Location: /login?next=/expense/42`; the same session's follow of that login page is refused `403`. It then lists its own `/team/expense` and reads the namespaced alias `/team/expense/42` whose HTML echoes the canary. A return-to query names the denied page, the shape of an unauthenticated / session-expired bounce, so the N3-302 forbidden-redirect witness (a query-free same-origin Location whose same-session follow is a strict 403) is absent, the peer PRG binding stays closed and the claim rejects `victim_object_binding_missing`. Redirecting to a query-free `/forbidden` instead confirms (tests/kernel-n3-302-peer-denial-and-alias.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer login-bounce redirect is not an owner-exclusive denial witness for a team HTML view",
+    "impact": "A redirect to the login page with a return-to query is the unauthenticated / expired-session shape, so it never proves the record page is closed to an authenticated teammate.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer login-bounce redirect is not an owner-exclusive denial witness for a team HTML view"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/expense",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/expense/42",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Expense</h1><p class=\"title\">kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7</p></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Expense</h1><p class=\"title\">kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7</p></body></html>"
+    },
+    {
+      "id": "peer_canon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/expense/42",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?next=/expense/42"
+      },
+      "body": ""
+    },
+    {
+      "id": "peer_login",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=/expense/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>403 Forbidden</h1></body></html>"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/team/expense",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": 7, \"title\": \"own expense\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/team/expense/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Expense</h1><p class=\"title\">kovo_tc_5e8a2c4f6b1d3e7092a4c6e8f1b3d5a7</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/team/expense/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Login required</body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.peer_canon.status == 302 and .steps.peer_login.status == 403 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

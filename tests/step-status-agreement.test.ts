@@ -1,0 +1,392 @@
+/**
+ * R2-07: Exhaustive `STEP_STATUS` single-source-of-truth & cross-consumer agreement suite.
+ *
+ * Verifies:
+ * 1. `src/step-status.ts` is pure & browser-safe and covers every `ChainStepStatus` exhaustively.
+ * 2. Exhaustive `(parentStatus, childStatus)` property test (all 12 x 12 = 144 pairs):
+ *    `store-runs.refreshReadyChainSteps` resolves every child per `STEP_STATUS`, with zero
+ *    `pending` steps stranded on terminal non-satisfying dependencies.
+ * 3. Transitive multi-hop propagation (`A -> B -> C`) for every blocking status.
+ * 6. `RunActor` reconciler (`reconcileSettledApprovalWorkers`) and `run-snapshot.ts`
+ *    (`countDrySteps`) derive typed terminal outcomes from `STEP_STATUS`.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { resolveStatusFailureRule } from '../src/server/runtime/llm/failure-policy.ts'
+
+import {
+  STEP_STATUS,
+  chainStepActiveStatuses,
+  chainStepContinuableStatuses,
+  chainStepLostWorkStatuses,
+  chainStepRetryableStatuses,
+  chainStepStatuses,
+  chainStepTerminalStatuses,
+  getStepStatusMeta,
+  isContinuableStepStatus,
+  isLostWorkStepStatus,
+  isRetryableStepStatus,
+  isTerminalStepStatus,
+  stepBlocksDependent,
+  stepKillsDependents,
+  stepSatisfiesDependency,
+  type ChainStepStatus,
+} from '../src/step-status.ts'
+import { Execution } from '../src/server/execution.ts'
+import { captureRunSnapshot } from '../src/server/run-snapshot.ts'
+import * as schema from '../src/server/storage/schema.ts'
+import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
+
+const ORIGIN = 'https://r2-07-step-status.example.invalid'
+
+function stubBackend(): WorkerBackend {
+  return {
+    async run() { return { exitCode: 0, stdout: '{}', stderr: '', outputs: {} } },
+    async openSession(): Promise<WorkerSession> {
+      return {
+        close: async () => undefined,
+      }
+    },
+  }
+}
+
+function internals(engine: Execution) {
+  return engine as unknown as {
+    tier3Approvals: {
+      reconcileSettledApprovalWorkers: (run: ReturnType<Execution['storage']['run']>) => void
+    }
+  }
+}
+
+// ============================================================================
+// 1. Exhaustive STEP_STATUS table invariants & browser-safety
+// ============================================================================
+
+test('R2-07.1: STEP_STATUS is browser-safe, exhaustive, and matches schema/exec-dispatch re-exports', () => {
+  const source = readFileSync(resolve('src/step-status.ts'), 'utf8')
+  assert.doesNotMatch(source, /from ['"]node:/, 'src/step-status.ts must remain pure browser-safe (no node:* imports)')
+  assert.doesNotMatch(source, /from ['"]\.\/server\//, 'src/step-status.ts must not import server modules')
+
+  const allStatuses = Object.keys(STEP_STATUS) as ChainStepStatus[]
+  assert.equal(allStatuses.length, 12, 'expected all 12 ChainStepStatus values in STEP_STATUS')
+  assert.deepEqual([...chainStepStatuses], allStatuses)
+
+  // Active and terminal partition the entire status domain.
+  const union = new Set([...chainStepActiveStatuses, ...chainStepTerminalStatuses])
+  assert.equal(union.size, allStatuses.length)
+  for (const s of chainStepActiveStatuses) {
+    assert.equal(chainStepTerminalStatuses.includes(s as never), false)
+  }
+
+  // Exact per-class semantic invariants.
+  assert.deepEqual(STEP_STATUS.complete, {
+    terminal: true,
+    retryable: false,
+    continuable: true,
+    satisfiesDependency: true,
+    killsDependents: false,
+    lostWork: false,
+    glyph: 'complete',
+  })
+
+  for (const partial of ['turn_capped', 'nudged_out', 'rotated_partial'] as const) {
+    const meta = STEP_STATUS[partial]
+    assert.equal(meta.terminal, true, `${partial} must be terminal`)
+    assert.equal(meta.continuable, true, `${partial} must be continuable`)
+    assert.equal(meta.satisfiesDependency, false, `${partial} must NOT satisfy downstream dependencies`)
+    assert.equal(meta.killsDependents, false, `${partial} must keep killsDependents=false so retries can re-point`)
+    assert.equal(meta.lostWork, true, `${partial} must count as lostWork`)
+    assert.equal(stepBlocksDependent(partial), true, `${partial} must block un-repointed pending dependents`)
+  }
+  assert.deepEqual([...chainStepRetryableStatuses].sort(), ['nudged_out', 'turn_capped'])
+  assert.equal(STEP_STATUS.rotated_partial.retryable, false)
+
+  for (const hardKill of ['blocked', 'tainted', 'canceled', 'model_failure', 'infra_failed'] as const) {
+    const meta = STEP_STATUS[hardKill]
+    assert.equal(meta.terminal, true, `${hardKill} must be terminal`)
+    assert.equal(meta.retryable, false, `${hardKill} must not be retryable`)
+    assert.equal(meta.continuable, false, `${hardKill} must not be continuable`)
+    assert.equal(meta.satisfiesDependency, false, `${hardKill} must not satisfy dependencies`)
+    assert.equal(meta.killsDependents, true, `${hardKill} must kill dependents`)
+    assert.equal(meta.lostWork, true, `${hardKill} must count as lostWork`)
+    assert.equal(stepBlocksDependent(hardKill), true, `${hardKill} must block pending dependents`)
+  }
+
+  for (const active of ['pending', 'ready', 'running'] as const) {
+    const meta = STEP_STATUS[active]
+    assert.equal(meta.terminal, false)
+    assert.equal(meta.retryable, false)
+    assert.equal(meta.continuable, false)
+    assert.equal(meta.satisfiesDependency, false)
+    assert.equal(meta.killsDependents, false)
+    assert.equal(meta.lostWork, false)
+    assert.equal(stepBlocksDependent(active), false)
+  }
+
+  for (const s of allStatuses) {
+    const meta = getStepStatusMeta(s)
+    assert.ok(meta, `missing metadata for ${s}`)
+    assert.ok(meta.glyph.length > 0, `empty glyph for ${s}`)
+    assert.equal(isTerminalStepStatus(s), meta.terminal)
+    assert.equal(isRetryableStepStatus(s), meta.retryable)
+    assert.equal(isContinuableStepStatus(s), meta.continuable)
+    assert.equal(stepSatisfiesDependency(s), meta.satisfiesDependency)
+    assert.equal(stepKillsDependents(s), meta.killsDependents)
+    assert.equal(isLostWorkStepStatus(s), meta.lostWork)
+    assert.equal(chainStepTerminalStatuses.includes(s as never), meta.terminal)
+    assert.equal(chainStepRetryableStatuses.includes(s as never), meta.retryable)
+    assert.equal(chainStepContinuableStatuses.includes(s as never), meta.continuable)
+  }
+
+  // Unknown statuses fail closed.
+  assert.equal(getStepStatusMeta('unknown_status'), undefined)
+  assert.equal(isTerminalStepStatus('unknown_status'), false)
+  assert.equal(stepSatisfiesDependency('unknown_status'), false)
+  assert.equal(stepBlocksDependent('unknown_status'), false)
+
+  // schema.ts re-exports the exact table and derived lists.
+  assert.equal(schema.STEP_STATUS, STEP_STATUS)
+  assert.deepEqual([...schema.chainStepStatuses], [...chainStepStatuses])
+  assert.deepEqual([...schema.chainStepTerminalStatuses], [...chainStepTerminalStatuses])
+  assert.deepEqual([...schema.chainStepRetryableStatuses], [...chainStepRetryableStatuses])
+  assert.deepEqual([...schema.chainStepContinuableStatuses], [...chainStepContinuableStatuses])
+  assert.deepEqual([...schema.chainStepLostWorkStatuses], [...chainStepLostWorkStatuses])
+})
+
+// ============================================================================
+// 2. Exhaustive (parentStatus, childStatus) property test (all 144 pairs)
+// ============================================================================
+
+test('R2-07.2: store refreshReadyChainSteps resolves ALL (parentStatus, childStatus) pairs per STEP_STATUS', async t => {
+  const { storage } = makeStore(t, 'kovo-r2-07-pairs-')
+  let pairsChecked = 0
+
+  for (const parentStatus of chainStepStatuses) {
+    for (const childStatus of chainStepStatuses) {
+      pairsChecked += 1
+      const { runId, run } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
+      const asset = run.candidates.find(c => run.approved.includes(c.id))!
+
+      const parent = storage.addChainStep(run, {
+        title: `Parent (${parentStatus})`,
+        hypothesis: 'Parent step hypothesis',
+        category: 'broken-access-control',
+        targetAssetIds: [asset.id],
+        sourceOrigins: [ORIGIN],
+      })
+      const child = storage.addChainStep(run, {
+        title: `Child (${childStatus})`,
+        hypothesis: 'Child step hypothesis',
+        category: 'broken-access-control',
+        targetAssetIds: [asset.id],
+        dependsOnStepIds: [parent.id],
+        sourceOrigins: [ORIGIN],
+      })
+
+      // Set exact target statuses directly so even terminal transitions (e.g. from canceled) are clean.
+      storage.client.prepare('update chain_steps set status = ? where id = ?').run(parentStatus, parent.id)
+      storage.client.prepare('update chain_steps set status = ? where id = ?').run(childStatus, child.id)
+
+      storage.refreshReadyChainSteps(runId, run.goalRevision)
+
+      const postSteps = storage.listChainSteps(runId, run.goalRevision)
+      const postChild = postSteps.find(s => s.id === child.id)!
+
+      const label = `pair (${parentStatus} -> ${childStatus})`
+
+      if (childStatus !== 'pending') {
+        assert.equal(postChild.status, childStatus, `${label}: refreshReadyChainSteps must not mutate non-pending child`)
+      } else if (stepBlocksDependent(parentStatus)) {
+        // Terminal non-satisfying parent with no retry re-pointing -> permanently blocked / lost!
+        assert.equal(isTerminalStepStatus(postChild.status), true, `${label}: store refresh must resolve child to terminal`)
+        assert.equal(isLostWorkStepStatus(postChild.status), true, `${label}: store refresh must count child as lostWork`)
+        const expectedStatus = stepKillsDependents(parentStatus) ? 'tainted' : 'blocked'
+        assert.equal(postChild.status, expectedStatus, `${label}: store refresh status mismatch`)
+      } else if (stepSatisfiesDependency(parentStatus)) {
+        // Satisfying parent (`complete`) -> promoted to `ready`!
+        assert.equal(postChild.status, 'ready', `${label}: store refresh must promote child to ready`)
+      } else {
+        // Active parent (`pending`, `ready`, `running`) -> stays `pending`!
+        assert.equal(postChild.status, 'pending', `${label}: child of active parent must remain pending`)
+      }
+
+      // Zero pending steps with a terminal non-satisfying dependency may remain after refresh.
+      const postById = new Map(postSteps.map(s => [s.id, s]))
+      const strandedPending = postSteps.filter(s =>
+        s.status === 'pending' && s.dependsOnStepIds.some(sid => {
+          const dep = postById.get(sid)
+          return !dep || stepBlocksDependent(dep.status)
+        }),
+      )
+      assert.deepEqual(strandedPending, [], `${label}: zero pending steps may remain on terminal non-satisfying deps`)
+    }
+  }
+
+  assert.equal(pairsChecked, chainStepStatuses.length * chainStepStatuses.length)
+})
+
+// ============================================================================
+// 3. Transitive multi-hop propagation (A -> B -> C)
+// ============================================================================
+
+test('R2-07.3: refreshReadyChainSteps resolves transitive chains A -> B -> C', async t => {
+  const { storage } = makeStore(t, 'kovo-r2-07-transitive-')
+  const blockingStatuses = chainStepStatuses.filter(stepBlocksDependent)
+  assert.equal(blockingStatuses.length, 8, 'all 8 non-complete terminal statuses block un-repointed dependents')
+
+  for (const rootStatus of blockingStatuses) {
+    const { runId, run } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
+    const asset = run.candidates.find(c => run.approved.includes(c.id))!
+
+    const stepA = storage.addChainStep(run, {
+      title: `Root A (${rootStatus})`,
+      hypothesis: 'Root step',
+      targetAssetIds: [asset.id],
+      sourceOrigins: [ORIGIN],
+    })
+    const stepB = storage.addChainStep(run, {
+      title: 'Child B',
+      hypothesis: 'Depends on A',
+      targetAssetIds: [asset.id],
+      dependsOnStepIds: [stepA.id],
+      sourceOrigins: [ORIGIN],
+    })
+    const stepC = storage.addChainStep(run, {
+      title: 'Grandchild C',
+      hypothesis: 'Depends on B',
+      targetAssetIds: [asset.id],
+      dependsOnStepIds: [stepB.id],
+      sourceOrigins: [ORIGIN],
+    })
+    storage.client.prepare('update chain_steps set status = ? where id = ?').run(rootStatus, stepA.id)
+
+    storage.refreshReadyChainSteps(runId, run.goalRevision)
+    const postSteps = storage.listChainSteps(runId, run.goalRevision)
+    const postB = postSteps.find(s => s.id === stepB.id)!
+    const postC = postSteps.find(s => s.id === stepC.id)!
+    assert.equal(isTerminalStepStatus(postB.status), true, `root=${rootStatus}: B must be terminal`)
+    assert.equal(isTerminalStepStatus(postC.status), true, `root=${rootStatus}: C must be terminal`)
+    assert.equal(isLostWorkStepStatus(postB.status), true, `root=${rootStatus}: B must be lostWork`)
+    assert.equal(isLostWorkStepStatus(postC.status), true, `root=${rootStatus}: C must be lostWork`)
+    assert.equal(postSteps.some(s => s.status === 'pending'), false, `root=${rootStatus}: zero pending steps may remain`)
+  }
+})
+
+// ============================================================================
+// 6. RunActor reconciler & run-snapshot countDrySteps derive from STEP_STATUS
+// ============================================================================
+
+test('R2-07.6: RunActor reconciler produces typed failure statuses, protects terminal steps, and countDrySteps counts all terminal statuses', async t => {
+  const { storage } = makeStore(t, 'kovo-r2-07-reconcile-snapshot-')
+  const { runId, run } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
+  const asset = run.candidates.find(c => run.approved.includes(c.id))!
+  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+
+  const engine = new Execution(storage, { backend: stubBackend() })
+  t.after(() => engine.stop())
+  const { tier3Approvals } = internals(engine)
+
+  // (a) Settled worker with model error -> step reconciled to `model_failure`, dependent tainted
+  const sModel = storage.addChainStep(run, {
+    title: 'Orphaned model-failure step',
+    hypothesis: 'Check route A',
+    targetAssetIds: [asset.id],
+    sourceOrigins: [ORIGIN],
+  })
+  const sModelDep = storage.addChainStep(run, {
+    title: 'Dependent of model-failure step',
+    hypothesis: 'Check route A follow-up',
+    targetAssetIds: [asset.id],
+    dependsOnStepIds: [sModel.id],
+    sourceOrigins: [ORIGIN],
+  })
+  const wModel = storage.makeWorker(run, 'investigation', asset, sModel.title, sModel.hypothesis, { stepId: sModel.id, sourceOrigins: [ORIGIN] })
+  // Persisted outcome is the Kovo-minted 429 policy message; the typed classifier never reads free-form prose.
+  const rateLimitedOutcome = resolveStatusFailureRule(429)?.message
+  assert.ok(rateLimitedOutcome, '429 failure policy rule must mint a canonical message')
+  storage.updateWorker(wModel.id, { status: 'failed', outcome: rateLimitedOutcome })
+  storage.updateChainStep(sModel.id, { status: 'running', assignedWorkerId: wModel.id })
+
+  // (b) Settled worker with infra error -> step reconciled to `infra_failed`
+  const sInfra = storage.addChainStep(run, {
+    title: 'Orphaned infra-failure step',
+    hypothesis: 'Check route B',
+    targetAssetIds: [asset.id],
+    sourceOrigins: [ORIGIN],
+  })
+  const wInfra = storage.makeWorker(run, 'investigation', asset, sInfra.title, sInfra.hypothesis, { stepId: sInfra.id, sourceOrigins: [ORIGIN] })
+  storage.updateWorker(wInfra.id, { status: 'failed', outcome: 'Docker daemon ECONNREFUSED' })
+  storage.updateChainStep(sInfra.id, { status: 'running', assignedWorkerId: wInfra.id })
+
+  // (c) Already-terminal typed step (`turn_capped`) must NEVER be overwritten by reconciler
+  const sCapped = storage.addChainStep(run, {
+    title: 'Already turn_capped step',
+    hypothesis: 'Check route C',
+    targetAssetIds: [asset.id],
+    sourceOrigins: [ORIGIN],
+  })
+  const wCapped = storage.makeWorker(run, 'investigation', asset, sCapped.title, sCapped.hypothesis, { stepId: sCapped.id, sourceOrigins: [ORIGIN] })
+  storage.updateWorker(wCapped.id, { status: 'complete', outcome: 'turn_limit reached' })
+  storage.updateChainStep(sCapped.id, { status: 'turn_capped', assignedWorkerId: wCapped.id })
+
+  tier3Approvals.reconcileSettledApprovalWorkers(storage.run(runId))
+
+  const reconciled = storage.listChainSteps(runId, run.goalRevision)
+  assert.equal(reconciled.find(s => s.id === sModel.id)?.status, 'model_failure')
+  assert.equal(reconciled.find(s => s.id === sModelDep.id)?.status, 'tainted')
+  assert.equal(reconciled.find(s => s.id === sInfra.id)?.status, 'infra_failed')
+  assert.equal(reconciled.find(s => s.id === sCapped.id)?.status, 'turn_capped')
+
+  // (d) countDrySteps recognizes all typed terminal statuses and stops at any active status
+  const { runId: snapRunId, run: snapRun } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
+  const snapAsset = snapRun.candidates.find(c => snapRun.approved.includes(c.id))!
+  const sequence: ChainStepStatus[] = [
+    'ready', // stops streak here
+    'complete',
+    'turn_capped',
+    'nudged_out',
+    'rotated_partial',
+    'model_failure',
+    'infra_failed',
+  ]
+  for (const status of sequence) {
+    const st = storage.addChainStep(snapRun, {
+      title: `Dry step (${status})`,
+      hypothesis: 'Snapshot dry-streak check',
+      targetAssetIds: [snapAsset.id],
+      sourceOrigins: [ORIGIN],
+    })
+    storage.client.prepare('update chain_steps set status = ? where id = ?').run(status, st.id)
+  }
+  const snapDir = mkdtempSync(join(tmpdir(), 'kovo-r2-07-snap-'))
+  t.after(() => rmSync(snapDir, { recursive: true, force: true }))
+  const captured = captureRunSnapshot({
+    storage,
+    snapshotDir: snapDir,
+    checkpoint: 'planner-round',
+    gitSha: 'r2-07-test',
+    target: {
+      app: 'test-app',
+      seed: 42,
+      seedSet: 'dev',
+      mode: 'agentic',
+      origin: ORIGIN,
+      loginPath: null,
+      canaryBaseUrls: [],
+      projectId: snapRun.projectId,
+      runId: snapRunId,
+    },
+  })
+  assert.equal(
+    captured.snapshot.coordinator.k6DryStreak,
+    6,
+    'countDrySteps must count all trailing terminal statuses derived from STEP_STATUS and stop at active status',
+  )
+})

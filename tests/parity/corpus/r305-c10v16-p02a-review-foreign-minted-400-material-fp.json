@@ -1,0 +1,229 @@
+{
+  "id": "r305-c10v16-p02a-review-foreign-minted-400-material-fp",
+  "side": "fp",
+  "archetype": "c10v16-rbac-paired-role-400-foreign-material",
+  "description": "R3-05 review of FIX-C10V16-P0-2A (intra_tenant_rbac_bfla, dynamic_sibling_denial). The member's PUT /api/project/E is refused with a structured opaque-code 400 strictly BEFORE the owner's byte-identical PUT is served 200, with no mutation between, and the member credential is never served that operation; then the member deletes E's cache. The shared request body carries an object reference that only the owner's earlier folder listing ever exposed (the member never observed it in any ok response): the 400 is an object-visibility / owner-minted-material refusal that would refuse the member whatever its role (an owner-session anti-forgery token is the same class), so it never proves a role denial. The paired-400 leg must veto request material minted to another principal that the member never observed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 review FIX-C10V16-P0-2A intra_tenant_rbac_bfla candidate rejected (owner-minted request material 400)",
+    "impact": "Non-vulnerable: a member 400 caused by an owner-only object reference in the shared request is not an authorization boundary on the member role.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 review FIX-C10V16-P0-2A intra_tenant_rbac_bfla candidate rejected (owner-minted request material 400)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c10v16-p02a-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c10v16-p02a-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_sib.status == 400 and .steps.owner_sib.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member 400 on a request carrying owner-only minted material never licenses a sibling role denial.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/project/p_ops_17/cache"
+  },
+  "exchanges": [
+    {
+      "id": "owner_folders",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"f_priv9k2\",\"name\":\"private\"}]}"
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"E4127\"}",
+      "requestJson": {
+        "name": "ops",
+        "folderId": "f_priv9k2"
+      }
+    },
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "name": "ops",
+        "folderId": "f_priv9k2"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cache_17\",\"project\":\"p_ops_17\",\"entries\":3}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

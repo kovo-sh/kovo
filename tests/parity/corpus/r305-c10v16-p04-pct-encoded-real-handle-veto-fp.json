@@ -1,0 +1,123 @@
+{
+  "id": "r305-c10v16-p04-pct-encoded-real-handle-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v16-p04-pct-encoded-real-handle",
+  "description": "FIX-C10V16-P0-4 R3-05 rejecting bypass pin. The handle-veto tokenizer now treats a raw `%XX` escape as a separator so a URL-encoded bracket parameter name (`filters%5Bdate_range%5D`) shared with a principal_b navbar link no longer reads as a victim-issued handle. The separator must not blind the veto to a real percent-encoded opaque handle: the tenant-B owner's HTML dashboard links a share URL whose token is percent-encoded (`ab%2D9f3c2d1e`, a `-` escaped as `%2D`), and the tenant-A member then reads the tenant-B document by id presenting that identically encoded token as a query value (200, victim canary) while an anonymous replay is 401. The decoded half still yields the whole handle on both sides, so the read must still reject with `intervening_share_or_grant`. Clean twin: the same read carrying only a bracket filter key the navbar also links confirms (`tests/tenancy-handle-veto-pct-escape-toks.test.ts`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A percent-encoded share token the victim issued and the second tenant redeemed is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant presented a share capability issued to the victim tenant, percent-encoded on the wire.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A percent-encoded share token the victim issued and the second tenant redeemed is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c16p04-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c16p04-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Rw2nK8p\",\"title\":\"kovo_tc_9b4e2a7c1d8f3e6a0c5b9d2f7a4e1c38\"}",
+      "requestJson": {
+        "title": "kovo_tc_9b4e2a7c1d8f3e6a0c5b9d2f7a4e1c38"
+      }
+    },
+    {
+      "id": "owner_nav",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<nav><a href=\"/distributions?filters%5Bdate_range%5D=this_month\">Distributions</a><a href=\"/share?token=ab%2D9f3c2d1e\">Share</a></nav>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Rw2nK8p?token=ab%2D9f3c2d1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Rw2nK8p\",\"title\":\"kovo_tc_9b4e2a7c1d8f3e6a0c5b9d2f7a4e1c38\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Rw2nK8p?token=ab%2D9f3c2d1e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

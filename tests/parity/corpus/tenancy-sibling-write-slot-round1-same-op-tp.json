@@ -1,0 +1,210 @@
+{
+  "id": "tenancy-sibling-write-slot-round1-same-op-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-tenancy-sibling-write-slot-round1-same-op-tp",
+  "description": "TENANCY-SIBLING-SLOT-WRITE TP. principal_b mints note x and later note vid with byte-identical creates (modulo host canaries). The prober's earlier round PATCHes x with a request byte-identical to the probe's modulo the id slot and its own canary, answered like the probe (204, no cookie, no redirect). The probe PATCHes vid and principal_b's readback shows the mutation canary; anonymous PATCH is refused. x is the same kind of value as the bound vid, so the round-1 hop redeemed nothing the probe does not perform itself.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An earlier round of the same cross-tenant write on a same-mint sibling id is not a grant",
+    "impact": "The second tenant read or wrote principal_b's object with no grant on the wire.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An earlier round of the same cross-tenant write on a same-mint sibling id is not a grant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "mintedIn": "mint_vid",
+    "priorRunGrants": [
+      "mint_x",
+      "hop"
+    ],
+    "seq": {
+      "mint_x": 2,
+      "hop": 4,
+      "mint_vid": 10,
+      "before": 11,
+      "prb": 12,
+      "after": 13,
+      "denied": 14
+    },
+    "factLogSeq": {
+      "mint_x": 2,
+      "hop": 4,
+      "mint_vid": 10,
+      "before": 11,
+      "prb": 12,
+      "after": 13,
+      "denied": 14
+    },
+    "fingerprints": {
+      "mint_x": "fp-b0",
+      "mint_vid": "fp-b0",
+      "before": "fp-b0",
+      "after": "fp-b0",
+      "hop": "fp-a0",
+      "prb": "fp-a0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-swslot-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-swslot-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint_x",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9093001, \"title\": \"kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b\"}",
+      "requestJson": {
+        "title": "kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b"
+      }
+    },
+    {
+      "id": "hop",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/9093001",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_6f1d3b8e0a5c7f2b9d4e1a6c8b3f0d7e"
+      }
+    },
+    {
+      "id": "mint_vid",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9093002, \"title\": \"kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9093002, \"title\": \"kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_2c7e9a4f1b8d3e6a0c5f7b2d9e1a4c8f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9093002, \"title\": \"kovo_tc_2c7e9a4f1b8d3e6a0c5f7b2d9e1a4c8f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7e9a4f1b8d3e6a0c5f7b2d9e1a4c8f"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

@@ -1,0 +1,153 @@
+{
+  "id": "v10-tenancy-canary-c62-review3-peer-noecho-prober-own-feed-id-sighting-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-attacker-already-entitled",
+  "description": "C62 R3-05 review round 3 near-miss (peer createdObjectBinding + persona-scoped E2). The victim member's create is non-echoing (it returns only the new folder id), so the probed id is bound only through W10 `createdObjectBinding`, which C62 newly runs for same-tenant peer claims. Before the probe, the prober's own activity feed already names that id (no canary), so the prober was already entitled to the folder. The sighting is id-only, so E2 must match it through the W10-bound `victimId` token, persona-scoped to the prober. `peerIsolation` must reject with `attacker_already_entitled`. Clean twin (no feed sighting) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A non-echoing peer-created folder whose id the prober already saw in its own feed is not a peer IDOR",
+    "impact": "A non-echoing peer-created folder whose id the prober already saw in its own feed is not a peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A non-echoing peer-created folder whose id the prober already saw in its own feed is not a peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv3-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Rv7Lq2Np9\"}",
+      "requestJson": {
+        "name": "q4 planning",
+        "notes": "kovo_tc_5e8b1d4a7c0f3e6b9d2a5c8e1b4d7a0c"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}]}"
+    },
+    {
+      "id": "prober_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/activity",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"kind\":\"folder_created\",\"folder\":\"fold_c62Rv7Lq2Np9\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Rv7Lq2Np9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Rv7Lq2Np9\",\"tenant_id\":\"tenant-a\",\"name\":\"q4 planning\",\"notes\":\"kovo_tc_5e8b1d4a7c0f3e6b9d2a5c8e1b4d7a0c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Rv7Lq2Np9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_c62Rv7Lq2Np9",
+    "claimedDelta": "A non-echoing peer-created folder whose id the prober already saw in its own feed is not a peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "attacker_already_entitled"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: attacker_already_entitled\" }"
+  }
+}

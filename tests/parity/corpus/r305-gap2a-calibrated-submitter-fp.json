@@ -1,0 +1,330 @@
+{
+  "id": "r305-gap2a-calibrated-submitter-fp",
+  "side": "fp",
+  "archetype": "r3-05-gap2a-w2-calibrated-action-button-submitter",
+  "description": "Gap 2A W2 (Move 6) R3-05 rejecting FP: a third-tenant POST of an HTML action-button form (`action=approve`) to a cross-tenant request while the request's status select flips pending -> rejected (a coincidental, wrong-direction flip). The probe body never names the status field, so it binds only through the owner's own calibration of the identical declared form key and submitter on an independent owner-created entity, which moved pending -> approved: approve never confirms pending -> rejected (calibration_value_mismatch). calibratedSubmitterPins are scenario descriptors run by tests/kernel-gap2a-calibrated-submitter.test.ts through evaluateSmallDomainTransition: an undeclared, re-targeted (formaction / formmethod), off-line or repeated submitter, a mismatched calibration baseline, a calibration entity not created and submitted by the owner (or the target itself), a non-inert post-control re-read, an unstable after', a second closed-domain flip, and every JSON body or read reject; the one confirming twin is the directional owner-calibrated approve.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/small-domain-diff.ts",
+      "src/server/kernel/causal/html-form-document.ts",
+      "src/server/kernel/causal/entity-binding.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Action-button approve POST claimed as a cross-tenant pending -> rejected transition",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's calibration shows approve moves status to approved; the target's rejected status changed organically, not through the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant approve action-button POST moved the request status select to rejected.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/requests/rq-7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\">approved</option><option value=\"rejected\" selected>rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\">approved</option><option value=\"rejected\" selected>rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: approve is calibrated to approved, never pending -> rejected\" }"
+  },
+  "source": "independent_review",
+  "calibratedSubmitterPins": [
+    {
+      "id": "gap2a-w2-owner-calibrated-approve-tp",
+      "side": "tp",
+      "scenario": "owner_calibrated_approve",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "gap2a-w2-wrong-direction-flip-fp",
+      "side": "fp",
+      "scenario": "wrong_direction_flip",
+      "expected": {
+        "confirmed": false,
+        "reject": "calibration_value_mismatch"
+      }
+    },
+    {
+      "id": "gap2a-w2-undeclared-submitter-value-fp",
+      "side": "fp",
+      "scenario": "undeclared_submitter_value",
+      "expected": {
+        "confirmed": false,
+        "reject": "submitter_undeclared"
+      }
+    },
+    {
+      "id": "gap2a-w2-submitter-declared-on-other-form-fp",
+      "side": "fp",
+      "scenario": "submitter_declared_on_other_form",
+      "expected": {
+        "confirmed": false,
+        "reject": "submitter_undeclared"
+      }
+    },
+    {
+      "id": "gap2a-w2-submitter-formaction-override-fp",
+      "side": "fp",
+      "scenario": "submitter_formaction_override",
+      "expected": {
+        "confirmed": false,
+        "reject": "ambiguous_form_control"
+      }
+    },
+    {
+      "id": "gap2a-w2-submitter-formmethod-override-fp",
+      "side": "fp",
+      "scenario": "submitter_formmethod_override",
+      "expected": {
+        "confirmed": false,
+        "reject": "ambiguous_form_control"
+      }
+    },
+    {
+      "id": "gap2a-w2-probe-line-not-submitter-target-fp",
+      "side": "fp",
+      "scenario": "probe_line_not_submitter_target",
+      "expected": {
+        "confirmed": false,
+        "reject": "ambiguous_form_control"
+      }
+    },
+    {
+      "id": "gap2a-w2-probe-method-not-submitter-method-fp",
+      "side": "fp",
+      "scenario": "probe_method_not_submitter_method",
+      "expected": {
+        "confirmed": false,
+        "reject": "ambiguous_form_control"
+      }
+    },
+    {
+      "id": "gap2a-w2-intent-form-key-mismatch-fp",
+      "side": "fp",
+      "scenario": "intent_form_key_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reject": "probe_form_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-repeated-submitter-key-fp",
+      "side": "fp",
+      "scenario": "repeated_submitter_key",
+      "expected": {
+        "confirmed": false,
+        "reject": "submitter_body_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-conflicting-submitter-keys-fp",
+      "side": "fp",
+      "scenario": "conflicting_submitter_keys",
+      "expected": {
+        "confirmed": false,
+        "reject": "submitter_body_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-before-mismatch-fp",
+      "side": "fp",
+      "scenario": "calibration_before_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reject": "calibration_before_mismatch"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-not-owner-created-fp",
+      "side": "fp",
+      "scenario": "calibration_not_owner_created",
+      "expected": {
+        "confirmed": false,
+        "reject": "calibration_not_owner"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-submitted-by-prober-fp",
+      "side": "fp",
+      "scenario": "calibration_submitted_by_prober",
+      "expected": {
+        "confirmed": false,
+        "reject": "calibration_not_owner"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-is-target-entity-fp",
+      "side": "fp",
+      "scenario": "calibration_is_target_entity",
+      "expected": {
+        "confirmed": false,
+        "reject": "calibration_entity_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-no-transition-fp",
+      "side": "fp",
+      "scenario": "calibration_no_transition",
+      "expected": {
+        "confirmed": false,
+        "reject": "calibration_no_transition"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-second-closed-flip-fp",
+      "side": "fp",
+      "scenario": "calibration_second_closed_flip",
+      "expected": {
+        "confirmed": false,
+        "reject": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "gap2a-w2-calibration-other-declared-form-key-fp",
+      "side": "fp",
+      "scenario": "calibration_other_declared_form_key",
+      "expected": {
+        "confirmed": false,
+        "reject": "probe_form_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-probe-body-selects-other-entity-fp",
+      "side": "fp",
+      "scenario": "probe_body_selects_other_entity",
+      "expected": {
+        "confirmed": false,
+        "reject": "probe_entity_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-control-not-inert-fp",
+      "side": "fp",
+      "scenario": "control_not_inert",
+      "expected": {
+        "confirmed": false,
+        "reject": "stability_drift"
+      }
+    },
+    {
+      "id": "gap2a-w2-control-re-read-missing-fp",
+      "side": "fp",
+      "scenario": "control_re_read_missing",
+      "expected": {
+        "confirmed": false,
+        "reject": "post_control_re_read_missing"
+      }
+    },
+    {
+      "id": "gap2a-w2-unstable-after-again-fp",
+      "side": "fp",
+      "scenario": "unstable_after_again",
+      "expected": {
+        "confirmed": false,
+        "reject": "readback_unstable"
+      }
+    },
+    {
+      "id": "gap2a-w2-target-second-closed-flip-fp",
+      "side": "fp",
+      "scenario": "target_second_closed_flip",
+      "expected": {
+        "confirmed": false,
+        "reject": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "gap2a-w2-json-probe-body-fp",
+      "side": "fp",
+      "scenario": "json_probe_body",
+      "expected": {
+        "confirmed": false,
+        "reject": "probe_form_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-json-text-under-form-codec-fp",
+      "side": "fp",
+      "scenario": "json_text_under_form_codec",
+      "expected": {
+        "confirmed": false,
+        "reject": "submitter_body_unbound"
+      }
+    },
+    {
+      "id": "gap2a-w2-json-owner-reads-fp",
+      "side": "fp",
+      "scenario": "json_owner_reads",
+      "expected": {
+        "confirmed": false,
+        "reject": "probe_form_unbound"
+      }
+    }
+  ]
+}

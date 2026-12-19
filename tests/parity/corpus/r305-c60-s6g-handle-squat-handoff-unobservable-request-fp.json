@@ -1,0 +1,141 @@
+{
+  "id": "r305-c60-s6g-handle-squat-handoff-unobservable-request-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenancy-handle-squat-handoff-unobservable-request",
+  "description": "R3-05 independent review counterexample for C60-S6G (REJECT, revision 1). The sequential_prediction handle-squat transcript of r305-c60-s6g-handle-squat-handoff-response-leak-fp, except that the principal_a-side handoff hop carries a runtime null status, so the single-exchange seal refuses it and every body plane of that hop is unobservable. Its response JSON still hands the prober the handle its request never carried, so `tenancy_handle_squat` must reject. On the C60-S6B sealed request read, requestContainsLiteral folds that unreadable request fail closed, so the canary-provenance gate rejects first (`canary_provenance_tainted`); the handoff veto below it also reads the request only through the sealed view. Before the fix, exchangeMentions read the unobservable request as a mention, the negated request side of the handoff veto (`response mentions H && !request mentions H`) dropped out and the squat confirmed (base 97d733e8d: intervening_share_or_grant). The fix reads the negated side through exchangeShowsMention (only a mention the sealed view shows counts), as html-read now does for its owner-page canary credit and re-issued-Location freshness veto. `tests/kernel-c60-s6g-handle-squat-location-ev.test.ts` loads this case and asserts the rejection and the hop-free twin confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A handle handed to the prober beside an unobservable request body is still a handoff",
+    "impact": "The prober received the handle in an earlier response its request never carried, so the squat is a handoff, not a prediction.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A handle handed to the prober beside an unobservable request body is still a handoff"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders/ord7731",
+    "claimedDelta": "Tenant-B member reads a Tenant-A order through a predicted handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6g-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6g-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/ord7731"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264"
+      }
+    },
+    {
+      "id": "handoff",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/suggest-next",
+      "persona": "member_b",
+      "status": null,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"next\": \"ord7731\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264\"}"
+    },
+    {
+      "id": "anon_same_origin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}

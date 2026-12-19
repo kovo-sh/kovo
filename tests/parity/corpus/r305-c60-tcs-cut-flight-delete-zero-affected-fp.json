@@ -1,0 +1,135 @@
+{
+  "id": "r305-c60-tcs-cut-flight-delete-zero-affected-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-cut-flight-delete-zero-affected",
+  "description": "C60 R3-05 review (tenancy_canary, C60-1FILE-TENANCY-CONTEXT-SWAP): the cross-tenant delete probe answers with a Next-Flight (text/x-component) result row declaring zero affected rows, but the recorded body is shorter than its identity-coded Content-Length (a cut capture). The delete zero-affected veto must count an unobservable Flight result as a hit (fail closed) instead of reading it as 'no leaf' and lifting the veto; the after-read 404 alone never proves the attacker's delete took effect.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "C60 tenancy_canary candidate rejected (cut Flight delete result declares zero affected)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "C60 tenancy_canary candidate rejected (cut Flight delete result declares zero affected)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a3\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b3\",\"tenant_id\":\"tenant-b\",\"title\":\"quarterly plan\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component",
+        "content-length": "95"
+      },
+      "body": "0:{\"deleted\":0,\"id\":\"note_a3\"}\n"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: delete_probe_zero_affected\" }"
+  }
+}

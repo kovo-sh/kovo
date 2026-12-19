@@ -1,0 +1,4 @@
+{
+  "id": "v10-kern-enum-role-header-value-patch-fp",
+  "signature": "intra_tenant_rbac_bfla/after_read_patch_not_benign"
+}

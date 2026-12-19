@@ -1,0 +1,181 @@
+/**
+ * The proof-script SDK declaration file (`kovo.d.ts`) a worker reads from the run-shared plane
+ * (`/kovo-shared/kovo-sdk/kovo.d.ts`, `layer: verify`): `SDK_SURFACE_SPEC` (the `kovo.*` sandbox API
+ * `openRoundSandbox` builds) rendered as an ambient `declare global { const kovo: KovoSandbox }` module, with one
+ * keyed `kovo.mint(kind, opts)` overload per mint kind and the oracle / dialect / mode unions joined from the ONE
+ * oracle manifest (`describeOracles()` over `ORACLE_SPEC_REGISTRY`).
+ *
+ * Documentation only: nothing here admits, routes, or settles anything (the host stays the sole validator and every
+ * misuse still fails closed as `sandbox_api_misuse`). Workers open it on demand with `cat` / `rg`, so the prompt never
+ * carries it.
+ */
+import { renderKovoRunProveArgs, renderModeHelp } from './kovo-run-grammar.ts'
+import { describeOracles, type ProveOracleDescriptor } from './prove-oracle-routing.ts'
+import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
+import { KOVO_PAGE_DECLARATIONS } from './prove-sdk-docs.ts'
+
+const docComment = (lines: readonly string[], indent = ''): string =>
+  [
+    `${indent}/**`,
+    ...lines
+      .flatMap(l => l.split('\n'))
+      .map(l => `${indent} * ${l.replaceAll('*/', '*\\/')}`.trimEnd()),
+    `${indent} */`,
+  ].join('\n')
+
+function oracleMember(r: ProveOracleDescriptor): string {
+  const dialects = r.dialects.map(
+    d =>
+      `- \`${d.id}\`: mode \`${d.mode}\`, mints [${d.mintKinds.join(', ')}]` +
+      (d.requiresAnonControl ? ', requires an anonymous denied control' : ''),
+  )
+  return [
+    docComment(
+      [
+        `Settlement \`${r.settlement}\` (exclusive per-origin quiesce lease), kernel class \`${r.kernelVulnClass}\`.`,
+        ...(r.aliases.length > 0 ? [`Aliases: ${r.aliases.map(a => `\`${a}\``).join(', ')}.`] : []),
+        ...(r.defaultMode !== undefined ? [`Default mode: \`${r.defaultMode}\`.`] : []),
+        ...(r.note !== undefined ? [r.note] : []),
+        ...(dialects.length > 0 ? ['Dialects:', ...dialects] : []),
+        ...r.spec.modes.flatMap(m => ['', ...renderModeHelp(r.canonical, m)]),
+      ],
+      '  ',
+    ),
+    `  readonly ${r.canonical}: { readonly aliases: ${unionOf(r.aliases)} }`,
+  ].join('\n')
+}
+
+/** `KovoMintCatalog` entry + the keyed `kovo.mint(kind, opts)` overload that references it. */
+function mintDecls(kind: string, m: SdkMintSpec, dialectIds: readonly string[]) {
+  const doc = [m.doc, ...(dialectIds.length > 0 ? [`Dialects: ${dialectIds.join(', ')}.`] : [])]
+  const k = JSON.stringify(kind)
+  return {
+    catalog: `${docComment(doc, '  ')}\n  ${kind}: { opts: ${m.opts}; returns: ${m.returns} }`,
+    overload:
+      `${docComment([m.doc.split('\n')[0]!], '  ')}\n` +
+      `  (kind: ${k}, opts${m.optsRequired ? '' : '?'}: KovoMintCatalog[${k}]['opts']): ` +
+      `KovoMintCatalog[${k}]['returns']`,
+  }
+}
+
+/** The realm `archive` global (`installProveBinaryRealm`): byte-deterministic archives for upload bodies. */
+const ARCHIVE_DECLARATIONS = [
+  '/** One archive entry: `name` is written byte-exact (UTF-8, never normalized; `../x` stays `../x`). */',
+  'interface KovoArchiveEntry {',
+  '  readonly name: string',
+  '  readonly data: string | ArrayBuffer | ArrayBufferView | Blob',
+  '}',
+  docComment([
+    'Archive bytes for a `kovo.http` upload (e.g. `new Blob([archive.zip(entries)])` in a `FormData`). Entries',
+    'are `{ name, data }` only; the whole archive is bounded by the in-memory request body bound and an oversized',
+    'one throws `request_body_too_large` before it is built.',
+  ]),
+  'interface KovoArchive {',
+  '  /** Stored (uncompressed) ZIP with exact entry names, CRC-32 and a fixed 1980-01-01 timestamp. */',
+  '  zip(entries: readonly KovoArchiveEntry[]): Uint8Array<ArrayBuffer>',
+  "  /** POSIX ustar TAR (regular files, mode 0644, mtime 0); names over 100 bytes split at a '/' into the prefix. */",
+  '  tar(entries: readonly KovoArchiveEntry[]): Uint8Array<ArrayBuffer>',
+  '}',
+  'const archive: KovoArchive',
+  '',
+].join('\n')
+
+/** Render the run's `kovo.d.ts` (deterministic: same catalogs, same bytes). */
+export function renderKovoSdkDts(): string {
+  const oracles = describeOracles()
+  const dialects = oracles.flatMap(r => r.dialects)
+  const modes = [
+    ...dialects.map(d => d.mode),
+    ...oracles.flatMap(r => (r.defaultMode ? [r.defaultMode] : [])),
+  ]
+  const timing = oracles
+    .filter(r => r.canonical === 'timing_dose')
+    .flatMap(r => r.dialects.map(d => d.mode))
+  const mints = Object.entries(SDK_SURFACE_SPEC.mints).map(([kind, m]) =>
+    mintDecls(
+      kind,
+      m,
+      dialects.filter(d => (d.mintKinds as readonly string[]).includes(kind)).map(d => d.id),
+    ),
+  )
+  const members = Object.entries(SDK_SURFACE_SPEC.members).map(
+    ([name, m]) =>
+      `${docComment(m.doc, '  ')}\n  readonly ${name}${m.optional ? '?' : ''}: ${m.type}`,
+  )
+  return [
+    docComment([
+      'Kovo proof-script SDK (generated from the host catalogs at run start; read-only).',
+      '',
+      'Proof / explore scripts run as async script bodies in a sandbox with exactly one global API, `kovo`, plus',
+      '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa`, `atob`, `Buffer`, `Blob`, `File`',
+      'and `FormData` (a `FormData` / `Blob` `kovo.http` body is sent as multipart / bytes; `new FormData(form)` reads',
+      'a form parsed by the read-only, inert `DOMParser`), the global `afterEach(fn)` cleanup hook, a deterministic',
+      '`crypto.subtle` (digest / importKey / exportKey / sign / verify / encrypt / decrypt / deriveBits; no key',
+      'generation, no `getRandomValues`: mint unique values with `kovo.mint`), and `archive` (exact-name ZIP / TAR',
+      'bytes). The host settles every verdict; the script never confirms. Submit with (oracle = `KovoOracleName`,',
+      'mode = `KovoProveMode`):',
+      `  kovo-run --prove ${renderKovoRunProveArgs()}`,
+      'Runnable proof scripts per OWASP Top 10 class / oracle: /kovo-sdk/examples/index.md.',
+    ]),
+    'export {}',
+    '',
+    'declare global {',
+    'interface KovoOracleCatalog {',
+    oracles.map(oracleMember).join('\n'),
+    '}',
+    '',
+    '/** Canonical `kovo-run --prove <oracle>` routes. */',
+    'type KovoCanonicalOracle = keyof KovoOracleCatalog',
+    '/** Every name `kovo-run --prove <oracle>` routes: canonical names plus their aliases / sub-oracles. */',
+    `type KovoOracleName = KovoCanonicalOracle | ${unionOf(oracles.flatMap(r => r.aliases))}`,
+    '/** Script modes (`--mode`) the dialect catalog and route defaults declare. */',
+    `type KovoProveMode = ${unionOf(modes)}`,
+    '/** Dialect ids of the `ORACLE_SPEC_REGISTRY`-derived dialect catalog. */',
+    `type KovoProveDialectId = ${unionOf(dialects.map(d => d.id))}`,
+    '/** `kovo.mint("timingDose", { mechanism })` mechanisms (the timing_dose dialect modes). */',
+    `type KovoTimingMechanism = ${unionOf(timing)}`,
+    '',
+    'interface KovoMintCatalog {',
+    mints.map(m => m.catalog).join('\n'),
+    '}',
+    '',
+    '/** Every `kovo.mint(kind)` kind the host admits. */',
+    'type KovoMintKind = keyof KovoMintCatalog',
+    '/**',
+    ' * `kovo.mint`: one keyed overload per kind (exact options and return shape) + the fixed typed `kovo.mint.*` methods',
+    ' * below. The set is closed: never invent a domain mint (`kovo.mint.invoice()` is not a function).',
+    ' */',
+    'interface KovoMint {',
+    mints.map(m => m.overload).join('\n'),
+    Object.values(SDK_SURFACE_SPEC.typedMints)
+      .map(t => `${docComment([t.doc], '  ')}\n  ${t.signature}`)
+      .join('\n'),
+    '}',
+    '',
+    'interface KovoExchangeRoleCatalog {',
+    Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
+      .map(([role, doc]) => `${docComment([doc], '  ')}\n  ${role}: true`)
+      .join('\n'),
+    '}',
+    '',
+    '/** Role tags the host settlements read (`kovo.http(..., { role })`). */',
+    'type KovoExchangeRole = keyof KovoExchangeRoleCatalog',
+    SDK_SURFACE_SPEC.supportDeclarations,
+    ARCHIVE_DECLARATIONS,
+    KOVO_PAGE_DECLARATIONS,
+    '/** The proof-script sandbox API (no fetch, no require, no timers, no process). */',
+    'interface KovoSandbox {',
+    members.join('\n'),
+    '}',
+    '',
+    'const kovo: KovoSandbox',
+    '/**',
+    ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
+    ' * the settled transcript; a non-2xx response or a throw is reported in `cleanup_warnings`, never swallowed. Undo',
+    ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`).',
+    ' */',
+    'function afterEach(fn: () => unknown): void',
+    '}',
+    '',
+  ].join('\n')
+}

@@ -1,0 +1,10 @@
+{
+  "defect": "missing-authn-create",
+  "shard": "protocol",
+  "status": {
+    "bucket": "no_persisted_resource",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:no_persisted_resource",
+  "wire": "Q16=dup-mixed-proto-headers,Q12=bom,Q19=query-logout-trap"
+}

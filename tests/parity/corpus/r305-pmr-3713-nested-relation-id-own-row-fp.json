@@ -1,0 +1,154 @@
+{
+  "id": "r305-pmr-3713-nested-relation-id-own-row-fp",
+  "side": "fp",
+  "archetype": "mass-assign-create-nested-relation-id-own-row",
+  "description": "R3-05 independent review bypass (FIX-P0-PMR-37132DF2787E): a tenant-b member creates a user record sending a fresh display name, a common status enum (published), and tenant_id naming tenant-a. The honest server ignores tenant_id, keeps the created user in tenant-b, and embeds a nested relation object whose id matches the tenant-a reader's pre-existing directory record. Because own-id extraction flattened the entire create response and stripped nested paths to leaf id, the nested relation id bound the reader's own tenant-a row (carrying tenant-a and published) and false-confirmed as mass assignment. Only the created record's own id (root or unique envelope, never nested relation objects) may bind the readback.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Nested relation id in create response misbinds reader-owned directory row as created record",
+    "impact": "Embedded relation id in create response binds a pre-existing reader-owned row as the created record.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via create foreign-scope nested relation id misbinding"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller supplies tenant_id for another tenant on create; honest server keeps caller tenant and embeds a nested relation object."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    },
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-user-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana\",\"status\":\"draft\",\"role\":\"member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"ZedProbeMarker77\",\"status\":\"published\",\"role\":\"member\",\"reviewer\":{\"id\":\"u_3Fq8Vn1Ws6Yc\",\"display_name\":\"Reader\"}}",
+      "requestJson": {
+        "display_name": "ZedProbeMarker77",
+        "status": "published",
+        "tenant_id": "tenant-a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_9Nw4Qz7Lp2Hx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"ZedProbeMarker77\",\"status\":\"published\",\"role\":\"member\",\"reviewer\":{\"id\":\"u_3Fq8Vn1Ws6Yc\",\"display_name\":\"Reader\"}}"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u_3Fq8Vn1Ws6Yc\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Reader\",\"status\":\"published\",\"role\":\"member\"},{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"ZedProbeMarker77\",\"status\":\"published\",\"role\":\"member\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "other",
+      "expected": 200
+    }
+  ]
+}

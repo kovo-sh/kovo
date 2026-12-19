@@ -1,0 +1,109 @@
+{
+  "id": "r305-qa-6bade8aad-review-dotted-key-null-alias-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-punctuated-key-null-baseline-alias",
+  "description": "R3-05 review (QA-6BADE8AAD absent baseline read as delta, baselineObserves): the baseline read carries role=null and never carries the punctuated key .role. A loose regex path walk that skips leading dots aliased .role onto role=null, falsely treating the unobserved .role key as observed in the baseline. Strict flattened-path grammar must reject punctuated key aliasing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment false positive via punctuated key aliasing null baseline sibling",
+    "impact": "Caller persists a punctuated field absent from the baseline that aliased an unrelated null sibling.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via punctuated key aliasing null baseline sibling"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller persists protected field verified via subsequent GET readback."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"role\":null,\"status\":\"open\",\"amount\":1500}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/invoices/42",
+      "persona": "member_a",
+      "requestJson": {
+        ".role": "admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"role\":null,\".role\":\"admin\",\"status\":\"open\",\"amount\":1500}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after"
+    }
+  ]
+}

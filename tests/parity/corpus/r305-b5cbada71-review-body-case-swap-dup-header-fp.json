@@ -1,0 +1,197 @@
+{
+  "id": "r305-b5cbada71-review-body-case-swap-dup-header-fp",
+  "side": "fp",
+  "archetype": "r305-b5cbada71-review-body-case-swap-dup-header-fp",
+  "description": "R3-05 independent review of QA-B5CBADA71 n16 (rejecting FP, real bypass on the reviewed head). Body-differential boolean triangle (no status contrast): every arm sends two case-variant copies of one header name with the same two values in the same wire order, but the contradiction arms swap which copy is spelled `X-Mode` vs `x-mode`, so an exact-case or first-wins header reader sees a different value only there. requestShape's lower-cased lossless pairs (and a last-wins fold) are identical on all arms, so the header-driven JSON delta was credited as the predicate. requestShape now never shapes an arm whose header names repeat after trim + lower-casing as a twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean body differential whose arms differ only in the name case of duplicated header copies",
+    "impact": "The JSON delta may come from a header value only the contradiction arms presented, not the injected predicate.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential with case-swapped duplicate header copies"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}",
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z"
+      }
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}",
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z"
+      }
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}",
+      "requestHeaders": {
+        "x-mode": "a",
+        "X-Mode": "z"
+      }
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}",
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z"
+      }
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D3",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}",
+      "requestHeaders": {
+        "x-mode": "a",
+        "X-Mode": "z"
+      }
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}",
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/catalog?id=1",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ],
+  "source": "independent_review"
+}

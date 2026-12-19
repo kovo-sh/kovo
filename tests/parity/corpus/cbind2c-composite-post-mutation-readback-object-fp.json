@@ -1,0 +1,116 @@
+{
+  "id": "cbind2c-composite-post-mutation-readback-object-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-not-bound-to-terminal",
+  "description": "C-BIND-2C-PROVENANCE-WITNESS-COMPOSITE (selectVerifiedPostMutationReadback): a single-tenant org_a member PATCHes org_b's project settings (clean same-request 403 control, then 200 {ok:true} with no observable effect). The only cited post-chain readback is a later GET /api/v1/activity: no own-tenant-only markers and no same-route baseline, so it was not zero-delta and became the post-mutation witness, passing the stub veto without any evidence the target changed. A readback must be bound to the terminal (object, same-route baseline delta, capability lineage, denied->granted flip, or the terminal's own returned record). Twin: cbind2c-composite-post-mutation-readback-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write",
+    "impact": "An org_a member changes the visibility of an org_b project.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed by another tenant's member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":2,\"events\":[{\"actor\":\"usr_c41\",\"action\":\"project.viewed\",\"target\":\"prj_11111\",\"ip\":\"10.0.0.4\"},{\"actor\":\"usr_c42\",\"action\":\"comment.created\",\"target\":\"doc_2207\",\"ip\":\"10.0.0.9\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "CBIND2C-POST-MUTATION-READBACK-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited readback is an unrelated activity feed.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

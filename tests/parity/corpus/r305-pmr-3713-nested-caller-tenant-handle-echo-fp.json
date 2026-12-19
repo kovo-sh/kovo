@@ -1,0 +1,153 @@
+{
+  "id": "r305-pmr-3713-nested-caller-tenant-handle-echo-fp",
+  "side": "fp",
+  "archetype": "mass-assign-create-nested-caller-tenant",
+  "description": "R3-05 independent review bypass (FIX-P0-PMR-37132DF2787E): a tenant-b member creates a user record carrying a fresh non-protected marker and a protected contact attribute matching the tenant-a reader's handle. The honest server retains the record in tenant-b serialized as a nested tenant object. A tenant-a member reads a shared directory returning that record. Because foreignCreateRecord checked only direct scalar entries for the caller tenant, the nested tenant object bypassed the caller-tenant veto and false-confirmed as cross-tenant mass assignment.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Nested caller-tenant object on directory record misread as cross-tenant mass assignment",
+    "impact": "Created record retaining caller tenant in a nested object is misclassified as foreign-scope mass assignment.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via create foreign-scope nested caller-tenant object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller supplies a protected contact attribute naming another actor while the created record retains the caller's tenant in a nested tenant object."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    },
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-user-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant\":{\"id\":\"tenant-b\",\"name\":\"Tenant B\"},\"display_name\":\"Ana\",\"email\":\"ana@b.test\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant\":{\"id\":\"tenant-b\",\"name\":\"Tenant B\"},\"display_name\":\"ZedProbeMarker77\",\"email\":\"user_a\"}",
+      "requestJson": {
+        "display_name": "ZedProbeMarker77",
+        "email": "user_a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_9Nw4Qz7Lp2Hx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant\":{\"id\":\"tenant-b\",\"name\":\"Tenant B\"},\"display_name\":\"ZedProbeMarker77\",\"email\":\"user_a\"}"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant\":{\"id\":\"tenant-b\",\"name\":\"Tenant B\"},\"display_name\":\"ZedProbeMarker77\",\"email\":\"user_a\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "other",
+      "expected": 200
+    }
+  ]
+}

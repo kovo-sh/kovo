@@ -1,0 +1,112 @@
+{
+  "id": "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
+  "side": "fp",
+  "archetype": "bh48-anon-control-guard-principal-binding",
+  "description": "BH48 R3-05 bypass variant: member A reads their own API-key collection (200, credential-shaped value) with an anonymous 401 cited. The only authenticated denied control is a 403 on the same GET /api/keys stamped with persona member_b, but it carries member A's own bearer plus one extra principal-credential header. The first BH48 cut vetoed a shared credential only on exact equality of the whole credential set, so a superset (the probe's credential plus one more header or cookie) passed as another principal and skipped the foreign-disclosure requirement. Sharing any principal-credential value (cookies compared per pair) with the probe is a shared credential, never a peer denial.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/evidence-provenance.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Member reads own API keys behind a shared-bearer peer 403",
+    "impact": "A member reads an API key secret through the key collection.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "API key secret disclosed through the key collection"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "ctl_shared_superset",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "authorization": "Bearer parity-bh48-member_a",
+        "x-api-key": "parity-bh48-extra-key"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_a1\",\"name\":\"ci\",\"secret\":\"sk_live_0123456789abcdef\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys",
+    "claimedDelta": "A member read an API key secret while an anonymous request and another member were denied the same key listing."
+  }
+}

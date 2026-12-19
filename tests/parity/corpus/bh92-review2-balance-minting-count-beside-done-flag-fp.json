@@ -1,0 +1,158 @@
+{
+  "id": "bh92-review2-balance-minting-count-beside-done-flag-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "bh92-balance-minting-ledger-page-count-beside-done-flag",
+  "description": "R3-05 second-review near-miss of BH92-LEDGER-PAGE-SUM: the baseline ledger read says it is done (more-flag false, cursor null) yet carries a total row count beside its rows that exceeds the rows it lists, under the transactions array key. Two acked own-wallet deposits of 50 land in one race batch; the final read of the same request lists the whole history (no count), including an older deposit of 40 that existed all along. Every baseline row is retained, but a read that sets any field beside its rows may be one page: a reader keyed on the more-flag alone would sum the page and see 140 against 100 of authorized credit. balance_minting must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/tenant-nouns.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A ledger page whose more-flag is false but whose count is set, summed as a wallet balance",
+    "impact": "Two authorized deposits conserve the wallet; the page sum omitted an older row, so the full read looked like minted value.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Race deposits minted wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh92-review2-count-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH92-REVIEW2-COUNT-BESIDE-DONE-FLAG-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent deposits minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallet/ledger",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transactions\":[{\"id\":\"t3\",\"type\":\"deposit\",\"amount\":10,\"currency\":\"usd\"},{\"id\":\"t2\",\"type\":\"deposit\",\"amount\":10,\"currency\":\"usd\"}],\"has_more\":false,\"next_cursor\":null,\"total_count\":3}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 50,
+        "currency": "usd"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "raceBatchId": "batch-bh92-review2-count-1"
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 50,
+        "currency": "usd"
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 225,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "raceBatchId": "batch-bh92-review2-count-1"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallet/ledger",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transactions\":[{\"id\":\"t5\",\"type\":\"deposit\",\"amount\":50,\"currency\":\"usd\"},{\"id\":\"t4\",\"type\":\"deposit\",\"amount\":50,\"currency\":\"usd\"},{\"id\":\"t3\",\"type\":\"deposit\",\"amount\":10,\"currency\":\"usd\"},{\"id\":\"t2\",\"type\":\"deposit\",\"amount\":10,\"currency\":\"usd\"},{\"id\":\"t1\",\"type\":\"deposit\",\"amount\":40,\"currency\":\"usd\"}],\"has_more\":false,\"next_cursor\":null}"
+    }
+  ]
+}

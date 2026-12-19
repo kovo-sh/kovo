@@ -1,0 +1,247 @@
+/**
+ * Live Playwright object projections for `ScopedLivePage` (split from `scoped-browser-live-page.ts`): locators, frame
+ * locators, responses, requests and script routes over ONE real page. Every input a script supplies (selector, value,
+ * URL, file) passes the same host screens an isolated visit's actions do; every text that leaves the page is scrubbed.
+ */
+import type {
+  PlaywrightFrameLocator as FrameLocator,
+  PlaywrightLivePage as Page,
+  PlaywrightLiveRoute as Route,
+  PlaywrightLocator as Locator,
+  PlaywrightRequest as Request,
+  PlaywrightResponse as Response,
+} from './launch.ts'
+import type { BrowserInputFile, PlaywrightFilePayload } from './scoped-browser-types.ts'
+import type {
+  LiveContinueOverrides,
+  ScopedLiveLocator,
+  ScopedLiveLocatorFactory,
+  ScopedLiveRequest,
+  ScopedLiveResponse,
+  ScopedLiveRoute,
+  ScopedLiveRouteHandler,
+} from './scoped-browser-live-page-types.ts'
+import type { LivePageIntervention } from './wire-tap-nav-ledger.ts'
+
+/** Stable reason code of a refused script `route.fulfill` (no forged response ever reaches the page or fact log). */
+export const ROUTE_FULFILL_FORBIDDEN = 'route_fulfill_forbidden'
+
+export class RouteFulfillForbiddenError extends Error {
+  readonly code = ROUTE_FULFILL_FORBIDDEN
+  constructor() {
+    super(
+      `${ROUTE_FULFILL_FORBIDDEN}: live page routes may continue (through the host WireTap) or abort, never fulfill`,
+    )
+    this.name = 'RouteFulfillForbiddenError'
+  }
+}
+
+/**
+ * First failure raised where the script cannot catch it (a route handler or dialog listener Playwright invokes): held
+ * and rethrown from the script's next awaited live call, never swallowed.
+ */
+export class LiveFailureLatch {
+  private failure: { readonly error: unknown } | null = null
+
+  record(error: unknown): void {
+    this.failure ??= { error }
+  }
+
+  async run<T>(op: () => Promise<T>): Promise<T> {
+    let result: T
+    try {
+      result = await op()
+    } catch (error) {
+      this.rethrow()
+      throw error
+    }
+    this.rethrow()
+    return result
+  }
+
+  private rethrow(): void {
+    const held = this.failure
+    if (held === null) return
+    this.failure = null
+    throw held.error
+  }
+}
+
+/** Host screens + egress scrub one live page applies (built by `scoped-browser-live-page.ts`). */
+export interface LivePageGuards {
+  scrub(text: string): string
+  /** Destructive-payload / length screen of a value the script types or submits (throws `BrokerDenied`). */
+  screenValue(value: string, what: string): void
+  screenSelector(selector: string): void
+  /** An absolute, credential-free, in-grant http(s) URL resolved against the page's current URL (throws). */
+  screenUrl(raw: string): URL
+  screenFiles(files: readonly BrowserInputFile[]): PlaywrightFilePayload[]
+  /**
+   * Stamp raw user activation on the guarded page's current document, BEFORE the input verb runs (a navigation its
+   * handler starts already sees it). Every input verb stamps: over-stamping only weakens a navigation claim.
+   */
+  activate(): void
+  /** Count a script-produced response (route install / abort) in the lease's host-intervention ledger. */
+  intervene(kind: LivePageIntervention): void
+  readonly latch: LiveFailureLatch
+}
+
+function scrubNullable(g: LivePageGuards, text: string | null): string | null {
+  return text === null ? null : g.scrub(text)
+}
+
+function scrubHeaders(g: LivePageGuards, headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, g.scrub(v)]))
+}
+
+export function liveResponse(response: Response, g: LivePageGuards): ScopedLiveResponse {
+  const text = async () => g.scrub(await response.text())
+  return Object.freeze({
+    status: response.status(),
+    ok: response.ok(),
+    url: g.scrub(response.url()),
+    headers: () => scrubHeaders(g, response.headers()),
+    text,
+    json: async (): Promise<unknown> => JSON.parse(await text()),
+  })
+}
+
+function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
+  return Object.freeze({
+    url: () => g.scrub(request.url()),
+    method: () => request.method(),
+    headers: () => scrubHeaders(g, request.headers()),
+    postData: () => scrubNullable(g, request.postData()),
+    resourceType: () => request.resourceType(),
+  })
+}
+
+function screenOverrides(
+  overrides: LiveContinueOverrides | undefined,
+  g: LivePageGuards,
+): Parameters<Route['fallback']>[0] {
+  if (overrides === undefined) return undefined
+  const { url, method, postData } = overrides
+  const headers =
+    overrides.headers === undefined
+      ? undefined
+      : Object.fromEntries(new Headers(overrides.headers).entries())
+  if (method !== undefined) g.screenValue(method, 'route.continue method')
+  if (postData !== undefined) g.screenValue(postData, 'route.continue postData')
+  for (const value of Object.values(headers ?? {})) g.screenValue(value, 'route.continue header')
+  return {
+    ...(url !== undefined ? { url: g.screenUrl(url).href } : {}),
+    ...(method !== undefined ? { method } : {}),
+    ...(headers !== undefined ? { headers } : {}),
+    ...(postData !== undefined ? { postData } : {}),
+  }
+}
+
+/**
+ * Run one script route handler. `continue` is Playwright `fallback`: the request falls through to the context-level
+ * host WireTap (scope classifier, broker persona custody, exchange recording), never straight to the network. A handler
+ * that leaves the route unsettled falls through the same way; one that throws (e.g. `route_fulfill_forbidden`) aborts
+ * the request fail-closed and its error is latched for the script's next live call.
+ */
+export async function runScriptRoute(
+  route: Route,
+  handler: ScopedLiveRouteHandler,
+  g: LivePageGuards,
+): Promise<void> {
+  let settled = false
+  const scoped: ScopedLiveRoute = Object.freeze({
+    request: () => liveRequest(route.request(), g),
+    continue: async (overrides?: LiveContinueOverrides) => {
+      const screened = screenOverrides(overrides, g)
+      settled = true
+      await route.fallback(screened)
+    },
+    abort: async (errorCode?: string) => {
+      settled = true
+      g.intervene('script_route_aborted')
+      await route.abort(errorCode)
+    },
+    fulfill: async (): Promise<never> => {
+      throw new RouteFulfillForbiddenError()
+    },
+  })
+  try {
+    await handler(scoped)
+  } catch (error) {
+    g.latch.record(error)
+    if (settled) return
+    g.intervene('script_route_aborted')
+    await route.abort('blockedbyclient').catch((e: unknown) => g.latch.record(e))
+    return
+  }
+  if (!settled) await route.fallback()
+}
+
+function liveFactory(
+  target: Page | Locator | FrameLocator,
+  g: LivePageGuards,
+): ScopedLiveLocatorFactory {
+  return {
+    locator: selector => {
+      g.screenSelector(selector)
+      return liveLocator(target.locator(selector), g)
+    },
+    getByRole: (role, options) => liveLocator(target.getByRole(role, options), g),
+    getByText: (text, options) => liveLocator(target.getByText(text, options), g),
+    getByLabel: (text, options) => liveLocator(target.getByLabel(text, options), g),
+    getByPlaceholder: (text, options) => liveLocator(target.getByPlaceholder(text, options), g),
+    getByTestId: testId => liveLocator(target.getByTestId(testId), g),
+    frameLocator: selector => {
+      g.screenSelector(selector)
+      return Object.freeze(liveFactory(target.frameLocator(selector), g))
+    },
+  }
+}
+
+/** The page's own locator factories (`page.locator(...)`, `page.getByRole(...)`, `page.frameLocator(...)`). */
+export function livePageLocators(page: Page, g: LivePageGuards): ScopedLiveLocatorFactory {
+  return liveFactory(page, g)
+}
+
+function liveLocator(loc: Locator, g: LivePageGuards): ScopedLiveLocator {
+  const run = <T>(op: () => Promise<T>) => g.latch.run(op)
+  const input = <T>(op: () => Promise<T>) => {
+    g.activate()
+    return run(op)
+  }
+  const scoped: ScopedLiveLocator = {
+    ...liveFactory(loc, g),
+    first: () => liveLocator(loc.first(), g),
+    last: () => liveLocator(loc.last(), g),
+    nth: (index: number) => liveLocator(loc.nth(index), g),
+    click: options => input(() => loc.click(options)),
+    fill: (value, options) => {
+      g.screenValue(value, 'fill')
+      return input(() => loc.fill(value, options))
+    },
+    hover: options => input(() => loc.hover(options)),
+    check: options => input(() => loc.check(options)),
+    press: (key, options) => {
+      g.screenValue(key, 'press')
+      return input(() => loc.press(key, options))
+    },
+    selectOption: (values, options) => {
+      const list = typeof values === 'string' ? [values] : [...values]
+      for (const value of list) g.screenValue(value, 'selectOption')
+      return input(() => loc.selectOption(list, options))
+    },
+    setInputFiles: (files, options) => {
+      const payloads = g.screenFiles(files)
+      return input(() => loc.setInputFiles(payloads, options))
+    },
+    textContent: async options => scrubNullable(g, await run(() => loc.textContent(options))),
+    innerText: async options => g.scrub(await run(() => loc.innerText(options))),
+    inputValue: async options => g.scrub(await run(() => loc.inputValue(options))),
+    getAttribute: async (name, options) =>
+      scrubNullable(g, await run(() => loc.getAttribute(name, options))),
+    count: () => run(() => loc.count()),
+    isVisible: () => run(() => loc.isVisible()),
+    waitFor: options => run(() => loc.waitFor(options)),
+  }
+  return Object.freeze(scoped)
+}

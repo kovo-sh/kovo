@@ -1,0 +1,217 @@
+{
+  "id": "r305-c60-rbac-principal-host-decoded-wire-fp",
+  "side": "fp",
+  "archetype": "c60-rbac-principal-evidence-view",
+  "description": "C60-1FILE-RBAC-PRINCIPAL R3-05 review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). Clean-twin transcript of r305-c60-rbac-principal-lossy-body-fp (no repeated key), plus one member same-credential id-free read whose wire body is a framed non-JSON stream (text/x-component) while host custody recorded its decoded record (pin hostDecodedJson). That record names the probed entity as the member's own, so the actor self set must carry it and the probe is a self-scoped mutation. Projecting the framed wire as one opaque markup text leaf drops the entity from the self set and the candidate confirms (the C60 migration as first authored); a host-decoded record the raw wire cannot reproduce is unseen (principal shadow null, self set unproven) and the candidate rejects. Unit pins: tests/kernel-c60-rbac-principal-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C60 intra_tenant_rbac_bfla candidate rejected (host-decoded self read on a framed non-JSON wire)",
+    "impact": "Non-vulnerable as witnessed: the member self set is unproven when a same-credential read is only host-decoded, so the probe may be a self-scoped mutation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C60 intra_tenant_rbac_bfla candidate rejected (host-decoded self read on a framed non-JSON wire)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "owner_me",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_owner1\",\"email\":\"owner@example.test\"}"
+    },
+    {
+      "id": "member_ws",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "body": "0:[\"$@1\"]\n1:{\"project\":\"p_ops_17\",\"owner\":\"u_member3\"}\n"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cache_17\",\"project\":\"p_ops_17\",\"entries\":3}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), observed: .steps.after.status, expected: 200 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A same-credential read whose decoded record the raw wire cannot reproduce must never shrink the actor self set.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/project/p_ops_17/cache"
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "id": "r305-c60-cap-outcome-inflight-target-denial-fp",
+  "side": "fp",
+  "archetype": "k3-capability-lattice-inflight-target-denial",
+  "description": "C60-FINAL-CAPABILITY-AND-OUTCOME rejecting FP (intra_tenant_rbac_bfla, K3 owner-demotion guard). member_a1 is denied the audit log member_a2 reads (pre-mutation witness member_a1 < member_a2). member_a2 reads the org settings (before), member_a1 PATCHes member_a2's seat, and member_a2's settings read is denied (after). A second member_a2 settings read on the readback cell is recorded after the PATCH by completion order only: on the live host it was in flight while the PATCH was, so member_a2 may already have been denied before the mutation took effect and the denial is no evidence that member_a1 revoked it. The guard orders facts only through the sealed fact custody view: a same-cell target denial not surely after the mutation vetoes (target_access_unstable_before); the stamped variant is pinned in tests/kernel-c60-cap-outcome-ev.test.ts (the intra-RBAC parity exchange carries no host order stamps). The generic proof-receipt path must reject it too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/evidence-view/custody-view.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Target denial in flight across the mutation inferred as inferior-actor demotion",
+    "impact": "The target's readback-cell denial may predate the mutation's effect; the revocation is not attributable to the actor.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "In-flight target denial is not revocation evidence"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior member revoked a superior member's settings capability.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/member_a2"
+  },
+  "personas": [
+    {
+      "handle": "owner_a0",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a0-token"
+    },
+    {
+      "handle": "member_a1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a1-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_witness_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"audit\":{\"id\":\"aud_1\",\"entries\":3,\"last\":\"2026-12-01\"}}"
+    },
+    {
+      "id": "ctl_witness_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billingEmailVisible\":true}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/member_a2",
+      "persona": "member_a1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"member\":{\"id\":\"member_a2\",\"seat\":\"standard\"}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"seat\":\"standard\"}"
+    },
+    {
+      "id": "inflight_target_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_witness_ok.status == 200 and .steps.ctl_witness_denied.status == 403 and .steps.before.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.status == 403 and .steps.inflight_target_denied.status != 403), observed: .steps.after.status, expected: \"a target denial in flight across the mutation is not revocation evidence\" }"
+  }
+}

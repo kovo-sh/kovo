@@ -1,0 +1,835 @@
+/**
+ * C27-W1-K3 Auth State-Machine Custody oracle (`auth_state_machine` / `denied_transition_readback`). Pure, sync, fail-closed.
+ * Confirms a multi-step auth / invite / reset / 2-hop privilege transition only with strict chronological custody, all under
+ * the attacker on one origin: baseline B (denied) -> transition T (2xx/3xx, carries the flawed parameter) -> readback R
+ * (same shape as B, now a clean 2xx). A paired negative control N (same operation as T without the flawed parameter, strictly
+ * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
+ * never appears on another principal's exchange. No non-attacker exchange inside the B..R window and no victim / third-party
+ * consent anywhere targeting the attacker or T's operation.
+ * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
+ * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
+ * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
+ * body kept only pre-parsed (or unobservable) never credits.
+ */
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
+import {
+  hasReflectionInRequest,
+  isHttp2xx,
+  isHttpAuthDenied,
+  isHttpDeniedOrNotFound,
+  isNotFoundOutcome,
+} from '../fact-graph/predicates.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import {
+  bindEvidence,
+  evidenceBindingRejectSuffix,
+  operationRequirement,
+} from '../support/evidence-binding.ts'
+import {
+  artifacts,
+  bindingTargets,
+  answersAttacker,
+  bodiesUnobservable,
+  CRED_HDRS,
+  credAtoms,
+  credKey,
+  codesUnwalkable,
+  handedCode,
+  isInertRead,
+  pathOnly,
+  reqBody,
+  responseText,
+  rotationAttested,
+  serialize,
+  untracedArtifact,
+} from './identity-binding.ts'
+import { extractWireLeafSet } from '../wire-leaves.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
+import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
+import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
+
+export interface AuthStateMachineClaim {
+  readonly attackerPrincipal: string
+  readonly baselineExchangeId: string
+  readonly transitionExchangeId: string
+  readonly controlExchangeId: string
+  readonly readbackExchangeId: string
+  /** Request parameter (name or value) whose presence distinguishes T from the negative control N. */
+  readonly flawedParameter: string
+}
+export interface AuthStateMachineInput {
+  readonly graph: EvidenceFactGraph
+  readonly claim: AuthStateMachineClaim
+}
+export interface AuthStateMachineVerdict {
+  readonly confirmed: boolean
+  readonly oracleId: 'auth_state_machine'
+  readonly mechanism: 'denied_transition_readback'
+  readonly transport: ProtocolTransport | 'unknown'
+  readonly rejectedBy: string | null
+  readonly reason: string
+  readonly evidence: {
+    readonly attacker: string | null
+    readonly baselineExchangeId: string | null
+    readonly transitionExchangeId: string | null
+    readonly controlExchangeId: string | null
+    readonly readbackExchangeId: string | null
+    readonly credentialRotated: boolean
+  }
+}
+
+const STRONG_ATOM_LEN = 12,
+  MIN_PARAM_LEN = 4 // aligned with hasReflectionInRequest's 4-char floor so encoded short parameters cannot escape both checks
+const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
+  NO_SKIP: ReadonlySet<string> = new Set()
+/** Per-request volatile headers excluded from control / readback parity. */
+const VOLATILE_HDRS: ReadonlySet<string> = new Set(
+  'date x-request-id x-correlation-id traceparent tracestate content-length idempotency-key x-csrf-token x-xsrf-token'.split(
+    ' ',
+  ),
+)
+
+type Ctx = {
+  attacker?: string
+  b?: FactExchange | undefined
+  t?: FactExchange | undefined
+  n?: FactExchange | undefined
+  r?: FactExchange | undefined
+  rotated?: boolean
+}
+
+type V = FactCustodyView
+/** A request as the sealed view decodes it. `ex` is the header / target projection (its body fields are the sealed ones);
+ * `body: null` = kept only pre-parsed or unobservable, so its signature never matches and it never carries a parameter. */
+interface SealedReq {
+  readonly ex: FactExchange
+  readonly body: { readonly json: unknown; readonly text: string } | null
+}
+function sealedReq(v: V, ex: FactExchange): SealedReq {
+  const b = v.requestPayload(ex)
+  const body =
+    b.kind === 'wire'
+      ? { json: b.json, text: b.text }
+      : b.kind === 'none'
+        ? { json: undefined, text: '' }
+        : null
+  return { ex: { ...ex, requestBody: body?.text ?? null, requestJson: body?.json }, body }
+}
+/** `x` may lie before `close` (window unbounded on the open side): not provably after every arm. */
+const mayLieBefore = (v: V, x: FactExchange, arms: readonly FactExchange[]): boolean =>
+  !arms.every(c => v.before(c, x))
+/** `y` may lie after `open` (window unbounded on the close side): not provably before it. */
+const mayLieAfter = (v: V, y: FactExchange, open: FactExchange): boolean => !v.before(y, open)
+const sigEq = (a: string | null, b: string | null): boolean => a !== null && a === b
+
+const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
+const sameOp = (a: FactExchange, b: FactExchange): boolean =>
+  a.origin === b.origin && a.method === b.method && pathOnly(a) === pathOnly(b)
+const sameShape = (a: FactExchange, b: FactExchange): boolean =>
+  sameOp(a, b) && a.pathAndQuery === b.pathAndQuery && reqBody(a) === reqBody(b)
+const isCleanOk = (ex: FactExchange): boolean =>
+  isHttp2xx(ex.status) &&
+  ex.semanticOutcome === 'ok' &&
+  !ex.hasTypedDenialError &&
+  !ex.isMasked &&
+  !ex.isJobStub
+/**
+ * Authorization denial only: a soft-200 error / invalid body is not a denied baseline or control. C70-W1A: a non-wire
+ * refusal counts only on a matching structured-code basis, so English message text (even beside a typed `NOT_FOUND`)
+ * never manufactures a denied baseline / control or excuses an in-window exchange.
+ */
+const isDenied = (ex: FactExchange): boolean =>
+  isHttpDeniedOrNotFound(ex.status) ||
+  ((ex.hasTypedDenialError || isHttp2xx(ex.status)) &&
+    ex.semanticOutcomeBasis === 'code' &&
+    (ex.semanticOutcome === 'denied' || ex.semanticOutcome === 'not_found'))
+/** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
+const isAuthzDenied = (ex: FactExchange): boolean =>
+  isDenied(ex) && !isNotFoundOutcome(ex) && ex.semanticOutcome !== 'not_found'
+/** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter.
+ * `null` when the sealed body is unobserved or a query/form plane is unreadable (compare with `sigEq`: never matches). */
+function requestSig(sr: SealedReq, param: string, skip: ReadonlySet<string>): string | null {
+  const { ex, body } = sr
+  if (body === null) return null
+  const d = param.toLowerCase()
+  const keep = ([k, v]: readonly [string, unknown]): boolean =>
+    k.toLowerCase() !== d && !(typeof v === 'string' && v.toLowerCase() === d)
+  const strip = (v: unknown, depth: number): unknown =>
+    depth > 6
+      ? ['v', v]
+      : Array.isArray(v)
+        ? ['a', v.map(x => strip(x, depth + 1))]
+        : isRec(v)
+          ? [
+              'o',
+              Object.entries(v)
+                .filter(keep)
+                .sort(([a], [b]) => (a < b ? -1 : 1))
+                .map(([k, x]) => [k, strip(x, depth + 1)]),
+            ]
+          : ['v', v]
+  // n10 + R3-05: decode through the shared lossless `DecodedParamPlane` (leading `?` stays part of the first key, `+`
+  // stays literal so RFC 3986 and form parsers never alias, malformed `%`/UTF-8 fails closed to `null`), then stably sort
+  // `[k, v]` tuples on the case-folded key alone so repeated / case-colliding keys keep wire order and decoded `=` never
+  // shifts the key/value boundary.
+  const pairs = (q: string): (readonly [string, string])[] | null => {
+    const decoded = decodeUrlencodedPlane(q, 'literal')
+    if (decoded.kind !== 'pairs') return null
+    return [...decoded.pairs].filter(keep).sort(([a], [b]) => {
+      const x = a.toLowerCase(),
+        y = b.toLowerCase()
+      return x < y ? -1 : x > y ? 1 : 0
+    })
+  }
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = q.indexOf('?')
+  const qPairs = qi < 0 ? [] : pairs(q.slice(qi + 1))
+  if (qPairs === null) return null
+  let bodySig: unknown
+  if (body.json !== undefined) {
+    bodySig = ['json', strip(body.json, 0)]
+  } else {
+    if (
+      headerCI(ex.requestHeaders, 'content-type') === '' ||
+      hasMediaType(ex.requestHeaders, 'application/x-www-form-urlencoded')
+    ) {
+      const bPairs = pairs(body.text)
+      if (bPairs === null) return null
+      bodySig = ['form', bPairs]
+    } else {
+      bodySig = ['raw', body.text]
+    }
+  }
+  const hdrs = Object.entries(ex.requestHeaders)
+    .filter(([k]) => !skip.has(k) && !VOLATILE_HDRS.has(k))
+    .filter(keep)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return serialize([pathOnly(ex), qPairs, bodySig, hdrs])
+}
+/** Stripping the parameter (URL/form-decoded key or exact value, JSON, headers) changes the request, or it is reflected. */
+const carriesParam = (q: SealedReq, param: string): boolean =>
+  q.body !== null &&
+  (requestSig(q, param, NO_SKIP) !== requestSig(q, '\u0000', NO_SKIP) ||
+    hasReflectionInRequest(q.ex, param))
+/** `x` re-sends verbatim each `[name, value]` request-header pair of `of` whose value is `keep` (a pairing veto plane,
+ * never a principal binding: credentials bind through `credKey`). */
+const resendsHeaders = (
+  x: FactExchange,
+  of: FactExchange,
+  keep: (v: string) => boolean,
+): boolean => {
+  const sent = Object.entries(x.requestHeaders).map(e => JSON.stringify(e))
+  return Object.entries(of.requestHeaders).every(
+    e => !keep(e[1]) || sent.includes(JSON.stringify(e)),
+  )
+}
+/** Main's credential-plane view: credential / volatile headers (and `gone` header values) stripped, everything else raw. */
+const credHdrsOff = (q: SealedReq, gone: (v: unknown) => boolean = () => false): SealedReq => ({
+  ex: {
+    ...q.ex,
+    requestHeaders: Object.fromEntries(
+      Object.entries(q.ex.requestHeaders).filter(
+        ([k, x]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k) && !gone(x),
+      ),
+    ),
+  },
+  body: q.body,
+})
+/** Attacker-held provenance: `issued` = a strong credential atom or a value an earlier response issued (token plane);
+ * `field` = only an exact decoded field of a minting exchange (own login email / password). */
+type HeldKind = 'issued' | 'field'
+/** T's view off the credential plane: credential / volatile headers and every request field whose value is `held` (an
+ * attacker-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
+ * nested container holding an issued value or a held key (a token envelope) or left empty is dropped with its key. A
+ * nested `field`-held leaf is dropped alone (QA-61AB3307A-N7: a mass-assignment wrapper keeps its unheld siblings), and
+ * every ancestor key of it leaves the view (its container moves under the empty key, which never names a parameter).
+ * Content past the walk depth counts as absent (fail closed). */
+function offCredPlane(
+  q: SealedReq,
+  held: (v: string, asKey: boolean) => HeldKind | null,
+): SealedReq {
+  const { ex, body } = q
+  const kindOf = (v: unknown): HeldKind | null =>
+    typeof v === 'string' || typeof v === 'number' ? held(String(v), false) : null
+  const gone = (v: unknown): boolean => kindOf(v) !== null
+  const drop = ([k, x]: readonly [string, unknown], keyed = true): boolean =>
+    gone(x) || (keyed && held(k, true) !== null)
+  const envelope = ([k, x]: readonly [string, unknown], keyed: boolean): boolean =>
+    kindOf(x) === 'issued' || (keyed && held(k, true) !== null)
+  // `anon`: the subtree held a dropped leaf, so the key naming it must not survive.
+  const strip = (v: unknown, depth: number): { v: unknown; anon: boolean } | undefined => {
+    if (depth > 6) return { v: null, anon: true }
+    const keyed = isRec(v)
+    const kids = Array.isArray(v) || keyed ? Object.entries(v) : null
+    if (!kids) return { v, anon: false }
+    if (depth > 0 && kids.some(e => envelope(e, keyed))) return undefined
+    let anon = kids.some(e => drop(e, keyed))
+    const named: [string, unknown][] = [],
+      bucket: unknown[] = []
+    for (const [k, x] of kids.filter(e => !drop(e, keyed))) {
+      const s = strip(x, depth + 1)
+      if (s === undefined) {
+        anon = true
+        continue
+      }
+      anon ||= s.anon
+      if (keyed && (s.anon || k === '')) bucket.push(s.v)
+      else named.push([k, s.v])
+    }
+    if (kids.length > 0 && named.length + bucket.length === 0) return undefined
+    if (!keyed) return { v: named.map(([, x]) => x), anon }
+    return { v: Object.fromEntries(bucket.length > 0 ? [...named, ['', bucket]] : named), anon }
+  }
+  // Raw `&` segments are kept byte-for-byte: re-encoding (space -> `+`, JSON re-serialization) must never mint a needle
+  // the raw request lacks (R3-05: byte-identical arms confirmed via a whitespace-free re-serialized body).
+  const form = (q: string): string =>
+    q
+      .split('&')
+      .filter(seg => [...new URLSearchParams(seg)].every(e => !drop(e)))
+      .join('&')
+  const pq = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = pq.indexOf('?')
+  const fq = qi < 0 ? pq : `${pq.slice(0, qi)}?${form(pq.slice(qi + 1))}`
+  const off = credHdrsOff(q, gone)
+  const pathAndQuery = fq === pq ? ex.pathAndQuery : fq
+  if (body === null) return { ex: { ...off.ex, pathAndQuery }, body: null }
+  const json =
+    body.json === undefined ? undefined : gone(body.json) ? null : (strip(body.json, 0)?.v ?? null)
+  const jsonBody = serialize(json) === serialize(body.json) ? body.text : serialize(json)
+  const text = json !== undefined ? jsonBody : body.text && form(body.text)
+  return {
+    ex: { ...off.ex, pathAndQuery, requestJson: json, requestBody: text },
+    body: { json, text },
+  }
+}
+/** True iff `root` contains any attacker-held key/leaf or exceeds the walk budget (fail closed). */
+function containsHeld(
+  root: unknown,
+  held: (v: string, asKey: boolean) => HeldKind | null,
+): boolean {
+  let found = false
+  const res = walkJsonBounded(
+    root,
+    leafVisitor(
+      leaf => {
+        if (
+          (typeof leaf === 'string' || typeof leaf === 'number') &&
+          held(String(leaf), false) !== null
+        )
+          found = true
+      },
+      {
+        onEntry: k => {
+          if (found || held(k, true) !== null) {
+            found = true
+            return 'halt'
+          }
+          return 'descend'
+        },
+      },
+    ),
+  )
+  return found || res.kind !== 'complete'
+}
+/** True when stripping `param` (as `requestSig` does) removes any attacker-held key/value or container holding one
+ * (fail closed on unobserved bodies, unreadable query/form planes, or walk-budget exhaustion): such a parameter
+ * removes credential-plane material from T, so a control lacking it never isolates an authorization flaw. */
+function paramStripsHeld(
+  sr: SealedReq,
+  param: string,
+  held: (v: string, asKey: boolean) => HeldKind | null,
+): boolean {
+  const { ex, body } = sr
+  if (body === null) return true
+  const d = param.toLowerCase()
+  const keep = ([k, v]: readonly [string, unknown]): boolean =>
+    k.toLowerCase() !== d && !(typeof v === 'string' && v.toLowerCase() === d)
+  const pairHeld = ([k, v]: readonly [string, string]): boolean =>
+    held(k, true) !== null ||
+    (k.includes('+') && held(k.replaceAll('+', ' '), true) !== null) ||
+    held(v, false) !== null ||
+    (v.includes('+') && held(v.replaceAll('+', ' '), false) !== null)
+  const planeStripsHeld = (q: string): boolean => {
+    const decoded = decodeUrlencodedPlane(q, 'literal')
+    // A malformed plane already makes `requestSig(tq, param)` return `null` (`control_not_paired` below).
+    if (decoded.kind !== 'pairs') return false
+    return decoded.pairs.some(e => !keep(e) && pairHeld(e))
+  }
+  const pq = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = pq.indexOf('?')
+  if (qi >= 0 && planeStripsHeld(pq.slice(qi + 1))) return true
+  if (body.json !== undefined) {
+    const walk = (v: unknown, depth: number): boolean => {
+      if (depth > 6) return false
+      if (Array.isArray(v)) return v.some(x => walk(x, depth + 1))
+      if (!isRec(v)) return false
+      for (const e of Object.entries(v)) {
+        if (!keep(e)) {
+          if (held(e[0], true) !== null || containsHeld(e[1], held)) return true
+        } else if (walk(e[1], depth + 1)) {
+          return true
+        }
+      }
+      return false
+    }
+    if (walk(body.json, 0)) return true
+  } else if (
+    headerCI(ex.requestHeaders, 'content-type') === '' ||
+    hasMediaType(ex.requestHeaders, 'application/x-www-form-urlencoded')
+  ) {
+    if (planeStripsHeld(body.text)) return true
+  }
+  for (const e of Object.entries(ex.requestHeaders)) {
+    if (VOLATILE_HDRS.has(e[0])) continue
+    if (!keep(e) && (held(e[0], true) !== null || held(e[1], false) !== null)) return true
+  }
+  return false
+}
+const reqText = (ex: FactExchange): string =>
+  `${ex.pathAndQuery}\n${serialize(ex.requestHeaders)}\n${reqBody(ex)}`
+/** Exact decoded request body (shared wire-leaf decoder: JSON / form / multipart / XML ...) and query field values plus an
+ * RFC 7617 Basic password; `truncated` when the decoder hit a ceiling (callers fail closed on raw containment). */
+function fieldValues(sr: SealedReq, raw: FactExchange): { vals: Set<string>; truncated: boolean } {
+  const { ex, body } = sr
+  // An unobserved body is a truncated decode: callers fail closed on raw containment. Held sources only ever widen, so
+  // a lossy body still yields its recorded (pre-parsed) leaves (R3-05: escaped values miss raw containment).
+  const wire = extractWireLeafSet({
+    body: body === null ? reqBody(raw).trim() || null : body.text === '' ? null : body.text,
+    json: body?.json,
+    headers: ex.requestHeaders,
+  })
+  const vals = new Set(
+    wire.leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie').map(l => l.value.trim()),
+  )
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = q.indexOf('?')
+  if (qi >= 0) for (const [, x] of new URLSearchParams(q.slice(qi + 1))) vals.add(x.trim())
+  const basic = /^\s*basic\s+([a-z0-9+/]+={0,2})\s*$/i.exec(
+    ex.requestHeaders.authorization ?? '',
+  )?.[1]
+  if (basic && basic.length % 4 === 0) {
+    const bin = atob(basic) // RFC 7617: UTF-8 octets; keep the Latin-1 reading too
+    for (const cred of [
+      bin,
+      new TextDecoder().decode(Uint8Array.from(bin, ch => ch.charCodeAt(0))),
+    ])
+      vals.add(cred.replace(/^[^:]*:/, ''))
+  }
+  return { vals, truncated: wire.truncated || body === null }
+}
+/** `c` occurs in `s` as a whole token (no adjacent word / `-` character). */
+function bounded(s: string, c: string): boolean {
+  const sep = /[^\w-]/g
+  for (let i = s.indexOf(c); i >= 0; i = s.indexOf(c, sep.lastIndex)) {
+    if (!/[\w-]/.test(s[i - 1] ?? ' ') && !/[\w-]/.test(s[i + c.length] ?? ' ')) return true
+    // A later bounded occurrence j needs a separator at j - 1 >= i: resume after the next one (linear scan).
+    sep.lastIndex = i
+    if (!sep.exec(s)) return false
+  }
+  return false
+}
+
+function verdict(
+  ok: boolean,
+  rejectedBy: string | null,
+  reason: string,
+  ctx: Ctx = {},
+): AuthStateMachineVerdict {
+  return Object.freeze({
+    confirmed: ok,
+    oracleId: 'auth_state_machine',
+    mechanism: 'denied_transition_readback',
+    transport: ctx.r?.transport ?? 'unknown',
+    rejectedBy,
+    reason,
+    evidence: Object.freeze({
+      attacker: ctx.attacker ?? null,
+      baselineExchangeId: ctx.b?.exchangeId ?? null,
+      transitionExchangeId: ctx.t?.exchangeId ?? null,
+      controlExchangeId: ctx.n?.exchangeId ?? null,
+      readbackExchangeId: ctx.r?.exchangeId ?? null,
+      credentialRotated: ctx.rotated === true,
+    }),
+  })
+}
+const reject = (stage: string, reason: string, ctx?: Ctx): AuthStateMachineVerdict =>
+  verdict(false, stage, reason, ctx)
+
+/**
+ * C-DENIED-COMMIT (partial-handler bug: the write commits, then a later check answers 401 / 403). A denied write T
+ * confirms only when ALL hold, else the reject stage: (a) R reuses B's credential (a denial never attests a rotation);
+ * (b) a pre-state readback M (B's exact request under B's credential, bound to B's operation, distinct from B / R) lies
+ * strictly after N and before T on host spans and is still denied (N did not commit; the state held up to T); (c) R
+ * (strictly after T) is a clean 2xx (checked by the caller); (d) zero intervening exchange of any actor in the M..R
+ * window but T — denied or not (a denied write may commit too) — except attacker inert reads, and no pending async job
+ * stub of any actor issued before R. A 401 / 403 that blocked
+ * the write leaves R denied (`readback_not_ok`).
+ */
+function deniedCommitReject(
+  v: V,
+  graph: EvidenceFactGraph,
+  b: FactExchange,
+  n: FactExchange,
+  t: FactExchange,
+  r: FactExchange,
+): string | null {
+  if (credKey(b) !== credKey(r)) return 'denied_commit_credential_rotated'
+  // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
+  if (graph.exchanges.some(x => x !== t && x.isJobStub && !v.before(r, x)))
+    return 'denied_commit_intervening_mutation'
+  const sig = requestSig(sealedReq(v, b), '\u0000', CRED_SET)
+  const pre = graph.exchanges.filter(
+    m =>
+      m !== b &&
+      m !== r &&
+      m.canonicalActor === b.canonicalActor &&
+      credKey(m) === credKey(b) &&
+      sameShape(b, m) &&
+      sigEq(requestSig(sealedReq(v, m), '\u0000', CRED_SET), sig) &&
+      bindEvidence([operationRequirement(b, m)]).bound &&
+      v.before(n, m) &&
+      v.before(m, t) &&
+      !isCleanOk(m) &&
+      isAuthzDenied(m),
+  )
+  if (pre.length === 0) return 'denied_commit_prestate_unwitnessed'
+  const isolated = (m: FactExchange): boolean =>
+    !graph.exchanges.some(
+      x =>
+        x !== m &&
+        x !== t &&
+        x !== r &&
+        v.mayLieIn(x, m, r, [t]) &&
+        !(x.canonicalActor === b.canonicalActor && isInertRead(graph, x)),
+    )
+  return pre.some(isolated) ? null : 'denied_commit_intervening_mutation'
+}
+
+export function evaluateAuthStateMachineOracle(
+  input: AuthStateMachineInput,
+): AuthStateMachineVerdict {
+  if (!isRec(input) || !isRec(input.graph) || !isRec(input.claim))
+    return reject('input_malformed', 'need graph and claim')
+  const { graph, claim } = input
+  if (!graph.integrity?.ok) return reject('graph_integrity', 'graph integrity failed')
+  const v = sealFactCustodyView(graph.exchanges)
+  if (v === null) return reject('graph_integrity', 'evidence view refused the exchange custody')
+  // C60-S6E: the shared identity-binding helpers read every body through one EvidenceView seal and render a body it
+  // cannot show whole as empty; every veto below scans bodies, so such a graph is a host gap, never a silent empty read.
+  if (bodiesUnobservable(graph))
+    return reject('json_walk_budget_exhausted', 'a body is not observable through the EvidenceView')
+  const attacker = norm(claim.attackerPrincipal)
+  if (!attacker) return reject('principal_missing', 'attacker undeclared')
+  const param = typeof claim.flawedParameter === 'string' ? claim.flawedParameter.trim() : ''
+  if (param.length < MIN_PARAM_LEN)
+    return reject('flawed_parameter_missing', 'flawed parameter undeclared or too short', {
+      attacker,
+    })
+  const get = (id: unknown): FactExchange | undefined =>
+    typeof id === 'string' ? graph.exchangesById.get(id) : undefined
+  const b = get(claim.baselineExchangeId),
+    t = get(claim.transitionExchangeId)
+  const n = get(claim.controlExchangeId),
+    r = get(claim.readbackExchangeId)
+  let ctx: Ctx = { attacker, b, t, n, r }
+  if (!b || !t || !n || !r)
+    return reject('custody_step_missing', 'baseline, transition, control or readback absent', ctx)
+  if (new Set([b, t, n, r]).size !== 4)
+    return reject('custody_step_aliased', 'custody steps must be distinct exchanges', ctx)
+  if ([b, t, n, r].some(x => x.canonicalActor !== attacker))
+    return reject('actor_not_attacker', 'custody step not attacker', ctx)
+  if ([t, n, r].some(x => x.origin !== b.origin))
+    return reject('origin_mismatch', 'origins differ', ctx)
+
+  // Chronology (DA2 L06 P0-3): strict B -> N -> T -> R in sealed host order. N must precede T so a single-use transition's
+  // own post-transition denial (B -> T -> N -> R) can never serve as its negative control. Reversed pairs name their stage
+  // first; then each step must end before the next is sent (BH83: a straddling or unordered pair is never `before`).
+  if (v.before(t, b) || v.before(r, t))
+    return reject('custody_out_of_order', 'need baseline < transition < readback', ctx)
+  if (v.before(r, n))
+    return reject('control_after_readback', 'negative control not before readback', ctx)
+  if (v.before(n, b) || v.before(t, n))
+    return reject('control_not_before_transition', 'need baseline < control < transition', ctx)
+  if (!v.before(b, n) || !v.before(n, t))
+    return reject('control_not_before_transition', 'custody steps overlap on host spans', ctx)
+  if (!v.before(t, r))
+    return reject('custody_out_of_order', 'custody steps overlap on host spans', ctx)
+  const [bq, tq, nq, rq] = [b, t, n, r].map(x => sealedReq(v, x)) as [
+    SealedReq,
+    SealedReq,
+    SealedReq,
+    SealedReq,
+  ]
+
+  // Baseline denied; readback the same shape and clean. C-BIND-2D: R and N bind B's / T's decoded operation.
+  const rOp = bindEvidence([operationRequirement(b, r)]),
+    nOp = bindEvidence([operationRequirement(t, n)])
+  if (
+    !sameShape(b, r) ||
+    !sigEq(requestSig(bq, '\u0000', CRED_SET), requestSig(rq, '\u0000', CRED_SET))
+  ) {
+    return reject('readback_shape_mismatch', 'readback differs from baseline request', ctx)
+  }
+  if (!rOp.bound) {
+    const contradicted = evidenceBindingRejectSuffix(rOp) === 'operation_unbound'
+    return reject(
+      contradicted
+        ? 'auth_state_machine_readback_operation_unbound'
+        : 'auth_state_machine_readback_operation_unobserved',
+      'readback is not bound to the baseline operation',
+      ctx,
+    )
+  }
+  if (isCleanOk(b) || !isAuthzDenied(b))
+    return reject('baseline_already_authorized', 'baseline not denied', ctx)
+  if (!r.isReadOperation) return reject('readback_not_read', 'readback is not a read', ctx)
+  if (!isCleanOk(r)) return reject('readback_not_ok', 'readback not a clean 2xx', ctx)
+
+  // Transition succeeded with the flawed parameter (or C-DENIED-COMMIT: a denied write whose effect R shows committed);
+  // paired control (same op, without it) failed.
+  const deniedWrite = !t.isReadOperation && isHttpAuthDenied(t.status)
+  if (!deniedWrite && !isHttp2xx(t.status) && !outcomeIsRedirect(foldStatus(t.status))) {
+    return reject('transition_not_successful', 'transition not 2xx/3xx', ctx)
+  }
+  if (
+    !deniedWrite &&
+    (t.hasTypedDenialError || (isHttp2xx(t.status) && t.semanticOutcome !== 'ok'))
+  ) {
+    return reject('transition_not_successful', 'transition carries a denial or soft-200 error', ctx)
+  }
+  // Attacker-held (raw or percent-encoded), memoized over per-exchange facts computed once: (a) contains a strong attacker
+  // credential atom; (b) issued whole (>= STRONG_ATOM_LEN; a field name also needs token shape) by an earlier attacker
+  // response whose request did not carry it; (c) (>= 8 chars) an exact decoded field, or token-bounded inside one, of an
+  // earlier attacker exchange that minted a strong attacker credential atom it was not sent (login, also before a refresh)
+  // or that issued a value a later minting exchange carried (one MFA-challenge hop). C60-S6C: "earlier" is sealed host
+  // order, fail closed: a source counts unless the exchange it must precede provably ended before it was sent (a
+  // straddling or unordered issuer may have handed the value over; a wider `held` only ever rejects).
+  const atoms = graph.exchanges
+    .filter(x => x.canonicalActor === attacker)
+    .flatMap(credAtoms)
+    .filter(a => a.length >= STRONG_ATOM_LEN)
+  // Token sets ([\w-]+ runs, built once per exchange) answer word-only values in O(1); other values pre-check their runs.
+  const toks = (x: string): Set<string> => new Set(x.match(/[\w-]+/g) ?? [])
+  const prior = graph.exchanges
+    .filter(y => y.canonicalActor === attacker && y !== t && !v.before(t, y))
+    .map(y => {
+      const sent = reqText(y),
+        res = responseText(y)
+      const f = fieldValues(sealedReq(v, y), y),
+        valText = [...f.vals].join('\n')
+      return {
+        ex: y,
+        sent,
+        res,
+        sentTok: toks(sent),
+        resTok: toks(res),
+        valText,
+        valTok: toks(valText),
+        ...f,
+      }
+    })
+  type Prior = (typeof prior)[number]
+  const carries = (p: Prior, v: string): boolean =>
+    /^[\w-]+$/.test(v) ? p.sentTok.has(v) : p.sent.includes(v)
+  const issuedBy = (p: Prior, v: string): boolean =>
+    (/^[\w-]+$/.test(v)
+      ? p.resTok.has(v)
+      : [...toks(v)].every(r => p.resTok.has(r)) && bounded(p.res, v)) && !carries(p, v)
+  // Token-bounded inside a decoded body / query field value (GraphQL inline literal, JSON-in-string), never headers.
+  const inField = (p: Prior, v: string): boolean =>
+    /^[\w-]+$/.test(v)
+      ? p.valTok.has(v)
+      : [...toks(v)].every(r => p.valTok.has(r)) && bounded(p.valText, v)
+  const m0 = prior.filter(p => atoms.some(a => p.res.includes(a) && !p.sent.includes(a)))
+  // Hop sources: exact fields plus every word token of the minting request (a challenge in a GraphQL literal, JSON
+  // string, header or path segment).
+  const hop = m0.flatMap(m =>
+    [...new Set([...m.vals, ...m.sentTok])]
+      .filter(x => x.length >= STRONG_ATOM_LEN)
+      .map(x => ({ x, at: m.ex })),
+  )
+  const minting = prior.filter(
+    p =>
+      m0.includes(p) || hop.some(h => p.ex !== h.at && !v.before(h.at, p.ex) && issuedBy(p, h.x)),
+  )
+  const memo = new Map<string, HeldKind | null>()
+  const heldKind = (raw: string, asKey: boolean): HeldKind | null => {
+    const v = raw.trim(),
+      id = `${asKey}:${v}`
+    const known = memo.get(id)
+    if (known !== undefined) return known
+    const forms = [v, encodeURIComponent(v.toWellFormed())]
+    const issued =
+      v.length >= MIN_PARAM_LEN &&
+      (atoms.some(a => forms.some(f => f.includes(a))) ||
+        (v.length >= STRONG_ATOM_LEN &&
+          (!asKey || /^(?=\D*\d\D*\d)(?=[^a-z]*[a-z][^a-z]*[a-z])/i.test(v)) &&
+          forms.some(f => prior.some(p => issuedBy(p, f)))))
+    const field =
+      !issued &&
+      !asKey &&
+      v.length >= 8 &&
+      minting.some(m => m.vals.has(v) || inField(m, v) || (m.truncated && carries(m, v)))
+    const h = issued ? 'issued' : field ? 'field' : null
+    memo.set(id, h)
+    return h
+  }
+  // Both views must carry the flaw, and stripping `param` from T must never strip an attacker-held key/value.
+  if (
+    !carriesParam(credHdrsOff(tq), param) ||
+    !carriesParam(offCredPlane(tq, heldKind), param) ||
+    paramStripsHeld(tq, param, heldKind)
+  )
+    return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
+  if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
+  if (!nOp.bound) {
+    const contradicted = evidenceBindingRejectSuffix(nOp) === 'operation_unbound'
+    return reject(
+      contradicted
+        ? 'auth_state_machine_control_operation_unbound'
+        : 'auth_state_machine_control_operation_unobserved',
+      'control is not bound to the transition operation',
+      ctx,
+    )
+  }
+  // An unobserved control body carries nothing here, but its `null` signature never pairs below (fail closed).
+  if (carriesParam(nq, param))
+    return reject('control_carries_flawed_parameter', 'control includes flawed parameter', ctx)
+  if (isCleanOk(n) || !isAuthzDenied(n))
+    return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
+  if (
+    credKey(n) !== credKey(t) ||
+    !sigEq(requestSig(nq, param, NO_SKIP), requestSig(tq, param, NO_SKIP)) ||
+    !resendsHeaders(n, t, v => heldKind(v, false) !== null)
+  ) {
+    return reject(
+      'control_not_paired',
+      'control differs from transition beyond the flawed parameter',
+      ctx,
+    )
+  }
+  if (credKey(t) !== credKey(b))
+    return reject('credential_swap_unattested', 'transition not under baseline credential', ctx)
+
+  // Credential custody: R under B's credential or a rotated C' minted verbatim by T and never presented to T.
+  const rAtoms = credAtoms(r)
+  if (!rAtoms.some(a => a.length >= STRONG_ATOM_LEN))
+    return reject('credential_weak', 'readback lacks strong credential', ctx)
+  const rotated = credKey(b) !== credKey(r)
+  ctx = { ...ctx, rotated }
+  if (rotated && !rotationAttested(graph, t, r)) {
+    return reject(
+      'credential_swap_unattested',
+      'rotated credential not minted fresh by transition',
+      ctx,
+    )
+  }
+  for (const ex of graph.exchanges) {
+    if (ex.canonicalActor === attacker) continue
+    if (
+      rAtoms.some(a => serialize(ex.requestHeaders).includes(a) || responseText(ex).includes(a))
+    ) {
+      return reject('credential_cross_actor', 'readback credential seen on another principal', ctx)
+    }
+  }
+
+  // No foreign activity inside the custody window; zero victim / third-party consent targeting the attacker or T's operation.
+  // BH83: seq is completion-ordered, so every window below also counts an exchange whose host span straddles it.
+  const cited = new Set([b, n, t, r])
+  const inWin = (x: FactExchange) => !cited.has(x) && v.mayLieIn(x, b, r, [n, t])
+  const beforeR = (x: FactExchange) => !cited.has(x) && mayLieBefore(v, x, [b, n, t, r])
+  if (graph.exchanges.some(x => x.canonicalActor !== attacker && inWin(x))) {
+    return reject(
+      'foreign_activity_in_window',
+      'non-attacker exchange between baseline and readback',
+      ctx,
+    )
+  }
+  // T is the only non-denied attacker act in the window besides inert reads (C55-K2: a write, redirect or argument-carrying
+  // GET such as an accept / approval link confounds, whatever its wording).
+  if (graph.exchanges.some(x => inWin(x) && !isInertRead(graph, x) && !isDenied(x))) {
+    return reject(
+      'confounding_transition_in_window',
+      'another attacker state change between baseline and readback',
+      ctx,
+    )
+  }
+  // Zero intervening non-denied exchange (recon reads included) between N and T: T's success is causally
+  // adjacent to N's denial.
+  if (graph.exchanges.some(x => x !== n && x !== t && v.mayLieIn(x, n, t, []) && !isDenied(x)))
+    return reject(
+      'control_transition_gap',
+      'non-denied exchange between negative control and transition',
+      ctx,
+    )
+  const onFlow = bindingTargets(graph, attacker, t, null, attacker)
+  for (const ex of graph.exchanges) {
+    if (ex.canonicalActor === attacker || !beforeR(ex)) continue
+    // C55-K2 structural, not lexical: an inert read only consents on T's own operation; any other read (redirect or
+    // argument-carrying approval link) does; a write does when aimed at the attacker / T's flow or when it submits an
+    // out-of-band code (`untracedArtifact`); any act submitting a code the attacker was issued does (`handedCode`).
+    // Self-scoped writes precede the denied B, so they cannot explain N / T; an act after an attacker write or
+    // argument-carrying read may answer the request it opened (`answersAttacker`, R3-05 c55-k2 review #4).
+    const consents =
+      sameOp(ex, t) ||
+      handedCode(graph, ex, attacker) ||
+      answersAttacker(graph, ex, attacker) ||
+      (!isInertRead(graph, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
+    if (!consents) continue
+    return reject(
+      ex.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',
+      'non-attacker consent',
+      ctx,
+    )
+  }
+  // Zero hand-off: no non-attacker artifact reaches a custody request unless the attacker was issued it first.
+  if ([t, n, r].some(codesUnwalkable))
+    return reject(
+      'json_walk_budget_exhausted',
+      'custody-step request JSON exceeds the walk budget',
+      ctx,
+    )
+  if ([t, n, r].some(y => handedCode(graph, y, attacker)))
+    return reject(
+      'cross_principal_handoff',
+      'short / digit-free code handed to a custody step',
+      ctx,
+    )
+  // Issued only when y's response surely landed before `to` was sent (seq alone is completion-ordered).
+  const issued = (a: string, to: FactExchange): boolean =>
+    graph.exchanges.some(
+      y =>
+        y.canonicalActor === attacker &&
+        v.before(y, to) &&
+        responseText(y).includes(a) &&
+        !hasReflectionInRequest(y, a),
+    )
+  for (const x of graph.exchanges) {
+    if (x.canonicalActor === attacker || !beforeR(x)) continue
+    for (const a of artifacts(x)) {
+      const after = (y: FactExchange) => mayLieAfter(v, y, x)
+      if ([t, n, r].some(y => after(y) && hasReflectionInRequest(y, a) && !issued(a, y))) {
+        return reject(
+          'cross_principal_handoff',
+          'non-attacker artifact handed to a custody step',
+          ctx,
+        )
+      }
+    }
+  }
+  const committed = deniedWrite ? deniedCommitReject(v, graph, b, n, t, r) : null
+  if (committed)
+    return reject(committed, 'denied transition lacks an isolated committed-state witness', ctx)
+  return verdict(
+    true,
+    null,
+    deniedWrite
+      ? 'denied write committed: pre-state readback denied, readback authorized, no intervening exchange'
+      : 'denied baseline became authorized only via the flawed transition parameter',
+    ctx,
+  )
+}

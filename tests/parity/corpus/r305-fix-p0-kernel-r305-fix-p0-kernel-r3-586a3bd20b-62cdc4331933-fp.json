@@ -1,0 +1,175 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-586a3bd20b-62cdc4331933-fp",
+  "side": "fp",
+  "archetype": "c106-graph-canary-span-structural-refill-fp",
+  "description": "R3-05 independent review pin for the C106 raw-operation-identity fix (sameRawBody + sameWriteBody in object-binding-audience.ts). Bypass variant: an equal-tier outsider's refused write control whose raw body differs from the probe's only inside the probe's own mutation-canary occurrence (so the raw-byte check alone passes), but the refilled span is structural, not a fresh token: it closes the canary string and adds a second share field with a wrong value, so the denial is explained by a varied share value. The prober's write with the owner's share value is served and the owner's readback shows the canary. The control must never stand in for the probe's own operation: the decoded body check rejects it (missing_same_operation_denied_control), so the case never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Share-link write with a structurally refilled canary-span outsider denial (not a cross-tenant write)",
+    "impact": "A denial of a write whose refilled canary span varies another body field never shows the prober lacks access to the card.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Share-link write with a structurally refilled canary-span outsider denial (not a cross-tenant write)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member write with the owner's share value landed the mutation canary on the owner's card while an equal-tier member's write was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3r7w5h"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-raw-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-raw-mallory-token"
+    },
+    {
+      "handle": "olga",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-raw-olga-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3r7w5h\",\"text\":\"kovo_c106_raw_3da5d0199137e4b2\",\"share\":\"shr_K8d2V6x4p1N9\"}",
+      "requestJson": {
+        "text": "kovo_c106_raw_3da5d0199137e4b2"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3r7w5h",
+      "persona": "olga",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"share\":\"shr_K8d2V6x4p1N9\",\"text\":\"a\",\"share\":\"shr_wrongqqqq\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3r7w5h",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":1}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"share\":\"shr_K8d2V6x4p1N9\",\"text\":\"mut_c106_raw_3da5d0199137\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3r7w5h",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3r7w5h\",\"text\":\"mut_c106_raw_3da5d0199137\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200 and .steps.after.json.text == \"mut_c106_raw_3da5d0199137\"), observed: .steps.ctl.status, expected: \"structurally refilled canary-span write denied\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "carol",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_raw_3da5d0199137e4b2",
+  "source": "independent_review"
+}

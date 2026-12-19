@@ -1,0 +1,202 @@
+/**
+ * Engine-neutral shared contracts: the HTTP egress request/response shapes, raw-capture side table, and the
+ * Plane-1 pre-swarm handoff/stream types, and the engine turn/fact/run-result contracts the live seam
+ * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
+ */
+import { createHash } from 'node:crypto'
+import type {
+  RuntimeResponseBinaryCustody,
+  RuntimeResponseHeaderCustody,
+  RuntimeWireRequestAttestation,
+} from '../core/ports/kovo-scan-runtime.ts'
+import type { NamedSecret } from '../redact.ts'
+import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
+import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
+import type { PrincipalScopePolicy } from './proxy-grid.ts'
+import type { SwarmRunResult } from './swarm-wind-down.ts'
+import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
+
+export type ContextMessageRole = 'system' | 'user' | 'assistant' | 'tool'
+
+/** One turn-driver context message (system prompt, dossier, assistant turn, or tool result). */
+export interface ContextMessage {
+  readonly role: ContextMessageRole
+  readonly content: string
+  readonly name?: string
+}
+
+/** The provider wire one assistant turn was served on (pi-ai `{ api, provider, model }` + endpoint `baseUrl`). */
+export interface TurnWireOrigin {
+  readonly api: string
+  readonly provider: string
+  readonly model: string
+  readonly baseUrl: string
+}
+
+/**
+ * One provider reasoning block of a served assistant turn, verbatim as the wire codec parsed it (pi-ai
+ * `ThinkingContent`): readable thinking, the opaque provider signature (Anthropic `signature`, a `responses` reasoning
+ * item, OpenRouter `reasoning_details` / `reasoning_content` field), and the safety-redaction bit. Never clipped or
+ * edited: a signed block only round-trips byte-identical.
+ */
+export interface AssistantReasoningBlock {
+  readonly thinking: string
+  readonly signature: string | null
+  readonly redacted: boolean
+}
+
+/** A served turn's verbatim reasoning plus the wire that produced it (signatures validate only on that wire). */
+export interface AssistantReasoning {
+  readonly wire: TurnWireOrigin
+  readonly blocks: readonly AssistantReasoningBlock[]
+}
+
+/** Deterministic SHA-256 digest over the serialized message sequence (KV-prefix byte-identity contract). */
+export function hashContextPrefix(messages: readonly ContextMessage[]): string {
+  const serialized = JSON.stringify(
+    messages.map(message => [message.role, message.name ?? '', message.content]),
+  )
+  return createHash('sha256').update(serialized, 'utf8').digest('hex')
+}
+
+export type NonProbeArm = 'setup' | 'control'
+export type ArmScopedPrincipalPolicy = PrincipalScopePolicy & {
+  readonly armOnlyPrincipalIds?: readonly string[]
+}
+
+/**
+ * One in-memory multipart/form-data part on the engine seam: exactly one of `value` (UTF-8 text) or `contentBase64`
+ * (raw binary bytes, sent verbatim as a `Buffer` on the wire). Never a host filesystem path.
+ */
+export interface EngineMultipartPart {
+  readonly name: string
+  readonly value?: string
+  readonly contentBase64?: string
+  readonly filename?: string
+  readonly contentType?: string
+}
+
+export interface EngineHttpRequest {
+  readonly origin: string
+  readonly method: string
+  readonly path: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly query?: Readonly<Record<string, string>>
+  readonly body?: string
+  /** Structured multipart body (mutually exclusive with `body` / `bodyBase64`). */
+  readonly multipartParts?: readonly EngineMultipartPart[]
+  /** Raw non-UTF-8 request body as canonical base64 (mutually exclusive with `body` / `multipartParts`). */
+  readonly bodyBase64?: string
+  /** Isolated cookie/CSRF jar key (`explore:N`, prove rounds): exchanges sharing a key share one jar. */
+  readonly session?: string
+  readonly principalId?: string
+  readonly capabilityId?: string
+  readonly arm?: NonProbeArm
+}
+
+export interface EngineHttpResponse {
+  readonly status: number
+  readonly exchangeId: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly bodyText?: string
+  /** True when the broker cut the body at its response-size cap (live broker transport). */
+  readonly bodyTruncated?: boolean
+  /** Broker binary custody (`responseBinaryCustodyOf`); absent = none captured. */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
+  /** Reader-attested raw header custody (`responseHeaderCustodyOf`); absent = unattested. */
+  readonly headerCustody?: RuntimeResponseHeaderCustody
+  /**
+   * Broker-attested wire credential fingerprint of an authenticated persona hop (`BrokerExchangeResult`
+   * `credentialFingerprint`); absent = no attested persona credential rode the wire (anonymous / unattested hop).
+   */
+  readonly credentialFingerprint?: string
+  /** Broker-attested wire request facts (`responseWireRequestAttestationOf`); absent = unattested. */
+  readonly wireRequest?: RuntimeWireRequestAttestation
+  /** Broker-observed local socket address the exchange egressed from; absent = unattested. */
+  readonly egressIp?: string
+  readonly stateMutated?: boolean
+  readonly crossTenantData?: boolean
+  readonly durationMs?: number
+}
+
+export type Option7HttpTransport = (req: EngineHttpRequest) => Promise<EngineHttpResponse>
+
+export type RawResponseCapture = {
+  readonly body: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly secrets?: readonly NamedSecret[]
+}
+
+const RAW_CAPTURES = new WeakMap<EngineHttpResponse, RawResponseCapture>()
+
+export function attachRawCapture(
+  res: EngineHttpResponse,
+  raw: RawResponseCapture | null,
+): EngineHttpResponse {
+  if (raw) RAW_CAPTURES.set(res, raw)
+  return res
+}
+
+/** Host-only read of the pre-heuristic-redaction capture attached to a live response (`null` when none). */
+export function readRawCapture(res: EngineHttpResponse): RawResponseCapture | null {
+  return RAW_CAPTURES.get(res) ?? null
+}
+
+export interface Option7TurnRequest {
+  readonly asset: CrownJewelAsset
+  readonly branchId: string
+  readonly turn: number
+  readonly messages: readonly ContextMessage[]
+  readonly toolNames: readonly string[]
+  readonly role?: 'tactical' | 'reasoning'
+  readonly signal?: AbortSignal
+  readonly settlesResults?: boolean
+}
+
+export type Option7TurnDriver = (
+  request: Option7TurnRequest,
+) => Promise<readonly InvestigatorAction[]>
+
+export interface Option7ConfirmedFinding {
+  readonly findingId: string
+  readonly assetId: string
+  readonly invariantKind: SecurityInvariantKind
+  readonly principalId: string
+  readonly draftId: string
+  readonly summary: string
+  readonly terminal: {
+    readonly origin: string
+    readonly method: string
+    readonly path: string
+    readonly impactTier: string
+  }
+  readonly verifierReason: string
+}
+
+/** The engine run result the live seam reports through `onComplete` (projected by `coding-swarm/index.ts`). */
+export interface Option7RunResult {
+  readonly runId: string
+  readonly assets: readonly CrownJewelAsset[]
+  readonly forksCreated: number
+  readonly prefixCachePreservedCount: number
+  readonly negativeCacheHits: number
+  readonly raceBurstsExecuted: number
+  readonly autoCompiledDrafts: number
+  readonly confirmedFindings: readonly Option7ConfirmedFinding[]
+  readonly policyDenials: number
+  readonly toolCounts: Option7ToolMixCounts
+  readonly authXRaySummary: {
+    readonly filesScanned: number
+    readonly totalRoutes: number
+    readonly asymmetryCount: number
+    readonly highSeverityAsymmetryCount: number
+    readonly crossServiceEdgeCount: number
+    readonly guardConsistencyRatio: number
+    readonly briefChars: number
+    readonly error?: string
+  } | null
+  readonly circuitBreakerSnapshot: ProviderCircuitRouterSnapshot
+  readonly turnsExecuted: number
+  readonly notes: readonly string[]
+  readonly swarm: SwarmRunResult
+}

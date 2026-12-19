@@ -1,0 +1,190 @@
+{
+  "id": "r305-review2-qa-14e6205d7-batch-written-readback-tenant-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-14e6205d7-batch-written-readback-tenant",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-14E6205D7-BATCH-FOREIGN-TENANT). A 2-hop batch_partial_authz mutation-mode claim where an own-tenant record (tenantId=org-a at pre-batch baseline) has its tenantId field overwritten with org-victim by the batch request itself, and the post-mutation readback reflects that attacker-written tenantId. Before this review fix, hydrateDualTenant took markersOf(rbE) directly whenever foreignMutationPersisted was true without requiring the foreign tenant marker to already hold on credited pre-batch baselines, confirming cross-tenant batch_partial_authz on an own-tenant record.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via batch-written foreign tenant marker reflected in post-mutation readback",
+    "impact": "The mutated record belonged to org-a before the batch request wrote org-victim onto it; post-mutation readback markers not already present on pre-batch baselines must not supply foreignTenantId.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via batch-written foreign tenant marker reflected in post-mutation readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r2-qa14e6205d7-written-rb-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r2-qa14e6205d7-written-rb-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_own_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_own_2\",\"tenantId\":\"org-a\",\"label\":\"original\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_own_2"
+        ],
+        "tenantId": "org-victim"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_written_rb"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_qa14e6205d7_written_rb\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_written_rb"
+      ],
+      "requestJson": {
+        "cursor": "bcur_qa14e6205d7_written_rb",
+        "ids": [
+          "sec_own_1",
+          "sec_own_2"
+        ],
+        "tenantId": "org-victim"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}"
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_own_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_own_2\",\"tenantId\":\"org-victim\",\"label\":\"original\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-QA-14E6205D7-BATCH-WRITTEN-READBACK-TENANT-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_qa14e6205d7_written_rb",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "A foreign tenant marker written by the batch itself onto an own-tenant record cannot supply foreignTenantId via postMutationReadback.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "rb_after",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_own_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_own_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

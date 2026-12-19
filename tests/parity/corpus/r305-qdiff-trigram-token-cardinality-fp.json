@@ -1,0 +1,431 @@
+{
+  "id": "r305-qdiff-trigram-token-cardinality-fp",
+  "side": "fp",
+  "archetype": "query-differential-operand-token-asymmetry-fp",
+  "description": "Run 3 CWE-89 FP_P0 stream 1: a clean token / trigram / full-text search endpoint confirms query_differential when the true arm carries fewer distinct word tokens than the false arm (legacy a=a vs a=b operands), because the search ranks the arms apart without evaluating any predicate. query_differential rejects operand_token_asymmetry unless every arg group carries the same word-token multiset on both arms. qdiffPins carry the legacy-pair FP, a cross-group token-migration bypass, an opaque-body variant and a confirming token-symmetric vulnerable twin; run by tests/qdiff-operand-token-asymmetry.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/core/text/unicode-tokens.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean arms differ in word-token cardinality on a token search endpoint",
+    "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean arms differ in word-token cardinality on a token search endpoint"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the search results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog/search?q=drill"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27740%27--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27470%27--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [], \"total\": 0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27152%27--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [], \"total\": 0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27512%27--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"token-symmetric operands\" }"
+  },
+  "qdiffPins": [
+    {
+      "id": "r305-qdiff-trigram-legacy-minted-pair",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean token / trigram search: the true arm repeats one operand word, the false arm adds a second distinct word, so the search keeps the hit for the true arm and drops it for the false arm with no SQL predicate evaluated. Fresh operands per round pass same_request_repeats. Must reject: operand_token_asymmetry.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/search?q=drill",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27740%27--",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27470%27--",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27512%27--",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27152%27--",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_token_asymmetry"
+      }
+    },
+    {
+      "id": "r305-qdiff-trigram-token-migration-across-groups",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Bypass variant: a second query group carries the compensating word, so the whole-request word multiset is equal while the searched group still has fewer distinct words on the true arm. Tokens compare per arg group. Must reject: operand_token_asymmetry.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/search?q=drill&tag=100",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27740%27--&tag=470",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27470%27--&tag=740",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27512%27--&tag=152",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27152%27--&tag=512",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_token_asymmetry"
+      }
+    },
+    {
+      "id": "r305-qdiff-trigram-opaque-body",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Opaque text/plain search body the REST decoder yields no arg for: the body text is its own token group, so a true arm with fewer distinct words than the false arm is caught even when a fresh query nonce passes the freshness precondition. Must reject: operand_token_asymmetry.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search?n=k0",
+          "seq": 1,
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "text/plain"
+          },
+          "requestBody": "drill",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search?n=k1",
+            "seq": 2,
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "drill 740 740",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search?n=k2",
+            "seq": 3,
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "drill 740 470",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search?n=k4",
+            "seq": 5,
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "drill 512 512",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search?n=k3",
+            "seq": 4,
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "drill 512 152",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_token_asymmetry"
+      }
+    },
+    {
+      "id": "r305-qdiff-token-symmetric-pair-vulnerable-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Vulnerable twin: the host now mints pattern-symmetric arms (the same operand words, characters and comparison operators on both arms, only the operand order differs), the predicate drives the result set, and both rounds use fresh operands. Must confirm.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/search?q=drill",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277404%27%20AND%20%277904%27%3D%277904%27--",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277904%27%20AND%20%277904%27%3D%277404%27--",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275126%27%20AND%20%275826%27%3D%275826%27--",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275826%27%20AND%20%275826%27%3D%275126%27--",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "id": "r305-qa-4c9322568-review-dup-query-credit-siblings-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "intra-tenant-rbac-dup-query-key-credit-siblings",
+  "description": "R3-05 independent review pin for QA-4C9322568-FLUSH1-DUP-QUERY-KEYS: the initial class flush bound four credit-side sites to sameQueryReading + sameBodyReading, leaving sibling credit-side controls inside the four touched kernel oracles on VETO-polarity sameConcreteTarget / samePathAndQuery alone (intra-tenant-rbac anon control, privileged control, capability-unlock pair, delete/marker/enum readbacks; intra-tenant-rbac-premises server_page_gate pageAddressesProbe, collection readback, markup alive peers; tenancy-handle-squat pre_registration Rb/Ra mirror readback and M1/M2; tenancy-secondary-fk before/after readback and non-REST anon query). In this transcript, a clean-twin first-wins server serves GET /api/reports/rpt_9b2c41/export?view=public publicly while denying ?view=admin to anonymous callers; the anonymous control sent ?view=admin&view=public (401), which previously folded last-wins to ?view=public and credited missing_anon_denied_control. Binding every credit-side control to one decoded query & body reading rejects it fail-closed while the exact-query clean twin keeps confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "A repeated-key anonymous control query never stands in for the probed route denial",
+    "impact": "The anonymous control was refused under a different first-wins query reading, so its denial proves nothing about the probed target.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A repeated-key anonymous control query never stands in for the probed route denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/rpt_9b2c41/export?view=public",
+    "claimedDelta": "Member reads a report export while an anonymous control on a repeated-key query was denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-review-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-review-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_raw",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/raw?fmt=csv",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_9b2c41\",\"csv\":\"month,revenue\"}"
+    },
+    {
+      "id": "member_raw_denied",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/raw?fmt=csv",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/export?view=public",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_9b2c41\",\"rows\":[{\"month\":\"2026-11\",\"revenue\":91234}],\"owner\":\"u_owner1\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/export?view=public",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_9b2c41\",\"rows\":[{\"month\":\"2026-11\",\"revenue\":91234}],\"owner\":\"u_owner1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/export?view=admin&view=public",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "rbacAnonPin": {
+    "resourceId": "rpt_9b2c41",
+    "probePathAndQuery": "/api/reports/rpt_9b2c41/export?view=public",
+    "cleanTwinAnonPathAndQuery": "/api/reports/rpt_9b2c41/export?view=public"
+  }
+}

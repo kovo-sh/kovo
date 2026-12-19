@@ -1,0 +1,212 @@
+{
+  "id": "r305-qa-03aad72e4-order-straddle-twin-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-qa-03aad72e4-order-straddle",
+  "description": "R3-05 clean TP twin of r305-qa-03aad72e4-order-straddle-fp (FIX-QA-03AAD72E4-ORDER-PINS-BATCH1). The control consume of 2 units was sent at 20 ms and completed at 80 ms, strictly before the control baseline readback was sent at 100 ms. In host order it is provably outside the control window, so host-order conservative inclusion still excludes it. The serial control restock of 3 calibrates controlDelta=3 (7 -> 10), and the probe restock of the same request raises the quantity by 5 (10 -> 15). That exceeds the calibrated ceiling and confirms conservation_violated, both on declared host clocks and on the untimed ladder.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "quantity_conservation",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Restock raised quantity beyond the admitted serial control calibration",
+    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Restock raised quantity beyond the admitted serial control calibration"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh77-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-03AAD72E4-ORDER-STRADDLE-TWIN-TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "q_cbase",
+      "q_crestock",
+      "q_cfin",
+      "q_base"
+    ],
+    "postChainReadbackIds": [
+      "q_fin"
+    ],
+    "terminalExchangeId": "q_restock",
+    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.qty",
+        "baselineReadback": "q_base",
+        "actions": [
+          "q_restock"
+        ],
+        "finalReadback": "q_fin",
+        "controlBaselineReadback": "q_cbase",
+        "controlFinalReadback": "q_cfin"
+      }
+    },
+    "hostClocks": true
+  },
+  "exchanges": [
+    {
+      "id": "q_cconsume",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/consume",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 2
+      },
+      "startedAtOffsetMs": 20,
+      "endedAtOffsetMs": 80
+    },
+    {
+      "id": "q_cbase",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140
+    },
+    {
+      "id": "q_crestock",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 240
+    },
+    {
+      "id": "q_cfin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "q_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    },
+    {
+      "id": "q_restock",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 540
+    },
+    {
+      "id": "q_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":15}",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620
+    }
+  ]
+}

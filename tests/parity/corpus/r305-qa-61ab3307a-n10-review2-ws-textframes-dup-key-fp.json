@@ -1,0 +1,129 @@
+{
+  "id": "r305-qa-61ab3307a-n10-review2-ws-textframes-dup-key-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-ws-textframes-duplicate-key",
+  "description": "R3-05 review bypass pin (QA-61AB3307A-N10, state-witness WS textFrames decoding): a member PATCHes a foreign project's visibility (clean same-request 403 control, then 200). The post-chain WebSocket readback carries its raw frame inside a {textFrames:[...]} envelope whose embedded JSON frame repeats the visibility key (private first, public last). Because the outer JSON object has a unique textFrames key, wireResponse produced a defined res.json and decodedResponseData skipped hasLossyFramedJson, letting decodeWsResponse unwrap textFrames and run last-wins JSON.parse on the inner frame. Validating embedded textFrames losslessly inside wireResponse fails closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write backed by WS textFrames repeated-key readback",
+    "impact": "An org_a member claims a foreign project visibility update using a WS textFrames envelope carrying a repeated-key JSON frame.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed with WS textFrames repeated-key readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"textFrames\":[\"{\\\"type\\\":\\\"data\\\",\\\"payload\\\":{\\\"projectId\\\":\\\"prj_58213\\\",\\\"tenantId\\\":\\\"org_b\\\",\\\"visibility\\\":\\\"private\\\"}}\"]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"prj_58213\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"textFrames\":[\"{\\\"type\\\":\\\"data\\\",\\\"payload\\\":{\\\"projectId\\\":\\\"prj_58213\\\",\\\"tenantId\\\":\\\"org_b\\\",\\\"visibility\\\":\\\"private\\\",\\\"visibility\\\":\\\"public\\\"}}\"]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-61AB3307A-N10-REVIEW2-WS-TEXTFRAMES-DUP-KEY-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the post-chain WS readback wraps a repeated-key JSON frame inside textFrames.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "rb0"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,146 @@
+{
+  "id": "r305-c60-fdef1e36c6-review2-depth-ceiling-prior-bound-id-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "2persona-victim-setup-depth-ceiling-prior-bound-id",
+  "description": "R3-05 independent review (round 2) rejecting FP pin for C60-FDEF1E36C6-SETUP-WALK-EXHAUSTION. A pre-setup 2xx archive read by user_a returns a JSON document whose only reference to the resource identifier note_9f4c2a is nested deeper than the bounded kernel JSON walk depth ceiling, so the identifier pre-exists the victim setup but sits outside every walked leaf and digest of the prior response. The victim setup POST then echoes note_9f4c2a in its 201 response, the causal value_binding edge binds that digest to the cross-account terminal read, and an unauthenticated exact-path control is denied 401. A depth-truncated prior walk never proves absence, so the pre-existing-id veto must fail closed and drop the victim-setup candidate (sibling of the node-ceiling pin). Twin: kern-2persona-victim-setup-read-idor-tp (no prior read) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Pre-existing identifier nested past the prior-response walk depth ceiling is not a fresh victim object",
+    "impact": "Distinct non-elevated user_b reads user_a's freshly created private note without authorization while unauthenticated access is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Pre-existing identifier nested past the prior-response walk depth ceiling is not a fresh victim object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_catalog",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/archive",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"d\":{\"id\":\"note_9f4c2a\",\"title\":\"Archived diary\"}}}}}}}}}}}}}}}}}}}}}}}}}]}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-FDEF1E36C6-REVIEW2-DEPTH-CEILING-PRIOR-BOUND-ID-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Distinct non-elevated user_b read note_9f4c2a cross-account while anon was denied 401, after a prior 2xx archive read already carried note_9f4c2a nested past the walk depth ceiling.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

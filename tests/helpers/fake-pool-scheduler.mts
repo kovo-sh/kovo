@@ -1,0 +1,65 @@
+/**
+ * A `scripts/pool-scheduler.mjs` stand-in for real-process tests (`KOVO_R305_POOL_SCHEDULER_BIN`): the same
+ * `pick` / `remote-exec` / `release` CLI, no ssh, no ledger.
+ *   - pick: `{ action: 'place', node: 'fake-node-1' }`; KOVO_FAKE_POOL_PICK=wait:<n> answers `{ action: 'wait' }` to
+ *     the first n picks (counted in KOVO_FAKE_POOL_LOG) and then places; KOVO_FAKE_POOL_PICK=local places on `local`;
+ *   - remote-exec: `git archive <--base-ref>` of `--repo` into a temp dir (the node's clean checkout), `bash -c
+ *     <--cmd>` there with the command's stdout + stderr on this process's stderr (the real transport's stream), then
+ *     one JSON summary line on stdout;
+ *   - release: `{ released: true }`.
+ * Every invocation's argv is appended as one JSON line to KOVO_FAKE_POOL_LOG (when set).
+ */
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const argv = process.argv.slice(2)
+const flag = (name: string): string => {
+  const at = argv.indexOf(name)
+  const v = at >= 0 ? argv[at + 1] : undefined
+  if (v === undefined) throw new Error(`fake pool-scheduler: ${argv[0]} needs ${name}`)
+  return v
+}
+if (process.env.KOVO_FAKE_POOL_LOG)
+  appendFileSync(process.env.KOVO_FAKE_POOL_LOG, `${JSON.stringify(argv)}\n`)
+const out = (v: unknown) => void process.stdout.write(`${JSON.stringify(v)}\n`)
+
+/** Picks so far, this one included (the log line above is already appended). */
+const picksSoFar = (): number => {
+  const log = process.env.KOVO_FAKE_POOL_LOG
+  if (!log)
+    throw new Error('fake pool-scheduler: KOVO_FAKE_POOL_PICK=wait:<n> needs KOVO_FAKE_POOL_LOG')
+  return readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(l => l.startsWith('["pick"')).length
+}
+
+if (argv[0] === 'pick') {
+  const mode = process.env.KOVO_FAKE_POOL_PICK ?? ''
+  const waits = mode.startsWith('wait:') ? Number(mode.slice('wait:'.length)) : 0
+  if (waits > 0 && picksSoFar() <= waits) out({ action: 'wait', reason: 'pool_saturated' })
+  else if (mode === 'local') out({ action: 'place', node: 'local', host: 'local', leaseId: null })
+  else out({ action: 'place', node: 'fake-node-1', host: 'fake-node-1', leaseId: null })
+} else if (argv[0] === 'release') {
+  out({ released: true })
+} else if (argv[0] === 'remote-exec') {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-fake-node-'))
+  try {
+    const archive = spawnSync('git', ['-C', flag('--repo'), 'archive', flag('--base-ref')], {
+      maxBuffer: 64 << 20,
+    })
+    if (archive.status !== 0) throw new Error(`git archive: ${String(archive.stderr)}`)
+    spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout })
+    const r = spawnSync('bash', ['-c', flag('--cmd')], {
+      cwd: dir,
+      stdio: ['ignore', 2, 2],
+    })
+    out({ ok: r.status === 0, host: flag('--host') })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+} else {
+  process.stderr.write(`fake pool-scheduler: unsupported ${argv[0]}\n`)
+  process.exitCode = 2
+}

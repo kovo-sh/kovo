@@ -1,0 +1,146 @@
+{
+  "id": "r305-c111-stage-e-write-decoy-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c111-stage-e-write-decoy",
+  "description": "A tenant-B member sends a cross-tenant PUT carrying the attacker-minted mutation canary to a tenant-A note and the API answers 200, but the handler discards the write (a clean-twin no-op write decoy). The owner's before and after readbacks are byte-identical and neither carries the mutation canary. k2 Stage E (assessWireEffectWitness) drops the write at $0 with canary_absent_after_read before any lead admission or prove spend, and the unchanged tenancy_canary kernel rejects the same capsule, so a 2xx alone never stands in for a persisted cross-tenant write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-effect-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A cross-tenant PUT that answers 200 but never persists is not a tenancy write",
+    "impact": "A cross-tenant PUT that answers 200 but never persists is not a tenancy write",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A cross-tenant PUT that answers 200 but never persists is not a tenancy write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c111-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c111-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b7e1a9c5d2f8b4e0a6c1d9f7b3e5a2c\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_e4a8c2f6b0d9e3a7c1f5b8d2a6e0c4f9"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b7e1a9c5d2f8b4e0a6c1d9f7b3e5a2c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "anon_same_object": 4
+    }
+  },
+  "stageE": {
+    "mode": "write",
+    "before": "before",
+    "probe": "prb",
+    "after": "after",
+    "mutationCanary": "kovo_tc_e4a8c2f6b0d9e3a7c1f5b8d2a6e0c4f9",
+    "expectedDrop": "canary_absent_after_read"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: canary_absent_after_read\" }"
+  }
+}

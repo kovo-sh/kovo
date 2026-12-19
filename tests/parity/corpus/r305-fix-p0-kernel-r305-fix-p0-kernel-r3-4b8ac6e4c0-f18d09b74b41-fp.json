@@ -1,0 +1,183 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-4b8ac6e4c0-f18d09b74b41-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "R3-05 review bypass-variant pin for the 1a collection-Location PRG flash-slot sighting fix (rejecting). A server-rendered form create (`POST /items/new`, form field carrying the victim canary) answers `302 Location: /items/` (a digit-free collection); the owner landing on `/items/` is canary-free. The owner renders `/items/4` twice with the canary (a non-flash anchor), THEN opens `/items/7/edit`, a deeper static-tail show page of another id, which renders the canary from its flash slot (neither the create landing nor an earlier render of that page). A cross-tenant `GET /items/4` shows the canary; the anonymous control is redirected to login. The competing sighting comes after the anchors and on a static-tail route, so it is never an anchor yet still a canary sighting of a second distinct id below the collection: the one-distinct-id veto over every sighting leaves the created object ambiguous and the oracle rejects with `victim_object_binding_missing`. Confirms on the pre-fix kernel; never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Collection-Location PRG with a later flash-slot sighting of another id does not bind a created object",
+    "impact": "A second distinct id below the collection renders the canary from its flash slot after the anchoring re-render, so no single created object id is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Collection-Location PRG with a later flash-slot sighting of another id does not bind a created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-flashsight-late-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-flashsight-late-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items/new",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/items/"
+      },
+      "body": "",
+      "requestJson": "title=kovo_tc_5d1b8e3f7a2c49d6b0e4f8a1c3d7e9b2",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"flash\">Saved</p><ul><li>Items</li></ul></body></html>"
+    },
+    {
+      "id": "first",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_5d1b8e3f7a2c49d6b0e4f8a1c3d7e9b2</p></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_5d1b8e3f7a2c49d6b0e4f8a1c3d7e9b2</p></body></html>"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/7/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_5d1b8e3f7a2c49d6b0e4f8a1c3d7e9b2</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_5d1b8e3f7a2c49d6b0e4f8a1c3d7e9b2</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/items/4"
+      },
+      "body": ""
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "landing": "fp-b0",
+      "first": "fp-b0",
+      "again": "fp-b0",
+      "other": "fp-b0",
+      "prb": "fp-a0"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.again.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

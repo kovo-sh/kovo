@@ -1,0 +1,72 @@
+/**
+ * The orphan-repair brief of a non-gate failure (merge-train-orphan-sweep.mts `prepareJob`): the ticket's status,
+ * reason, failing checks / tests / conflict files, its kernel-lane files and a clipped merge-log tail.
+ */
+import { readFileSync } from 'node:fs'
+import { clipBytes } from './kovo-dispatch-compact-output.mts'
+import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
+import { withoutInventoryLines } from './merge-gate-phases.mts'
+import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
+import { neutralizeBriefWording } from './worker-brief-neutral.mts'
+import type { QueueEntry } from './merge-train-orphan-sweep.mts'
+
+const LOG_TAIL_LINES = 60
+const errCode = (err: unknown) => (err as NodeJS.ErrnoException).code ?? ''
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/** The repair brief's merge-log excerpt: inventory lines dropped, the last lines each clipped to LINE_MAX_BYTES. */
+export function orphanRepairLogTail(logPath: string | null): string {
+  if (!logPath) return ''
+  try {
+    // Inventory lines can each be hundreds of KB; clipped lines keep the brief under the dispatcher's prompt cap.
+    return withoutInventoryLines(readFileSync(logPath, 'utf8'))
+      .split('\n')
+      .slice(-LOG_TAIL_LINES)
+      .map(line => clipBytes(line))
+      .join('\n')
+      .trim()
+  } catch (err) {
+    return `(merge log unreadable: ${errCode(err) || errText(err)})`
+  }
+}
+
+/** Repair brief for one orphaned failure record (status, reason, failing tests, conflict files, log tail). */
+export function buildOrphanRepairBrief(
+  entry: QueueEntry,
+  { tail, kernelFiles }: { tail: string; kernelFiles: readonly string[] },
+): string {
+  const summary = entry.failure?.summary || entry.reason || ''
+  const fp = repairFailureFingerprint({
+    detail: entry.status,
+    merge: { line: summary, summary: tail },
+  })
+  const list = (label: string, xs: readonly string[]) =>
+    xs.length ? [`${label}:`, ...xs.map(x => `- ${x}`), ''] : []
+  const brief = [
+    `# Orphan auto-repair: ${entry.branch} (stream ${entry.stream}) @ ${entry.sha}`,
+    '',
+    `The merge train marked this branch \`${entry.status}\` and no live dispatcher owns the stream.`,
+    `Reason: ${summary || '(none recorded)'}`,
+    `Failed on main: ${entry.failedMainSha || '(unknown)'}; merge log: ${entry.logPath || '(none)'}`,
+    '',
+    ...list('Failing checks', fp.checks),
+    ...list('Failing tests', fp.tests),
+    ...list('Conflict files', fp.conflicts),
+    ...list('Kernel files in diff (R3-05 lane)', kernelFiles),
+    'Merge log tail:',
+    '```',
+    tail || '(no log captured)',
+    '```',
+    '',
+    "Merge `main` into your assigned branch, fix ONLY what this failure needs (keep the stream's intent and",
+    'file lease), re-run the targeted checks locally, then commit. Do not push or merge.',
+    ...(entry.status === REVERTED_RED_STATUS
+      ? [
+          'Main reverted this landing: after merging `main`, re-apply it with `git revert <revert sha>`',
+          '(named in the reason above), then fix the failing tests.',
+        ]
+      : []),
+  ].join('\n')
+  // The per-job lint allowance only applies inside dispatch: neutralize the log excerpt here.
+  return neutralizeBriefWording(brief)
+}

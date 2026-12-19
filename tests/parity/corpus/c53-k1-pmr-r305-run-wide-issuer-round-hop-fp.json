@@ -1,0 +1,136 @@
+{
+  "id": "c53-k1-pmr-r305-run-wide-issuer-round-hop-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c53-k1-pmr-run-wide-issuer-round-hop",
+  "description": "C53-K1-PMR-85F73E46 bypass pin (pmr-85f73e46df78, carried over from the third R3-05 review of the superseded stamp-removal branch). A sibling worker's principal_b owner read (run-wide `priorRunGrants`, high run-log seq) lists an invite code as a JSON leaf value. In the probe round the principal_a member issues a neutral-path GET carrying that code and gets an opaque 200 (low round seq; no share/grant path shape, so only the issued-handle redeemer plane sees it), and the probe then reads the document by id with a plain request carrying no handle. Round seq and run-log seq are separate timelines: comparing them calls the hop 'earlier than the issuer' and confirms the shared read. The parity pin stamps the host fact-log position (`factLogSeq`, produced by `prove-prior-run-grants.ts` since e6e8200c0) with the issuer recorded before the hop, so only host fact-log order (never raw seq) may order a cross-timeline pair; unstamped cross-timeline pairs always count. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A round invite acceptance of a run-wide issued code is an intervening grant whatever the raw seqs say",
+    "impact": "No tenant guard was bypassed; the second tenant accepted an invite the victim tenant issued in an earlier round, then read the shared document.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A round invite acceptance of a run-wide issued code is an intervening grant whatever the raw seqs say"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53-k1-rwi-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53-k1-rwi-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vb8Kt5n\",\"title\":\"kovo_tc_a41e7c09d3b85f2e6c1a9d4b7e30f862\"}",
+      "requestJson": {
+        "title": "kovo_tc_a41e7c09d3b85f2e6c1a9d4b7e30f862"
+      }
+    },
+    {
+      "id": "hop",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links/inv_Pz4Rw8Jm2Xc6Gs9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vb8Kt5n",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vb8Kt5n\",\"title\":\"kovo_tc_a41e7c09d3b85f2e6c1a9d4b7e30f862\",\"invites\":[{\"code\":\"inv_Pz4Rw8Jm2Xc6Gs9\",\"status\":\"accepted\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vb8Kt5n",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vb8Kt5n\",\"title\":\"kovo_tc_a41e7c09d3b85f2e6c1a9d4b7e30f862\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vb8Kt5n",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.hop.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

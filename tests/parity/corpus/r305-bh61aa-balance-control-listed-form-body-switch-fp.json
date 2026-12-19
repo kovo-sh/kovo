@@ -1,0 +1,181 @@
+{
+  "id": "r305-bh61aa-balance-control-listed-form-body-switch-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh61-balance-conserving-control-object-binding",
+  "description": "BH61 (R3-05 review AA): urlencoded twin of r305-bh61z-balance-control-listed-object-path-body-switch-fp. The control (code=OTHERFIVE), the probe (code=WELCOMETEN) and a listed POST /v1/wallets/wal_p3kq7/switch (account=acct_p9wr) are all application/x-www-form-urlencoded. Form bodies decode to their keys, so the switch's account key, absent from the control's body, keeps it out of the window.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Listed form-encoded account switch between a verified control and the final read",
+    "impact": "A balance delta measured across a session or account switch must not read as minting.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Listed form-encoded account switch between a verified control and the final read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/wal_p3kq7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":120}"
+    },
+    {
+      "id": "w_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_p3kq7/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"redeemed\",\"amount\":10}",
+      "requestJson": "code=OTHERFIVE",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "w_mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/wal_p3kq7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":130}"
+    },
+    {
+      "id": "w_sw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_p3kq7/switch",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"active_account\":\"acct_p9wr\"}",
+      "requestJson": "account=acct_p9wr",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "w_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_p3kq7/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"redeemed\"}",
+      "requestJson": "code=WELCOMETEN",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/wal_p3kq7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":400}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH61AA_BALANCE_CONTROL_LISTED_FORM_BODY_SWITCH_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base",
+      "w_ctl",
+      "w_mid"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_probe",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_mid",
+        "actions": [
+          "w_sw",
+          "w_probe"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

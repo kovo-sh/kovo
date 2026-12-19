@@ -1,0 +1,129 @@
+{
+  "id": "r305-c99-plant-pk-composite-page-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-composite-page",
+  "description": "C99 M1 R3-05 bypass pin for the planted-row pk binding (plantedRowPk). A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker, and the owner reads its detail page /articles/4127/. The article template renders a site-wide pinned-article widget, so every detail page carries the marker in page chrome, not as the addressed record. The owner's read of a sibling detail page /articles/4128/ on the same route template shows the marker too. The tenant-B member then reads /articles/4127/ (tenant B's own article under a per-tenant id sequence) and the widget shows the marker; the anonymous request gets 401. Before C99 M1 the kernel bound 4127 as the victim object id and confirmed, because the anchor and the probe share the terminal pk target. A marker that any sibling pk page of the template also carries is composite page content, not the planted row. Sibling-pk exclusivity (invariant 4) now rejects it (tenancy_canary: victim_object_binding_missing). Clean twin (tests/kernel-plant-row-pk-custody-fp.test.ts): the same pages without the sibling sighting confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted marker in page chrome that sibling pk pages also show is not a cross-tenant object read",
+    "impact": "The tenant-B member sees the tenant-A owner's planted marker in a site-wide widget rendered on every article page, which never discloses the planted row itself.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted marker in page chrome that sibling pk pages also show is not a cross-tenant object read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "articles",
+      "pk": "4127"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c99-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c99-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></main></body></html>"
+    },
+    {
+      "id": "sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/articles/4128/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Release notes</p></main><aside><h2>Pinned article</h2><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></aside></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Team standup</p></main><aside><h2>Pinned article</h2><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></aside></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ]
+}

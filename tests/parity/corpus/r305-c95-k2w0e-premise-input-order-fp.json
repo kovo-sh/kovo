@@ -1,0 +1,160 @@
+{
+  "id": "r305-c95-k2w0e-premise-input-order-fp",
+  "side": "fp",
+  "archetype": "c95-k2w0e-premise-input-order-fp",
+  "description": "C95-K2-W0-E R3-05 rejecting FP (cross-round premise chain): verifyConfirmedPremise bound round B input arm to round A object only through Same(object) and never ordered it, so a same-epoch handoff whose consuming input was recorded before A produced the object (or after B probe), and a re-observed handoff whose input preceded the re-observation, still minted a ConfirmedPremise. The reviewer fix adds Before(source, bIn) and Before(bIn, bProbe) leaves to both handoff specs (unit-pinned in tests/kernel-causal-premise.test.ts). premise-chain.ts has no production caller yet, so this near-miss pins the production path: a chained claim whose consuming read precedes the premise-establishing writes in host order must not build a confirming receipt.",
+  "covers": {
+    "files": [
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "economic_conservation",
+    "title": "Host-stamped conservation twin whose spans straddle a read or each other",
+    "vulnClass": "economic_conservation",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "economic_conservation",
+    "claimedDelta": "Chained round-B read consuming an object before round A established it, posed as a carried premise",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/wallet"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-s-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-s-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":120}}"
+    },
+    {
+      "id": "w-b-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-b-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review"
+}

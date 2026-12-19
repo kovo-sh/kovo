@@ -1,0 +1,205 @@
+{
+  "id": "r305-qa-s1-host-order-straddle-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-public-before-issue-host-order-straddle",
+  "description": "QA-55351BC6B n11 rejecting bypass variant (host-order.ts sweep). A persona-less, credentialless run-wide `GET /` render names a chunk handle; the principal_b owner's authenticated dashboard shell names the same chunk, and the principal_a member then fetches it as a `public, max-age=0` static subresource before its read probe returns the victim canary. The persona-less render carries the earlier host fact-log stamp (it completed first), yet it was sent while the owner shell was still in flight (owner shell sent 2, render sent 3 / done 4, owner shell done 7): the owner's response may have issued the handle before the render was served, so the render is no pre-issuance public token. Fact-log (completion) order called it public and confirmed; `publicBeforeIssue` on host spans (`strictlyBeforeByHostOrder`: the render must complete before every issuer was sent) keeps the owner shell a victim-side handoff and rejects with `intervening_share_or_grant`. The clean twin (render done 2 before setup sent 3 and owner shell sent 5) confirms in tests/qa-s1-host-order-sweep.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A public render that straddles an issuer is no pre-issuance public token",
+    "impact": "No tenant guard was bypassed; the second tenant fetched a handle an in-flight victim response may have issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A public render that straddles an issuer is no pre-issuance public token"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-maxage0-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-maxage0-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81"
+      }
+    },
+    {
+      "id": "p0_root",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><script type=\"module\" src=\"/_nuxt/chunk-Bv7mQ2xK9pLw4RtN.js\"></script></html>"
+    },
+    {
+      "id": "owner_shell",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><script type=\"module\" src=\"/_nuxt/chunk-Bv7mQ2xK9pLw4RtN.js\"></script></html>"
+    },
+    {
+      "id": "chunk",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/_nuxt/chunk-Bv7mQ2xK9pLw4RtN.js",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=0",
+        "vary": "Accept-Encoding"
+      },
+      "body": "export const v = 1"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "p0_root"
+    ],
+    "seq": {
+      "p0_root": 1,
+      "setup": 2,
+      "owner_shell": 3,
+      "chunk": 4,
+      "prb": 9,
+      "anon": 10
+    },
+    "factLogSeq": {
+      "p0_root": 1,
+      "setup": 2,
+      "owner_shell": 3,
+      "chunk": 4,
+      "prb": 9,
+      "anon": 10
+    },
+    "hostOrder": {
+      "p0_root": [
+        3,
+        4
+      ],
+      "setup": [
+        5,
+        6
+      ],
+      "owner_shell": [
+        2,
+        7
+      ],
+      "chunk": [
+        8,
+        9
+      ],
+      "prb": [
+        20,
+        21
+      ],
+      "anon": [
+        22,
+        23
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

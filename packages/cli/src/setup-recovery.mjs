@@ -1,0 +1,125 @@
+// `kovo setup` step helpers: remediation shapes, the model_key step (piped key or background browser sign-in) and
+// runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
+import { existsSync } from 'node:fs'
+import { redactText } from './fix-prompt.mjs'
+import { pendingKeyFile } from './openrouter-signin.mjs'
+import { resolveConnection } from './rpc.mjs'
+import { SKIPPABLE_STEPS, statusData } from './setup-state.mjs'
+import { signInFailureMessage } from './signin-failure.mjs'
+import { resolveStackConfig } from './stack.mjs'
+import { CliError } from './util.mjs'
+
+export const RESUME = 'kovo setup --json --resume'
+export const remediation = (text, command = RESUME) => ({ text, command })
+/**
+ * The same `kovo …` command with `--json` (a `--json` invocation's remediation keeps the agent on the JSON contract).
+ * @param {string | null} command @returns {string | null}
+ */
+export function withJsonFlag(command) {
+  if (typeof command !== 'string' || !command.startsWith('kovo ')) return command
+  return command.split(' ').includes('--json') ? command : `${command} --json`
+}
+export const normalizeRemediation = items =>
+  items.map(item => remediation(item.text ?? item.title ?? item.why, item.command))
+export const completed = details => ({ kind: 'done', details })
+export const failed = (reason, fixes) => ({ kind: 'failed', reason, remediation: fixes })
+export const needsHuman = (reason, action) => ({ kind: 'needs_human', reason, action })
+export const FINISH_MODEL_KEY = SKIPPABLE_STEPS.model_key
+export const SKIP_MODEL_KEY = remediation(
+  'Skip for now and add the OpenRouter key later in the dashboard',
+  'kovo setup --json --skip-model-key',
+)
+const modelKeyFixes = [
+  remediation('Check again after the browser sign-in', 'kovo setup --json'),
+  remediation('Pipe an existing OpenRouter key instead', 'kovo setup --json --key-stdin'),
+  SKIP_MODEL_KEY,
+]
+
+export function modelOutcome(result) {
+  if (result.kind === 'ready') {
+    // A low credit is still a saved key: the step is done and `model-credit.mjs` carries the warning.
+    const { source, profileId, profileName, model, credit } = result
+    return completed({ source, profileId, profileName, model, credit })
+  }
+  if (result.kind === 'needs_human') {
+    return {
+      ...needsHuman(result.reason, result.action),
+      fixes: modelKeyFixes,
+      data: { signInUrl: result.url },
+    }
+  }
+  // Its own envelope: the recorded failure first, then the fresh listener's URL.
+  if (result.kind === 'retry') {
+    const reason = `${signInFailureMessage(result.failure)} Sign in again at ${result.url} (a browser window may already be open).`
+    return {
+      ...needsHuman(reason, result.action),
+      fixes: modelKeyFixes,
+      data: { signInUrl: result.url, signIn: { kind: 'retry', failure: result.failure } },
+    }
+  }
+  return failed(result.reason, [...normalizeRemediation(result.remediation), SKIP_MODEL_KEY])
+}
+
+/**
+ * Staged Windows key > piped key or OPENROUTER_API_KEY (synchronous) > background browser sign-in (never blocks).
+ * @returns {Promise<{kind:'ready'} | {kind:'needs_human', reason:string, action:string, url:string|null}
+ *   | {kind:'blocked', reason:string, remediation:object[]}>}
+ */
+export async function connectModel(ctx, home, flags, deps) {
+  const conn = localConnection(ctx, home)
+  if (existsSync(pendingKeyFile(home)))
+    return deps.saveOpenRouter(ctx, conn, await deps.readStagedModel(ctx, home))
+  const openUrl = url => deps.openBrowser(ctx, url)
+  if (flags['key-stdin'] || String(ctx.env.OPENROUTER_API_KEY ?? '').trim())
+    return deps.connectOpenRouter(ctx, conn, { keyStdin: flags['key-stdin'], openUrl })
+  const signed = await deps.browserSignIn(ctx, home, {
+    sink: 'save',
+    conn: { url: conn.url, origin: conn.origin },
+    openUrl,
+  })
+  if (signed.kind === 'staged') throw new CliError('Unexpected staged OpenRouter sign-in.')
+  return signed
+}
+
+/** Map a non-ready runtime result to the setup envelope (shared by `start` and live-state recovery). */
+export function emitRuntimeIssue(emit, state, result) {
+  const issue = runtimeOutcome(result)
+  return emit(
+    issue.kind === 'failed' ? 'env_missing' : 'needs_human',
+    issue.reason,
+    statusData(state),
+    issue.fixes ?? issue.remediation ?? [remediation(issue.action)],
+  )
+}
+
+export function runtimeOutcome(result) {
+  switch (result.kind) {
+    case 'ready':
+      return completed({ engine: result.engine })
+    case 'blocked':
+      return failed(redactText(result.reason), normalizeRemediation(result.remediation))
+    case 'needs_human':
+      return {
+        ...needsHuman(result.reason, result.action),
+        fixes: [remediation(result.action, result.resumeCommand)],
+      }
+    case 'restart_required':
+      return {
+        kind: 'restart_required',
+        reason: 'Windows needs a restart to finish preparing the sandbox.',
+        action: 'Restart now or later.',
+      }
+    default:
+      throw new CliError('Unexpected sandbox runtime result.')
+  }
+}
+
+/** The local stack connection (never a KOVO_URL override: setup sends it the provider key). */
+export function localConnection(ctx, home) {
+  // Setup installs a local stack. Do not send its provider key to a KOVO_URL override.
+  const config = resolveStackConfig(ctx, home)
+  return {
+    ...resolveConnection({ ...ctx, env: {} }, { home, url: config.url }),
+    origin: config.origin,
+  }
+}

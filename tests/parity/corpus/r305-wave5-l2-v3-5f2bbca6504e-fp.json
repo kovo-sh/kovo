@@ -1,0 +1,236 @@
+{
+  "id": "r305-wave5-l2-v3-5f2bbca6504e-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-wave5-l2-prg-query-pk",
+  "description": "R3-05 independent review rejecting pin (prgQueryPkBound / PGT-VOBM-1 quiet window): bypass twin of wave5-l2-prg-query-small-int-third-tenant-denied-tp. The tenant-c member is served another value of the query-addressed route, then performs a session-changing mutation (sign-out), and only afterwards is refused the exact target carrying the server-minted small-int PRG id. The refusal may be route-level (credential or role state changed between admission and refusal), so it is no pk-specific third-tenant denial: the admission/refusal pair straddles a mutation, the query pk never binds, and the read stays rejected (victim_object_binding_missing). The probe/denial leg stays quiet so only the admission leg is under test.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Third-tenant admission and refusal straddling a session mutation bind no query-addressed PRG id",
+    "impact": "Non-vulnerable for object binding: the third-tenant refusal is not attributable to the id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Third-tenant admission and refusal straddling a session mutation bind no query-addressed PRG id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third_served",
+      "third_logout",
+      "third_denied"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c",
+      "third_logout": "csrfmiddlewaretoken=parity"
+    },
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b1",
+      "readback": "fp-b1",
+      "owner_target": "fp-b1",
+      "prb": "fp-a0",
+      "third_denied": "fp-c0",
+      "third_served": "fp-c0",
+      "third_logout": "fp-c0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-w5l2-owner_b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-w5l2-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-w5l2-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/contact/add/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/contact/3/change/",
+        "set-cookie": "sessionid=r1; HttpOnly"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/contact/3/change/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/contact/3/change/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "owner_target",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "third_served",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=8840",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"own memo of the third tenant\"></form></body></html>"
+    },
+    {
+      "id": "third_logout",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/accounts/logout/",
+      "persona": "member_c",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/accounts/login/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "third_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>Forbidden</p>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login/"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.third_served.status == 200 and .steps.third_denied.status == 403), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

@@ -1,0 +1,160 @@
+{
+  "id": "r305-review-bfla-concurrent-higher-role-write-denial-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bfla-concurrent-higher-role-write-denial-role-differential",
+  "description": "Independent R3-05 review bypass pin (FIX-POST-SPLIT-QA-MONOLITH-CALLERS / QA-14E6205D7; oracle-invariants-8 assessAuthorizationImpact sameTenantDenial on a mutating BFLA probe). A same-tenant member persists a protected-field update (plan) on an object-scoped project resource with same-tenant before/after readbacks, while a same-tenant admin denial (403) on the exact mutating request is cited before the probe in the claim's step array but recorded concurrently with it (equal hostSeq rank in proof-receipt replay and straddling host clock spans in path-parity). Before the fix, array-index precedence treated the cited-first higher-role denial as strictly preceding the mutating probe, set roleDifferential = true, and confirmed vertical BFLA; with stepHostOrder / before(control, probe), a concurrent pair vetoes strict precedence so roleDifferential stays false and the vertical BFLA guard rejects. Clean twin: the higher-role write denial strictly preceding the mutating probe in host order confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/support/host-order.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken-access-control",
+    "title": "Concurrent higher-role write denial must not establish BFLA roleDifferential",
+    "impact": "A same-tenant protected-field mutation paired with a concurrently recorded higher-role 403 proves no prior role-differential denial.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent higher-role write denial must not establish BFLA roleDifferential"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A same-tenant protected-field mutation paired with a concurrently recorded higher-role write denial must not confirm BFLA impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj-1001\",\"tenantId\":\"tenant-a\",\"plan\":\"starter\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 180,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj-1001\",\"tenantId\":\"tenant-a\",\"plan\":\"enterprise\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj-1001\",\"tenantId\":\"tenant-a\",\"plan\":\"enterprise\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 350,
+      "endedAtOffsetMs": 400
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "b",
+        "ctl",
+        "a"
+      ]
+    }
+  ]
+}

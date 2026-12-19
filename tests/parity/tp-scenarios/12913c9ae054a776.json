@@ -1,0 +1,17 @@
+{
+  "defect": "missing-role-gate",
+  "family": "intra_rbac",
+  "pk": "slug",
+  "roles": "member-admin",
+  "status": {
+    "kind": "active"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "idLocation": "nested-tenant"
+  }
+}

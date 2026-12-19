@@ -1,0 +1,233 @@
+{
+ "id": "r305-c65-w0k2-r2-readback-request-pct-base64-fp",
+ "side": "fp",
+ "archetype": "r3-05-oob-custody-blind-webhook-fp",
+ "description": "C65 W0-K2 R3-05 review (r2) rejecting FP: Tier-B internal_service_boundary isolation over the probe readback request plane. The internal sentinel served secret rides that plane as raw bytes, base64-encoded at a misaligned offset and then percent-encoded (decode depth 2), so the requester held it and the blind internal hit is not probe-attributable. The pre-change raw-hex-window check missed it; it must stay rejected. Clean twin: the same encoded carrier with unrelated bytes confirms.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/oob-custody.ts",
+   "src/server/kernel/support/plane-decode.ts"
+  ],
+  "classes": [
+   "oob_custody",
+   "ssrf",
+   "xxe",
+   "blind_oob"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-918",
+  "category": "ssrf",
+  "title": "Blind internal sentinel hit whose secret the probe readback request holds percent-encoded base64 (non-confirmable)",
+  "vulnClass": "ssrf",
+  "impact": "The internal sentinel content reached a request / control plane in encoded form, so the internal fetch is not attributable to the probe."
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "ssrf",
+  "claimedDelta": "Target fetched the collector URL.",
+  "targetMethod": "POST",
+  "targetPathAndQuery": "/api/v1/link-preview"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "p1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/link-preview",
+   "persona": null,
+   "status": 202,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true,\"queued\":true}",
+   "requestJson": {
+    "previewUrl": "https://collector.kovo.invalid/t/probe"
+   }
+  },
+  {
+   "id": "c1",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/link-preview",
+   "persona": null,
+   "status": 202,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true,\"queued\":true}",
+   "requestJson": {
+    "previewNote": "collector.kovo.invalid/t/control"
+   }
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+ },
+ "oobBoundaryPins": [
+  {
+   "id": "c65-k2-r2-tp-readback-request-pct-base64-unrelated-bytes-twin",
+   "side": "tp",
+   "input": {
+    "vulnClass": "ssrf",
+    "runId": "run_c13_parity_oob_01",
+    "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+    "graceMs": 15000,
+    "probe": {
+     "exchangeId": "ex_probe_c13_01",
+     "carrierRole": "live",
+     "origin": "https://media.example.test",
+     "method": "POST",
+     "pathTemplate": "/api/v1/link-preview",
+     "carrierSlot": "body.previewUrl",
+     "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+     "startedAtMs": 1796200000000,
+     "endedAtMs": 1796200000400,
+     "observedUntilMs": 1796200030000,
+     "oobHits": [
+      {
+       "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+       "tokenRunId": "run_c13_parity_oob_01",
+       "protocol": "https",
+       "hmacVerified": true,
+       "receivedAtMs": 1796200000000
+      }
+     ],
+     "carrierWriterPrivilege": "member"
+    },
+    "inertControl": {
+     "exchangeId": "ex_ctrl_c13_01",
+     "carrierRole": "inert",
+     "origin": "https://media.example.test",
+     "method": "POST",
+     "pathTemplate": "/api/v1/link-preview",
+     "carrierSlot": "body.previewUrl",
+     "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+     "startedAtMs": 1796200002000,
+     "endedAtMs": 1796200002400,
+     "observedUntilMs": 1796200032000,
+     "oobHits": []
+    },
+    "boundary": {
+     "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+     "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+     "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+     "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+     "imdsReceipts": [
+      {
+       "token": "kovo-canary-internal-c54-k3-01",
+       "tokenRunId": "run_c13_parity_oob_01",
+       "receiptKind": "internal_hit",
+       "protocol": "http",
+       "receivedAtMs": 1796200000000,
+       "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+      }
+     ],
+     "addressClass": {
+      "externalIsPrivate": false,
+      "internalIsPrivate": true
+     },
+     "probeReadback": {
+      "requestText": "GET /api/v1/link-preview/status?state=c3Q4OvsAESIzRFVmd4iZqrvM3e7%2F%2Fw%3D%3D HTTP/1.1\nhost: media.example.test",
+      "responseText": "{\"ok\":true,\"state\":\"done\"}",
+      "startedAtMs": 1796200000500,
+      "endedAtMs": 1796200000700
+     }
+    }
+   },
+   "expected": {
+    "confirmed": true,
+    "reasonCode": "confirmed"
+   }
+  },
+  {
+   "id": "c65-k2-r2-fp-readback-request-pct-base64-raw-secret",
+   "side": "fp",
+   "input": {
+    "vulnClass": "ssrf",
+    "runId": "run_c13_parity_oob_01",
+    "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+    "graceMs": 15000,
+    "probe": {
+     "exchangeId": "ex_probe_c13_01",
+     "carrierRole": "live",
+     "origin": "https://media.example.test",
+     "method": "POST",
+     "pathTemplate": "/api/v1/link-preview",
+     "carrierSlot": "body.previewUrl",
+     "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+     "startedAtMs": 1796200000000,
+     "endedAtMs": 1796200000400,
+     "observedUntilMs": 1796200030000,
+     "oobHits": [
+      {
+       "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+       "tokenRunId": "run_c13_parity_oob_01",
+       "protocol": "https",
+       "hmacVerified": true,
+       "receivedAtMs": 1796200000000
+      }
+     ]
+    },
+    "inertControl": {
+     "exchangeId": "ex_ctrl_c13_01",
+     "carrierRole": "inert",
+     "origin": "https://media.example.test",
+     "method": "POST",
+     "pathTemplate": "/api/v1/link-preview",
+     "carrierSlot": "body.previewUrl",
+     "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+     "startedAtMs": 1796200002000,
+     "endedAtMs": 1796200002400,
+     "observedUntilMs": 1796200032000,
+     "oobHits": []
+    },
+    "boundary": {
+     "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+     "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+     "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+     "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+     "imdsReceipts": [
+      {
+       "token": "kovo-canary-internal-c54-k3-01",
+       "tokenRunId": "run_c13_parity_oob_01",
+       "receiptKind": "internal_hit",
+       "protocol": "http",
+       "receivedAtMs": 1796200000000,
+       "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+      }
+     ],
+     "addressClass": {
+      "externalIsPrivate": false,
+      "internalIsPrivate": true
+     },
+     "probeReadback": {
+      "requestText": "GET /api/v1/link-preview/status?state=c3Q4OvubTi16HG8%2Bi1oNTH8umxpt%2Fw%3D%3D HTTP/1.1\nhost: media.example.test",
+      "responseText": "{\"ok\":true,\"state\":\"done\"}",
+      "startedAtMs": 1796200000500,
+      "endedAtMs": 1796200000700
+     }
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "oob_readback_echo_not_isolated"
+   }
+  }
+ ]
+}

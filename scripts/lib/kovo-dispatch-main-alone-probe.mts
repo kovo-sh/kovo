@@ -1,0 +1,191 @@
+/**
+ * The main-alone whole-tree pre-enqueue probe. Its ONLY caller is the main-health primitive (main-health-verdict.mts:
+ * single-flight per main sha, which every red-main path consumes); it always runs off the dispatcher's event loop
+ * (`probeMainAloneOffLoop`: an async child whose entry runs the sync `probeMainPreEnqueueRed`).
+ */
+import type { ChildProcess } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
+import { spawnCollect } from './kovo-dispatch-merge-spawn.mts'
+import type { MainAloneVerdict } from './main-health-verdict.mts'
+import { REPAIR_BASE_REF } from './kovo-dispatch-repair-brief.mts'
+import type { PreEnqueueStats } from './pre-enqueue-check.mts'
+import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
+import { checkMergedTree } from './pre-enqueue-tree-check.mts'
+import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
+
+type Git = (
+  cwd: string,
+  args: string[],
+  timeout?: number,
+) => { code: number; stdout: string; stderr?: string }
+
+export interface MainAloneProbeInput {
+  readonly repoRoot: string
+  readonly env: NodeJS.ProcessEnv
+  readonly git: Git
+  readonly warmBuildInfo?: string
+}
+
+/** The `refs/heads/main` commit ('' = unresolved). `git(cwd, args)` -> `{ code, stdout }`. */
+function mainHeadSha(repoRoot: string, git: Git): string {
+  const rev = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '-q',
+    `refs/heads/${REPAIR_BASE_REF}^{commit}`,
+  ])
+  return rev.code === 0 ? rev.stdout.trim() : ''
+}
+
+/**
+ * Main ALONE on the whole-tree pre-enqueue checks: `checkMergedTree` on a scratch worktree of main (the same
+ * typecheck + static ratchets, no branch, no suites). `green` / `red` are verdicts on the tree; an unknown base state
+ * (main unresolved, no scratch worktree, an inconclusive or throwing run) is a `fault` (unknown = red for the caller,
+ * kovo-dispatch-red-main.mts, but never cached per sha); a `host-deps` failure (pre-enqueue-host-deps.mts) is a host
+ * fault, neither red nor green. Synchronous (spawnSync): only the off-loop child entry below runs it in production.
+ */
+export function probeMainPreEnqueueRed({
+  repoRoot,
+  env,
+  git,
+  warmBuildInfo,
+}: MainAloneProbeInput): MainAloneVerdict {
+  const main = mainHeadSha(repoRoot, git)
+  if (!main) return { kind: 'fault', main: '', why: `${REPAIR_BASE_REF} unresolved` }
+  const stats = (selected: number, deferredBuild: number, selection: string): PreEnqueueStats => ({
+    elapsedMs: 0,
+    selected,
+    deferredBuild,
+    selection,
+  })
+  const deps = {
+    git,
+    tests: [],
+    shard: { kind: 'tsc-and-tests' as const, checksPassed: () => {} },
+    ...(warmBuildInfo ? { warmBuildInfo } : {}),
+  }
+  let run: ReturnType<typeof withScratchWorktree<ReturnType<typeof checkMergedTree>>>
+  try {
+    const scratch = { repoRoot, sha: main, env, git, prefix: 'kovo-main-red-probe-' }
+    run = withScratchWorktree(scratch, (wt, runEnv) =>
+      checkMergedTree(wt, { main, changedFiles: [] }, stats, { ...deps, env: runEnv }),
+    )
+  } catch (err) {
+    return {
+      kind: 'fault',
+      main,
+      why: `probe failed: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+  if ('failed' in run)
+    return {
+      kind: 'fault',
+      main,
+      why: `no scratch worktree of ${main.slice(0, 12)}: ${formatWorktreeAddFailure(run)}`,
+    }
+  if (run.kind === 'inconclusive')
+    return { kind: 'fault', main, why: `inconclusive ${run.fault}: ${run.detail}` }
+  const v = run.value
+  if (v.ok) return { kind: 'green', main }
+  // A host-dependency gap fails main and branch alike: a host fault, never a red main.
+  if (v.reason === HOST_DEPS_REASON) return { kind: 'host-deps', main, detail: v.detail }
+  return { kind: 'red', main, why: `${v.reason}: ${v.firstError}` }
+}
+
+const PROBE_CHILD_FLAG = '--main-alone-probe-child'
+const PROBE_SCRIPT = fileURLToPath(import.meta.url)
+/** Physical ceiling of the probe child's stdout + stderr (one JSON verdict + its cleanup log lines). */
+const PROBE_CHILD_OUTPUT_BYTES = 16 << 20
+
+/** A child's stdout as a MainAloneVerdict; anything else is null (the caller reads it as a probe fault). */
+function parseMainAloneVerdict(text: string): MainAloneVerdict | null {
+  let v: unknown
+  try {
+    v = JSON.parse(text)
+  } catch {
+    return null // unparseable: the caller's `fault` carries the raw output
+  }
+  if (v === null || typeof v !== 'object') return null
+  const r = v as Record<string, unknown>
+  const str = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : null)
+  const main = str('main')
+  if (main === null) return null
+  const why = str('why')
+  const detail = str('detail')
+  if (r.kind === 'green') return { kind: 'green', main }
+  if ((r.kind === 'red' || r.kind === 'fault') && why !== null) return { kind: r.kind, main, why }
+  if (r.kind === 'host-deps' && detail !== null) return { kind: 'host-deps', main, detail }
+  return null
+}
+
+/**
+ * `probeMainPreEnqueueRed` (with `defaultGit`) in an async child process in its own process group, so the
+ * dispatcher's event loop (pool-lease heartbeats, SIGTERM, sibling DAG nodes) keeps running for the whole-tree
+ * typecheck. The child is in `abort.children` for its whole life (a DAG abort group-kills it). A spawn error, a
+ * non-zero / signal exit, or an unparseable verdict is a `fault` (never cached, re-probed on the next poll).
+ */
+export async function probeMainAloneOffLoop(input: {
+  readonly repoRoot: string
+  readonly env: NodeJS.ProcessEnv
+  readonly warmBuildInfo: string | undefined
+  readonly say: (line: string) => void
+  readonly abort: { readonly children: Set<ChildProcess> }
+}): Promise<MainAloneVerdict> {
+  const { repoRoot, env, warmBuildInfo, say, abort } = input
+  const arg = JSON.stringify({ repoRoot, warmBuildInfo: warmBuildInfo ?? null })
+  let child = null as ChildProcess | null
+  const r = await spawnCollect(process.execPath, [PROBE_SCRIPT, PROBE_CHILD_FLAG, arg], {
+    cwd: repoRoot,
+    env,
+    maxBuffer: PROBE_CHILD_OUTPUT_BYTES,
+    detached: true,
+    onChild: c => abort.children.add((child = c)),
+  })
+  if (child) abort.children.delete(child)
+  for (const l of r.stderr.split('\n')) if (l.trim()) say(l)
+  const tail = r.stderr.trim().split('\n').slice(-3).join(' | ')
+  if (r.error) return { kind: 'fault', main: '', why: `main-alone probe child: ${r.error.message}` }
+  if (r.status !== 0)
+    return {
+      kind: 'fault',
+      main: '',
+      why: `main-alone probe child exit=${r.status ?? r.signal}: ${tail || '(no stderr)'}`,
+    }
+  return (
+    parseMainAloneVerdict(r.stdout) ?? {
+      kind: 'fault',
+      main: '',
+      why: `main-alone probe child: unparseable verdict ${JSON.stringify(r.stdout.slice(0, 200))}`,
+    }
+  )
+}
+
+function runProbeChildMain(input: string): void {
+  const { repoRoot, warmBuildInfo } = JSON.parse(input) as {
+    repoRoot: string
+    warmBuildInfo: string | null
+  }
+  const v = probeMainPreEnqueueRed({
+    repoRoot,
+    env: process.env,
+    git: defaultGit,
+    ...(warmBuildInfo ? { warmBuildInfo } : {}),
+  })
+  process.stdout.write(JSON.stringify(v))
+}
+
+/** Entry-point check on real paths (a symlinked script path must still run the child entry). */
+const isMain =
+  process.argv[1] !== undefined &&
+  existsSync(process.argv[1]) &&
+  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+if (isMain && process.argv[2] === PROBE_CHILD_FLAG) {
+  try {
+    runProbeChildMain(process.argv[3] ?? '')
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
+    process.exitCode = 1
+  }
+}

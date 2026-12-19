@@ -1,0 +1,136 @@
+{
+  "id": "r305-c10v17-p04a-review2-small-int-share-meta-redeem-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v17-p04a-review2-small-int-share-meta-redeem",
+  "description": "FIX-C10V17-P0-4A R3-05 round-2 independent review rejecting bypass pin. Replacing `got.has(vid)` with `pointsAt(got)` in `redeems()` dropped genuine small-integer share-link redemptions (`id: 18`) whenever the JSON claim response did not embed the victim canary and returned any additional victim-issued link metadata (`linkId: \"lnk_9Kx4mP2q\"`) not sent in the claim request itself. Because `echoVid` only exempted tokens echoed from the redeemer's own request, returning the share record's own id alongside `docId: 18` in a prior-run redemption caused `redeems()` to return `false` and flipped a `main` reject into a false confirmation. Keeping JSON, non-safe-read, and non-2xx/3xx responses naming `vid` redeeming restores fail-closed rejection (`intervening_share_or_grant`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A small-integer share-link redemption returning share metadata alongside the victim id is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a victim-issued share link for the small-integer object before reading it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A small-integer share-link redemption returning share metadata alongside the victim id is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-rev2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-rev2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":18,\"title\":\"kovo_tc_5e2b8d4a1f9c3e7b6a0d2f8c4e1a9b35\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e2b8d4a1f9c3e7b6a0d2f8c4e1a9b35"
+      }
+    },
+    {
+      "id": "owner_links",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18/links",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"linkId\":\"lnk_9Kx4mP2q\",\"docId\":18,\"code\":\"lnk_6Np2Vx9Kc\"}]"
+    },
+    {
+      "id": "member_claim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/l/lnk_6Np2Vx9Kc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"docId\":18,\"linkId\":\"lnk_9Kx4mP2q\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":18,\"title\":\"kovo_tc_5e2b8d4a1f9c3e7b6a0d2f8c4e1a9b35\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

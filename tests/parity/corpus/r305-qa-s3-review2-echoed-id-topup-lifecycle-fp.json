@@ -1,0 +1,166 @@
+{
+  "id": "r305-qa-s3-review2-echoed-id-topup-lifecycle-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-qa-s3-review2-echoed-id-topup-lifecycle-fp",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-55351BC6B prosecutor item 9). A balance_minting claim over three accepted, independent credits on one wallet: a create credit whose response echoes one server-minted object id and its amount, then two later top-up credits on another route family that address that minted id on the path and each echo the same id and their own amount. The final balance rises by exactly the three legitimate credits. A minted-then-addressed echoed-id (ent:) bucket is wire-identical whether the later credits capture the first one or add new value to the same object, so collapsing it to the lifecycle maximum kept one credit of three and the two same-route top-ups licensed a duplicate entity credit multiplicity: a conserved ledger read as minted value. Echoed-id buckets always sum; only host capability lineage collapses, and the claim is never confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/support/hydrate-4.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A later credit addressing a minted echoed id never collapses into one lifecycle",
+    "impact": "An echoed object id proves no single-credit lifecycle; legitimate top-ups addressing a minted object are summed, never collapsed to a maximum.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A later credit addressing a minted echoed id never collapses into one lifecycle"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-s3-review2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet_id\":\"w1\",\"balance\":100}"
+    },
+    {
+      "id": "w_create",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w1/deposits",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dep_71ab9c\",\"amount\":50}",
+      "requestJson": {
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_top1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/deposits/dep_71ab9c/topups",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dep_71ab9c\",\"amount\":50}",
+      "requestJson": {
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_top2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/deposits/dep_71ab9c/topups",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dep_71ab9c\",\"amount\":50}",
+      "requestJson": {
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet_id\":\"w1\",\"balance\":250}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_QA_S3_REVIEW2_ECHOED_ID_TOPUP_LIFECYCLE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_top2",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_create",
+          "w_top1",
+          "w_top2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

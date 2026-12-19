@@ -1,0 +1,19 @@
+{
+  "defect": "write",
+  "family": "status_differential",
+  "pk": "int-seq",
+  "roles": "member-admin",
+  "status": {
+    "kind": "active"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "form-urlencoded",
+    "denialShape": "status-403",
+    "idEcho": "none"
+  }
+}

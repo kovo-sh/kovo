@@ -1,0 +1,96 @@
+{
+  "id": "c85-w0-cap-equal-rank-peer-no-premise-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-missing-premise",
+  "description": "C85-W0-CAP R3-05 rejecting FP pin (same_tenant RBAC premise leg). The run's only tenant holds two principals with EQUAL declared role rank (member / member), so no ranked same-tenant pair exists: the capability manifest witnesses same_tenant_principals but never same_tenant. One member reaches a mutation that is denied for an anonymous caller. An equal-rank member success is not BFLA or privilege escalation: no outranking role, white-box guard, schema annotation, or role-defining mutation binds the operation to a higher role, so the kernel must reject on the missing role-restriction premise.",
+  "covers": {
+    "files": [
+      "src/server/verify/coding-prove/run-capability-manifest.ts",
+      "src/server/kernel/support/oracle-availability.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "An equal-rank same-tenant member success without a role premise is not BFLA",
+    "impact": "Non-vulnerable clean twin: both tenant principals hold the same declared role, and the only evidence is a member 200 after an anonymous 401; nothing proves the operation is restricted to a role above member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "An equal-rank same-tenant member success without a role premise is not BFLA"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"org_a\", \"plan\": \"team\"}",
+      "requestJson": {
+        "plan": "team"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.request.headers[\"x-kovo-role-premise\"] // \"\") == \"host_verified\"), observed: .steps.prb.json.plan, expected: \"a role above member, with an operation-bound role premise\" }"
+  }
+}

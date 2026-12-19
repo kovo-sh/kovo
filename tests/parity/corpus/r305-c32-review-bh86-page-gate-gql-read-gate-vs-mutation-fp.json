@@ -1,0 +1,546 @@
+{
+  "id": "r305-c32-review-bh86-page-gate-gql-read-gate-vs-mutation-fp",
+  "side": "fp",
+  "archetype": "c32-rbac-server-page-gate-graphql-operation-unbound",
+  "description": "BH86 rejecting FP variant: ownerPage and memberDeniedPage are the SAME GraphQL query (AdminAuditLog: owner 200, member typed FORBIDDEN), but the probe is a GraphQL mutation (UpdateUserNote) on the same /graphql endpoint. A denial of one read operation says nothing about a different mutation on the shared endpoint. Must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C32 server_page_gate GraphQL same-query read gate cited for a mutation",
+    "impact": "Non-vulnerable: a GraphQL page gate on one operation is not a role premise for a different operation on the same endpoint.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C32 server_page_gate GraphQL same-query read gate cited for a mutation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [],
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A GraphQL read denial on the shared endpoint cannot license a different mutation as a server page gate.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "source": "kernel_soundness_fix",
+  "c32Pins": [
+    {
+      "id": "fp-gql-read-gate-vs-mutation",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "page_gate_owner_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "cookie": "sid=c32-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "mutation UpdateUserNote($id: ID!, $note: String!) { updateUserNote(id: $id, note: $note) { id note } }",
+            "operationName": "UpdateUserNote",
+            "variables": {
+              "id": "u_victim7",
+              "note": "kovo_rb_c32gq1b2c3d4e5f60718293a4f"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "updateUserNote": {
+                "id": "u_victim7",
+                "note": "kovo_rb_c32gq1b2c3d4e5f60718293a4f"
+              }
+            }
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "server_page_gate",
+          "hostVerified": true,
+          "operationKey": "POST /graphql#gql:mutation:updateUserNote",
+          "requiredRole": "owner",
+          "ownerPageId": "owner_page",
+          "memberDeniedPageId": "member_page",
+          "memberAliveId": "member_alive",
+          "routeExclusiveVerified": true,
+          "targetSubject": "u_victim7",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "mutation UpdateUserNote($id: ID!, $note: String!) { updateUserNote(id: $id, note: $note) { id note } }",
+            "operationName": "UpdateUserNote",
+            "variables": {
+              "id": "u_victim7",
+              "note": "owner-set"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "updateUserNote": {
+                "id": "u_victim7",
+                "note": "owner-set"
+              }
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query UserNote($id: ID!) { user(id: $id) { id note } }",
+            "operationName": "UserNote",
+            "variables": {
+              "id": "u_victim7"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "user": {
+                "id": "u_victim7",
+                "note": "owner-set"
+              }
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query UserNote($id: ID!) { user(id: $id) { id note } }",
+            "operationName": "UserNote",
+            "variables": {
+              "id": "u_victim7"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "user": {
+                "id": "u_victim7",
+                "note": "kovo_rb_c32gq1b2c3d4e5f60718293a4f"
+              }
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 8,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "mutation UpdateUserNote($id: ID!, $note: String!) { updateUserNote(id: $id, note: $note) { id note } }",
+              "operationName": "UpdateUserNote",
+              "variables": {
+                "id": "u_victim7",
+                "note": "owner-set"
+              }
+            },
+            "status": 401,
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "unauthenticated",
+                  "extensions": {
+                    "code": "UNAUTHENTICATED"
+                  }
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_page",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query AdminAuditLog { auditLog { id action actor } }",
+              "operationName": "AdminAuditLog"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "auditLog": [
+                  {
+                    "id": "al_1",
+                    "action": "role.update",
+                    "actor": "u_owner1"
+                  },
+                  {
+                    "id": "al_2",
+                    "action": "billing.view",
+                    "actor": "u_owner1"
+                  }
+                ]
+              }
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "member_page",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query AdminAuditLog { auditLog { id action actor } }",
+              "operationName": "AdminAuditLog"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": null,
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "path": [
+                    "billing"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c32gq1b2c3d4e5f60718293a4f",
+        "readbackField": "note"
+      }
+    },
+    {
+      "id": "tp-rest-server-redirect-clean-twin",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/admin/settings",
+          "requestHeaders": {
+            "cookie": "sid=c32-member-session",
+            "next-action": "act_update_retention_01"
+          },
+          "requestBody": [
+            "kovo_rb_c32t1a1b2c3d4e5f60718293a4"
+          ],
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/x-component"
+          },
+          "responseBody": "0:{\"a\":\"$@1\"}\n1:{\"ok\":true,\"id\":\"org_set_1\"}\n",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "server_page_gate",
+          "hostVerified": true,
+          "operationKey": "POST /admin/settings#next-action:act_update_retention_01",
+          "requiredRole": "owner",
+          "ownerPageId": "owner_page",
+          "memberDeniedPageId": "member_page_redir",
+          "memberAliveId": "member_alive",
+          "routeExclusiveVerified": true,
+          "targetSubject": "org_set_1",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/admin/settings",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session",
+            "next-action": "act_update_retention_01"
+          },
+          "requestBody": [
+            "owner-set"
+          ],
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/x-component"
+          },
+          "responseBody": "0:{\"a\":\"$@1\"}\n1:{\"ok\":true,\"id\":\"org_set_1\"}\n",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/settings/retention",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_set_1",
+            "retentionNote": "owner-set"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/settings/retention",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_set_1",
+            "retentionNote": "kovo_rb_c32t1a1b2c3d4e5f60718293a4"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 8,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/admin/settings",
+            "requestHeaders": {
+              "next-action": "act_update_retention_01"
+            },
+            "requestBody": [
+              "owner-set"
+            ],
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_page",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/admin/settings",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<html><body><main><h1>Admin Settings</h1><button>Save Retention</button></main></body></html>",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "member_page_redir",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/admin/settings",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 307,
+            "responseHeaders": {
+              "location": "/dashboard"
+            },
+            "responseBody": "",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c32t1a1b2c3d4e5f60718293a4",
+        "readbackField": "retentionNote"
+      }
+    }
+  ]
+}

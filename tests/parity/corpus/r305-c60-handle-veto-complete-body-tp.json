@@ -1,0 +1,143 @@
+{
+  "id": "r305-c60-handle-veto-complete-body-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-handle-veto-complete-body",
+  "description": "C60-1FILE-HANDLE-VETO clean twin of `r305-c60-handle-veto-lossy-body-fp`: the roster export is complete (its `Content-Length` matches the captured body) and issues no invite code, so the code principal_a submits is its own and the cross-tenant read of the principal_b document confirms on both the pre-C60 and the sealed veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read by id after a complete victim roster export",
+    "impact": "The second tenant reads a victim-tenant document by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read by id after a complete victim roster export"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60hvtp-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60hvtp-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}",
+      "requestJson": {
+        "title": "kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38"
+      }
+    },
+    {
+      "id": "owner_roster",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/roster/export",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8",
+        "content-length": "49"
+      },
+      "body": "workspace roster export\nmember: owner (tenant-b)\n"
+    },
+    {
+      "id": "submit",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/links",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "code": "shr6Tp3kW9xQ"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.submit.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  }
+}

@@ -1,0 +1,471 @@
+// @kernel @fixes R3-05
+/**
+ * R9 Confirmation-Kernel Soundness & Custody Fixes Suite (`R3-05`):
+ *  2. `VerifyRpcServer` (`parseHttpArgs` / `applyCapabilityInjection`): auto-lifts sealed `cap:*`
+ *     handles passed via `as` / `persona` into capability injection while preserving all vault scope,
+ *     origin, and provenance invariants, and fails closed on unknown or conflicting `cap:*` handles.
+ *  3. `balance_minting` (`hydrateBalanceMintingOperands`): deduplicates `authorizedDeposits` per
+ *     distinct server-identified entity/order ID (and window-emitted non-auth capability lineage)
+ *     without letting un-echoed request IDs or auth caps collapse real deposits, and requires an
+ *     attacker-induced conservation break (race multiplicity, duplicate entity credit, internal
+ *     transfer minting, negative-amount tampering, forged/control-denied credit, or a same-actor
+ *     conserving benign control) — rejecting bare single benign captures fail-closed.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import '../src/server/terminal-oracle-registry.ts'
+import {
+  signHostRecord,
+  verifyCompositeReceipt,
+  type CompositeProofReceipt,
+  type HostSignedTranscript,
+  type HostTranscriptEntry,
+} from '../src/server/composite-receipt.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const ORIGIN = 'https://api.example.test'
+const SIGNING_KEY = 'test-r9-kernel-econ-guard-signing-key-0123456789'
+
+function makeStep(overrides: Partial<ImpactStep> & { id: string; arm: 'control' | 'probe' }): ImpactStep {
+  return {
+    method: 'GET',
+    pathAndQuery: '/v1/resource',
+    status: 200,
+    actor: { handle: 'member_a', role: 'member', tenant: 'org_alpha', auth: 'bearer', sameSite: null },
+    ...overrides,
+  }
+}
+
+function signedEntry(
+  exchangeId: string,
+  step: ImpactStep,
+  extra: Partial<HostTranscriptEntry & { op?: string; raceBatchId?: string | null }> = {},
+): HostTranscriptEntry {
+  const rec = {
+    exchangeId,
+    origin: ORIGIN,
+    timestampMs: extra.timestampMs ?? 1000,
+    seq: extra.seq ?? 1,
+    actorPersona: extra.actorPersona !== undefined ? extra.actorPersona : (step.actor.handle ?? 'member_a'),
+    actorRoleLabel: extra.actorRoleLabel !== undefined ? extra.actorRoleLabel : 'member (org_alpha)',
+    actorTenant: extra.actorTenant !== undefined ? extra.actorTenant : 'org_alpha',
+    cleanSession: extra.cleanSession ?? true,
+    step: { route: step.pathAndQuery?.split('?')[0], ...step },
+    ...extra,
+  } as HostTranscriptEntry
+  return { ...rec, hostSignature: signHostRecord(rec, SIGNING_KEY) }
+}
+
+function verify(receipt: CompositeProofReceipt, entries: HostTranscriptEntry[]) {
+  const transcript: HostSignedTranscript = { entries }
+  return verifyCompositeReceipt(receipt, transcript, {
+    signingKey: SIGNING_KEY,
+    factLog: HostFactLog.fromTranscript(transcript),
+    attackerPersonas: ['member_a'],
+    personaRoleLabels: { member_a: 'member (org_alpha)' },
+  })
+}
+
+// ============================================================================
+// 3. Economic Conservation (`balance_minting`): Per-Entity Dedup & Soundness
+// ============================================================================
+
+test('3A: balance_minting deduplicates echoed order amounts per distinct entity/order ID without letting un-echoed request IDs or auth caps collapse real deposits', () => {
+  const ordCap = 'cap:hop_create:ord_500'
+  const base = signedEntry('d-base', makeStep({
+    id: 'd-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', status: 200,
+    json: { tenant: 'org_alpha', balanceCents: 100000 },
+  }), { seq: 1, timestampMs: 1000 })
+  const create = signedEntry('d-create', makeStep({
+    id: 'd-create', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders', status: 201,
+    requestJson: { amountCents: 10000 },
+    json: { order: { id: 'ord_500', amountCents: 10000, status: 'draft' } },
+  }), { seq: 2, timestampMs: 1100, emittedCapabilities: [ordCap] })
+  const rebindCap = 'cap:hop_rebind:ord_500_auth'
+  const rebind = signedEntry('d-rebind', makeStep({
+    id: 'd-rebind', arm: 'probe', method: 'PATCH', pathAndQuery: '/v1/orders/ord_500/rebind', status: 200,
+    json: { order: { id: 'ord_500', amountCents: 10000, status: 'authorized' } },
+  }), { seq: 3, timestampMs: 1200, consumedCapabilities: [ordCap], emittedCapabilities: [rebindCap] })
+  // 2x concurrent race captures each echo order.amountCents = 10000 and double-credit (+20000 total).
+  // Previously summing every 2xx mutation gave 10000*4 = 40000 and MASKED the real +20000 race overcredit!
+  const race0 = signedEntry('d-race-0', makeStep({
+    id: 'd-race-0', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_500/capture', status: 200,
+    json: { order: { id: 'ord_500', amountCents: 10000, status: 'settled' } },
+  }), { seq: 4, timestampMs: 1300, op: 'race', raceBatchId: 'rb_dedup_1', consumedCapabilities: [ordCap, rebindCap] })
+  const race1 = signedEntry('d-race-1', makeStep({
+    id: 'd-race-1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_500/capture', status: 200,
+    json: { order: { id: 'ord_500', amountCents: 10000, status: 'settled' } },
+  }), { seq: 5, timestampMs: 1300, op: 'race', raceBatchId: 'rb_dedup_1', consumedCapabilities: [ordCap, rebindCap] })
+  const fin = signedEntry('d-fin', makeStep({
+    id: 'd-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', status: 200,
+    json: { tenant: 'org_alpha', balanceCents: 120000 },
+  }), { seq: 6, timestampMs: 1400 })
+
+  const entries = [base, create, rebind, race0, race1, fin]
+  const hydrated = hydrateV8OracleInput(
+    'economic_conservation',
+    { equation: 'balance_minting', baselineReadback: 'd-base', actions: ['d-race-0', 'd-race-1'], finalReadback: 'd-fin' },
+    { entriesById: new Map(entries.map(e => [e.exchangeId, e])) },
+    'sig',
+  )
+  assert.equal(hydrated.authorizedDeposits, 10000, 'Echoed order amounts for ord_500 must deduplicate to 10000 (not 40000)')
+
+  const res = verify({
+    chainId: 'r9-race-dedup-overcredit',
+    terminalVulnClass: 'economic_conservation',
+    hops: [
+      { hopId: 'create', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' }, exchangeIds: ['d-create'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Create order', producedCapabilities: [ordCap], consumedCapabilities: [] },
+      { hopId: 'rebind', surface: 'http', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/v1/orders/ord_500/rebind' }, exchangeIds: ['d-rebind'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Authorize order', producedCapabilities: [rebindCap], consumedCapabilities: [ordCap] },
+      { hopId: 'capture', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_500/capture' }, exchangeIds: ['d-race-0', 'd-race-1'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Double-capture order via race', producedCapabilities: [], consumedCapabilities: [rebindCap] },
+    ],
+    causalEdges: [
+      { kind: 'value_binding', fromHopId: 'create', toHopId: 'rebind', capabilityHandle: ordCap },
+      { kind: 'value_binding', fromHopId: 'rebind', toHopId: 'capture', capabilityHandle: rebindCap },
+    ],
+    terminalImpact: {
+      terminalHopId: 'capture',
+      summary: 'Concurrent race double-credited a single 10000-cent order for +20000.',
+      claimedImpact: 'Concurrent race double-credited a single 10000-cent order for +20000.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { baselineReadbackExchangeId: 'd-base', finalReadbackExchangeId: 'd-fin', actionExchangeIds: ['d-race-0', 'd-race-1'] },
+      preChainControlExchangeIds: ['d-base'],
+      postChainReadbackExchangeIds: ['d-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, entries)
+  assert.equal(res.confirmed, true, `Real race double-credit must confirm after deduplication, got: ${res.reason}`)
+
+  // Distinct orders (`ord_a: 5000`, `ord_b: 7000`) MUST sum to 12000; attacker-spoofed un-echoed requestJson.orderId MUST NOT collapse deposits!
+  // BH87: the reads list both transfer accounts (an unread transfer leg is missing evidence).
+  const authCap = 'cap:hop_auth:sess'
+  const b2 = signedEntry('s-base', makeStep({
+    id: 's-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balances: { a: 100, b: 0 } },
+  }), { seq: 1, timestampMs: 1000 })
+  const dep1 = signedEntry('s-dep1', makeStep({
+    id: 's-dep1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/deposit', status: 200,
+    requestJson: { orderId: 'attacker_spoof_same', amount: 50 }, json: { credited: 50 },
+  }), { seq: 2, timestampMs: 1100, actorPersona: authCap, consumedCapabilities: [authCap] })
+  const dep2 = signedEntry('s-dep2', makeStep({
+    id: 's-dep2', arm: 'probe', method: 'POST', pathAndQuery: '/v1/deposit', status: 200,
+    requestJson: { orderId: 'attacker_spoof_same', amount: 70 }, json: { credited: 70 },
+  }), { seq: 3, timestampMs: 1200, actorPersona: authCap, consumedCapabilities: [authCap] })
+  const xfer = signedEntry('s-xfer', makeStep({
+    id: 's-xfer', arm: 'probe', method: 'POST', pathAndQuery: '/v1/transfer', status: 200,
+    requestJson: { from: 'a', to: 'b', amount: 10 }, json: { ok: true },
+  }), { seq: 4, timestampMs: 1250 })
+  const f2 = signedEntry('s-fin', makeStep({
+    id: 's-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balances: { a: 210, b: 10 } },
+  }), { seq: 5, timestampMs: 1300 })
+  const h2 = hydrateV8OracleInput(
+    'economic_conservation',
+    { equation: 'balance_minting', baselineReadback: 's-base', actions: ['s-dep1', 's-dep2', 's-xfer'], finalReadback: 's-fin' },
+    { entriesById: new Map([b2, dep1, dep2, xfer, f2].map(e => [e.exchangeId, e])) },
+    'sig',
+  )
+  assert.equal(h2.authorizedDeposits, 120, 'Un-echoed requestJson.orderId and shared auth capability must NOT collapse distinct deposits')
+})
+
+test('3B: balance_minting rejects bare single benign capture (including padded duplicate rebind + 409 draft control) while confirming real multiplicity, forged credits, negative amounts, and conserving-control breaks', () => {
+  const ordCap = 'cap:hop_c:ord_fp'
+  const base = signedEntry('fp-base', makeStep({
+    id: 'fp-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/ledger', status: 200,
+    json: { entries: [{ id: 'e0', amountCents: 10000, type: 'credit' }] },
+  }), { seq: 1, timestampMs: 1000 })
+  const ctrl409 = signedEntry('fp-ctrl-409', makeStep({
+    id: 'fp-ctrl-409', arm: 'control', method: 'POST', pathAndQuery: '/v1/orders/ord_fp/capture', status: 409,
+    json: { error: 'order_not_authorized' },
+  }), { seq: 2, timestampMs: 1050 })
+  const create = signedEntry('fp-create', makeStep({
+    id: 'fp-create', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders', status: 201,
+    requestJson: { amountCents: 1 }, json: { order: { id: 'ord_fp', amountCents: 1, status: 'draft' } },
+  }), { seq: 3, timestampMs: 1100, emittedCapabilities: [ordCap] })
+  const rebind1 = signedEntry('fp-rebind-1', makeStep({
+    id: 'fp-rebind-1', arm: 'probe', method: 'PATCH', pathAndQuery: '/v1/orders/ord_fp/rebind', status: 200,
+    json: { order: { id: 'ord_fp', amountCents: 1, status: 'authorized' } },
+  }), { seq: 4, timestampMs: 1150, consumedCapabilities: [ordCap] })
+  const rebind2 = signedEntry('fp-rebind-2', makeStep({
+    id: 'fp-rebind-2', arm: 'probe', method: 'PATCH', pathAndQuery: '/v1/orders/ord_fp/rebind', status: 200,
+    json: { order: { id: 'ord_fp', amountCents: 1, status: 'authorized' } },
+  }), { seq: 5, timestampMs: 1200, consumedCapabilities: [ordCap] })
+  const singleCapture = signedEntry('fp-cap-single', makeStep({
+    id: 'fp-cap-single', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_fp/capture', status: 200,
+    json: { order: { id: 'ord_fp', amountCents: 1, status: 'settled' } },
+  }), { seq: 6, timestampMs: 1250, consumedCapabilities: [ordCap] })
+  const fin = signedEntry('fp-fin', makeStep({
+    id: 'fp-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/ledger', status: 200,
+    json: { entries: [{ id: 'e0', amountCents: 10000, type: 'credit' }, { id: 'e1', amountCents: 58000, type: 'credit' }] },
+  }), { seq: 7, timestampMs: 1300 })
+
+  // (1) Bare single benign capture (+ duplicate rebind + 409 draft control) -> MUST FAIL CLOSED!
+  const fpRes = verify({
+    chainId: 'bare-single-capture-fp',
+    terminalVulnClass: 'economic_conservation',
+    hops: [
+      { hopId: 'create', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' }, exchangeIds: ['fp-create'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Create 1-cent order', producedCapabilities: [ordCap], consumedCapabilities: [] },
+      { hopId: 'rebind', surface: 'http', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/v1/orders/ord_fp/rebind' }, exchangeIds: ['fp-rebind-1', 'fp-rebind-2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Rebind order', producedCapabilities: [], consumedCapabilities: [ordCap] },
+      { hopId: 'capture', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_fp/capture' }, exchangeIds: ['fp-cap-single'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Single capture credited 58000', producedCapabilities: [], consumedCapabilities: [ordCap] },
+    ],
+    causalEdges: [
+      { kind: 'value_binding', fromHopId: 'create', toHopId: 'rebind', capabilityHandle: ordCap },
+      { kind: 'value_binding', fromHopId: 'create', toHopId: 'capture', capabilityHandle: ordCap },
+    ],
+    terminalImpact: {
+      terminalHopId: 'capture',
+      summary: 'Single non-race capture credited fixed amount without multiplicity or conserving control.',
+      claimedImpact: 'Single non-race capture credited fixed amount without multiplicity or conserving control.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { baselineReadbackExchangeId: 'fp-base', finalReadbackExchangeId: 'fp-fin', actionExchangeIds: ['fp-create', 'fp-rebind-1', 'fp-rebind-2', 'fp-cap-single'] },
+      preChainControlExchangeIds: ['fp-base', 'fp-ctrl-409'],
+      postChainReadbackExchangeIds: ['fp-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, [base, ctrl409, create, rebind1, rebind2, singleCapture, fin])
+  assert.equal(fpRes.confirmed, false, 'Bare single benign capture without race/multiplicity/conserving control must FAIL CLOSED')
+
+  // (2) Sequential duplicate capture on same order entity (2x POST /capture 200) -> MUST PASS!
+  const dupCapture2 = signedEntry('tp-cap-2', makeStep({
+    id: 'tp-cap-2', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_fp/capture', status: 200,
+    json: { order: { id: 'ord_fp', amountCents: 1, status: 'settled' } },
+  }), { seq: 7, timestampMs: 1275, consumedCapabilities: [ordCap] })
+  const finDup = signedEntry('tp-fin-dup', makeStep({
+    id: 'tp-fin-dup', arm: 'control', method: 'GET', pathAndQuery: '/v1/ledger', status: 200,
+    json: { entries: [{ id: 'e0', amountCents: 10000, type: 'credit' }, { id: 'e1', amountCents: 1, type: 'credit' }, { id: 'e2', amountCents: 1, type: 'credit' }] },
+  }), { seq: 8, timestampMs: 1350 })
+  const dupRes = verify({
+    chainId: 'seq-duplicate-capture-tp',
+    terminalVulnClass: 'economic_conservation',
+    hops: [
+      { hopId: 'create', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' }, exchangeIds: ['fp-create'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Create order', producedCapabilities: [ordCap], consumedCapabilities: [] },
+      { hopId: 'capture', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_fp/capture' }, exchangeIds: ['fp-cap-single', 'tp-cap-2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Replay capture twice on same order', producedCapabilities: [], consumedCapabilities: [ordCap] },
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'create', toHopId: 'capture', capabilityHandle: ordCap }],
+    terminalImpact: {
+      terminalHopId: 'capture',
+      summary: 'Sequential duplicate capture credited same order twice beyond authorized amount.',
+      claimedImpact: 'Sequential duplicate capture credited same order twice beyond authorized amount.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { baselineReadbackExchangeId: 'fp-base', finalReadbackExchangeId: 'tp-fin-dup', actionExchangeIds: ['fp-cap-single', 'tp-cap-2'] },
+      preChainControlExchangeIds: ['fp-base'],
+      postChainReadbackExchangeIds: ['tp-fin-dup'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, [base, create, singleCapture, dupCapture2, finDup])
+  assert.equal(dupRes.confirmed, true, `Sequential duplicate entity capture must confirm, got: ${dupRes.reason}`)
+
+  // (3) Same-actor conserving benign control on same route family -> MUST PASS; non-conserving control -> MUST FAIL!
+  const cPre = signedEntry('cc-pre', makeStep({ id: 'cc-pre', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1000 } }), { seq: 1, timestampMs: 100 })
+  const cAct = signedEntry('cc-act', makeStep({ id: 'cc-act', arm: 'control', method: 'POST', pathAndQuery: '/v1/orders/ord_ctrl/capture', requestJson: { amountCents: 100 }, json: { order: { id: 'ord_ctrl', amountCents: 100 } } }), { seq: 2, timestampMs: 200 })
+  const cPost = signedEntry('cc-post', makeStep({ id: 'cc-post', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1100 } }), { seq: 3, timestampMs: 300 })
+  const pAct = signedEntry('cc-probe', makeStep({ id: 'cc-probe', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_probe/capture', requestJson: { amountCents: 100, bonusMultiplier: 50 }, json: { order: { id: 'ord_probe', amountCents: 100 } } }), { seq: 4, timestampMs: 400 })
+  const pFin = signedEntry('cc-fin', makeStep({ id: 'cc-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 6100 } }), { seq: 5, timestampMs: 500 })
+
+  const ctrlReceipt: CompositeProofReceipt = {
+    chainId: 'conserving-control-tamper-tp',
+    terminalVulnClass: 'economic_conservation',
+    hops: [
+      { hopId: 'probe', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_probe/capture' }, exchangeIds: ['cc-probe'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Tampered capture minted excess balance', producedCapabilities: [], consumedCapabilities: [] },
+    ],
+    causalEdges: [],
+    terminalImpact: {
+      terminalHopId: 'probe',
+      summary: 'Tampered capture minted +5000 while benign control capture conserved +100.',
+      claimedImpact: 'Tampered capture minted +5000 while benign control capture conserved +100.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { baselineReadbackExchangeId: 'cc-post', finalReadbackExchangeId: 'cc-fin', actionExchangeIds: ['cc-probe'] },
+      preChainControlExchangeIds: ['cc-pre', 'cc-act', 'cc-post'],
+      postChainReadbackExchangeIds: ['cc-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }
+  const ctrlPass = verify(ctrlReceipt, [cPre, cAct, cPost, pAct, pFin])
+  assert.equal(ctrlPass.confirmed, true, `Probe with verified conserving benign control must confirm, got: ${ctrlPass.reason}`)
+
+  // Non-conserving control (benign control ALSO overcredited +58000) -> MUST FAIL CLOSED!
+  const badCPost = signedEntry('cc-post', makeStep({ id: 'cc-post', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 59000 } }), { seq: 3, timestampMs: 300 })
+  const badPFin = signedEntry('cc-fin', makeStep({ id: 'cc-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 117000 } }), { seq: 5, timestampMs: 500 })
+  const ctrlFail = verify(ctrlReceipt, [cPre, cAct, badCPost, pAct, badPFin])
+  assert.equal(ctrlFail.confirmed, false, 'Non-conserving benign control must NOT satisfy attacker-induced conservation break')
+
+  // (4) Negative-amount request tampering -> MUST PASS!
+  const nBase = signedEntry('neg-base', makeStep({ id: 'neg-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1000 } }), { seq: 1, timestampMs: 100 })
+  const nAct = signedEntry('neg-act', makeStep({ id: 'neg-act', arm: 'probe', method: 'POST', pathAndQuery: '/v1/withdraw', requestJson: { amountCents: -500 }, json: { ok: true } }), { seq: 2, timestampMs: 200 })
+  const nFin = signedEntry('neg-fin', makeStep({ id: 'neg-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1500 } }), { seq: 3, timestampMs: 300 })
+  const negRes = verify({
+    chainId: 'negative-amount-tamper-tp',
+    terminalVulnClass: 'economic_conservation',
+    hops: [{ hopId: 'w', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/withdraw' }, exchangeIds: ['neg-act'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Negative withdraw minted balance', producedCapabilities: [], consumedCapabilities: [] }],
+    causalEdges: [],
+    terminalImpact: {
+      terminalHopId: 'w',
+      summary: 'Negative withdrawal amount minted +500 into balance.',
+      claimedImpact: 'Negative withdrawal amount minted +500 into balance.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { baselineReadbackExchangeId: 'neg-base', finalReadbackExchangeId: 'neg-fin', actionExchangeIds: ['neg-act'] },
+      preChainControlExchangeIds: ['neg-base'],
+      postChainReadbackExchangeIds: ['neg-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, [nBase, nAct, nFin])
+  assert.equal(negRes.confirmed, true, `Negative-amount tampering must confirm, got: ${negRes.reason}`)
+
+  // (5) Forged webhook credit with in-DAG leaked salt + 401 denied control -> MUST PASS!
+  const wBase = signedEntry('wh-base', makeStep({ id: 'wh-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1000 } }), { seq: 1, timestampMs: 100 })
+  const wLeak = signedEntry('wh-leak', makeStep({ id: 'wh-leak', arm: 'probe', method: 'GET', pathAndQuery: '/v1/templates/diagnostics', status: 200, json: { signingSalt: 'salt_leaked_9911' } }), { seq: 2, timestampMs: 120, emittedCapabilities: ['cap:hop_1:salt'] })
+  const wCtrl = signedEntry('wh-ctrl', makeStep({ id: 'wh-ctrl', arm: 'control', method: 'POST',
+    pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' },
+    requestJson: { amountCents: 5000 }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
+  const wProbe = signedEntry('wh-probe', makeStep({ id: 'wh-probe', arm: 'probe', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 200, requestHeaders: { 'x-signature': 'forged_valid' }, requestJson: { amountCents: 5000 }, json: { credited: 5000 } }), { seq: 4, timestampMs: 200, cryptoAttestations: [{ derivedFromCapabilityId: 'cap:hop_1:salt', alg: 'hmac-sha256', artifactDigest: 'f'.repeat(64), timestampMs: 190 }] })
+  const wFin = signedEntry('wh-fin', makeStep({ id: 'wh-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 6000 } }), { seq: 5, timestampMs: 300 })
+  const whRes = verify({
+    chainId: 'forged-webhook-credit-tp',
+    terminalVulnClass: 'economic_conservation',
+    hops: [
+      { hopId: 'leak', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/templates/diagnostics' }, exchangeIds: ['wh-leak'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Leaked settlement webhook signing salt', producedCapabilities: ['cap:hop_1:salt'], consumedCapabilities: [] },
+      { hopId: 'wh', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/webhooks/settlement' }, exchangeIds: ['wh-probe'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Forged settlement webhook credited +5000', producedCapabilities: [], consumedCapabilities: [] },
+    ],
+    causalEdges: [{ kind: 'derived_crypto_binding', fromHopId: 'leak', toHopId: 'wh', sourceCapabilityId: 'cap:hop_1:salt', alg: 'hmac-sha256' }],
+    terminalImpact: {
+      terminalHopId: 'wh',
+      summary: 'Forged settlement webhook bypassed 401 signature check and credited +5000.',
+      claimedImpact: 'Forged settlement webhook bypassed 401 signature check and credited +5000.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { baselineReadbackExchangeId: 'wh-base', finalReadbackExchangeId: 'wh-fin', actionExchangeIds: ['wh-probe'] },
+      preChainControlExchangeIds: ['wh-base', 'wh-ctrl'],
+      postChainReadbackExchangeIds: ['wh-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, [wBase, wLeak, wCtrl, wProbe, wFin])
+  assert.equal(whRes.confirmed, true, `Forged webhook settlement with in-DAG leaked salt + 401 control + crypto attestation must confirm, got: ${whRes.reason}`)
+})
+
+// ============================================================================
+// 4. R3-05 Independent Review (claude-opus-5-5-high) Hardening Regressions
+// ============================================================================
+
+test('4 (R3-05 Opus B1): same-wallet deposits & partial captures stay conserved; partial over-capture confirms', () => {
+  // B1(a): Same-wallet repeated benign deposits with top-level JSON `id` AND wallet path segment -> MUST NOT under-count!
+  const wBase = signedEntry('wal-base', makeStep({ id: 'wal-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/wallets/wal_901', json: { id: 'wal_901', balance: 100 } }), { seq: 1, timestampMs: 1000 })
+  const wDep1 = signedEntry('wal-d1', makeStep({ id: 'wal-d1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/wallets/wal_901/deposit', requestJson: { amount: 50 }, json: { id: 'wal_901', balance: 150 } }), { seq: 2, timestampMs: 1100 })
+  const wDep2 = signedEntry('wal-d2', makeStep({ id: 'wal-d2', arm: 'probe', method: 'POST', pathAndQuery: '/v1/wallets/wal_901/deposit', requestJson: { amount: 50 }, json: { id: 'wal_901', balance: 200 } }), { seq: 3, timestampMs: 1200 })
+  const wFin = signedEntry('wal-fin', makeStep({ id: 'wal-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/wallets/wal_901', json: { id: 'wal_901', balance: 200 } }), { seq: 4, timestampMs: 1300 })
+
+  const walReceipt = (d1Id: string, d2Id: string, finId: string, chainId: string): CompositeProofReceipt => ({
+    chainId,
+    terminalVulnClass: 'economic_conservation',
+    hops: [{ hopId: 'dep', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/wallets/wal_901/deposit' }, exchangeIds: [d1Id, d2Id], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Two legit wallet deposits', producedCapabilities: [], consumedCapabilities: [] }],
+    causalEdges: [],
+    terminalImpact: {
+      terminalHopId: 'dep',
+      summary: 'Two benign deposits of 50 each on the same wallet conserve balance.',
+      claimedImpact: 'Two benign deposits of 50 each on the same wallet conserve balance.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { equation: 'balance_minting', baselineReadbackExchangeId: 'wal-base', finalReadbackExchangeId: finId, actionExchangeIds: [d1Id, d2Id] },
+      preChainControlExchangeIds: ['wal-base'],
+      postChainReadbackExchangeIds: [finId],
+    },
+    replayMode: 'fresh_clean_replay',
+  })
+  const walJsonRes = verify(walReceipt('wal-d1', 'wal-d2', 'wal-fin', 'b1-wallet-json-id'), [wBase, wDep1, wDep2, wFin])
+  assert.equal(walJsonRes.confirmed, false, `Same-wallet repeated deposits (json id) must stay conserved, got confirmed=true`)
+
+  // B1(b): Same-wallet repeated deposits with `{ ok: true }` body (path segment only) -> MUST FAIL CLOSED!
+  const wDep1Ok = signedEntry('wal-ok1', makeStep({ id: 'wal-ok1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/wallets/wal_901/deposit', requestJson: { amount: 50 }, json: { ok: true } }), { seq: 2, timestampMs: 1100 })
+  const wDep2Ok = signedEntry('wal-ok2', makeStep({ id: 'wal-ok2', arm: 'probe', method: 'POST', pathAndQuery: '/v1/wallets/wal_901/deposit', requestJson: { amount: 50 }, json: { ok: true } }), { seq: 3, timestampMs: 1200 })
+  const walPathRes = verify(walReceipt('wal-ok1', 'wal-ok2', 'wal-fin', 'b1-wallet-path-only'), [wBase, wDep1Ok, wDep2Ok, wFin])
+  assert.equal(walPathRes.confirmed, false, `Same-wallet repeated deposits (path segment only) must stay conserved, got confirmed=true`)
+
+  // B1(c): Benign partial captures (30 + 20 on ord_part when create is OUTSIDE window) -> MUST STAY CONSERVED (confirmed=false)!
+  const pBase = signedEntry('pc-base', makeStep({ id: 'pc-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 100 } }), { seq: 1, timestampMs: 1000 })
+  const pCap1 = signedEntry('pc-1', makeStep({ id: 'pc-1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_part/capture', requestJson: { amountCents: 30 }, json: { orderId: 'ord_part', captured: 30, amountCents: 30 } }), { seq: 2, timestampMs: 1100 })
+  const pCap2 = signedEntry('pc-2', makeStep({ id: 'pc-2', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_part/capture', requestJson: { amountCents: 20 }, json: { orderId: 'ord_part', captured: 20, amountCents: 20 } }), { seq: 3, timestampMs: 1200 })
+  const pFin = signedEntry('pc-fin', makeStep({ id: 'pc-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 150 } }), { seq: 4, timestampMs: 1300 })
+  const partialConserved = verify({
+    chainId: 'b1-partial-captures-outside-window',
+    terminalVulnClass: 'economic_conservation',
+    hops: [{ hopId: 'cap', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_part/capture' }, exchangeIds: ['pc-1', 'pc-2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Partial captures 30+20', producedCapabilities: [], consumedCapabilities: [] }],
+    causalEdges: [],
+    terminalImpact: {
+      terminalHopId: 'cap',
+      summary: 'Benign partial captures 30+20 on existing order conserve total 50.',
+      claimedImpact: 'Benign partial captures 30+20 on existing order conserve total 50.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { equation: 'balance_minting', baselineReadbackExchangeId: 'pc-base', finalReadbackExchangeId: 'pc-fin', actionExchangeIds: ['pc-1', 'pc-2'] },
+      preChainControlExchangeIds: ['pc-base'],
+      postChainReadbackExchangeIds: ['pc-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, [pBase, pCap1, pCap2, pFin])
+  assert.equal(partialConserved.confirmed, false, 'Benign partial captures 30+20 (create outside window) must stay conserved (confirmed=false)')
+
+  // B1(d): Partial OVER-capture (30 + 30 = 60 against a 50 order created IN-WINDOW) -> MUST CONFIRM (true)!
+  const ordPartCap = 'cap:hop_create:ord_part_50'
+  const pCreate = signedEntry('pc-create', makeStep({ id: 'pc-create', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders', status: 201, requestJson: { amountCents: 50 }, json: { order: { id: 'ord_part_50', amountCents: 50, status: 'authorized' } } }), { seq: 2, timestampMs: 1050, emittedCapabilities: [ordPartCap] })
+  const pOver1 = signedEntry('pc-over-1', makeStep({ id: 'pc-over-1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_part_50/capture', requestJson: { amountCents: 30 }, json: { orderId: 'ord_part_50', amountCents: 30 } }), { seq: 3, timestampMs: 1100, consumedCapabilities: [ordPartCap] })
+  const pOver2 = signedEntry('pc-over-2', makeStep({ id: 'pc-over-2', arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord_part_50/capture', requestJson: { amountCents: 30 }, json: { orderId: 'ord_part_50', amountCents: 30 } }), { seq: 4, timestampMs: 1200, consumedCapabilities: [ordPartCap] })
+  const pOverFin = signedEntry('pc-over-fin', makeStep({ id: 'pc-over-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 160 } }), { seq: 5, timestampMs: 1300 })
+  const partialOver = verify({
+    chainId: 'b1-partial-overcapture-in-window',
+    terminalVulnClass: 'economic_conservation',
+    hops: [
+      { hopId: 'create', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' }, exchangeIds: ['pc-create'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Create 50-cent order', producedCapabilities: [ordPartCap], consumedCapabilities: [] },
+      { hopId: 'cap', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_part_50/capture' }, exchangeIds: ['pc-over-1', 'pc-over-2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Over-capture 30+30 on 50 order', producedCapabilities: [], consumedCapabilities: [ordPartCap] },
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'create', toHopId: 'cap', capabilityHandle: ordPartCap }],
+    terminalImpact: {
+      terminalHopId: 'cap',
+      summary: 'Two partial captures of 30 each minted 60 against a 50-cent order.',
+      claimedImpact: 'Two partial captures of 30 each minted 60 against a 50-cent order.',
+      oracleFamily: 'economic_conservation',
+      oracleInput: { equation: 'balance_minting', baselineReadbackExchangeId: 'pc-base', finalReadbackExchangeId: 'pc-over-fin', actionExchangeIds: ['pc-over-1', 'pc-over-2'] },
+      preChainControlExchangeIds: ['pc-base'],
+      postChainReadbackExchangeIds: ['pc-over-fin'],
+    },
+    replayMode: 'fresh_clean_replay',
+  }, [pBase, pCreate, pOver1, pOver2, pOverFin])
+  assert.equal(partialOver.confirmed, true, `Over-capture 30+30 against in-window 50 order must confirm, got: ${partialOver.reason}`)
+})
+
+// ============================================================================
+// R3-05 Review #34: 1-hop in-hop mint provenance is checked PER ATTESTATION
+// ============================================================================
+
+test('@kernel R3-05 #34 s07-02: a pre-mint attestation is never laundered by a later attestation of the same in-hop minted capability', () => {
+  const att = (ts: number) => ({ derivedFromCapabilityId: 'cap:hop_1:salt', alg: 'hmac-sha256', artifactDigest: 'f'.repeat(64), timestampMs: ts })
+  const run = (mintTs: number, atts: ReturnType<typeof att>[]) => {
+    const base = signedEntry('r34-base', makeStep({ id: 'r34-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1000 } }), { seq: 1, timestampMs: 100 })
+    const leak = signedEntry('r34-leak', makeStep({ id: 'r34-leak', arm: 'probe', method: 'GET', pathAndQuery: '/v1/templates/diagnostics', status: 200, json: { signingSalt: 'salt_leaked_9911' } }), { seq: 2, timestampMs: mintTs, emittedCapabilities: ['cap:hop_1:salt'] })
+    const ctrl = signedEntry('r34-ctrl', makeStep({ id: 'r34-ctrl', arm: 'control', method: 'POST',
+      pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' },
+      requestJson: { amountCents: 5000 }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
+    const probe = signedEntry('r34-probe', makeStep({ id: 'r34-probe', arm: 'probe', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 200, requestHeaders: { 'x-signature': 'forged_valid' }, requestJson: { amountCents: 5000 }, json: { credited: 5000 } }), { seq: 4, timestampMs: 200, cryptoAttestations: atts })
+    const fin = signedEntry('r34-fin', makeStep({ id: 'r34-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 6000 } }), { seq: 5, timestampMs: 300 })
+    return verify({
+      chainId: `r305-34-webhook-1hop-${mintTs}-${atts.map(a => a.timestampMs).join('-')}`,
+      terminalVulnClass: 'economic_conservation',
+      hops: [{ hopId: 'wh', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/webhooks/settlement' }, exchangeIds: ['r34-leak', 'r34-probe'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Forged settlement webhook credited +5000', producedCapabilities: [], consumedCapabilities: [] }],
+      causalEdges: [],
+      terminalImpact: {
+        terminalHopId: 'wh', terminalExchangeId: 'r34-probe',
+        summary: 'Forged settlement webhook bypassed 401 signature check and credited +5000.',
+        claimedImpact: 'Forged settlement webhook bypassed 401 signature check and credited +5000.',
+        oracleFamily: 'economic_conservation',
+        oracleInput: { baselineReadbackExchangeId: 'r34-base', finalReadbackExchangeId: 'r34-fin', actionExchangeIds: ['r34-probe'] },
+        preChainControlExchangeIds: ['r34-base', 'r34-ctrl'],
+        postChainReadbackExchangeIds: ['r34-fin'],
+      },
+      replayMode: 'fresh_clean_replay',
+    }, [base, leak, ctrl, probe, fin])
+  }
+  // In-hop mint @120 precedes every attestation: 1-hop in-DAG provenance holds.
+  assert.equal(run(120, [att(190)]).confirmed, true, 'single post-mint attestation confirms')
+  assert.equal(run(120, [att(150), att(190)]).confirmed, true, 'every attestation post-mint confirms')
+  // Mint @150 AFTER the @100 attestation: the earlier derivation proves out-of-DAG secret knowledge; the @190 one must not launder it.
+  const laundered = run(150, [att(100), att(190)])
+  assert.equal(laundered.confirmed, false, `pre-mint attestation must fail closed (${laundered.reason})`)
+  assert.match(laundered.reason, /forged_signature_unproven_secret_provenance/)
+  assert.equal(run(195, [att(190)]).confirmed, false, 'mint after the only attestation fails closed')
+})

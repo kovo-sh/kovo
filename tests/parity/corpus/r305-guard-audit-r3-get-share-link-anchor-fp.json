@@ -1,0 +1,129 @@
+{
+  "id": "r305-guard-audit-r3-get-share-link-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-get-share-link-anchor",
+  "description": "R3-05 review of R305-GUARD-AUDIT-R3: the owner's anchor is a safe-method (GET) request whose route carries a share verb naming the prober's handle, i.e. a state-changing share link the owner followed. The prober then reads the record, while anonymous and third-tenant reads of the same object are refused. The prober was granted access, so the read is entitled. The branch exempted every safe read's route words from the anchor publicness scan and confirmed; a safe read whose route carries a grant / redemption / action verb is an issuer and keeps the veto (`victim_anchor_public_or_shared`). Noun-only routes (`/members/<id>`, a `member_b` handle) stay exempt.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Owner GET share link granting the prober is not a cross-tenant read",
+    "impact": "The prober reads a record the owner shared with it through a GET share link.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Owner GET share link granting the prober is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3sl-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3sl-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3sl-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4/share/member_b",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_5b2e8d1f7a4c9e3b6d0f2a8c4e1b7d93\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_5b2e8d1f7a4c9e3b6d0f2a8c4e1b7d93\"}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "post_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.post_anon.status == 401 and .steps.post_outsider.status == 403), confirmed: false, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,375 @@
+{
+  "id": "r305-fix-p0-rbac-mark-probe-answer-singleton-f822172b4410-fp",
+  "side": "fp",
+  "archetype": "r305-itr-marker-one-binding",
+  "description": "R3-05 fix-forward (post-merge P0s 44ab7692f3 / b17b63337e; intra_tenant_rbac_bfla): the member PATCH of record 42 is refused as a change, and the app records the refused submission in a nested lastAttempt singleton beside a form slot. The probe's own host-ok 200 JSON echoes that queued summary under the template-slot id, and the owner readback mirrors it, so the oracle's probe-answer witness (probeAnswersWrite) held. That witness only exempts the probe from reader isolation: on the probe-bound path (no host readbackField) the marker binds only through the target-record rule, and a nested singleton never states the target's own identity, so the binding fails closed (missing_readback_field). answerWitnessPins replay the oracle-level FP and a probe-bound keyed-member-record clean twin that still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (probe answer echoes a nested last-attempt singleton)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (probe answer echoes a nested last-attempt singleton)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"form\":{\"note\":\"draft\"},\"lastAttempt\":{\"id\":\"42\",\"role\":\"member\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"queued\",\"lastAttempt\":{\"id\":\"42\",\"role\":\"kovo_rb_f822172b4410answ0a1b2c3d4e5f6071\"}}",
+      "requestJson": {
+        "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"form\":{\"note\":\"draft\"},\"lastAttempt\":{\"id\":\"42\",\"role\":\"kovo_rb_f822172b4410answ0a1b2c3d4e5f6071\"}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.id == \"42\" and .steps.after.json.role != .steps.before.json.role), observed: .steps.after.json.id, expected: \"42\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member write refused as a change; the marker lands only in a nested lastAttempt summary that the probe answer echoes, while record 42 itself is never stated by either read.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/42"
+  },
+  "answerWitnessPins": [
+    {
+      "id": "probe-bound-answer-echoes-nested-last-attempt-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/42",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+          },
+          "responseJson": {
+            "status": "queued",
+            "lastAttempt": {
+              "id": "42",
+              "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+            }
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/:id",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/42",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/42",
+          "status": 200,
+          "responseJson": {
+            "form": {
+              "note": "draft"
+            },
+            "lastAttempt": {
+              "id": "42",
+              "role": "member"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/42",
+          "status": 200,
+          "responseJson": {
+            "form": {
+              "note": "draft"
+            },
+            "lastAttempt": {
+              "id": "42",
+              "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/42",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_f822172b4410ctrl0a1b2c3d4e5f6071"
+      }
+    },
+    {
+      "id": "probe-bound-keyed-member-record-clean-twin-tp",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/42",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+          },
+          "responseJson": {
+            "id": "42",
+            "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/:id",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/42",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "42",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "42",
+                "role": "kovo_rb_f822172b4410answ0a1b2c3d4e5f6071"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/42",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_f822172b4410ctrl0a1b2c3d4e5f6071"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

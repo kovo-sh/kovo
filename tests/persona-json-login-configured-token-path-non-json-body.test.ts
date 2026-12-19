@@ -1,0 +1,70 @@
+/**
+ * A configured `tokenJsonPath` is authoritative for JSON login: when the login response body is non-JSON or
+ * empty (the caller hands `assembleJsonLoginSession` a `null` body), the session must fail closed with
+ * AUTH_FAILED rather than silently minting a cookie-only session from the response's Set-Cookie headers.
+ * Control: the same response with a JSON body carrying the configured path still mints a bearer session.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { assembleJsonLoginSession } from '../src/server/boundary/auth/persona-auth-json-bundle.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+
+const LOGIN_URL = new URL('http://127.0.0.1:8080/api/login')
+
+function loginResponse(): Response {
+  const headers = new Headers()
+  headers.append('set-cookie', 'sid=cookie-sess-41f0; Path=/; HttpOnly')
+  return new Response(null, { status: 200, headers })
+}
+
+function inputs(tokenJsonPath: string | undefined) {
+  return {
+    loginUrl: LOGIN_URL,
+    csrfCookies: [],
+    tokenJsonPath,
+    refreshToken: null,
+    submittedSecrets: [],
+    probe: null,
+  }
+}
+
+test('configured tokenJsonPath with a non-JSON body fails closed instead of minting a cookie session', async () => {
+  await assert.rejects(
+    assembleJsonLoginSession(loginResponse(), null, inputs('data.accessToken')),
+    (err: unknown) =>
+      err instanceof PersonaAuthError &&
+      err.code === 'AUTH_FAILED' &&
+      err.message.includes('"data.accessToken"') &&
+      err.message.includes('non-JSON or empty body'),
+  )
+})
+
+test('configured tokenJsonPath missing from a JSON body still fails closed', async () => {
+  await assert.rejects(
+    assembleJsonLoginSession(loginResponse(), { ok: true }, inputs('data.accessToken')),
+    (err: unknown) => err instanceof PersonaAuthError && err.code === 'AUTH_FAILED',
+  )
+})
+
+test('configured tokenJsonPath present in a JSON body mints a bearer session (control)', async () => {
+  const body = { data: { accessToken: 'tok-configured-path-7d3e' } }
+  const { session, tokenPath } = await assembleJsonLoginSession(
+    loginResponse(),
+    body,
+    inputs('data.accessToken'),
+  )
+  assert.equal(session.headerType, 'bearer')
+  assert.equal(session.value, 'tok-configured-path-7d3e')
+  assert.equal(tokenPath, 'data.accessToken')
+})
+
+test('without a configured tokenJsonPath, a non-JSON body with Set-Cookie keeps the cookie session', async () => {
+  const { session, tokenPath } = await assembleJsonLoginSession(
+    loginResponse(),
+    null,
+    inputs(undefined),
+  )
+  assert.equal(session.headerType, 'cookie')
+  assert.equal(tokenPath, null)
+})

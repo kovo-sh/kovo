@@ -1,0 +1,136 @@
+{
+  "id": "r305-handle-veto-empty-read-decoded-frame-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-empty-read-decoded-frame",
+  "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY R3-05 review rejecting pin. Same shape as the clean twin `r305-handle-veto-get-invite-empty-read-tp`, except the principal_a member's query-free GET under the roster-listed token answers a framed non-JSON wire body (`text/x-component`) whose first frame acknowledges a grant; the host decode kept only the last frame, a scalar-free empty collection. The empty-collection exemption must read the sealed wire text, never the pre-parsed / decoded record: the hop stays a redeemer and the read vetoes with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An opaque GET whose framed wire answer acknowledged a grant is not proven an empty read",
+    "impact": "No tenant guard was bypassed; the second tenant may have redeemed a handle the victim tenant listed, acknowledged in a wire frame the host decode dropped.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An opaque GET whose framed wire answer acknowledged a grant is not proven an empty read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvdf-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvdf-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}",
+      "requestJson": {
+        "title": "kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38"
+      }
+    },
+    {
+      "id": "owner_roster",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\":[{\"id\":\"usr_owner7Rb2\",\"username\":\"owner\"},{\"id\":\"usr_4Kp9mQ2w\",\"username\":\"member\"}]}"
+    },
+    {
+      "id": "sessions",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_4Kp9mQ2w/listening-sessions",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "body": "0:{\"joined\":true,\"role\":\"viewer\"}\n1:{\"sessions\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.sessions.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

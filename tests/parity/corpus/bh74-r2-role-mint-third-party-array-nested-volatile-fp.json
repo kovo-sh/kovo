@@ -1,0 +1,134 @@
+{
+  "id": "bh74-r2-role-mint-third-party-array-nested-volatile-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "role-mutation-protected-effect",
+  "description": "BH74 second R3-05 review pin: a member PATCHes another user's role; the server ignores it. An independent admin observer reads the record before (?nonce=a1) and after (?nonce=b2); only volatile keys move (top-level etag and granted_at inside the preserved roles array elements). The substantive role set is unchanged, so canonical state comparison must reject with role_mutation_requires_protected_effect.",
+  "covers": {
+    "files": [
+      "src/server/composite-terminal.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Member PATCHes another user's role; admin observer reads differ only in array-nested volatile keys",
+    "impact": "An independent observer read must show a substantive state change for a third-party role mutation to be terminal.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member PATCHes another user's role; admin observer reads differ only in array-nested volatile keys"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh74-member-a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh74-admin-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42?nonce=a1",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"roles\":[{\"name\":\"member\",\"granted_at\":\"2026-12-11T00:00:01Z\"}],\"etag\":\"W/\\\"1\\\"\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"roles\":[{\"name\":\"admin\"}]}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42?nonce=b2",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"roles\":[{\"name\":\"member\",\"granted_at\":\"2026-12-11T00:00:09Z\"}],\"etag\":\"W/\\\"2\\\"\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH74-R2-ROLE-MINT-THIRD-PARTY-ARRAY-NESTED-VOLATILE-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member changed another user's role to admin, observed before/after by an independent admin.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": []
+  }
+}

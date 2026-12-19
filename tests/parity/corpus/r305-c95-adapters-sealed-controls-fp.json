@@ -1,0 +1,282 @@
+{
+  "id": "r305-c95-adapters-sealed-controls-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "QA-F25EF5CEB C95 sealed-controls sweep (n5/n6, red-team CE-02/03/05/06): a stored-trigger OOB callback whose benign control twin was refused by the server (422 on the control store). The listener hears the probe canary after another principal's trigger and never hears the control token, but a refused control stored nothing, so its silence controls nothing; adaptOobCustody binds every control span to a served sealed twin arm and rejects control_twin_unserved (a phantom span naming no sealed exchange, or the probe's own exchange, rejects control_span_unbound). The pinned routes run the same sealed-control rule across every C95 adapter and the authz bridge: caller-declared stream principals, a case-variant duplicate Authorization header at the live kernel facade (graph integrity), an omitted run-wide provenance with a pre-create workspace seat, a maker-checker peer that is the owner, and a refused / cross-object / one-bit count dose. Every FP route has a confirming sealed TP twin on the same fixture.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside a refused benign control twin (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control store was refused, so the silent control proves nothing about whether any outbound fetch reaches the collector; the probe callback is not attributed to the injected sink."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL when the card refresh ran.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile/refresh-card"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid\"}",
+      "requestJson": {
+        "websiteNote": "collector.kovo.invalid/t/control"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/refresh-card",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "websiteUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/refresh-card",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.cw.status == 422), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the benign control twin was refused (control_twin_unserved)\" }"
+  },
+  "source": "independent_review",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-sealed-control",
+      "side": "tp",
+      "route": "oob_sealed_control",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-phantom-control",
+      "side": "fp",
+      "route": "oob_phantom_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-self-echo-control",
+      "side": "fp",
+      "route": "oob_self_echo_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-unserved-control",
+      "side": "fp",
+      "route": "oob_unserved_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-oob-cross-token-control",
+      "side": "fp",
+      "route": "oob_cross_token_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_self_echo"
+      }
+    },
+    {
+      "id": "tp-stream-sealed-control",
+      "side": "tp",
+      "route": "stream_sealed_control",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-stream-declared-principal",
+      "side": "fp",
+      "route": "stream_declared_principal",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:stream_principal_unsealed"
+      }
+    },
+    {
+      "id": "fp-stream-refusal-status",
+      "side": "fp",
+      "route": "stream_refusal_status",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_stream_unsealed"
+      }
+    },
+    {
+      "id": "fp-stream-phantom-control",
+      "side": "fp",
+      "route": "stream_phantom_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unbound"
+      }
+    },
+    {
+      "id": "tp-bridge-sealed",
+      "side": "tp",
+      "route": "bridge_sealed",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-bridge-duplicate-auth-header",
+      "side": "fp",
+      "route": "bridge_duplicate_auth_header",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:ledger_unsealed"
+      }
+    },
+    {
+      "id": "fp-bridge-pre-create-seat",
+      "side": "fp",
+      "route": "bridge_pre_create_seat",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_premise_unmet:causal_intervening_grant:prober_identity_in_window_write"
+      }
+    },
+    {
+      "id": "fp-bridge-run-wide-omitted",
+      "side": "fp",
+      "route": "bridge_run_wide_omitted",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:run_wide_unattested"
+      }
+    },
+    {
+      "id": "tp-intra-delta-sealed",
+      "side": "tp",
+      "route": "intra_delta_sealed",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-intra-maker-checker-alias",
+      "side": "fp",
+      "route": "intra_maker_checker_alias",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:peer_is_owner"
+      }
+    },
+    {
+      "id": "tp-intra-dose-sealed",
+      "side": "tp",
+      "route": "intra_dose_sealed",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-intra-dose-refused-draw",
+      "side": "fp",
+      "route": "intra_dose_refused_draw",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:dose_draw_refused"
+      }
+    },
+    {
+      "id": "fp-intra-dose-cross-object",
+      "side": "fp",
+      "route": "intra_dose_cross_object",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:dose_draw_object_unbound"
+      }
+    },
+    {
+      "id": "fp-intra-dose-one-bit",
+      "side": "fp",
+      "route": "intra_dose_one_bit",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:dose_entropy_below_floor"
+      }
+    }
+  ]
+}

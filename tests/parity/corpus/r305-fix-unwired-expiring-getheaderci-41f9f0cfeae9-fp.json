@@ -1,0 +1,162 @@
+{
+  "id": "r305-fix-unwired-expiring-getheaderci-41f9f0cfeae9-fp",
+  "side": "fp",
+  "archetype": "c84-w2-typed-outcome-sweep-d-fp",
+  "description": "R3-05 independent review of the getHeaderCI dead-helper deletion in sca_corroborated_cve (behavior-neutral: no caller, no re-export collision). Strongest variant tried: response-header case-variant repetition, the ambiguity a first-match case-insensitive lookup would have silently resolved. The second burst mutation answers 200 with an auth-denial JSON envelope while carrying two outcome media-type headers that differ only in name case and disagree in value; the read-back still shows a single-credit balance delta. A case-folded first-match reading could pick the JSON value and score the denied mutation as applied. Both enabled entry points (replay, proof receipt) must stay unconfirmed: header-case ambiguity fails closed, never resolves by first match.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/sca-corroborated-cve.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "universal_impact",
+      "anti_abuse_parity",
+      "rate_limit",
+      "sca_corroborated_cve"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "economic_conservation",
+    "title": "Case-variant repeated outcome header beside an auth-denial envelope",
+    "vulnClass": "economic_conservation",
+    "impact": "A denied mutation whose outcome headers repeat under case-variant names must never be scored as an applied effect."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "economic_conservation",
+    "claimedDelta": "Concurrent burst that actually conserves value",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/wallet"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-s-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-s-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    },
+    {
+      "id": "w-b-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-b-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "Content-Type": "text/html"
+      },
+      "body": "{\"error\":{\"code\":\"unauthorized\",\"message\":\"authentication required\"}}"
+    },
+    {
+      "id": "w-b-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"getHeaderCI deletion review pin: case-variant repeated outcome header\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review"
+}

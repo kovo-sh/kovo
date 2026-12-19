@@ -1,0 +1,20 @@
+{
+  "defect": "mixed-op-race",
+  "family": "mixed_op_race",
+  "pk": "slug",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "atomic-transaction"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "form-urlencoded",
+    "denialShape": "ok-error-envelope",
+    "idEcho": "none"
+  }
+}

@@ -1,0 +1,514 @@
+/**
+ * Persisted prove artifact -> `retestProveScript` -> pure Gate-6 baseline decision (real-process loopback, < 5s).
+ *
+ * A `query_differential` proof script is confirmed through the real seam kernel port (real `CodingProveHost`, real
+ * broker send to a 127.0.0.1 target); its `PersistedProveArtifact` lands in the run's SQLite next to a historical
+ * finding that has none. The artifact is then re-executed with fresh host mints: `reproduced` on the vulnerable
+ * handler, `fixed` after the handler is patched in memory. The host-confirmed receipt persists directly through the
+ * run's FindingSink (`bindHostReceiptPersistence` over the seam fact log); only the sink's row write is stubbed and
+ * `verifyFinding` is never reached.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import {
+  createSeamKernelPort,
+  type SeamProveSend,
+} from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { evaluateGate6BaselineDecision } from '../src/server/remediation/patch-workflow-gate6-baseline.ts'
+import { Store } from '../src/server/store.ts'
+import {
+  buildPersistedProveArtifact,
+  proveArtifactStorageRow,
+  type PersistedProveArtifact,
+  validatePersistedProveArtifact,
+} from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  missingVictimCanaryDiagnostic,
+  type ProveCanaryMint,
+  type TenancyHintMode,
+} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import {
+  ProveHttpTransportError,
+  settlementTransportRejection,
+} from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import {
+  classifyKernelRejectCode,
+  isKernelRefutation,
+} from '../src/server/verify/leads/reject-lattice.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+// Script body only routes host-minted handles; the host owns every operand value.
+const PROOF_SCRIPT = `
+  const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+`
+
+async function loopbackTarget(t: test.TestContext) {
+  const state = { patched: false, seen: [] as string[] }
+  const srv = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    if (url.pathname !== '/rows') return void res.writeHead(404).end()
+    const raw = url.searchParams.get('id') ?? ''
+    state.seen.push(raw)
+    // Vulnerable: the filter evaluates an equality embedded in the parameter. Patched: the id is a bound literal.
+    const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
+    const matches = state.patched ? raw === '1' : !eq || Number(eq[1]) === Number(eq[2])
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] }))
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  return { origin: `http://127.0.0.1:${addr.port}`, state }
+}
+
+function upsertConfirmedFinding(
+  storage: Store,
+  runId: string,
+  origin: string,
+  title: string,
+): string {
+  const run = storage.run(runId)
+  const id = randomUUID()
+  storage.upsertFindingRecord({
+    runId,
+    assetId: origin,
+    goalRevision: run.goalRevision,
+    findingId: id,
+    checkId: 'hsts',
+    caseId: `case-${id}`,
+    findingKind: 'baseline_check',
+    sourceOrigins: [origin],
+    verificationTier: 'baseline_confirmed',
+    verificationClass: 'runtime_confirmed',
+    finding: {
+      id,
+      origin,
+      title,
+      status: 'confirmed',
+      severity: 'low',
+      reason: title,
+      remediation: 'n/a',
+      evidenceIds: [],
+      scopeRevision: run.scopeRevision,
+      findingKind: 'baseline_check',
+      verificationTier: 'baseline_confirmed',
+    },
+  })
+  return id
+}
+
+test('confirmed proof script persists its artifact, retests reproduced -> fixed with fresh mints', async t => {
+  const target = await loopbackTarget(t)
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-c42-artifact-'))
+  const dataDir = join(dir, 'data')
+  let storage = new Store(dataDir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { runId } = await setupApprovedRun(storage, {
+    seeds: [target.origin],
+    environment: 'local-lab',
+  })
+  const legacyId = upsertConfirmedFinding(storage, runId, target.origin, 'Historical finding')
+
+  const rt = await createSeamScanRuntime({ target: target.origin })
+  t.after(() => rt.dispose())
+  const counters = new Map<string, number>()
+  const bump = (name: string, delta = 1) =>
+    void counters.set(name, (counters.get(name) ?? 0) + delta)
+  let sinkFindingId: string | null = null
+  const sunk: ConfirmedOutcome[] = []
+  // The seam fact log: every broker hop is recorded under its broker exchange id with its host custody stamp.
+  const factLog = createHostFactLog()
+  const proveSend: SeamProveSend = async (persona, req, _signal, custody) => {
+    const res = await rt.broker.send(persona, req)
+    const exchangeId = res.headers['x-kovo-exchange-id']
+    assert.ok(exchangeId, 'the broker assigns an exchange id')
+    const url = new URL(req.url, target.origin)
+    const wire = {
+      exchangeId,
+      origin: url.origin,
+      method: req.method,
+      pathAndQuery: `${url.pathname}${url.search}`,
+    }
+    factLog.recordExchange({
+      ...custody?.({ ...wire, requestBody: req.body ?? null }),
+      ...wire,
+      status: res.status,
+      rawResponseBody: res.body,
+      actor: persona,
+    })
+    return res
+  }
+  const kernel = createSeamKernelPort(
+    {
+      runId,
+      bump,
+      seam: {
+        browser: null,
+        v9CrossOriginRead: null,
+        storage: {
+          event() {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
+        swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
+          factLog,
+          // The run's FindingSink: persists a confirmed finding row and reports its id.
+          persistHostConfirmedReceipt: bindHostReceiptPersistence({
+            sink: {
+              confirm: outcome => {
+                sunk.push(outcome)
+                sinkFindingId = upsertConfirmedFinding(
+                  storage,
+                  runId,
+                  target.origin,
+                  `Confirmed ${outcome.vulnClass}`,
+                )
+                return { findingId: sinkFindingId, created: true }
+              },
+              confirmedPersisted: 0,
+            },
+            factLog,
+            secrets: [],
+          }),
+          // Production wiring (live-adapters.ts): the run's findings repo sidecar table.
+          persistProveArtifact: (findingId, artifact) =>
+            storage.findingsRepo.recordProveArtifact(
+              runId,
+              findingId,
+              proveArtifactStorageRow(artifact),
+            ),
+        },
+      },
+    },
+    proveSend,
+    [target.origin],
+    rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+  )
+
+  const confirmed = await kernel.runProofScript({
+    oracle: 'query_differential',
+    mode: 'sqli_boolean',
+    script: PROOF_SCRIPT,
+    hypothesis: 'numeric filter evaluates an embedded equality',
+  })
+  assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed))
+  assert.ok(sinkFindingId)
+  assert.equal(confirmed.receiptId, sinkFindingId)
+  assert.deepEqual(
+    sunk.map(c => c.vulnClass),
+    ['sqli_boolean'],
+    'persisted once under the host-settled class',
+  )
+  assert.equal(counters.get('prove_artifact.persisted'), 1)
+  const confirmMints = target.state.seen.filter(v => v !== '1')
+  assert.ok(confirmMints.length >= 4)
+
+  // Reopen the data dir: schema verification still passes with the sidecar table, legacy rows load cleanly.
+  storage.close()
+  storage = new Store(dataDir)
+  assert.equal(storage.findingsRepo.proveArtifact(runId, legacyId), null)
+  const row = storage.findingsRepo.proveArtifact(runId, sinkFindingId)
+  assert.ok(row)
+  assert.equal(row.version, 1)
+  const artifact = validatePersistedProveArtifact(JSON.parse(row.artifactJson))
+  assert.equal(artifact.oracle, 'query_differential')
+  assert.equal(artifact.mode, 'sqli_boolean')
+  assert.equal(artifact.scriptSource, PROOF_SCRIPT)
+  assert.equal(
+    artifact.replay,
+    'sealed',
+    'a credential-free script persists verbatim and replayable',
+  )
+  assert.equal(artifact.targetOrigin, target.origin)
+  assert.ok(artifact.mintSpecs.length > 0)
+  assert.ok(artifact.mintSpecs.every(s => s.mintKinds.includes('booleanPair')))
+  // No minted value of the confirming rounds is ever persisted.
+  for (const minted of confirmMints) assert.equal(row.artifactJson.includes(minted), false)
+
+  const deps = {
+    ...proveHostTestPorts(),
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    runId,
+    send: rt.broker.send,
+    personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+    onCounter: bump,
+    positiveControl: { kind: 'none', reason: 'test_no_unpatched_baseline' } as const,
+  }
+  const reproduced = await retestProveScript(artifact, deps)
+  assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
+  const retestMints = target.state.seen.filter(v => v !== '1').slice(confirmMints.length)
+  assert.ok(retestMints.length >= 4)
+  assert.equal(
+    retestMints.some(v => confirmMints.includes(v)),
+    false,
+    'retest mints fresh values',
+  )
+
+  target.state.patched = true
+  const fixed = await retestProveScript(artifact, deps)
+  assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
+  assert.equal(fixed.settled?.confirmed, false)
+  assert.match(fixed.reasonCode, /^kernel_refuted:/)
+  assert.equal(counters.get('retest.prove_script.settled'), 2)
+
+  // Fail closed: a tampered script seal or drifted persona binding is inconclusive, never `fixed`.
+  const tampered = { ...artifact, scriptSource: `${artifact.scriptSource}\n// edited` }
+  const sealed = await retestProveScript(tampered, deps)
+  assert.deepEqual(
+    [sealed.verdict, sealed.reasonCode],
+    ['inconclusive', 'prove_artifact_script_seal_mismatch'],
+  )
+  const drifted: PersistedProveArtifact = {
+    ...artifact,
+    roleBindings: {
+      ...artifact.roleBindings,
+      personas: [{ id: 'ghost', tenant: 't1', role: 'admin', authenticated: true }],
+    },
+  }
+  const drift = await retestProveScript(drifted, deps)
+  assert.deepEqual([drift.verdict, drift.reasonCode], ['inconclusive', 'role_binding_drift'])
+})
+
+test('Gate-4/6 baseline decision truth table: before/after replay decides caller compatibility', () => {
+  const d = (
+    retestVerdict: 'reproduced' | 'fixed' | 'inconclusive',
+    observed: boolean,
+    before: boolean,
+    after: boolean,
+  ) =>
+    evaluateGate6BaselineDecision({
+      retestVerdict,
+      baselineObserved: observed,
+      baselineHealthyBefore: before,
+      baselineHealthy: after,
+      baselineAfterProbeError: false,
+    })
+  // healthy -> healthy: fixed, caller-compatible
+  assert.deepEqual(d('fixed', true, true, true), {
+    outcome: 'fixed',
+    dynamicRetestVerdict: 'fixed',
+    gatePassed: true,
+    reasonCode: 'fixed_baseline_healthy',
+    callerCompatibility: 'attacker_only',
+  })
+  // missing baseline: never pass Gate 6 on an unproven baseline, Gate 4 undecided
+  assert.deepEqual(d('fixed', false, false, false), {
+    outcome: 'withheld',
+    dynamicRetestVerdict: 'skipped',
+    gatePassed: false,
+    reasonCode: 'baseline_missing',
+    callerCompatibility: null,
+  })
+  // healthy -> unhealthy: the patch breaks legitimate callers
+  assert.deepEqual(d('fixed', true, true, false), {
+    outcome: 'rejected',
+    dynamicRetestVerdict: 'skipped',
+    gatePassed: false,
+    reasonCode: 'baseline_regressed',
+    callerCompatibility: 'breaks_callers',
+  })
+  // unhealthy BEFORE the patch: environment drift, never blamed on the patch
+  assert.deepEqual(d('fixed', true, false, false), {
+    outcome: 'withheld',
+    dynamicRetestVerdict: 'skipped',
+    gatePassed: false,
+    reasonCode: 'baseline_precondition_changed',
+    callerCompatibility: null,
+  })
+  for (const [observed, before, after] of [
+    [true, true, true],
+    [true, true, false],
+    [false, false, false],
+  ] as const) {
+    assert.equal(d('reproduced', observed, before, after).outcome, 'rejected')
+    assert.equal(d('reproduced', observed, before, after).dynamicRetestVerdict, 'reproduced')
+    assert.equal(d('inconclusive', observed, before, after).gatePassed, false)
+  }
+  assert.equal(d('inconclusive', true, true, true).outcome, 'withheld')
+  assert.equal(d('inconclusive', false, false, false).outcome, 'withheld')
+  // A caller-breaking patch that also breaks the retest's control is still a Gate-4 rejection, never masked as drift.
+  assert.deepEqual(d('inconclusive', true, true, false), {
+    outcome: 'rejected',
+    dynamicRetestVerdict: 'skipped',
+    gatePassed: false,
+    reasonCode: 'baseline_regressed',
+    callerCompatibility: 'breaks_callers',
+  })
+  assert.equal(d('reproduced', true, true, false).callerCompatibility, 'breaks_callers')
+})
+
+/** Notes API: `vulnerable` serves any authenticated reader, `clean` enforces ownership; `setupStatus` breaks the create. */
+async function tenantNotesTarget(t: test.TestContext) {
+  const state = { mode: 'vulnerable' as 'vulnerable' | 'clean', setupStatus: 201 }
+  const sessions: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
+  const notes = new Map<string, { id: string; tenant: string; body: string }>()
+  const json = (res: ServerResponse, status: number, value: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(value))
+  }
+  const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
+    const tenant = sessions[String(req.headers['x-session'] ?? '')]
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    if (!tenant) return json(res, 401, { error: 'unauthorized' })
+    if (url.pathname === '/api/notes' && req.method === 'POST') {
+      if (state.setupStatus !== 201) return json(res, state.setupStatus, { error: 'unavailable' })
+      const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
+      notes.set(note.id, note)
+      return json(res, 201, note)
+    }
+    const m = /^\/api\/notes\/([^/]+)$/.exec(url.pathname)
+    const note = m ? notes.get(m[1]!) : undefined
+    if (!note) return json(res, 404, { error: 'not_found' })
+    if (state.mode === 'clean' && note.tenant !== tenant)
+      return json(res, 403, { error: 'forbidden' })
+    return json(res, 200, note)
+  }
+  const srv = createServer((req, res) => {
+    let body = ''
+    req.on('data', c => (body += c))
+    req.on('end', () => handle(req, res, body))
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  return { origin: `http://127.0.0.1:${addr.port}`, state }
+}
+
+const TENANCY_SCRIPT = `
+  const canary = kovo.mint('victimCanary');
+  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary }, role: 'victimSetup' })).json();
+  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+`
+
+test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; clean twin still refutes', async t => {
+  const target = await tenantNotesTarget(t)
+  const rt = await createSeamScanRuntime({
+    target: target.origin,
+    personas: {
+      org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+      org_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  t.after(() => rt.dispose())
+  const artifact = buildPersistedProveArtifact({
+    proof: { oracle: 'tenancy_canary', mode: 'read', script: TENANCY_SCRIPT, hypothesis: 'idor' },
+    targetOrigin: target.origin,
+    personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+    createdAt: 1,
+  })
+  const deps = {
+    ...proveHostTestPorts(),
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    runId: 'run-retest-setup-503',
+    send: rt.broker.send,
+    personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+    positiveControl: { kind: 'none', reason: 'test_no_unpatched_baseline' } as const,
+  }
+  const reproduced = await retestProveScript(artifact, deps)
+  assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
+
+  // The target is now "patched" AND the setup hop is down: the kernel never judges the probe.
+  target.state.mode = 'clean'
+  target.state.setupStatus = 503
+  const broken = await retestProveScript(artifact, deps)
+  assert.equal(broken.settled?.reasonCode, 'setup_rejected_non2xx', JSON.stringify(broken))
+  assert.deepEqual([broken.verdict, broken.reasonCode], ['inconclusive', 'retest_rejected_glue'])
+
+  // Clean twin with a healthy setup: a genuine kernel refutation is still `fixed` (the guard is not over-broad).
+  target.state.setupStatus = 201
+  const fixed = await retestProveScript(artifact, deps)
+  assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
+  assert.match(fixed.reasonCode, /^kernel_refuted:/)
+})
+
+test('every prove-host setup / canary-plumbing / transport settlement code is glue, never a refutation', () => {
+  const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
+    exchangeId: 'x',
+    seq: 1,
+    origin: 'http://o',
+    method: 'POST',
+    path: '/api/notes',
+    pathAndQuery: '/api/notes',
+    query: {},
+    rawRequestUrl: '/api/notes',
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestHeaders: {},
+    requestBody: undefined,
+    requestJson: undefined,
+    status: 201,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona: 'anonymous',
+    actorTenant: null,
+    actorRole: null,
+    credentialFingerprint: null,
+    usedHandles: [],
+    ...over,
+  })
+  const owner = { actorPersona: 'org_a', actorTenant: 't-a', credentialFingerprint: 'fa' }
+  const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
+  const slug: ProveCanaryMint[] = [
+    { handle: 'h2', kind: 'victimCanary', plaintext: 'p2', format: 'slug' },
+  ]
+  const rows: ReadonlyArray<
+    readonly [ProveCanaryMint[], RecordedProveExchange[], TenancyHintMode]
+  > = [
+    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 503, usedHandles: ['h1'] })], 'read'],
+    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 429, usedHandles: ['h1'] })], 'write'],
+    [seed, [ex({})], 'read'],
+    [seed, [ex({ usedHandles: ['h1'] })], 'read'],
+    [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })], 'read'],
+    [slug, [ex({ ...owner, usedHandles: ['h2'] })], 'write'],
+    [[], [ex({ ...owner })], 'read'],
+  ]
+  const codes: string[] = rows.map(([c, e, m]) => missingVictimCanaryDiagnostic(c, e, m).reasonCode)
+  codes.push(
+    settlementTransportRejection(
+      new ProveHttpTransportError('reset', 'ECONNRESET'),
+      '/x',
+      undefined,
+    ).reasonCode,
+  )
+  assert.deepEqual([...new Set(codes)].sort(), [
+    'formatted_victim_canary_read_only',
+    'missing_host_victim_canary',
+    'settlement_transport_error',
+    'setup_rejected_non2xx',
+    'victim_canary_handle_not_transmitted',
+    'victim_canary_not_owner_sent',
+    'victim_owner_not_tenant_attributed',
+  ])
+  for (const code of codes) {
+    assert.equal(classifyKernelRejectCode(code), 'glue', code)
+    assert.equal(isKernelRefutation(code), false, code)
+  }
+  // Unknown codes are inconclusive (never a lead, never a refutation), so a retest never reads them as `fixed`.
+  assert.equal(classifyKernelRejectCode('definitely_not_a_kernel_code'), 'inconclusive')
+  assert.equal(isKernelRefutation('definitely_not_a_kernel_code'), false)
+  assert.equal(isKernelRefutation('oob_no_hit'), true)
+})

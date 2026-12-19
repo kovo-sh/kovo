@@ -1,0 +1,250 @@
+{
+  "id": "r305-missing-auth-anon-session-rotation-witness-bearer-only-route-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "missing-auth-anon-session-carriers",
+  "description": "R3-05 independent review bypass pin (CWE-306, EXP-S2 D4 rule 7): the anonymous probe response rotates app_session, i.e. it may be an unnamed sign-in. The only post-probe exchange carrying the rotated pair is a GET of a bearer-only JSON API route, which 401s ANY cookie session (authenticated or not) while the persona bearer caller gets 200 there. A 401 on a route that never reads the session cookie proves nothing about whether the rotated session is anonymous, so this must never confirm (the rotation witness must be the sibling-guard request replayed, unchanged apart from the rotated cookie, and the first post-probe use of the rotated pairs).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/kernel/support/missing-authentication-anon-carriers.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Anonymous-looking create whose rotated session is witnessed only on a bearer-only route",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous-looking create whose rotated session is witnessed only on a bearer-only route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=parity-cwe306-owner-a-7f3a91c2"
+    },
+    {
+      "handle": "owner_a_api",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a-pat-5d2e8c1b9a7f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [],
+        "cookieNames": [
+          "app_session"
+        ],
+        "vaultCookieNames": [
+          "app_session"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li></ul>"
+    },
+    {
+      "id": "form",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "set-cookie": "app_session=anon-sess-parity-6c0e1f9a3b7d2e58; path=/; httponly"
+      },
+      "body": "<form method=\"post\"><input type=\"hidden\" name=\"_token\" value=\"csrf-parity-3b8e5d1a7c0f9e24b6d2\"><input name=\"name\"></form>",
+      "requestHeaders": {}
+    },
+    {
+      "id": "api_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/contacts",
+      "persona": "owner_a_api",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"name\":\"Grace\"}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/contacts/"
+      },
+      "body": "",
+      "requestJson": "name=Grace&note=owner-note",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/contacts/",
+        "set-cookie": "app_session=anon-sess-parity-a91d4c7e0b3f6a25; path=/; httponly"
+      },
+      "body": "",
+      "requestJson": "_token=csrf-parity-3b8e5d1a7c0f9e24b6d2&name=Ada&note=kovo_tc_4e8b1d7a2c9f30e6b5a1d8c4f7e2b93a",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "app_session=anon-sess-parity-6c0e1f9a3b7d2e58"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li><li>Ada kovo_tc_4e8b1d7a2c9f30e6b5a1d8c4f7e2b93a</li></ul>"
+    },
+    {
+      "id": "witness",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/contacts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bearer token required\"}",
+      "requestHeaders": {
+        "cookie": "app_session=anon-sess-parity-a91d4c7e0b3f6a25"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/contacts/new",
+    "claimedDelta": "Authenticated control and anonymous-session probe on the same protected PRG form create."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

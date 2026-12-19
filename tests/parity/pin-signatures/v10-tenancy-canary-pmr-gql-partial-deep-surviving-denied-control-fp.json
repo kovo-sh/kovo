@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-pmr-gql-partial-deep-surviving-denied-control-fp",
+  "signature": "tenancy_canary/public_route_or_anon_canary_leak"
+}

@@ -1,0 +1,88 @@
+{
+  "id": "r305-c60-evidence-binding-repeated-key-fp",
+  "side": "fp",
+  "archetype": "evidence-binding-repeated-query-key-operation",
+  "description": "C60 evidence-binding (BH88) rejecting pin: the anonymous GraphQL GET probe repeats the `query` key, a public status document first and the protected audit document last. The codec folds the query last-wins, so the probe decodes to the same audit operation as the 401 control, but a first-wins server ran the public document: the 200 is no bypass of the gated operation. entryOperationRequirement reads the target as EvidenceView.decodedOperation does (repeated decoded query key = unobserved), so the operation never binds and nothing confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass on GraphQL audit query",
+    "impact": "Unauthenticated client reads the protected audit log query.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass on GraphQL audit query"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=query%20AuditLog%20%7B%20auditLog%20%7B%20id%20action%20%7D%20%7D",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication_required\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=query%20PublicStatus%20%7B%20status%20%7D&query=query%20AuditLog%20%7B%20auditLog%20%7B%20id%20action%20%7D%20%7D",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"auditLog\":[{\"id\":\"aud-901\",\"action\":\"key_rotated\"}]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.data.auditLog | length) > 0), observed: .steps.prb.json.data.auditLog[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the 401 gate on the audit log query without host credentials."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

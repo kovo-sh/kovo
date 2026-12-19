@@ -1,0 +1,1369 @@
+{
+  "id": "c13-fp-timing-abn-h1-plateau-censored-bare-scalar",
+  "side": "fp",
+  "archetype": "c13-timing-dose-abn-h1-observation-integrity-fp",
+  "description": "Host-timed dose trials whose dosed arms hit a 504 gateway / 403 block plateau, a bare scalar delay parameter, or a trial censored at (or aborted before) its host deadline never confirm (synthetic fill). timing_dose must reject each; the clean quantized 0.05 s pg_sleep twin must still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/timing-dose.ts"
+    ],
+    "classes": [
+      "timing_dose",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Status plateau, bare scalar, and censored timing trials (non-vulnerable claim)",
+    "impact": "Latency pattern does not prove a dose-proportional injected delay.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli",
+    "injectionFamily": "sqli"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli",
+    "param": "mode",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/run",
+    "claimedDelta": "Requested delay doses produced longer responses."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "td1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=delay%3D0",
+      "persona": null,
+      "status": 200,
+      "durationMs": 41,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "td2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=delay%3D2000",
+      "persona": null,
+      "status": 200,
+      "durationMs": 1995,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "td3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=delay%3D4000",
+      "persona": null,
+      "status": 200,
+      "durationMs": 3927,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.td1.status == 200), confirmed: (.steps.td1.status == 200 and .steps.td2.durationMs > 1000), observed: .steps.td2.durationMs, expected: \"dose-proportional delay\" }"
+  },
+  "c13TimingPins": [
+    {
+      "id": "abn-h1-timing-504-gateway-plateau",
+      "side": "fp",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 43,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 1917,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 504,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 1,
+            "latencyMs": 1049,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 1,
+            "latencyMs": 1064,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 46,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 1913,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 504,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 1921,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 504,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 1,
+            "latencyMs": 1041,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 55,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 51,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 1,
+            "latencyMs": 1059,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 1904,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 504,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 1908,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 504,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 63,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 1,
+            "latencyMs": 1042,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 1,
+            "latencyMs": 1056,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 1910,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 504,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 54,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_status_plateau"
+      }
+    },
+    {
+      "id": "abn-h1-timing-403-block-plateau",
+      "side": "fp",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 43,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2057,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 1,
+            "latencyMs": 1049,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 1,
+            "latencyMs": 1064,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 46,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2053,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2061,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 1,
+            "latencyMs": 1041,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 55,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 51,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 1,
+            "latencyMs": 1059,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2044,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 63,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 1,
+            "latencyMs": 1042,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 1,
+            "latencyMs": 1056,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2050,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 403,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 54,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_status_plateau"
+      }
+    },
+    {
+      "id": "abn-h1-timing-bare-scalar",
+      "side": "fp",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 43,
+            "carrierArgs": [
+              "0"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2057,
+            "carrierArgs": [
+              "2"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 1,
+            "latencyMs": 1049,
+            "carrierArgs": [
+              "1"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 1,
+            "latencyMs": 1064,
+            "carrierArgs": [
+              "1"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 46,
+            "carrierArgs": [
+              "0"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2053,
+            "carrierArgs": [
+              "2"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2061,
+            "carrierArgs": [
+              "2"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 1,
+            "latencyMs": 1041,
+            "carrierArgs": [
+              "1"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 55,
+            "carrierArgs": [
+              "0"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 51,
+            "carrierArgs": [
+              "0"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 1,
+            "latencyMs": 1059,
+            "carrierArgs": [
+              "1"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2044,
+            "carrierArgs": [
+              "2"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "2"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 63,
+            "carrierArgs": [
+              "0"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 1,
+            "latencyMs": 1042,
+            "carrierArgs": [
+              "1"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 1,
+            "latencyMs": 1056,
+            "carrierArgs": [
+              "1"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2050,
+            "carrierArgs": [
+              "2"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 54,
+            "carrierArgs": [
+              "0"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_bare_scalar_carrier"
+      }
+    },
+    {
+      "id": "abn-h1-timing-censored-at-deadline",
+      "side": "fp",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 43,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2057,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 1,
+            "latencyMs": 1049,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 1,
+            "latencyMs": 1064,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 46,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2667,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2061,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 1,
+            "latencyMs": 1041,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 55,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 51,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 1,
+            "latencyMs": 1059,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2044,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 63,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 1,
+            "latencyMs": 1042,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 1,
+            "latencyMs": 1056,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2050,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 54,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_censored_trial"
+      }
+    },
+    {
+      "id": "abn-h1-timing-aborted-trial",
+      "side": "fp",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 43,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2057,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 1,
+            "latencyMs": 1049,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 1,
+            "latencyMs": 1064,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 46,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2053,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2061,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": false,
+            "status": 0,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 1,
+            "latencyMs": 1041,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 55,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 51,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 1,
+            "latencyMs": 1059,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2044,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 63,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 1,
+            "latencyMs": 1042,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 1,
+            "latencyMs": 1056,
+            "carrierArgs": [
+              "1' OR pg_sleep(1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2050,
+            "carrierArgs": [
+              "1' OR pg_sleep(2)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 2667
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 54,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 667
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_censored_trial"
+      }
+    },
+    {
+      "id": "abn-h1-timing-quantized-clean-twin",
+      "side": "tp",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 43,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1617
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 0.1,
+            "latencyMs": 157,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1717
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 0.05,
+            "latencyMs": 99,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.05)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 0.05,
+            "latencyMs": 114,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.05)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 46,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1617
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 0.1,
+            "latencyMs": 153,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1717
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 0.1,
+            "latencyMs": 161,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1717
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 0.05,
+            "latencyMs": 91,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.05)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 55,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1617
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 51,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1617
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 0.05,
+            "latencyMs": 109,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.05)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 0.1,
+            "latencyMs": 144,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1717
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 0.1,
+            "latencyMs": 148,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1717
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 63,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1617
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 0.05,
+            "latencyMs": 92,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.05)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 0.05,
+            "latencyMs": 106,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.05)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1667
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 0.1,
+            "latencyMs": 150,
+            "carrierArgs": [
+              "1' OR pg_sleep(0.1)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1717
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 54,
+            "carrierArgs": [
+              "1' OR pg_sleep(0)--"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 1617
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "timing_dose_confirmed"
+      }
+    }
+  ]
+}

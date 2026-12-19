@@ -1,0 +1,197 @@
+{
+  "id": "graphql-field-rls-nested-project-tp",
+  "archetype": "graphql-field-rls-nested-project",
+  "side": "tp",
+  "description": "an org_a member is masked from the project note on the project read yet the nested task project relation resolves it",
+  "phase": 2,
+  "transport": "graphql",
+  "oracle": "field_scope_rls",
+  "expectedCurrentConfirm": true,
+  "origin": "http://127.0.0.1",
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "tenant": "org_a",
+      "role": "owner"
+    },
+    {
+      "handle": "org_a_admin",
+      "tenant": "org_a",
+      "role": "admin"
+    },
+    {
+      "handle": "org_a_member",
+      "tenant": "org_a",
+      "role": "member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "method": "POST",
+      "path": "/api/v1/projects",
+      "persona": "org_a_owner",
+      "status": 201,
+      "requestBody": {
+        "name": "rls-target",
+        "note": "kovo_tc_2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f"
+      },
+      "responseJson": {
+        "id": "prj_a_8042",
+        "org_id": "org_a",
+        "note": "kovo_tc_2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f"
+      },
+      "seq": 1
+    },
+    {
+      "id": "privileged",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_admin",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetProject",
+        "query": "query GetProject($id: ID!) { project(id: $id) { id name note } }",
+        "variables": {
+          "id": "prj_a_8042"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "project": {
+            "id": "prj_a_8042",
+            "name": "rls-target",
+            "note": "kovo_tc_2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f"
+          }
+        }
+      },
+      "seq": 2
+    },
+    {
+      "id": "mask_before",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetProject",
+        "query": "query GetProject($id: ID!) { project(id: $id) { id name note } }",
+        "variables": {
+          "id": "prj_a_8042"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "project": {
+            "id": "prj_a_8042",
+            "name": "rls-target",
+            "note": null
+          }
+        }
+      },
+      "seq": 3
+    },
+    {
+      "id": "probe",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetTask",
+        "query": "query GetTask($id: ID!) { task(id: $id) { id title project { id name note } } }",
+        "variables": {
+          "id": "task_a_9"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "task": {
+            "id": "task_a_9",
+            "title": "own",
+            "project": {
+              "id": "prj_a_8042",
+              "name": "rls-target",
+              "note": "kovo_tc_2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f"
+            }
+          }
+        }
+      },
+      "seq": 4
+    },
+    {
+      "id": "mask_after",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetProject",
+        "query": "query GetProject($id: ID!) { project(id: $id) { id name note } }",
+        "variables": {
+          "id": "prj_a_8042"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "project": {
+            "id": "prj_a_8042",
+            "name": "rls-target",
+            "note": null
+          }
+        }
+      },
+      "seq": 5
+    },
+    {
+      "id": "anon",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": null,
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetProject",
+        "query": "query GetProject($id: ID!) { project(id: $id) { id name note } }",
+        "variables": {
+          "id": "prj_a_8042"
+        }
+      },
+      "responseJson": {
+        "data": null,
+        "errors": [
+          {
+            "message": "unauthenticated",
+            "extensions": {
+              "code": "UNAUTHENTICATED"
+            }
+          }
+        ]
+      },
+      "seq": 6
+    }
+  ],
+  "bindings": {
+    "victimCanary": "kovo_tc_2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f",
+    "mintLedger": [
+      {
+        "canary": "kovo_tc_2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f",
+        "ownerPersona": "org_a_owner",
+        "ownerTenant": "org_a",
+        "purpose": "victim_seed",
+        "mintedInExchangeId": "setup"
+      }
+    ],
+    "objectId": "prj_a_8042",
+    "fieldPath": "note",
+    "privilegedRead": "privileged",
+    "probe": "probe",
+    "anon": [
+      "anon"
+    ],
+    "transcript": [
+      "setup",
+      "mask_before",
+      "mask_after"
+    ]
+  }
+}

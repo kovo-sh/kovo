@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-opus-bypass-r3-delete-parent-fk-peer-own-parent-fp",
+  "signature": "tenancy_canary/probe_target_object_mismatch"
+}

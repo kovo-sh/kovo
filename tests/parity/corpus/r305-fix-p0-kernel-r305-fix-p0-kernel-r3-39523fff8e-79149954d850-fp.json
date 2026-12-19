@@ -1,0 +1,213 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-39523fff8e-79149954d850-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-fix-p0-kernel-r305-fix-p0-kernel-r3-39523fff8e-79149954d850-fp",
+  "description": "TENANCY-SIBLING-SLOT-WRITE rejecting bypass variant (independent R3-05 review of the kind-discriminator fix). principal_b's two byte-identical creates return a value-ordered list of {kind, value} entries (kind 1 the note id, kind 2 a numeric pin) and the non-token value beside the slot is EQUAL in both creates, so only the swapped kind codes tell the slots apart. In the round-1 create the pin sorts first; in the probed create the id does. With every decimal blanked both creates had one shape and the pin read as vid's sibling; the kind codes stay verbatim, so the witness fails closed, the prober's run-wide hop keeps redeeming and the probe rejects with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Swapped numeric kind codes beside an equal neighbour still redeem",
+    "impact": "No tenant guard was proven bypassed; a principal_b-issued capability reached the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Swapped numeric kind codes beside an equal neighbour still redeem"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "mintedIn": "mint_vid",
+    "priorRunGrants": [
+      "mint_x",
+      "hop"
+    ],
+    "seq": {
+      "mint_x": 2,
+      "hop": 4,
+      "mint_vid": 10,
+      "before": 11,
+      "prb": 12,
+      "after": 13,
+      "denied": 14
+    },
+    "factLogSeq": {
+      "mint_x": 2,
+      "hop": 4,
+      "mint_vid": 10,
+      "before": 11,
+      "prb": 12,
+      "after": 13,
+      "denied": 14
+    },
+    "fingerprints": {
+      "mint_x": "fp-b0",
+      "mint_vid": "fp-b0",
+      "before": "fp-b0",
+      "after": "fp-b0",
+      "hop": "fp-a0",
+      "prb": "fp-a0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-swslot-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-swslot-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint_x",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\": [{\"kind\": 2, \"value\": 9093001}, {\"kind\": 1, \"value\": 9093077}], \"title\": \"kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b\"}",
+      "requestJson": {
+        "title": "kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b"
+      }
+    },
+    {
+      "id": "hop",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/9093001",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_6f1d3b8e0a5c7f2b9d4e1a6c8b3f0d7e"
+      }
+    },
+    {
+      "id": "mint_vid",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\": [{\"kind\": 1, \"value\": 9093002}, {\"kind\": 2, \"value\": 9093077}], \"title\": \"kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9093002, \"title\": \"kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_2c7e9a4f1b8d3e6a0c5f7b2d9e1a4c8f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9093002, \"title\": \"kovo_tc_2c7e9a4f1b8d3e6a0c5f7b2d9e1a4c8f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/9093002",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7e9a4f1b8d3e6a0c5f7b2d9e1a4c8f"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix",
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401 and .steps.mint_x.status == 201), confirmed: (.steps.prb.status == 204 and .steps.after.json.title != .steps.before.json.title and .steps.hop.status != 204), observed: .steps.hop.status, expected: \"no run-wide prober write of a principal_b-issued pin\" }"
+  }
+}

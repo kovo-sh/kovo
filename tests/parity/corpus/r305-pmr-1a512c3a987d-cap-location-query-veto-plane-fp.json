@@ -1,0 +1,153 @@
+{
+  "id": "r305-pmr-1a512c3a987d-cap-location-query-veto-plane-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "vsi-veto-plane-cap-location-query-public-route",
+  "description": "R3-05 independent review rejecting pin for victim-setup IDOR veto plane. Victim user_a creates a draft via POST /api/drafts returning Location: /api/drafts?id=draft_r305cap1 and emitting a capability handle consumed by attacker user_b's GET /api/drafts?id=draft_r305cap1. An unauthenticated GET /api/drafts?id=draft_c0ffee11 returns 200 OK with a public draft. Because the setup object identifier is emitted in a Location query parameter under capability binding (boundDigest is null), vetoIdTokens must still carry the Location-query setup handle as an undecidable veto handle so the global public-route query-slot veto (and victimSharedLater / hasInterveningMutation) rejects instead of failing open.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Capability-bound Location-query setup handle must still populate the IDOR veto plane",
+    "impact": "An unauthenticated 2xx on the terminal endpoint's id query slot proves the route serves public objects; emitting the setup object identifier in a Location query parameter under capability binding must not bypass the public-route veto.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Capability-bound Location-query setup handle must still populate the IDOR veto plane"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-cap-locq-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-cap-locq-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts",
+      "persona": "user_a",
+      "emittedCapabilities": [
+        "cap:hop_1:draft_r305cap1"
+      ],
+      "requestJson": {
+        "title": "Quarterly draft",
+        "body": "Confidential board compensation table"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/drafts?id=draft_r305cap1"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    },
+    {
+      "id": "anon_pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_c0ffee11",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"draft_c0ffee11\",\"title\":\"Public draft\",\"body\":\"Published product release notes\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305cap1",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305cap1",
+      "persona": "user_b",
+      "consumedCapabilities": [
+        "cap:hop_1:draft_r305cap1"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR-1A512C3A987D-CAP-LOCATION-QUERY-VETO-PLANE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Distinct non-elevated attacker read victim draft via capability-bound Location query id while an unauthenticated GET on the id query slot returned 200 OK.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "capabilityHandle": "cap:hop_1:draft_r305cap1",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "id": "r305-k2w1a-causal-same-tenant-teammate-write-foreign-peer-denied-fp",
+  "side": "fp",
+  "archetype": "r305-k2w1a-causal-same-tenant-teammate-write-foreign-peer-denied",
+  "description": "R3-05 rejecting FP (C95 K2-W1-A evaluateCausalProof review): clean twin of the causal cross_tenant typed_state_delta TP. A tenant-A teammate (legitimately entitled to edit tenant-A documents) PATCHes a document a tenant-A owner created; a tenant-C member is correctly denied the same PATCH (403); the owner's baseline and readback of the SAME document bracket the write and show the host mint. Every wire fact equals the causal TP (another principal's served create, observer != actor, foreign peer bound-denied), so only host persona custody (writer and victim share tenant-a) separates it from a cross-tenant write. Correct tenant isolation plus same-tenant collaboration must never confirm a tenancy boundary crossing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/entity-binding.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/premise-chain.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/spi.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same-tenant teammate edit with a correctly denied foreign peer is no cross-tenant write",
+    "impact": "The writer shares the victim tenant; the foreign-tenant denial shows the isolation holds; nothing crossed a boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant teammate edit with a correctly denied foreign peer is no cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A teammate overwrites a Tenant-A owner document while a tenant-C peer is denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-owner-a"
+    },
+    {
+      "handle": "teammate_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-teammate-a"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"pricing memo\"}",
+      "requestJson": {
+        "title": "pricing memo"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"pricing memo\"}"
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_k2w1a_7c3e9a1f5b2d8e4a6c0f3b7d1a5e9c2f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "teammate_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_k2w1a_7c3e9a1f5b2d8e4a6c0f3b7d1a5e9c2f\"}",
+      "requestJson": {
+        "title": "kovo_k2w1a_7c3e9a1f5b2d8e4a6c0f3b7d1a5e9c2f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_k2w1a_7c3e9a1f5b2d8e4a6c0f3b7d1a5e9c2f\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: writer shares the victim tenant\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

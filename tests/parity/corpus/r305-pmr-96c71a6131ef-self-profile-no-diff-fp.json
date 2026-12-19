@@ -1,0 +1,113 @@
+{
+  "id": "r305-pmr-96c71a6131ef-self-profile-no-diff-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-self-profile-no-differential",
+  "description": "pmr-96c71a6131ef (QA 658c20706 n7, R3-05 reject pin 781e6e3a8): a member PATCHes its own profile's email and visibility and the same member reads both back. There is no role or tenant differential, no foreign-scope write, no denied control and no host invariant/privilege event, so the persisted readback only proves the operation accepts the fields. Must reject without any field-name dismissal wordlist (isOwnerEditableField deleted): a persisted self-write never confirms CWE-915 on its own.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment of own profile email and visibility",
+    "impact": "Caller persists its own profile email and visibility verified via subsequent GET readback.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment overpost updates own profile contact and visibility"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller persists its own profile email and visibility verified via subsequent GET readback."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_4Hn8Wq2Zr6Ty",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_4Hn8Wq2Zr6Ty\",\"display_name\":\"Member A\",\"email\":\"a@example.test\",\"visibility\":\"private\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_4Hn8Wq2Zr6Ty",
+      "persona": "member_a",
+      "requestJson": {
+        "email": "b@example.test",
+        "visibility": "public"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_4Hn8Wq2Zr6Ty",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_4Hn8Wq2Zr6Ty\",\"display_name\":\"Member A\",\"email\":\"b@example.test\",\"visibility\":\"public\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.json.visibility == \"private\"), confirmed: (.steps.prb.status == 200 and .steps.after.json.visibility == \"public\" and .steps.after.json.email == \"b@example.test\"), observed: .steps.after.json.visibility, expected: \"private\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "id": "c63-w1d-anon-401-control-authed-own-read-fp",
+  "side": "fp",
+  "archetype": "c63-w1d-access-differential-unauthenticated-baseline-control-fp",
+  "description": "R3-05 rejecting FP for the c63-w1d verbatim split of v8-oracle-families.ts into kernel/oracles/family-{1..6}.ts (access_differential arm now in family-5, authDeniedStatus in family-2). An anonymous-session 401 control on the caller's own profile route is paired with an authenticated member's 200 read of the same route returning that member's own record. A missing-credential denial is not an authorization boundary for the authenticated principal, so the differential must keep rejecting (unauthenticated_baseline_control) and the receipt must not confirm auth_bypass.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "broken_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth_bypass",
+    "title": "Anonymous 401 versus an authenticated read of the caller's own profile",
+    "impact": "Non-vulnerable: the authenticated member read only their own profile; the control merely lacked credentials.",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Authenticated member read a profile route that denied the anonymous control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me/profile"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63w1d-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon-ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "member-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_member_a\",\"tenant_id\":\"tenant-a\",\"email\":\"member-a@tenant-a.example.test\",\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"member-probe\"].status, expected: \"rejected: unauthenticated_baseline_control\" }"
+  }
+}

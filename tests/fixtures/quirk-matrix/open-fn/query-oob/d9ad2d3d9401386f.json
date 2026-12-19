@@ -1,0 +1,10 @@
+{
+  "defect": "oob-webhook",
+  "shard": "query-oob",
+  "status": {
+    "bucket": "oob_no_hit",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:oob_no_hit",
+  "wire": "Q13=compound,Q14=br,Q19=502-flap"
+}

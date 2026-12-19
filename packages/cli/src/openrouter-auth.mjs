@@ -1,0 +1,392 @@
+// One-click OpenRouter key for `kovo setup` (step `model_key`).
+//
+// What OpenRouter's "OAuth PKCE" docs allow (openrouter.ai/docs/use-cases/oauth-pkce, read 2026-12-16):
+//   - Auth page: `https://openrouter.ai/auth?callback_url=…&code_challenge=…&code_challenge_method=S256` (+ optional
+//     `state`, echoed on success only, and `key_label`). Only `S256` is documented.
+//   - Callback: "Localhost callbacks are supported on any port" (e.g. `http://localhost:51423/callback`). We listen
+//     on 127.0.0.1 on an ephemeral port and advertise `http://localhost:<port>/callback`.
+//   - Exchange: `POST https://openrouter.ai/api/v1/auth/keys` JSON `{ code, code_verifier, code_challenge_method }`
+//     -> `{ key }`. 403 = invalid/expired code (codes live 10 minutes), 400 = method mismatch.
+//   - Balance: `GET /api/v1/credits` -> `{ data: { total_credits, total_usage } }` answers only owner/admin keys
+//     (403 otherwise). `GET /api/v1/key` answers any key: `{ data: { limit_remaining, is_free_tier, … } }` (the
+//     per-key cap, never the account balance).
+//
+// The key is never written to disk here, never put on argv, and never printed: it goes straight to the running
+// Kovo server through the dashboard's own `saveModel` server function (authenticated `rpc.mjs` path).
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import { redactText } from './fix-prompt.mjs'
+import { httpRequest } from './http.mjs'
+import { rpcCall } from './rpc.mjs'
+import { CliError } from './util.mjs'
+
+export const OPENROUTER_ORIGIN = 'https://openrouter.ai'
+export const OPENROUTER_CREDITS_URL = 'https://openrouter.ai/settings/credits'
+/** Where a key's spending limit is raised. */
+export const OPENROUTER_KEYS_URL = 'https://openrouter.ai/settings/keys'
+/** Mirror of `DEFAULT_PROVIDER` (src/domain/provider.ts); the CLI ships zero-dependency, so it is literal. */
+export const OPENROUTER_DEFAULT_PROFILE = Object.freeze({
+  name: 'OpenRouter DeepSeek V4.1 Flash',
+  endpoint: 'https://openrouter.ai/api/v1',
+  model: 'deepseek/deepseek-v4.1-flash-1017',
+  protocol: 'responses',
+})
+/** Below this USD balance a scan cannot make progress; ask the user to top up first. */
+export const MIN_CREDIT_USD = 0.5
+/** Lifetime of the background sign-in listener (`openrouter-signin.mjs`). */
+export const SIGN_IN_TIMEOUT_MS = 15 * 60_000
+const CALLBACK_PATH = '/callback'
+const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
+
+/**
+ * @typedef {{ title: string, command: string }} Remediation
+ * @typedef {'oauth' | 'stdin' | 'env'} KeySource
+ * @typedef {{ kind: 'ready', source: KeySource, profileId: string, profileName: string, model: string,
+ *   credit: CreditStatus }} ConnectReady
+ * @typedef {'key_input' | 'callback' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key attempt failed
+ * @typedef {{ kind: 'needs_human', stage: SignInStage, reason: string, action: string, url: string | null }} ConnectNeedsHuman
+ * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
+ * @typedef {ConnectReady | ConnectNeedsHuman | ConnectBlocked} ConnectResult
+ * @typedef {{ kind: 'connected' } | { kind: 'failed', reason: string }} PageOutcome
+ * @typedef {(outcome: PageOutcome) => void} AnswerPage answers the browser tab still waiting on the OAuth callback
+ *   (idempotent; a no-op for a piped or env key)
+ * @typedef {{ kind: 'key', key: string, source: KeySource, answer: AnswerPage } | ConnectNeedsHuman | ConnectBlocked} KeyResult
+ * @typedef {'balance' | 'key_limit' | 'free_tier'} LowCreditCause `balance`: the account balance; `key_limit`: the
+ *   per-key spending cap chosen on OpenRouter's authorize page; `free_tier`: the account never bought credits
+ * @typedef {{ kind: 'ok', balanceUsd: number | null } | { kind: 'low', cause: LowCreditCause, amountUsd: number }}
+ *   CreditStatus a valid key's spendable credit
+ * @typedef {CreditStatus | { kind: 'invalid_key' }} CreditResult
+ */
+
+/** PKCE pair: 43-char base64url verifier and its S256 challenge. */
+export function createPkcePair() {
+  const verifier = randomBytes(32).toString('base64url')
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  return { verifier, challenge }
+}
+
+/** Every string leaving this module passes here: the CLI redactor plus the literal key, wherever it appears. */
+function scrub(text, key) {
+  const raw = String(text ?? '')
+  return redactText(key ? raw.split(key).join('[redacted]') : raw, { max: 500 })
+}
+
+const RETRY_OAUTH = 'Run `kovo setup --json` again for a fresh OpenRouter sign-in link, '
+  + 'or pipe an existing key into `kovo setup --json --key-stdin`.'
+const REJECTED_KEY = 'OpenRouter rejected that key; sign in again or paste a different key.'
+const RETRY_KEY = 'Sign in again with `kovo setup --json`, or pipe a different key into `kovo setup --json --key-stdin`.'
+
+/** @param {SignInStage} stage @returns {ConnectNeedsHuman} */
+function needsHuman(stage, reason, action, url = null) {
+  return { kind: 'needs_human', stage, reason, action, url }
+}
+
+/** @param {SignInStage} stage @returns {ConnectBlocked} */
+function blocked(stage, reason, remediation) {
+  return { kind: 'blocked', stage, reason, remediation }
+}
+
+/** @type {AnswerPage} */
+const NO_PAGE = () => {}
+
+const escapeHtml = text => String(text)
+  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+const PAGE = (title, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title>`
+  + '<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;text-align:center">'
+  + `<h1>${title}</h1><p>${body}</p></body>`
+/** Plain wording for the tab the user is looking at; `reason` is already redacted. @param {PageOutcome} outcome */
+export function callbackPage(outcome) {
+  return outcome.kind === 'connected'
+    ? { title: 'Connected', body: 'Kovo is connected to OpenRouter. You can close this tab.' }
+    : {
+        title: 'Sign-in failed',
+        body: `Kovo could not finish the OpenRouter sign-in: ${escapeHtml(outcome.reason)} `
+          + 'Go back to your terminal or coding agent and run kovo setup --json to try again.',
+      }
+}
+
+/**
+ * Run the browser half of the PKCE flow: loopback server on 127.0.0.1, open the auth page, wait for `?code=`.
+ * @param {{ openUrl: (url: string) => Promise<void> | void, timeoutMs: number, authOrigin: string,
+ *   err: (line: string) => void }} options
+ * The tab that delivered the code stays open until the caller calls `answer` with the final result (key saved or
+ * the reason it failed), so the user sees a failure where they are looking.
+ * @returns {Promise<{ kind: 'code', code: string, verifier: string, answer: AnswerPage } | ConnectNeedsHuman>}
+ */
+export function waitForOAuthCode({ openUrl, timeoutMs, authOrigin, err }) {
+  const { verifier, challenge } = createPkcePair()
+  const state = randomBytes(16).toString('base64url')
+  return new Promise(resolve => {
+    let timer
+    /** @param {boolean} holdOpen keep the code tab's connection until `answer` */
+    const finish = (result, holdOpen = false) => {
+      clearTimeout(timer)
+      server.close()
+      if (!holdOpen) server.closeAllConnections?.()
+      resolve(result)
+    }
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const reply = (status, title, body) => {
+        res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' })
+        res.end(PAGE(title, body))
+      }
+      if (req.method !== 'GET' || url.pathname !== CALLBACK_PATH) return reply(404, 'Not found', 'Unknown Kovo sign-in path.')
+      const code = url.searchParams.get('code')
+      if (!code) {
+        // OpenRouter does not echo `state` on denial, so a code-less callback is the user cancelling.
+        reply(200, 'Sign-in cancelled', 'Kovo did not get an OpenRouter key. You can close this tab.')
+        return finish(needsHuman('callback', 'The OpenRouter sign-in was cancelled.', RETRY_OAUTH))
+      }
+      if (url.searchParams.get('state') !== state) return reply(400, 'Sign-in link mismatch', 'Restart the sign-in from Kovo.')
+      let answered = false
+      /** @type {AnswerPage} */
+      const answer = outcome => {
+        if (answered) return
+        answered = true
+        const page = callbackPage(outcome)
+        reply(200, page.title, page.body)
+        server.closeAllConnections?.()
+      }
+      finish({ kind: 'code', code, verifier, answer }, true)
+    })
+    server.on('error', error => finish(needsHuman('callback',
+      `Kovo could not open a local sign-in callback (${scrub(error?.code ?? error?.message)}).`, RETRY_OAUTH,
+    )))
+    server.listen(0, '127.0.0.1', async () => {
+      const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
+      const authUrl = new URL('/auth', authOrigin)
+      authUrl.searchParams.set('callback_url', `http://localhost:${port}${CALLBACK_PATH}`)
+      authUrl.searchParams.set('code_challenge', challenge)
+      authUrl.searchParams.set('code_challenge_method', 'S256')
+      authUrl.searchParams.set('state', state)
+      authUrl.searchParams.set('key_label', 'Kovo')
+      timer = setTimeout(() => finish(needsHuman('callback',
+        `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for the OpenRouter sign-in.`, RETRY_OAUTH, authUrl.href,
+      )), timeoutMs)
+      // The auth URL carries only public PKCE values, so it is safe to show for a manual open.
+      err(`[kovo] Opening OpenRouter sign-in: ${authUrl.href}`)
+      try {
+        await openUrl(authUrl.href)
+      } catch (error) {
+        err(`[kovo] Could not open a browser (${scrub(error?.message ?? error)}); open the link above manually.`)
+      }
+    })
+  })
+}
+
+/** POST /api/v1/auth/keys -> the user-owned key. @returns {Promise<Exclude<KeyResult, {answer: AnswerPage}> | {kind:'key', key:string, source:'oauth'}>} */
+export async function exchangeCode(ctx, { code, verifier, apiOrigin }) {
+  const request = ctx.request ?? httpRequest
+  const body = JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' })
+  let res
+  try {
+    res = await request(`${apiOrigin}/api/v1/auth/keys`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'content-length': String(Buffer.byteLength(body)) },
+      body,
+      timeoutMs: 30_000,
+    })
+  } catch (error) {
+    return blocked('code_exchange', `Cannot reach OpenRouter (${scrub(error?.code ?? error?.message)}).`, [{ title: 'Retry the model key step', command: 'kovo setup' }])
+  }
+  if (res.status === 403) return needsHuman('code_exchange', 'OpenRouter rejected the sign-in code (expired or already used).', RETRY_OAUTH)
+  let key
+  try {
+    key = JSON.parse(res.text)?.key
+  } catch {
+    key = undefined
+  }
+  if (res.status !== 200 || typeof key !== 'string' || !KEY_RE.test(key)) {
+    return blocked('code_exchange', `OpenRouter key exchange failed (HTTP ${res.status}).`, [{ title: 'Retry the model key step', command: 'kovo setup' }])
+  }
+  return { kind: 'key', key, source: 'oauth' }
+}
+
+async function getJson(ctx, url, key) {
+  const request = ctx.request ?? httpRequest
+  const res = await request(url, { method: 'GET', headers: { authorization: `Bearer ${key}`, accept: 'application/json' }, timeoutMs: 15_000 })
+  let body = null
+  try {
+    body = JSON.parse(res.text)
+  } catch {
+    body = null
+  }
+  return { status: res.status, data: body?.data && typeof body.data === 'object' ? body.data : null }
+}
+
+const finite = v => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/**
+ * Balance check. `/key` validates the key and reports the per-key cap + free tier; `/credits` adds the account
+ * balance when the key may read it. Throws (redacted) on transport errors.
+ * @returns {Promise<CreditResult>}
+ */
+export async function checkOpenRouterCredit(ctx, key, { apiOrigin, minUsd = MIN_CREDIT_USD }) {
+  const info = await getJson(ctx, `${apiOrigin}/api/v1/key`, key)
+  if (info.status === 401 || info.status === 403) return { kind: 'invalid_key' }
+  if (info.status !== 200 || !info.data) throw new CliError(`OpenRouter key check failed (HTTP ${info.status}).`)
+  const capRemaining = finite(info.data.limit_remaining)
+  const credits = await getJson(ctx, `${apiOrigin}/api/v1/credits`, key)
+  const total = finite(credits.data?.total_credits)
+  const used = finite(credits.data?.total_usage)
+  const balance = credits.status === 200 && total !== null && used !== null ? total - used : null
+  // The account balance first: raising the key's limit cannot help an empty account.
+  if (balance !== null && balance < minUsd) return { kind: 'low', cause: 'balance', amountUsd: balance }
+  if (capRemaining !== null && capRemaining < minUsd) return { kind: 'low', cause: 'key_limit', amountUsd: capRemaining }
+  const known = [balance, capRemaining].filter(v => v !== null)
+  // A free-tier account never bought credits; the paid default model cannot run on it.
+  if (!known.length && info.data.is_free_tier === true) return { kind: 'low', cause: 'free_tier', amountUsd: 0 }
+  return { kind: 'ok', balanceUsd: known.length ? Math.min(...known) : null }
+}
+
+const usd = n => `$${n.toFixed(2)}`
+
+/**
+ * Plain wording for a saved key that cannot pay for a scan yet, naming the cause and the page that fixes it.
+ * @param {Extract<CreditStatus, {kind:'low'}>} credit @returns {{ reason: string, action: string, url: string }}
+ */
+export function lowCreditNotice(credit) {
+  const need = `Kovo needs at least ${usd(MIN_CREDIT_USD)} to scan`
+  switch (credit.cause) {
+    case 'balance':
+      return {
+        reason: `Your OpenRouter key is saved, but your OpenRouter balance is ${usd(credit.amountUsd)} (${need}).`,
+        action: `Add credit on OpenRouter at ${OPENROUTER_CREDITS_URL}; Kovo notices on the next check.`,
+        url: OPENROUTER_CREDITS_URL,
+      }
+    case 'key_limit':
+      return {
+        reason: `Your OpenRouter key is saved, but its spending limit has ${usd(credit.amountUsd)} left (${need}).`,
+        action: `Raise the "Kovo" key's limit at ${OPENROUTER_KEYS_URL}, `
+          + 'or run kovo setup --json --model-key and choose a higher limit when you approve Kovo.',
+        url: OPENROUTER_KEYS_URL,
+      }
+    case 'free_tier':
+      return {
+        reason: `Your OpenRouter key is saved, but the account has no purchased credit (${need}).`,
+        action: `Add credit on OpenRouter at ${OPENROUTER_CREDITS_URL}; Kovo notices on the next check.`,
+        url: OPENROUTER_CREDITS_URL,
+      }
+    default:
+      throw new CliError(`Unexpected OpenRouter credit cause: ${String(/** @type {any} */ (credit).cause)}`)
+  }
+}
+
+/** Read all of stdin as UTF-8 (default `readStdin`). */
+export async function readProcessStdin() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * Pick the key source: `--key-stdin` > `OPENROUTER_API_KEY` > browser sign-in.
+ * @returns {Promise<KeyResult>}
+ */
+export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, openUrl, timeoutMs, authOrigin, apiOrigin }) {
+  if (keyStdin) {
+    const key = String(await readStdin()).trim()
+    if (!KEY_RE.test(key)) {
+      return needsHuman('key_input', `${REJECTED_KEY} (stdin had no 8-512 character key.)`, RETRY_KEY)
+    }
+    return { kind: 'key', key, source: 'stdin', answer: NO_PAGE }
+  }
+  const envKey = String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
+  if (envKey) {
+    if (!KEY_RE.test(envKey)) {
+      return needsHuman('key_input', 'OPENROUTER_API_KEY is set but malformed (expected 8-512 printable characters).',
+        `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)
+    }
+    return { kind: 'key', key: envKey, source: 'env', answer: NO_PAGE }
+  }
+  const got = await waitForOAuthCode({ openUrl, timeoutMs, authOrigin, err: ctx.err })
+  if (got.kind !== 'code') return got
+  const exchanged = await exchangeCode(ctx, { code: got.code, verifier: got.verifier, apiOrigin })
+  if (exchanged.kind === 'key') return { ...exchanged, answer: got.answer }
+  got.answer({ kind: 'failed', reason: exchanged.reason })
+  return exchanged
+}
+
+/**
+ * Acquire and validate a key before the local server is available.
+ * @param {object} ctx
+ * @param {{ openUrl: (url: string) => Promise<void> | void, keyStdin?: boolean, readStdin?: () => Promise<string>,
+ *   timeoutMs?: number, openRouterOrigin?: string }} options
+ * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, answer:AnswerPage}
+ *   | ConnectNeedsHuman | ConnectBlocked>} `answer` reports the save (or staging) result to the waiting browser tab
+ *   (already answered for every failure returned here)
+ */
+export async function prepareOpenRouter(ctx, options) {
+  const origin = options.openRouterOrigin ?? OPENROUTER_ORIGIN
+  const got = await obtainOpenRouterKey(ctx, {
+    keyStdin: options.keyStdin === true,
+    readStdin: options.readStdin ?? readProcessStdin,
+    openUrl: options.openUrl,
+    timeoutMs: options.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
+    authOrigin: origin,
+    apiOrigin: origin,
+  })
+  if (got.kind !== 'key') return got
+  const checked = await checkKey(ctx, got, origin)
+  if (checked.kind !== 'prepared') got.answer({ kind: 'failed', reason: checked.reason })
+  return checked
+}
+
+/** @param {{key:string, source:KeySource, answer:AnswerPage}} got */
+async function checkKey(ctx, { key, source, answer }, origin) {
+  let credit
+  try {
+    credit = await checkOpenRouterCredit(ctx, key, { apiOrigin: origin })
+  } catch (error) {
+    return blocked('key_check', `Cannot check the OpenRouter balance (${scrub(error?.message ?? error, key)}).`, [
+      { title: 'Retry the model key step', command: 'kovo setup' },
+    ])
+  }
+  if (credit.kind === 'invalid_key') {
+    return source === 'oauth'
+      ? needsHuman('key_check', 'OpenRouter did not accept the new key.', RETRY_OAUTH)
+      : source === 'env'
+        ? needsHuman('key_check', 'OpenRouter rejected the key from OPENROUTER_API_KEY.',
+          `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)
+        : needsHuman('key_check', REJECTED_KEY, RETRY_KEY)
+  }
+  // A valid key is kept even when it cannot pay yet: setup records the warning and re-checks it later.
+  return { kind: 'prepared', key, source, credit, answer }
+}
+
+/**
+ * Save a validated OpenRouter key through the authenticated Kovo server.
+ * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
+ * @param {{key:string, source:KeySource, credit:CreditStatus}} prepared
+ * @returns {Promise<ConnectResult>}
+ */
+export async function saveOpenRouter(ctx, conn, { key, source, credit }) {
+  let saved
+  try {
+    saved = await rpcCall(ctx, conn, 'saveModel', { ...OPENROUTER_DEFAULT_PROFILE, key, enabled: true })
+  } catch (error) {
+    const signIn = /HTTP 401|Not signed in/.test(String(error?.message))
+    return blocked('key_save', `Kovo could not save the OpenRouter profile: ${scrub(error?.message ?? error, key)}`, [
+      signIn ? { title: 'Sign the CLI in to Kovo', command: 'kovo login' } : { title: 'Check the Kovo stack', command: 'kovo status' },
+    ])
+  }
+  if (typeof saved?.id !== 'string') return blocked('key_save', 'Kovo returned no profile id for the saved OpenRouter key.', [{ title: 'Check the Kovo stack', command: 'kovo status' }])
+  return {
+    kind: 'ready',
+    source,
+    profileId: saved.id,
+    profileName: OPENROUTER_DEFAULT_PROFILE.name,
+    model: OPENROUTER_DEFAULT_PROFILE.model,
+    credit,
+  }
+}
+
+/** Run the complete model-key step when the Kovo server is already running. */
+export async function connectOpenRouter(ctx, conn, options) {
+  const result = await prepareOpenRouter(ctx, options)
+  if (result.kind !== 'prepared') return result
+  const saved = await saveOpenRouter(ctx, conn, result)
+  result.answer(saved.kind === 'ready' ? { kind: 'connected' } : { kind: 'failed', reason: saved.reason })
+  return saved
+}

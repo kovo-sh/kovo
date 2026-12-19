@@ -1,0 +1,399 @@
+/** Lab config, scoped asset origin schemas, and project/run/asset/spec creation inputs. */
+import { z } from 'zod'
+import { approvalPolicies, approvedEndpointPatternSchema } from './approval.ts'
+import {
+  defaultBudgetRequests,
+  defaultBudgetUsd,
+  defaultMaxRpsPerOrigin,
+  defaultWorkerConcurrency,
+  defaultWorkerMaxTurns,
+  goalText,
+  id,
+  maxBudgetRequests,
+  maxDnsExportBytes,
+  maxProjectSeeds,
+  maxRpsPerOriginCeiling,
+  maxSpecBytes,
+  maxWorkerConcurrency,
+  maxWorkerMaxTurns,
+  shortText,
+} from './primitives.ts'
+
+export const iastRuntimes = ['node', 'python', 'jvm', 'generic'] as const
+export type IastRuntime = (typeof iastRuntimes)[number]
+
+export const labServiceSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  image: z.string().trim().min(1).max(300).optional(),
+  dockerfile: z.string().trim().min(1).max(300).optional(),
+  startCommand: z.string().trim().min(1).max(500).optional(),
+  internalPort: z.number().int().min(1).max(65_535).optional(),
+  healthPath: z.string().trim().startsWith('/').max(256).optional(),
+  env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(1024)).optional(),
+  memoryLimit: z.string().trim().max(32).optional(),
+  cpus: z.string().trim().max(16).optional(),
+  pidsLimit: z.number().int().min(16).max(1024).optional(),
+  dependsOn: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+})
+export type LabServiceConfig = z.output<typeof labServiceSchema>
+
+/** Typed migration code for persisted / submitted lab configs still carrying the retired shell `seedCommand`. */
+export const LAB_SEED_COMMAND_RETIRED = 'LAB_SEED_COMMAND_RETIRED'
+export const LAB_SEED_COMMAND_RETIRED_GUIDANCE =
+  'Shell seed commands are retired and never run. Generate a secret-free seed-recipe.json with ' +
+  '`kovo seed synthesize`, commit it to the repo, and set its path as the seed recipe. ' +
+  'Saving lab settings drops the legacy command.'
+
+export interface LabSeedCommandRetired {
+  readonly code: typeof LAB_SEED_COMMAND_RETIRED
+  readonly guidance: string
+}
+
+/** Fail-closed rejection of a lab config write that still carries `seedCommand` (store boundary, non-RPC callers). */
+export class LabSeedCommandRetiredError extends Error {
+  readonly code = LAB_SEED_COMMAND_RETIRED
+  constructor() {
+    super(`${LAB_SEED_COMMAND_RETIRED}: ${LAB_SEED_COMMAND_RETIRED_GUIDANCE}`)
+    this.name = 'LabSeedCommandRetiredError'
+  }
+}
+
+/**
+ * Migration guidance for a stored lab config (an untyped persisted JSON row) that still carries `seedCommand`.
+ * Never echoes the legacy shell string; `null` when the config is recipe-only.
+ */
+export function legacyLabSeedCommandMigration(labConfig: unknown): LabSeedCommandRetired | null {
+  if (typeof labConfig !== 'object' || labConfig === null) return null
+  const legacy: unknown = (labConfig as { readonly seedCommand?: unknown }).seedCommand
+  if (legacy === undefined || legacy === null) return null
+  return { code: LAB_SEED_COMMAND_RETIRED, guidance: LAB_SEED_COMMAND_RETIRED_GUIDANCE }
+}
+
+export const labConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  repo: z.string().trim().min(1).max(200).optional(),
+  startCommand: z.string().trim().min(1).max(500).optional(),
+  dockerfile: z.string().trim().min(1).max(300).optional(),
+  dockerComposeFile: z.string().trim().min(1).max(300).optional(),
+  healthPath: z.string().trim().startsWith('/').max(256).default('/'),
+  internalPort: z.number().int().min(1).max(65_535).optional(),
+  image: z.string().trim().min(1).max(300).optional(),
+  env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(1024)).optional(),
+  buildTimeoutMs: z.number().int().min(1_000).max(600_000).optional(),
+  healthTimeoutMs: z.number().int().min(1_000).max(300_000).optional(),
+  memoryLimit: z.string().trim().max(32).optional(),
+  cpus: z.string().trim().max(16).optional(),
+  pidsLimit: z.number().int().min(16).max(1024).optional(),
+  services: z.array(labServiceSchema).max(6).optional(),
+  /** Repo-relative path to the secret-free `seed-recipe.json` (`kovo seed synthesize`); replaces `seedCommand`. */
+  seedRecipe: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .refine(
+      path =>
+        path.endsWith('.json') &&
+        !path.startsWith('/') &&
+        !path.includes('\\') &&
+        !path.split('/').includes('..'),
+      {
+        error: 'Enter a repo-relative path to a seed-recipe.json file (no `..` segments or `\\`).',
+      },
+    )
+    .optional(),
+  /**
+   * Retired shell seed command: any present value fails closed with typed `LAB_SEED_COMMAND_RETIRED` guidance.
+   * Typed `string` only so pre-cutover producers/consumers outside this slice still compile; no value ever parses.
+   */
+  seedCommand: z
+    .custom<string>(() => false, {
+      error: `${LAB_SEED_COMMAND_RETIRED}: ${LAB_SEED_COMMAND_RETIRED_GUIDANCE}`,
+      params: { code: LAB_SEED_COMMAND_RETIRED },
+    })
+    .optional(),
+  iastEnabled: z.boolean().optional(),
+  iastRuntime: z.enum(iastRuntimes).optional(),
+  /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry dependency installs (absent = allowed). */
+  allowPublicRegistryDeps: z.boolean().optional(),
+})
+export type LabConfig = z.output<typeof labConfigSchema>
+
+export function isLocalLabEnvEnabled(): boolean {
+  return typeof process !== 'undefined' && process.env?.KOVO_ALLOW_LOCAL_LAB === '1'
+}
+
+function isAllowedLabIpv4(hostname: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname)
+  if (!match) return false
+  const octets = match.slice(1).map(Number)
+  if (octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return false
+  const [a, b] = octets as [number, number, number, number]
+  // Loopback (127.0.0.0/8) or RFC1918 private Docker lab subnets (10/8, 172.16/12, 192.168/16).
+  // Explicitly excludes 169.254.0.0/16 cloud metadata link-local range.
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+function parsePublicOrigin(input: string): string | null {
+  try {
+    const url = new URL(input.includes('://') ? input : 'https://' + input)
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash ||
+      !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(
+        url.hostname,
+      ) ||
+      /^[\d.]+$/.test(url.hostname)
+    )
+      return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+function parseLabOrigin(input: string): string | null {
+  try {
+    const url = new URL(input.includes('://') ? input : 'http://' + input)
+    if (
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash
+    )
+      return null
+    const host = url.hostname.toLowerCase()
+    if (!host) return null
+    if (host === 'localhost' || host === '[::1]' || host === '::1') {
+      return url.origin
+    }
+    if (/^[\d.]+$/.test(host)) {
+      return isAllowedLabIpv4(host) ? url.origin : null
+    }
+    // Reject metadata hostnames even in local-lab mode.
+    if (host === 'metadata.google.internal' || host === 'metadata') return null
+    if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(host)) {
+      return url.origin
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export type SeedEnvironment = 'public' | 'local-lab'
+
+/**
+ * The one seed-origin rule shared by the server schemas below and the client chip editor:
+ * local-lab projects accept lab http/port/private-IP origins only when the lab env is enabled;
+ * everything else must be a strict public HTTPS hostname. Returns the normalized origin or null.
+ */
+export function parseSeedOrigin(
+  input: string,
+  environment: SeedEnvironment,
+  labEnabled: boolean,
+): string | null {
+  const trimmed = input.trim()
+  return environment === 'local-lab' && labEnabled
+    ? parseLabOrigin(trimmed)
+    : parsePublicOrigin(trimmed)
+}
+
+export const publicAssetOrigin = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .transform((input, ctx) => {
+    const parsed = parseSeedOrigin(input, 'public', false)
+    if (!parsed) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Enter a hostname or HTTPS origin, such as example.com.',
+      })
+      return z.NEVER
+    }
+    return parsed
+  })
+
+export const labAssetOrigin = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .transform((input, ctx) => {
+    const labEnabled = isLocalLabEnvEnabled()
+    const parsed = parseSeedOrigin(input, 'local-lab', labEnabled)
+    if (!parsed) {
+      ctx.addIssue({
+        code: 'custom',
+        message: labEnabled
+          ? 'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, private Docker subnet, or hostname with optional port).'
+          : // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted.
+            'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
+      })
+      return z.NEVER
+    }
+    return parsed
+  })
+
+/** Backwards-compatible public origin schema (strict HTTPS hostname, no port, no IP). */
+export const assetOrigin = publicAssetOrigin
+
+/** Accepts public HTTPS origins always, and lab HTTP/port origins ONLY when KOVO_ALLOW_LOCAL_LAB=1. */
+export const scopedAssetOrigin = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .transform((input, ctx) => {
+    const parsed =
+      parseSeedOrigin(input, 'public', false) ??
+      parseSeedOrigin(input, 'local-lab', isLocalLabEnvEnabled())
+    if (parsed) return parsed
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Enter a hostname or HTTPS origin, such as example.com.',
+    })
+    return z.NEVER
+  })
+
+export function assetOriginForEnvironment(env: SeedEnvironment) {
+  return env === 'local-lab' ? labAssetOrigin : publicAssetOrigin
+}
+
+export const newProject = z
+  .object({
+    requestId: id,
+    name: shortText,
+    seeds: z.array(z.string().trim().min(1).max(253)).min(1).max(maxProjectSeeds),
+    environment: z.enum(['public', 'local-lab']).default('public'),
+    includeSubdomains: z.boolean().optional(),
+    labConfig: labConfigSchema.optional(),
+    sandboxWriteAllowlist: z.array(approvedEndpointPatternSchema).max(100).optional(),
+  })
+  .transform((data, ctx) => {
+    const originSchema = assetOriginForEnvironment(data.environment)
+    const normalizedSeeds: string[] = []
+    for (let i = 0; i < data.seeds.length; i += 1) {
+      const parsed = originSchema.safeParse(data.seeds[i])
+      if (!parsed.success) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['seeds', i],
+          message: parsed.error.issues[0]?.message ?? 'Invalid project seed origin.',
+        })
+        return z.NEVER
+      }
+      normalizedSeeds.push(parsed.data)
+    }
+    return {
+      ...data,
+      seeds: normalizedSeeds,
+    }
+  })
+
+export const newRun = z.object({
+  requestId: id,
+  projectId: id,
+  goal: goalText,
+  sourceMode: z.enum(['prepared', 'public']).default('public'),
+  capabilityTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  approvalPolicy: z.enum(approvalPolicies).default('auto_review'),
+  approvedPersonaIds: z.array(id).max(32).optional(),
+  budgetUsd: z.number().min(0.1).max(500).default(defaultBudgetUsd),
+  budgetRequests: z.number().int().min(0).max(maxBudgetRequests).default(defaultBudgetRequests),
+  maxRpsPerOrigin: z
+    .number()
+    .int()
+    .min(1)
+    .max(maxRpsPerOriginCeiling)
+    .default(defaultMaxRpsPerOrigin),
+  workerConcurrency: z
+    .number()
+    .int()
+    .min(1)
+    .max(maxWorkerConcurrency)
+    .default(defaultWorkerConcurrency),
+  workerMaxTurns: z.number().int().min(1).max(maxWorkerMaxTurns).default(defaultWorkerMaxTurns),
+  multiTrialEnabled: z.boolean().default(true),
+  allowWebSearch: z.boolean().default(true),
+})
+
+export const referrerPolicies = [
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+] as const
+
+export const preparedObservation = z.object({
+  status: z.number().int().min(100).max(599),
+  mediaType: z.string().regex(/^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,60}$/),
+  transportMaxAge: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+  includeSubDomains: z.boolean(),
+  recordedAt: z.iso.datetime().optional(),
+  contentTypeOptions: z.enum(['absent', 'nosniff', 'unrecognized']).optional(),
+  referrerPolicy: z.enum(['absent', 'unrecognized', ...referrerPolicies]).optional(),
+  contentSecurityPolicy: z.enum(['absent', 'enforced', 'report-only', 'unrecognized']).optional(),
+  frameProtection: z
+    .enum(['absent', 'x-frame-options', 'csp-frame-ancestors', 'both', 'unrecognized'])
+    .optional(),
+  serverDisclosure: z.enum(['absent', 'generic', 'technology']).optional(),
+  corsPolicy: z
+    .enum([
+      'absent',
+      'restricted',
+      'wildcard',
+      'reflected-origin',
+      'reflected-origin-with-credentials',
+    ])
+    .optional(),
+  errorExposure: z.enum(['none', 'internal-details', 'stack-trace']).optional(),
+  sessionCookiePolicy: z.enum(['none', 'secure-httponly', 'secure-only', 'insecure']).optional(),
+})
+
+export const addCandidate = z.object({
+  origin: scopedAssetOrigin,
+  source: shortText,
+  thirdParty: z.boolean(),
+  includeSubdomains: z.boolean().optional(),
+})
+
+export const projectAsset = addCandidate.extend({
+  requestId: id,
+  projectId: id,
+  prepared: preparedObservation.optional(),
+})
+
+export const importDnsInventory = z.object({
+  requestId: id,
+  projectId: id,
+  zone: assetOrigin,
+  document: z.string().min(1).max(maxDnsExportBytes),
+})
+
+export const importProjectSpec = z.object({
+  requestId: id,
+  projectId: id,
+  name: shortText,
+  kind: z.enum(['openapi', 'graphql', 'routes', 'notes']),
+  origin: scopedAssetOrigin.optional(),
+  content: z.string().min(1).max(maxSpecBytes),
+})
+
+export type PreparedObservation = z.output<typeof preparedObservation>

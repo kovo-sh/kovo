@@ -1,0 +1,420 @@
+name: Verify Kovo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Wall-clock layout (Plan K): every job runs in parallel and `verify` aggregates them fail-closed.
+#   static-and-typecheck | fast-tests x4 | e2e-ui x4 | boundaries | docker-smoke  ->  verify
+# Caching policy (all caches are semantics-free accelerators; a miss only costs time):
+#   - NODE_COMPILE_CACHE (/tmp/node-compile-cache): V8 code cache, content-hash keyed and Node-version
+#     namespaced by Node itself, so stale entries are rejected. Keyed per job/shard + lockfile.
+#   - .kovo/tsc.tsbuildinfo: tsc --incremental state; tsc re-checks every file whose content hash
+#     changed (and its dependents), so a stale restore never hides a type error.
+#   Caches are restored everywhere but only saved from `main` pushes (PR-scoped caches are not
+#   readable by other refs, so saving them would only burn the repo cache quota).
+# Node (every setup-node step): exactly the repo toolchain pin in mise.toml, the Node every merge-gate worker runs,
+#   so CI and the gate test the same runtime and ci-auto-heal's worker re-run attests the same toolchain
+#   (tests/ci-node-matches-mise.test.ts). It also clears the floor tests/prove-realm-promise-hook-free-runtime.test.ts
+#   guards (node:test on Node 24 < 24.23 enabled promise hooks).
+
+jobs:
+  static-and-typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NODE_COMPILE_CACHE: /tmp/node-compile-cache
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - name: Restore Node compile cache
+        id: node-cc
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/node-compile-cache
+          key: node-compile-cache-${{ runner.os }}-node26-static-${{ hashFiles('package-lock.json', 'worker/package-lock.json') }}
+          restore-keys: |
+            node-compile-cache-${{ runner.os }}-node26-static-
+      - name: Restore tsc incremental buildinfo
+        id: tsc-buildinfo
+        uses: actions/cache/restore@v4
+        with:
+          path: .kovo/tsc.tsbuildinfo
+          key: tsc-buildinfo-${{ runner.os }}-node26-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-buildinfo-${{ runner.os }}-node26-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - run: npm ci
+      - run: npm run worker:install
+      # Single-source static ratchets: CI runs EXACTLY the registry `scripts/worker-gate.sh` declares
+      # (`static_checks_declare`, printed by `--print-static-checks`) through the same in-process runner
+      # (`scripts/run-static-checks.ts`), so a check added to the gate can never drift out of CI.
+      # tests/gate-registry.test.ts pins this: no registry check may be re-listed inline here.
+      # The base is an explicit SHA (PR base / push `before`), never a local `main` (absent on PR checkouts).
+      - name: Resolve static-check base (PR base / push before, first-parent fallback)
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/run-static-checks.ts --resolve-ci-base "$EVENT_BASE" >> "$GITHUB_ENV"
+      # `--require` is a fail-closed floor: the run aborts (exit 2) if the registry ever stops declaring one
+      # of these mandatory ratchets / explicit-base trailer guards, so a registry edit cannot silently drop them.
+      - name: Static ratchets + git-trailer guards (worker-gate.sh registry, single-source)
+        run: >-
+          node scripts/run-static-checks.ts --from-gate
+          --require 'node scripts/check-v8-contamination.ts'
+          --require 'node scripts/check-fixture-contamination.ts'
+          --require 'node scripts/check-kernel-purity.ts --strict-verdict-core'
+          --require 'node scripts/check-contract-change.ts --base'
+          --require 'node scripts/check-verdict-flip.ts --base'
+          --require 'node scripts/check-fix-provenance.ts --base'
+          --require 'node scripts/check-no-oss-vuln-leaks.mts --base'
+      # Not in the static registry: the gate runs check-unwired as its own phase and the strict-scope job
+      # (`strict_scope_job` in scripts/lib/gate-strict-scope.sh, every command mirrored here) beside tsc; the
+      # kernel review lane runs in merge-stream.sh / merge-batch.mjs (a direct PR must not bypass it).
+      - name: Gate phases outside the static registry (unwired, strict scope, kernel review lane)
+        run: |
+          node scripts/check-unwired.ts
+          node scripts/check-strict-scope.ts
+          node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json
+          node scripts/check-no-new-mjs.mts
+          node scripts/check-kernel-review.ts --base "$KOVO_GATE_BASE_REF"
+      # Native tsc memory scales with --checkers, so the run pins its count (the ubuntu-24.04 runner's 4 vCPUs) and the
+      # budget step below judges it at that same count (tests/ci-verify-workflow.test.ts pins the two agree).
+      - name: Typecheck (incremental)
+        env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
+        run: |
+          # The default `bash -e` step shell has no pipefail: without it `| tee` would mask tsc errors.
+          set -o pipefail
+          mkdir -p .kovo
+          npm run check -- --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --extendedDiagnostics --checkers 4 \
+            | tee /tmp/tsc-extended-diagnostics.txt
+      # Saved after a clean typecheck but BEFORE the budget verdict: the buildinfo is valid regardless of the
+      # budget, and skipping the save on a budget failure latched main red (every later push re-checked from
+      # the same stale cache, so the incremental diff — and memory — only grew).
+      - name: Save tsc incremental buildinfo (main pushes only)
+        if: github.event_name == 'push' && steps.tsc-buildinfo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .kovo/tsc.tsbuildinfo
+          key: ${{ steps.tsc-buildinfo.outputs.cache-primary-key }}
+      - name: Enforce tsc memory/time budget
+        run: node scripts/check-tsc-budget.ts --from-file /tmp/tsc-extended-diagnostics.txt --checkers 4
+      - name: Save Node compile cache (main pushes only)
+        if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/node-compile-cache
+          key: ${{ steps.node-cc.outputs.cache-primary-key }}
+
+  fast-tests:
+    # Backend fast gate only: zero Chromium launches and no `npm run build`. Browser suites live in
+    # tests/ui/ and run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts).
+    # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (5 shards, no job `if:`,
+    # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
+    # kernel-dependency closure); this job is the safety net behind it (pinned by tests/test-impact-graph-kernel-closure.test.ts).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      NODE_COMPILE_CACHE: /tmp/node-compile-cache
+      # run-fast-tests.sh hands this dir to every child `node --test` as NODE_COMPILE_CACHE.
+      KOVO_FAST_TEST_COMPILE_CACHE: /tmp/node-compile-cache
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # Real-repo history audits (parallel-pulse repeat-patch / net LOC) need landed commits; a
+          # depth-1 clone grafts HEAD as a parentless root whose "diff" is the whole tree.
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - name: Restore Node compile cache
+        id: node-cc
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/node-compile-cache
+          key: node-compile-cache-${{ runner.os }}-node26-fast-tests-${{ matrix.shard }}-${{ hashFiles('package-lock.json', 'worker/package-lock.json') }}
+          restore-keys: |
+            node-compile-cache-${{ runner.os }}-node26-fast-tests-${{ matrix.shard }}-
+      - run: npm ci
+      - run: npm run worker:install
+      - name: Install ripgrep (workspace rg tools; mirrors worker/Dockerfile)
+        run: |
+          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ripgrep
+          rg --version
+      - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/5, quarantine & orphan enforced)
+        run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/5
+      - name: Save Node compile cache (main pushes only)
+        if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/node-compile-cache
+          key: ${{ steps.node-cc.outputs.cache-primary-key }}
+
+  e2e-ui:
+    # tests/ui Playwright/Chromium tier, sharded 4-way. run-fast-tests.sh --ui-only --shard k/4 is an
+    # exact disjoint partition of the UI tier; orphan / quarantine-cap validation stays global on every
+    # shard and stale-quarantine verification is scoped to the files a shard actually ran.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      NODE_COMPILE_CACHE: /tmp/node-compile-cache
+      KOVO_FAST_TEST_COMPILE_CACHE: /tmp/node-compile-cache
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # run-fast-tests.sh compares tests/QUARANTINE.json caps against origin/main (no local main on PR
+          # checkouts) and fails closed when it cannot resolve; a depth-1 clone has no origin/main ref.
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - name: Restore Node compile cache
+        id: node-cc
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/node-compile-cache
+          key: node-compile-cache-${{ runner.os }}-node26-e2e-ui-${{ matrix.shard }}-${{ hashFiles('package-lock.json', 'worker/package-lock.json') }}
+          restore-keys: |
+            node-compile-cache-${{ runner.os }}-node26-e2e-ui-${{ matrix.shard }}-
+      - run: npm ci
+      - run: npm run worker:install
+      - name: Resolve Playwright version for cache key
+        id: pw-version
+        run: |
+          PW_VER="$(node -p "const l = require('./package-lock.json'); l.packages?.['node_modules/playwright-core']?.version || l.packages?.['node_modules/@playwright/test']?.version || 'unknown'")"
+          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
+      - name: Install Playwright Chromium system dependencies
+        run: |
+          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          npx playwright install-deps chromium
+      - name: Install Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+      - name: Enable unprivileged userns for Chromium sandbox (Ubuntu 24.04)
+        run: |
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Build SSR/client bundle once for UI suites and build-artifact contracts
+        run: npm run build
+      - name: Run tests/ui Playwright tier incl. live Chromium E2E journeys (shard ${{ matrix.shard }}/4, UI concurrency capped, quarantine enforced)
+        timeout-minutes: 20
+        run: bash scripts/run-fast-tests.sh --suites-only --ui-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/4
+      - name: Run build-artifact contracts (skip without build/; fast-tests no longer builds)
+        # Exactly one shard runs these; shard 4 holds the fewest UI suites (round-robin remainder).
+        if: matrix.shard == 4
+        run: >-
+          bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2
+          --file tests/cli-mcp-build-hash.test.ts
+          --file tests/tw4-foundation.test.ts
+          --file tests/arch-u1u4-ui-scale.test.ts
+          --file tests/t1-killswitch-nav.test.ts
+      - name: Save Node compile cache (main pushes only)
+        if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/node-compile-cache
+          key: ${{ steps.node-cc.outputs.cache-primary-key }}
+
+  boundaries:
+    # npm run test:boundaries needs Docker + the kovo-worker:local image + host Chromium (ScopedBrowser).
+    # Runs in parallel with docker-smoke instead of serially after both image builds and smokes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run worker:install
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build kovo-worker image (worker:build equivalent, read-only Buildx GHA cache)
+        # Read-only: docker-smoke owns cache writes to this scope, so the two parallel builds never race.
+        uses: docker/build-push-action@v6
+        with:
+          context: ./worker
+          file: ./worker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: |
+            kovo-worker:v4
+            kovo-worker:local
+          cache-from: type=gha,scope=kovo-worker-amd64
+          sbom: false
+          provenance: false
+      - name: Resolve Playwright version for cache key
+        id: pw-version
+        run: |
+          PW_VER="$(node -p "const l = require('./package-lock.json'); l.packages?.['node_modules/playwright-core']?.version || l.packages?.['node_modules/@playwright/test']?.version || 'unknown'")"
+          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
+      - name: Install Playwright Chromium system dependencies
+        run: |
+          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          npx playwright install-deps chromium
+      - name: Install Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+      - name: Enable unprivileged userns for Chromium sandbox (Ubuntu 24.04)
+        run: |
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run npm run test:boundaries
+        env:
+          KOVO_ALLOW_LOCAL_MODEL: "1"
+        run: npm run test:boundaries
+
+  docker-smoke:
+    # Docker image builds + container smokes only (no Playwright / host Chromium install).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run worker:install
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Compute worker source hash (kovo.worker.source_hash label, as worker:build stamps it)
+        id: worker-hash
+        run: echo "hash=$(bash scripts/worker-source-hash.sh --print-hash)" >> "$GITHUB_OUTPUT"
+      - name: Build kovo-worker image (worker:build equivalent with Buildx GHA cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./worker
+          file: ./worker/Dockerfile
+          build-args: |
+            KOVO_WORKER_SOURCE_HASH=${{ steps.worker-hash.outputs.hash }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: |
+            kovo-worker:v4
+            kovo-worker:local
+          cache-from: type=gha,scope=kovo-worker-amd64
+          cache-to: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=kovo-worker-amd64,ignore-error=true' || '' }}
+          sbom: false
+          provenance: false
+      - run: bash scripts/docker-smoke.sh
+      - name: Docker boundary fidelity (<8s; real kovo-worker:v4 umask-0077 multi-UID planes, toolchain, abort reaping)
+        # Fail-closed: a missing daemon or a missing/stale image (source_hash label != worker/ tree) fails instead of
+        # skipping; the host Chromium boot leg runs in the e2e-ui tier; merge-stream.sh runs this on Docker merge hosts.
+        env:
+          KOVO_REQUIRE_DOCKER_TESTS: '1'
+        run: node --test tests/docker-boundary-fidelity.test.ts
+      - name: Build production kovo image (Dockerfile with Buildx GHA cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: kovo-ci-smoke:local
+          cache-from: type=gha,scope=kovo-server
+          cache-to: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=kovo-server,ignore-error=true' || '' }}
+          sbom: false
+          provenance: false
+      - name: Allow unprivileged userns for sandboxed Chromium on Ubuntu 24.04 runner
+        # Ubuntu 23.10+/24.04 defaults kernel.apparmor_restrict_unprivileged_userns=1, which denies
+        # CLONE_NEWUSER even under apparmor=unconfined + docker/chromium-seccomp.json, so the
+        # chromiumSandbox: true browser-sandbox-e2e leg aborts with "No usable sandbox!". Only the
+        # host AppArmor userns gate is relaxed; the seccomp profile and its default-profile negative
+        # control stay intact, so seccomp enforcement is still proven.
+        run: |
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Production kovo container full-stack 0-LLM E2E smoke (compose parity, /health, SSR / + assets, CLI scan, real worker session, SSR run view)
+        run: bash scripts/docker-prod-smoke.sh --kovo-image kovo-ci-smoke:local --worker-image kovo-worker:local
+
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+      - static-and-typecheck
+      - fast-tests
+      - e2e-ui
+      - boundaries
+      - docker-smoke
+    if: always()
+    steps:
+      - name: Require every verification job and matrix shard to succeed
+        # needs.<matrix-job>.result is `success` only when every shard succeeded. Fail closed on any
+        # non-success result, on a required job missing from `needs`, and on an unlisted `needs` entry.
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          REQUIRED_JOBS: static-and-typecheck fast-tests e2e-ui boundaries docker-smoke
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in $REQUIRED_JOBS; do
+            res="$(jq -r --arg j "$name" '.[$j].result // "missing"' <<<"$NEEDS_JSON")"
+            printf '%-22s %s\n' "${name}:" "$res"
+            if [ "$res" != "success" ]; then
+              echo "FAIL: required job '${name}' finished with result '${res}'" >&2
+              failed=1
+            fi
+          done
+          for name in $(jq -r 'keys[]' <<<"$NEEDS_JSON"); do
+            case " $REQUIRED_JOBS " in
+              *" $name "*) ;;
+              *)
+                echo "FAIL: needs entry '${name}' is not in REQUIRED_JOBS; list it explicitly" >&2
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"

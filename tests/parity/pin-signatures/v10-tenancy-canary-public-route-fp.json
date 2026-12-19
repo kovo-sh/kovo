@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-public-route-fp",
+  "signature": "tenancy_canary/public_route_or_anon_canary_leak"
+}

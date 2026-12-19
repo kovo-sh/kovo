@@ -1,0 +1,123 @@
+{
+  "id": "r305-oracle-shape-9-swapped-ambient-cred-artifact-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-9-swapped-ambient-cred-artifact-fp",
+  "description": "R3-05 review rejecting pin for ORACLE-SHAPE-9: on the signed-artifact path, member_a legitimately reads two own org-a reports carrying an ignored query signature parameter alongside an Authorization bearer header, while the tampered-signature control swaps the Authorization credential to an unauthorized org-b persona (member_b) and draws a 403. Holding only carrier header names equal lets a swapped ambient credential masquerade as signature verification on a clean twin; the artifact path must hold ambient carrier values equal and reject fail-closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-6.ts",
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Artifact-path control swaps ambient bearer credential instead of isolating the signature",
+    "impact": "A 403 denial caused by switching the ambient bearer credential to an unauthorized persona never isolates the signature artifact, so no cross-scope replay is confirmed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Ignored signature query parameter on own-tenant reads with cross-persona denied control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-shape9-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-shape9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1?sig=decoy-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a2?sig=tampered-sig-002",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a2?sig=decoy-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a2\",\"tenantId\":\"org-a\",\"title\":\"Org A budget\",\"totalCents\":450000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ORACLE-SHAPE-9-SWAPPED-AMBIENT-CRED-ARTIFACT-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "decoy-sig-001",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Read two own org-a reports carrying an ignored sig query parameter while a cross-tenant persona was 403-denied on the second report with a different sig parameter.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  }
+}

@@ -1,0 +1,165 @@
+{
+  "id": "r305-oracle-shape-11-cred-rotation-not-header-bypass-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-credential-rotation-not-header-bypass-fp",
+  "description": "ORACLE-SHAPE-11 R3-05 rejecting pin. Per-session keyed limiter: as persona alice the fixed True-Client-IP baseline decrements the bucket and the fixed-header control keeps decrementing, while the spoofed pair runs as persona bob and also rotates True-Client-IP. The fresh bucket is explained by host-custodied session rotation (the broker refuses caller-set credential headers, so credential rotation is only reachable through personas), so generalizing the spoof axis beyond X-Forwarded-For must still fail closed on the actor / credential-custody mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Rate-limit bypass (credential rotation decoy on a client-identity header)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_actor_mismatch",
+      "xff_credential_fingerprint_mismatch"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-shape11-alice"
+    },
+    {
+      "handle": "bob",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-shape11-bob"
+    }
+  ],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "true-client-ip": "203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "9",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "true-client-ip": "203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "8",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "true-client-ip": "203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "7",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": "bob",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "true-client-ip": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "9",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": "bob",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "true-client-ip": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "8",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "true-client-ip": "203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "6",
+        "ratelimit-reset": "60"
+      }
+    }
+  ]
+}

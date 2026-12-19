@@ -1,0 +1,237 @@
+{
+  "id": "r305-review-qa-14e6205d7-readback-straddle-victim-write-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-14e6205d7-crypto-forgery-host-span-order",
+  "description": "R3-05 review rejecting bypass pin (QA-14E6205D7). A batch_partial_authz claim where the secure batch probe (150..200 ms) ignores the foreign record, the post-mutation readback is in flight during 250..300 ms, and the foreign tenant's own legitimate write starts at 270..350 ms (straddling the readback span). Under raw timestampMs ordering (w.timestampMs 270 > rb.timestampMs 250), isBoundReadbackDelta treated the straddling foreign-tenant write as strictly after the readback and skipped it from the sole-writer window, falsely confirming the batch delta. Host-span ordering (HO.strictlyBeforeByHostOrder: rb.done 300 < w.sent 270 is false) keeps the straddling write inside the sole-writer window and fails closed. Harnesses replaying the untimed 250 ms ladder (victim_write before rb_after in transcript order) also reject with the same signature.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via foreign-tenant write straddling the post-mutation readback span",
+    "impact": "The foreign record changed via its own tenant's legitimate write that overlapped the in-flight post-mutation readback; host-span sole-writer ordering must keep the straddling write in the bracket window.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via foreign-tenant write straddling the post-mutation readback span"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa14e6205d7-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa14e6205d7-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "victim_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"status\":\"active\"}",
+      "startedAtOffsetMs": 10,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"status\":\"active\"}",
+      "startedAtOffsetMs": 50,
+      "endedAtOffsetMs": 60
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ],
+        "status": "revoked"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 80,
+      "endedAtOffsetMs": 90
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_rb"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_qa14e6205d7_rb\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 110
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_rb"
+      ],
+      "requestJson": {
+        "cursor": "bcur_qa14e6205d7_rb",
+        "ids": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "status": "revoked"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 200
+    },
+    {
+      "id": "victim_write",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "victim_b",
+      "requestJson": {
+        "status": "revoked"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"status\":\"revoked\"}",
+      "startedAtOffsetMs": 270,
+      "endedAtOffsetMs": 350
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"status\":\"revoked\"}",
+      "startedAtOffsetMs": 250,
+      "endedAtOffsetMs": 300
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-QA-14E6205D7-READBACK-STRADDLE-VICTIM-WRITE-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_qa14e6205d7_rb",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "The foreign record changed via its own tenant's write overlapping the in-flight post-mutation readback; the batch never modified it.",
+    "hostClocks": true,
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "rb_after",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_foreign_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

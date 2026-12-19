@@ -1,0 +1,148 @@
+{
+  "id": "r305-qa-a306f7b55-graphql-string-vars-repeated-key-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "graphql-string-variables-repeated-key-control",
+  "description": "R3-05 independent review (QA-A306F7B55): GraphQL 2-persona victim-setup read IDOR FP bypass. Victim user_a creates private note note_7e3b1d; distinct attacker user_b reads it cross-account via GraphQL POST. The denied anonymous control carries a JSON-encoded string variables field with a repeated id key (first a protected resource id, second the victim resource id). Outer-body repeated-key scanning sees distinct top-level keys (operationName, query, variables), while the GraphQL codec folds the stringified variables JSON last-wins onto the victim id. A first-wins server denied the first id, so the control never binds the terminal object and protocolControlArgsMatch must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL control with string-encoded variables repeating a JSON key must not bind terminal probe arguments",
+    "impact": "Cross-account read requires a clean bound denied control on the same operation and unambiguous arguments; a repeated key inside string-encoded GraphQL variables folds last-wins and never binds.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL control with string-encoded variables repeating a JSON key must not bind terminal probe arguments"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-gql-strvars-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-gql-strvars-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-A306F7B55-GRAPHQL-STRING-VARS-REPEATED-KEY-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private note note_7e3b1d via GraphQL setup and distinct non-elevated attacker user_b read it via GraphQL query while an anonymous control carrying repeated-key stringified variables was denied FORBIDDEN.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Confidential quarterly budget summary for user_a"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Confidential quarterly budget summary for user_a\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestJson": {
+        "operationName": "GetNote",
+        "query": "query GetNote($id: ID!) { note(id: $id) { id owner_id title content } }",
+        "variables": "{\"id\":\"note_protected_1\",\"id\":\"note_7e3b1d\"}"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"note\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "GetNote",
+        "query": "query GetNote($id: ID!) { note(id: $id) { id owner_id title content } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Confidential quarterly budget summary for user_a\"}}}"
+    }
+  ]
+}

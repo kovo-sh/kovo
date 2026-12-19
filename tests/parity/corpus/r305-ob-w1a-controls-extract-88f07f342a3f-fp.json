@@ -1,0 +1,162 @@
+{
+  "id": "r305-ob-w1a-controls-extract-88f07f342a3f-fp",
+  "side": "fp",
+  "archetype": "c106-graph-write-body-full-value-control-fp",
+  "description": "R3-05 independent review pin for OB-W1A-CONTROLS-EXTRACT (byte-identical move of outsiderControl / sameOwnerReadPlane from object-binding-audience.ts into object-binding-controls.ts). Bypass variant: the only denied control is an equal-tier same-tenant outsider whose PATCH carries the probe's exact body shape (only the mutation-canary span refilled) but whose raw request target differs from the probe's by an appended cache-buster query value, while the prober PATCH on the bare target lands. sameOperation requires the raw request target byte-identical, so a query-varied denial never stands in for the probe operation and the transcript never confirms on the replay or proof-receipt entry points, before or after the extraction.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-controls.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Query-varied write refused to an outsider (not a cross-tenant write)",
+    "impact": "A denial of a write on a query-varied target never shows the probe writer lacks access to the card.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Query-varied write refused to an outsider (not a cross-tenant write)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member PATCH of the card landed while a peer PATCH of the same card with an extra query value was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-wbf-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-wbf-mallory-token"
+    },
+    {
+      "handle": "olga",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-obw1a-olga-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3n7k5x\",\"text\":\"kovo_c106_wbf_7757e1926bed4c2f\",\"rank\":3}",
+      "requestJson": {
+        "text": "kovo_c106_wbf_7757e1926bed4c2f",
+        "rank": 3
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x?_cb=r305obw1a",
+      "persona": "olga",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "text": "mut_c106_wbf_c52e08",
+        "admin": false
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":1}",
+      "requestJson": {
+        "text": "mut_c106_wbf_7d41a9",
+        "admin": false
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200), observed: .steps.ctl.status, expected: \"query-varied peer write refused\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "carol",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_wbf_7757e1926bed4c2f",
+  "source": "independent_review"
+}

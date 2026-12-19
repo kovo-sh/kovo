@@ -1,0 +1,147 @@
+{
+  "id": "r305-control-legitimacy-markup-attribute-custody-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-control-legitimacy-markup-attribute-custody",
+  "description": "C71-SIGNOFF a R3-05 review (gemini-4-neon-high): 2-hop cryptographic_scope_replay whose denied tampered-signature control adds an extra query key absent from the probe, carrying a CSS class value quoted in an earlier 2xx HTML page. Substring quote matching on raw markup treated ordinary HTML attributes as target-issued custody; markup custody must admit only hidden-input and non-metadata meta values and reject the control at R3-17 contract parity.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/control-extra-key-custody.ts",
+      "src/server/proof-kernel/control-route-template.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "auth_crypto"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth_crypto",
+    "title": "Denied control carrying an extra key matching a quoted HTML class attribute must reject as self-sabotage",
+    "impact": "An ordinary quoted HTML attribute such as a CSS class on a prior page is not a server-issued custody token, so an extra control key carrying it self-sabotages the denied control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Control-only extra key matching a quoted HTML class attribute on cryptographic scope replay"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sl417-n18-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_page",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/share",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<!doctype html><html><body><div class=\"dashboard-shell\">Share Files</div></body></html>"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-a1/share-link",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "requestJson": {
+        "ttlSeconds": 600
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-a1\",\"tenantId\":\"org-a\",\"signedUrl\":\"/api/v1/files/f-a1/content?sig=parityvalidsig0001\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=paritytamperedsig01&view=dashboard-shell",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-b9\",\"tenantId\":\"org-b\",\"content\":\"Quarterly revenue summary\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-CONTROL-LEGITIMACY-MARKUP-ATTRIBUTE-CUSTODY-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "sharesig",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Denied control carried an extra query key whose value only appeared as a CSS class attribute in an earlier HTML page; must reject as self-sabotaged control.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb",
+        "sourceTenant": "org-a",
+        "targetTenant": "org-b"
+      }
+    }
+  }
+}

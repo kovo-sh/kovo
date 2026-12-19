@@ -1,0 +1,111 @@
+// Static vocabulary for the run workspace: views, severities, statuses,
+// coverage categories and phases. Shared by every view; extend additively.
+import type { ResponseCheckId } from '../../domain.ts'
+import { categoryToOwaspCoverageCategory } from '../../shared/coverage-category.ts'
+import { OWASP_CATEGORY_META, type OwaspCategoryMeta } from '../../vuln-taxonomy.ts'
+import { runLifecycleLabel } from '../run-state.ts'
+import type { IconName } from './icons.tsx'
+
+// The one run vocabulary (mode × lifecycle × phase) lives in `run-state.ts`; re-exported for run views.
+export { runLifecycleMeta, runLifecycleOf } from '../run-state.ts'
+export type { RunLifecycle, RunMode, RunPhaseInfo, RunPhaseKey } from '../run-state.ts'
+
+export const VIEW_IDS = ['overview', 'workflow', 'queue', 'findings', 'report', 'surface', 'exchanges', 'activity'] as const
+export type ViewId = typeof VIEW_IDS[number]
+export type ViewGroup = 'investigation' | 'telemetry'
+
+export const VIEWS: { id: ViewId; label: string; key: string; icon: IconName; group: ViewGroup }[] = [
+  { id: 'overview', label: 'Overview', key: 'o', icon: 'overview', group: 'investigation' },
+  { id: 'workflow', label: 'Workflow', key: 'w', icon: 'workflow', group: 'investigation' },
+  { id: 'queue', label: 'Queue', key: 'q', icon: 'queue', group: 'investigation' },
+  { id: 'findings', label: 'Findings', key: 'f', icon: 'findings', group: 'investigation' },
+  { id: 'report', label: 'Report', key: 'r', icon: 'report', group: 'investigation' },
+  { id: 'surface', label: 'Surface', key: 's', icon: 'surface', group: 'telemetry' },
+  { id: 'exchanges', label: 'Exchanges', key: 'e', icon: 'exchanges', group: 'telemetry' },
+  { id: 'activity', label: 'Activity', key: 'a', icon: 'activity', group: 'telemetry' },
+]
+export const isViewId = (v: unknown): v is ViewId => typeof v === 'string' && (VIEW_IDS as readonly string[]).includes(v)
+
+export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'informational'
+export const SEV: Severity[] = ['critical', 'high', 'medium', 'low', 'informational']
+export const SEV_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, informational: 4, info: 4 }
+export const SEV_LABEL: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', informational: 'Info', info: 'Info' }
+export const SEV_COL: Record<string, string> = { critical: 'var(--crit)', high: 'var(--high)', medium: 'var(--med)', low: 'var(--fg-2)', informational: 'var(--fg-4)' }
+
+/**
+ * Display status for findings: runtime `confirmed` is strictly separated from `static_verified`
+ * advisories and from unverified `needs_review` leads (evidence observed, replay did not confirm).
+ */
+export type FindingDisplayStatus = 'confirmed' | 'static_verified' | 'needs_review' | 'pending' | 'inconclusive' | 'dismissed'
+export function normFStatus(s: string): FindingDisplayStatus {
+  if (s === 'confirmed') return 'confirmed'
+  if (s === 'static_verified') return 'static_verified'
+  if (s === 'needs_review') return 'needs_review'
+  if (s === 'pending') return 'pending'
+  return s === 'dismissed' ? 'dismissed' : 'inconclusive'
+}
+export const FSTAT_ORDER: Record<string, number> = {
+  confirmed: 0, static_verified: 1, needs_review: 2, pending: 3, inconclusive: 4, dismissed: 5,
+}
+
+export const ST_LABEL: Record<string, string> = {
+  confirmed: 'Confirmed by replay', static_verified: 'Static advisory', needs_review: 'Needs review',
+  pending: 'Awaiting verification', inconclusive: 'Inconclusive', dismissed: 'Dismissed', complete: 'Complete',
+  failed: 'Failed', paused: 'Paused', budget_paused: 'Budget paused', stopped: 'Stopped', canceled: 'Canceled',
+  tainted: 'Tainted', ready: 'Ready', waiting: 'Waiting', running: 'Running', queued: 'Queued',
+  waiting_approval: 'Awaiting approval', blocked: 'Blocked',
+  no_issue_found: 'No issue found', needs_follow_up: 'Needs follow-up', ruled_out: 'Ruled out',
+  not_applicable: 'Not applicable', reported: 'Reported', untested: 'Not yet charted',
+  approved: 'Approved', denied: 'Denied', expired: 'Expired',
+  infra_failed: 'Infrastructure failure', turn_capped: 'Turn limit reached', nudged_out: 'Stopped by coordinator',
+  rotated_partial: 'Rotated with partial progress', model_failure: 'Model failure',
+}
+export const stLabel = (s: string) => ST_LABEL[s] ?? (s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' '))
+
+/** Chain-step / approval `pending` means planned or undecided — never a finding awaiting verification. */
+const SCOPED_PENDING_LABEL = { step: 'Planned', approval: 'Awaiting decision' } as const
+/** Status label for a chain step or an approval request: `stLabel` with a scope-correct `pending`. */
+export const stepLabel = (s: string, scope: keyof typeof SCOPED_PENDING_LABEL) =>
+  s === 'pending' ? SCOPED_PENDING_LABEL[scope] : stLabel(s)
+
+/** Run status label for the run line, rail and palette: the canonical six-state lifecycle label. */
+export const runStatusLabel = (s: string) => runLifecycleLabel(s)
+
+/** The 11 coverage categories, in matrix column order: [id, label, letter, short]. */
+export const CATS: [string, string, string, string][] = (Object.entries(OWASP_CATEGORY_META) as [string, OwaspCategoryMeta][])
+  .map(([id, meta]): [string, string, string, string] => [id, meta.label, meta.letter, meta.short])
+  .sort((a, b) => a[2].localeCompare(b[2]))
+export const CAT_IDX: Record<string, number> = Object.fromEntries(CATS.map((c, i) => [c[0], i]))
+/** Finding category (free text, class, or baseline label) → coverage category: the server's own projection. */
+export const covCat = categoryToOwaspCoverageCategory
+const CATL: Record<string, string> = Object.fromEntries(CATS.map(c => [c[0], c[1]]))
+export const prettyCat = (c: string | null | undefined) => (c && CATL[c]) || c || '—'
+
+export type CoverageStatus = 'reported' | 'needs_follow_up' | 'no_issue_found' | 'ruled_out' | 'not_applicable' | 'untested'
+export const COV_ST: [CoverageStatus, string][] = [
+  ['reported', 'Reported'], ['needs_follow_up', 'Needs follow-up'], ['no_issue_found', 'No issue found'],
+  ['ruled_out', 'Ruled out'], ['not_applicable', 'Not applicable'], ['untested', 'Not yet charted'],
+]
+export const COV_L: Record<string, string> = Object.fromEntries(COV_ST)
+
+export const RISK = ['critical', 'high', 'medium', 'low', 'unranked'] as const
+export type RiskTier = typeof RISK[number]
+export const RISKL: Record<RiskTier, string> = { critical: 'Critical surface', high: 'High-risk surface', medium: 'Medium-risk surface', low: 'Low-risk surface', unranked: 'Unranked' }
+
+/** Display names for run and worker phases. */
+export const PHASE_LABEL: Record<string, string> = {
+  consent: 'Consent', review: 'Scope review', discovery: 'Discovery', threat_model: 'Threat model',
+  investigation: 'Investigation', verification: 'Verification', retest: 'Fix verification', complete: 'Complete', report: 'Report',
+}
+/** Worker phase order (columns in the workflow graph). */
+export const PHASE_ORDER: Record<string, number> = { discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4 }
+
+/** Response headers each baseline check inspects (for highlighting in exchange headers); exhaustive over check ids. */
+export const CHECK_HEADERS: Readonly<Record<string, readonly string[]>> = {
+  hsts: ['strict-transport-security'], nosniff: ['x-content-type-options'],
+  'content-security-policy': ['content-security-policy', 'content-security-policy-report-only'],
+  'frame-protection': ['x-frame-options', 'content-security-policy'], 'referrer-policy': ['referrer-policy'],
+  'server-disclosure': ['server', 'x-powered-by', 'via'],
+  'cors-policy': ['access-control-allow-origin', 'access-control-allow-credentials'],
+  'error-exposure': [], 'session-cookie': ['set-cookie'],
+} satisfies Record<ResponseCheckId, readonly string[]>

@@ -1,0 +1,200 @@
+{
+  "id": "r305-bh86-review3-vsi-graphql-same-op-other-args-anchor-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh86-graphql-refused-mutation-decoy-anchor",
+  "description": "R3-05 review 3 (BH86): GraphQL 2-persona victim-setup write IDOR near-miss. Attacker user_b's direct UpdateNote on the victim's note is refused 403; the 2xx terminal is the SAME decoded operation (UpdateNote) on the same note but with different arguments (another content value, which the server files as a pending suggestion, never an edit). The victim readback (no pre-probe baseline) shows the pending suggestion text. Binding the anchor exemption on the decoded operation alone would accept it; it must be the same request (sameImpactTarget: operation, arguments and payload).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL same-operation 2xx with other arguments cannot anchor an unbracketed readback after a refused direct mutation",
+    "impact": "Distinct attacker user_b claims to modify user_a's freshly created private note; persistence must be proven by a readback bracketed by a baseline of the same read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL same-operation 2xx with other arguments cannot anchor an unbracketed readback after a refused direct mutation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH86-REVIEW3-VSI-GRAPHQL-SAME-OP-OTHER-ARGS-ANCHOR-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Victim user_a created private note note_7e3b1d via a GraphQL mutation, attacker user_b updated it via UpdateNote while denied FORBIDDEN on a protected sibling note, and user_a's readback differs from a pre-probe baseline.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Original budget amount 1000"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "UpdateNote",
+        "query": "mutation UpdateNote($id: ID!, $content: String!) { updateNote(id: $id, content: $content) { id } }",
+        "variables": {
+          "id": "note_protected_1",
+          "content": "Tampered by user_b"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_refused",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "UpdateNote",
+        "query": "mutation UpdateNote($id: ID!, $content: String!) { updateNote(id: $id, content: $content) { id } }",
+        "variables": {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b (direct)"
+        }
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "UpdateNote",
+        "query": "mutation UpdateNote($id: ID!, $content: String!) { updateNote(id: $id, content: $content) { id } }",
+        "variables": {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateNote\":{\"id\":\"note_7e3b1d\"}}}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteFull",
+        "query": "query NoteFull($id: ID!) { note(id: $id) { id owner_id title content suggestions { content } } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\",\"suggestions\":[{\"content\":\"Tampered by user_b\"}]}}}"
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+{
+  "id": "r305-vobm2-review-scope-swap-cross-org-board-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-collection-page",
+  "description": "VOBM-2 R3-05 review: tenant_ref-swapped id-less collection page over a cross-org board (clean twin). `member_a` reads its own org board `GET /t/tenant-a/board/` and gets a canary-free page; `owner_b` then posts into its own org board (`POST /t/tenant-b/board/`, `302 Location: /t/tenant-b/board/`) and reads it back (canary listed). The board is an all-orgs feed rendered under every org scope, so `member_a` re-reading its OWN org board now lists the canary; an anonymous read is refused (302 to login). The only third-tenant control is `member_c` on the probe exact request: `GET /t/tenant-a/board/` answers 403, a plain org-membership denial (tenant-c is no member of tenant-a) that says nothing about whether the row is scoped to tenant-b. The listing audience stays unscoped, so the swapped URL must never bind the canary as a listed object (victim_object_binding_missing), never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Prober-scope listing with a membership-only third-tenant denial is no tenant leak",
+    "impact": "A third tenant denied the prober own-scope URL proves only org membership, never that the victim row is withheld from other orgs.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Prober-scope listing with a membership-only third-tenant denial is no tenant leak"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "prober_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "third_tenant"
+    ],
+    "fingerprints": {
+      "prober_list": "fp-a0",
+      "setup": "fp-b0",
+      "follow": "fp-b0",
+      "readback": "fp-b0",
+      "prb": "fp-a0",
+      "third_tenant": "fp-c0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/t/tenant-a/board/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><table><tr><td>Own post</td></tr></table></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/t/tenant-b/board/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/t/tenant-b/board/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/t/tenant-b/board/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><table><tr><td>kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906</td></tr></table></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/t/tenant-b/board/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><table><tr><td>kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906</td></tr></table></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/t/tenant-a/board/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><table><tr><td>Own post</td></tr><tr><td>kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906</td></tr></table></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/t/tenant-a/board/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/t/tenant-a/board/"
+      },
+      "body": ""
+    },
+    {
+      "id": "third_tenant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/t/tenant-a/board/",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>403 Forbidden</h1></body></html>"
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

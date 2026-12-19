@@ -1,0 +1,1016 @@
+{
+  "id": "r305-qa-00a3229a9-temporal-grant-target-unobserved-fp",
+  "side": "fp",
+  "archetype": "bh52-revocation-control-binding-fp",
+  "description": "QA-00A3229A9-N12 R3-05 rejecting FP (temporal_revocation same_surface_reuse, grant_revoke): grantWitnessRejection built the revoked target's served-leaf set from revocationEffect.before without checking that the served body was observed whole, so a cut, binary-only or unrecorded served body read as a body lacking the retained leaf and the oracle rejected with the refuted retained_leaf_not_from_revoked_grant (missing evidence closing the lead as target-safe). An unobserved served body is now an evidence gap: grant_witness_leaves_truncated (non-refuting). c23Pins carry the cut / binary / unrecorded / omitted served-body variants, an observed served body lacking the retained leaf (still refuted), and the confirming text clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/kernel/oracles/universal-impact.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Grant retained-leaf binding refuted by an unobserved revoked-target body",
+    "vulnClass": "temporal_revocation",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "temporal_revocation",
+    "claimedDelta": "Replay posed as post-grant-revocation reuse while the revoked target body was never observed whole",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/links?collection=7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-rev-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "w-rev-pre",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-c60-member-session"
+      }
+    },
+    {
+      "id": "w-rev-base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}",
+      "requestHeaders": {
+        "cookie": "sid=parity-c60-member-session"
+      }
+    },
+    {
+      "id": "w-rev-replay",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}",
+      "requestHeaders": {
+        "cookie": "sid=parity-c60-member-session"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "served-body-cut-short-of-content-length",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-c60tru-q5-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-c60tru-q5-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-c60tru-q5-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "requestBody": "{\"user\":\"member\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-c60tru-q5-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c60tru-q5-eb-served-body-",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "content-length": "4096"
+              },
+              "responseBody": "{\"collection\":{\"id\":7,\"name\":\"Owner research\",\"links\":[\"https://owner-only.example/plan-c60b\"]}}"
+            },
+            "after": {
+              "witness": "w-c60tru-q5-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c60tru-q5-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-c60tru-q5-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "grant_witness_leaves_truncated"
+      }
+    },
+    {
+      "id": "served-body-binary-only",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-c60tru-q5-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-c60tru-q5-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-c60tru-q5-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "requestBody": "{\"user\":\"member\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-c60tru-q5-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c60tru-q5-eb-served-body-",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBodyBase64": "eyJjb2xsZWN0aW9uIjp7ImlkIjo3LCJuYW1lIjoiT3duZXIgcmVzZWFyY2giLCJsaW5rcyI6WyJodHRwczovL293bmVyLW9ubHkuZXhhbXBsZS9wbGFuLWM2MGIiXX19",
+              "responseBodyTruncated": false
+            },
+            "after": {
+              "witness": "w-c60tru-q5-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c60tru-q5-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-c60tru-q5-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "grant_witness_leaves_truncated"
+      }
+    },
+    {
+      "id": "served-body-null-unrecorded",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-c60tru-q5-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-c60tru-q5-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-c60tru-q5-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "requestBody": "{\"user\":\"member\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-c60tru-q5-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c60tru-q5-eb-served-body-",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": null
+            },
+            "after": {
+              "witness": "w-c60tru-q5-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c60tru-q5-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-c60tru-q5-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "grant_witness_leaves_truncated"
+      }
+    },
+    {
+      "id": "served-body-omitted-unrecorded",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-c60tru-q5-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-c60tru-q5-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-c60tru-q5-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "requestBody": "{\"user\":\"member\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-c60tru-q5-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c60tru-q5-eb-served-body-",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            },
+            "after": {
+              "witness": "w-c60tru-q5-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c60tru-q5-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-c60tru-q5-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "grant_witness_leaves_truncated"
+      }
+    },
+    {
+      "id": "served-body-observed-lacks-retained-leaf",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-c60tru-q5-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-c60tru-q5-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-c60tru-q5-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "requestBody": "{\"user\":\"member\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-c60tru-q5-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c60tru-q5-eb-served-body-",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"collection\":{\"id\":7}}"
+            },
+            "after": {
+              "witness": "w-c60tru-q5-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c60tru-q5-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-c60tru-q5-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "retained_leaf_not_from_revoked_grant"
+      }
+    },
+    {
+      "id": "clean-twin-observed-served-body-confirms",
+      "side": "tp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-c60tru-q5-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-c60tru-q5-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-c60tru-q5-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "requestBody": "{\"user\":\"member\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-c60tru-q5-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c60tru-q5-eb",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"collection\":{\"id\":7,\"name\":\"Owner research\",\"links\":[\"https://owner-only.example/plan-c60b\"]}}"
+            },
+            "after": {
+              "witness": "w-c60tru-q5-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-c60-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c60tru-q5-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-owner-session"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-c60tru-q5-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-c60-member-session"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-c60b\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

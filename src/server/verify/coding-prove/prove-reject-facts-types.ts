@@ -1,0 +1,325 @@
+/**
+ * PROVE-DX W0-adt: the closed `RoundRejectFacts` ADT (`layer: verify`). A rejecting round's settlement carries
+ * exactly one typed witness family beside its rendered hint, discriminated on `kind`, so a settlement never drops a
+ * computed comparison into `witness: null`. Witness kinds are fact shapes, never reject codes: every `RoundRejectKind`
+ * stays disjoint from the closed reject-code registry (`ORACLE_REJECT_CODE_REGISTRIES`), and no arm re-derives a
+ * kernel classifier: arms carry the host-observed comparisons the kernel's verdict already rests on.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
+import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
+
+/** Where a settlement slot (role / persona) was filled: a script role tag, `kovo.bind`, a host arm, or navigation. */
+export type SlotOrigin = 'role_tag' | 'bind' | 'host_arm' | 'navigation'
+
+/** Equal-rank same-tenant peer pairing of the probe (typed rejection fact; `retargetPeerTenancy` input). */
+export interface RolePremisePeerPivot {
+  /** Canonical tenancy route whose peer-isolation controls settle the horizontal read / write. */
+  readonly route: string
+  readonly mode: 'read' | 'write' | 'delete'
+  /** The same-tenant personas paired against the probe at the kernel's equal non-elevated peer tier. */
+  readonly peers: readonly string[]
+}
+
+/**
+ * Typed host facts of a `missing_role_restriction_premise` settlement, the same values its hint prints: the probe
+ * method, the host-ledger denial witness count, the resolver's first unresolved check, the write-side denial witnesses
+ * (count + deduplicated `METHOD <path template>` routes), the mounted repo's auto-guard miss reason, and the peer pivot.
+ */
+export interface RolePremiseGapFacts {
+  readonly kind: 'role_premise_gap'
+  readonly probeMethod: string
+  readonly denialWitnessCount: number
+  readonly unresolved: DynamicPremiseUnresolvedReason | null
+  readonly writeDenialWitnesses: number
+  readonly writeDenialRoutes: readonly string[]
+  /** Why the mounted repo auto-bound no route guard (`null`: bound, or no repo / fact view). */
+  readonly autoGuardUnresolved: string | null
+  readonly peerPivot: RolePremisePeerPivot | null
+}
+
+/** The grant exchange a re-anchored round could cite instead (`none`: the round recorded no eligible grant). */
+type GrantReanchor =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'in_window_grant'; readonly exchangeId: string }
+
+/**
+ * Factual comparisons between the grant exchange a kernel veto cites and the round's probe. The kernel's veto
+ * classifier and blast radius stay kernel-owned: these are its inputs as observed, never a second verdict.
+ */
+interface GrantVetoFacts {
+  readonly kind: 'grant_veto'
+  readonly citationScope: 'in_window' | 'run_wide'
+  readonly citedExchangeId: string
+  readonly grantActorIsProbePersona: boolean
+  readonly sameCredentialFingerprint: boolean
+  readonly grantTenantIsOwner: boolean
+  readonly reanchor: GrantReanchor
+}
+
+/** Object-binding facts of an anchor whose created object the kernel could not bind (ids and shapes, never values). */
+interface ObjectBindingGapFacts {
+  readonly kind: 'object_binding_gap'
+  /** 1-based step of the owner response the probe skipped (`null`: the round recorded none). */
+  readonly skippedOwnerResponseStep: number | null
+  /** The anchor root's id-keyed scalars as `key:shape:kind`. */
+  readonly anchorRootIds: readonly string[]
+  /** Static tail of a created `Location` the probe did not address (`null`: no `Location`). */
+  readonly locationStaticTail: string | null
+  readonly candidateIds: readonly string[]
+  readonly observedIds: readonly string[]
+}
+
+/** Settlement role slots the round left open, and declared personas the script used as role tags (exact set). */
+interface RoleSlotGapFacts {
+  readonly kind: 'role_slot_gap'
+  readonly origin: SlotOrigin
+  readonly missing: readonly string[]
+  readonly present: readonly string[]
+  /** Declared persona names a role slot carried verbatim (exact membership in the declared persona set). */
+  readonly personaCollisions: readonly string[]
+}
+
+/** The round named no protocol sub-oracle the registry resolves (`named`: the oracle / mode it did name). */
+type SubOracleUnresolved = { readonly gap: 'sub_oracle_unresolved'; readonly named: string }
+
+/** The 8 closed protocol-custody sub-gaps a resolved `protocol_state` sub-oracle's round can leave open. */
+export type ResolvedProtocolCustodySubGap =
+  | { readonly gap: 'role_arm_missing'; readonly role: string }
+  | { readonly gap: 'mint_missing'; readonly kinds: readonly string[] }
+  | { readonly gap: 'param_missing'; readonly name: string }
+  | { readonly gap: 'param_malformed'; readonly name: string }
+  | { readonly gap: 'token_custody'; readonly tamperKind: string }
+  | {
+      readonly gap: 'arm_target_mismatch'
+      readonly role: string
+      readonly expected: string
+      readonly observed: string
+    }
+  | { readonly gap: 'arm_order'; readonly early: string; readonly late: string }
+  | { readonly gap: 'credential_unbound'; readonly persona: string }
+
+/** The 9 closed protocol-custody sub-gaps: an unresolved sub-oracle carries none, the 8 others the resolved one. */
+type ProtocolCustodyGapFacts =
+  | {
+      readonly kind: 'protocol_custody_gap'
+      readonly subOracle: null
+      readonly subGap: SubOracleUnresolved
+    }
+  | {
+      readonly kind: 'protocol_custody_gap'
+      readonly subOracle: ProtocolStateOracleRequest['oracle']
+      readonly subGap: ResolvedProtocolCustodySubGap
+    }
+
+/**
+ * Why no recorded read bound as the baseline readback. A witness kind only: the reject code stays the kernel's
+ * `missing_baseline_readback_record`.
+ */
+interface BaselineReadbackUnboundFacts {
+  readonly kind: 'baseline_readback_unbound'
+  /** 1-based steps of the round's reads that were candidates for the baseline readback. */
+  readonly candidateReadSteps: readonly number[]
+  readonly failedPredicate:
+    | 'not_recorded'
+    | 'status_not_ok'
+    | 'not_a_read'
+    | 'not_before_action'
+    | 'route_mismatch'
+}
+
+/** Readback shape diff: the top-level keys the settlement expected vs the keys the readback carried. */
+interface ReadbackShapeDiffFacts {
+  readonly kind: 'readback_shape_diff'
+  readonly step: number
+  readonly expectedKeys: readonly string[]
+  readonly observedKeys: readonly string[]
+}
+
+/** A missing control leg, or the registered budget / timing boundary the round hit. */
+type ControlOrBudgetGap =
+  | { readonly gap: 'missing_leg'; readonly leg: 'anon' | 'outsider' | 'control' }
+  | {
+      readonly gap: 'budget_exhausted'
+      readonly ceiling: string
+      readonly used: number
+      readonly limit: number
+    }
+  | { readonly gap: 'timing_window'; readonly windowMs: number; readonly observedMs: number }
+
+interface ControlOrBudgetGapFacts {
+  readonly kind: 'control_or_budget_gap'
+  readonly gap: ControlOrBudgetGap
+}
+
+/**
+ * The tenant boundary a round's persona pair sat on the wrong side of (the reject code), and the route + mode that
+ * settles that topology instead: a same-tenant tenancy pair is RBAC, a cross-tenant RBAC denial is tenancy.
+ */
+export type TopologyPivot =
+  | {
+      readonly gap: 'same_tenant_not_cross_tenant'
+      readonly oracle: 'intra_tenant_rbac'
+      readonly mode: 'bfla'
+    }
+  | {
+      readonly gap: 'cross_tenant_denial_not_role_premise'
+      readonly oracle: 'cross_tenant_read'
+      readonly mode: 'read'
+    }
+  | {
+      readonly gap: 'cross_tenant_denial_not_role_premise'
+      readonly oracle: 'cross_tenant_write'
+      readonly mode: 'write' | 'delete'
+    }
+
+/** A tenancy / RBAC round whose persona pair the other family settles (attested personas + tenants, never bodies). */
+export interface TenancyTopologyGapFacts {
+  readonly kind: 'tenancy_topology_gap'
+  readonly pivot: TopologyPivot
+  readonly probePersona: string
+  readonly probeTenant: string | null
+  /** The round's other tenant-stamped personas on the pivot's side (same tenant, or another tenant) of the probe. */
+  readonly peers: readonly string[]
+}
+
+/**
+ * A `field_scope_rls` claim over a body no JSON `fieldPath` addresses: the 1-based steps of the `baseline` / `probe`
+ * reads whose body the broker held as raw non-UTF-8 bytes (`binaryCustody`), and the probe's recorded content type.
+ */
+export interface FieldScopeClaimGapFacts {
+  readonly kind: 'field_scope_claim_gap'
+  readonly binarySteps: readonly number[]
+  readonly contentType: string | null
+}
+
+/**
+ * A canary-less write whose causal transition the host could not arm: the named producer miss (a host token such as
+ * `owner_readback_missing`, never target text), the probe step, and the owner's tagged before / after read steps.
+ */
+interface CausalTransitionGapFacts {
+  readonly kind: 'causal_transition_gap'
+  readonly reason: string
+  /** 1-based step of the round's `role: 'probe'` write. */
+  readonly probeStep: number
+  /** 1-based steps of the `beforeRead` / `afterRead` reads another persona than the prober sent. */
+  readonly ownerReadSteps: readonly number[]
+}
+
+/**
+ * A read round that bound no private-read custody (no seed mint, adopted value or first-sight owner id): the owner's
+ * 2xx steps the probe could have addressed, the probe step, and how many `kovo.bind` values the round adopted.
+ */
+interface PrivateReadCustodyGapFacts {
+  readonly kind: 'private_read_custody_gap'
+  /** 1-based steps of non-probe 2xx exchanges a tenant-attributed persona other than the prober sent. */
+  readonly ownerResponseSteps: readonly number[]
+  /** 1-based step of the round's `role: 'probe'` exchange (`null`: none tagged). */
+  readonly probeStep: number | null
+  readonly adoptedValues: number
+}
+
+/** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
+interface UnwitnessedFacts {
+  readonly kind: 'unwitnessed'
+}
+
+/** Structured facts a rejecting round's settlement carries beside its rendered hint (`ProveRejectionDiff` witness). */
+export type RoundRejectFacts =
+  | RolePremiseGapFacts
+  | GrantVetoFacts
+  | ObjectBindingGapFacts
+  | RoleSlotGapFacts
+  | ProtocolCustodyGapFacts
+  | BaselineReadbackUnboundFacts
+  | ReadbackShapeDiffFacts
+  | ControlOrBudgetGapFacts
+  | TenancyTopologyGapFacts
+  | FieldScopeClaimGapFacts
+  | CausalTransitionGapFacts
+  | PrivateReadCustodyGapFacts
+  | UnwitnessedFacts
+
+export type RoundRejectKind = RoundRejectFacts['kind']
+
+function subGapLeaves(
+  g: ResolvedProtocolCustodySubGap,
+  leaf: (s: string) => string,
+): ResolvedProtocolCustodySubGap {
+  switch (g.gap) {
+    case 'arm_target_mismatch':
+      return { ...g, expected: leaf(g.expected), observed: leaf(g.observed) }
+    case 'role_arm_missing':
+    case 'mint_missing':
+    case 'param_missing':
+    case 'param_malformed':
+    case 'token_custody':
+    case 'arm_order':
+    case 'credential_unbound':
+      return g
+    default:
+      return assertNever(g, 'protocol custody sub-gap')
+  }
+}
+
+/**
+ * `facts` with every target-derived string leaf passed through `leaf` (the rejection boundary's mint scrub, redact and
+ * line ceiling). Host-minted ids, declared persona / role names and registered ceilings pass through unchanged.
+ */
+export function rejectFactsWithLeaves(
+  facts: RoundRejectFacts,
+  leaf: (s: string) => string,
+): RoundRejectFacts {
+  switch (facts.kind) {
+    case 'role_premise_gap':
+      return {
+        ...facts,
+        writeDenialRoutes: facts.writeDenialRoutes.map(leaf),
+        peerPivot: facts.peerPivot
+          ? { ...facts.peerPivot, route: leaf(facts.peerPivot.route) }
+          : null,
+      }
+    case 'object_binding_gap':
+      return {
+        ...facts,
+        anchorRootIds: facts.anchorRootIds.map(leaf),
+        locationStaticTail:
+          facts.locationStaticTail === null ? null : leaf(facts.locationStaticTail),
+        candidateIds: facts.candidateIds.map(leaf),
+        observedIds: facts.observedIds.map(leaf),
+      }
+    case 'protocol_custody_gap':
+      return facts.subOracle === null
+        ? { ...facts, subGap: { ...facts.subGap, named: leaf(facts.subGap.named) } }
+        : { ...facts, subGap: subGapLeaves(facts.subGap, leaf) }
+    case 'readback_shape_diff':
+      return {
+        ...facts,
+        expectedKeys: facts.expectedKeys.map(leaf),
+        observedKeys: facts.observedKeys.map(leaf),
+      }
+    case 'field_scope_claim_gap':
+      return { ...facts, contentType: facts.contentType === null ? null : leaf(facts.contentType) }
+    case 'tenancy_topology_gap':
+    case 'grant_veto':
+    case 'role_slot_gap':
+    case 'baseline_readback_unbound':
+    case 'control_or_budget_gap':
+    case 'causal_transition_gap':
+    case 'private_read_custody_gap':
+    case 'unwitnessed':
+      return facts
+    default:
+      return assertNever(facts, 'round reject facts')
+  }
+}
+
+/**
+ * A settlement result with its typed witness family attached beside the hint (never inside it). A confirmation carries
+ * no reject witness: `facts` attach only to a rejection, and `null` facts leave the result unchanged.
+ */
+export const withRejectFacts = <R extends { readonly confirmed: boolean }>(
+  result: R,
+  facts: RoundRejectFacts | null,
+): R | (R & { readonly facts: RoundRejectFacts }) =>
+  facts === null || result.confirmed ? result : { ...result, facts }

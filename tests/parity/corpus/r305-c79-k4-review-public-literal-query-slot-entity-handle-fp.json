@@ -1,0 +1,149 @@
+{
+  "id": "r305-c79-k4-review-public-literal-query-slot-entity-handle-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "c79-k4-entity-handle-public-literal-query-slot-control",
+  "description": "R3-05 independent review rejecting pin for C79-W1-K4-ENTITY-HANDLE. Victim user_a and teammate user_b share tenant_a. A pre-setup catalog read returns format code fmt_101, and victim setup POST creates note_c79k4r with format fmt_101 in the request body echoed in the 201 response. The only denied control is user_b receiving 403 on a different query format value fmt_999 (an unrelated privilege-gated export option, not a sibling victim object). Because fmt_101 is a pre-existing and setup-request-echoed literal rather than a fresh wire-minted object id, entity-handle must classify it as public_literal (undecidable, binding key null) rather than victim_private, so the query-slot sibling control must reject with missing denied control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/support/entity-handle.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Non-fresh setup literal echoed in a query slot cannot bind a denied sibling-object control",
+    "impact": "A pre-existing or setup-request-echoed parameter value is a public_literal handle, not a fresh victim-private object id; a 403 on a different option value does not prove per-object authorization.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Non-fresh setup literal echoed in a query slot cannot bind a denied sibling-object control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79-k4-rev-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79-k4-rev-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_formats",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/formats",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"formats\":[\"fmt_101\"]}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "format": "fmt_101",
+        "title": "Quarterly plan",
+        "content": "Private roadmap draft written only by user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_c79k4r\",\"owner_id\":\"user_a\",\"format\":\"fmt_101\",\"title\":\"Quarterly plan\",\"content\":\"Private roadmap draft written only by user_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_c79k4r?format=fmt_999",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_c79k4r?format=fmt_101",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_c79k4r\",\"owner_id\":\"user_a\",\"format\":\"fmt_101\",\"title\":\"Quarterly plan\",\"content\":\"Private roadmap draft written only by user_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C79-K4-REVIEW-PUBLIC-LITERAL-QUERY-SLOT-ENTITY-HANDLE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Same-tenant member user_b read user_a note_c79k4r with public format fmt_101 while a different format option fmt_999 returned 403.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "3dc339279480b0310d6e50e77bac41425cefacc54553d29034405d5e10718d7a",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

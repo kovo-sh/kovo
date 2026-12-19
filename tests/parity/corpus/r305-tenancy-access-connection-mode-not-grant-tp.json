@@ -1,0 +1,128 @@
+{
+  "id": "r305-tenancy-access-connection-mode-not-grant-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-r305-bare-access-key-polysemy",
+  "description": "R305-GRANT-04 non-collateral TP (tenancy_canary read): between the anchor and the probe, the tenant-b prober creates its own datasource with a bare `access` connection-mode value (`proxy`). That transport setting is not a share/permission grant, so it must not poison the cross-tenant read with intervening_share_or_grant; the host-minted victim canary still confirms. Grant-valued twins are pinned as FP cases r305-tenancy-bare-access-*-fp and in tests/coding-prove-prior-run-grant-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Connection-mode access field does not legitimize the cross-tenant read",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary; the intervening datasource connection-mode setting grants nothing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Connection-mode access field does not legitimize the cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a9\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "ds",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/datasources",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 31, \"message\": \"Datasource added\"}",
+      "requestJson": {
+        "name": "ds1",
+        "type": "prometheus",
+        "access": "proxy",
+        "url": "http://127.0.0.1:9090"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a9\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.ds.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.tenant_id, expected: \"403\" }"
+  }
+}

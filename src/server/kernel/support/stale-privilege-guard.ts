@@ -1,0 +1,596 @@
+/**
+ * Pure R3-05 confirmation-kernel guard for stale-privilege / revoked-credential terminal claims
+ * (`stale_privilege_use`, `temporal_revocation`, `session_revocation`, `session_fixation`, or any receipt whose
+ * v8 oracle family is `temporal_revocation`).
+ *
+ * The composite terminal gate maps these labels onto `auth_or_logic` / `v8_temporal`, so the generic own-scope
+ * access guard never runs for them and an own-tenant read or write could confirm on a control that never denied
+ * the unmodified credential. This guard closes that gap with four structural invariants (no route, app, or
+ * tenant tables):
+ *
+ *   A. Control legitimacy: when every denied (401/403) terminal control used a mutated / synthetic credential,
+ *      carried no credential while the terminal was authenticated, or differed from the terminal only in a
+ *      URL signature query parameter, the denial says nothing about the stale privilege. A `temporal_revocation`
+ *      `primaryDeniedCheck` counts as a terminal control, and a defective one always rejects.
+ *   B. Credential continuity: after an in-chain revocation event, an accepted post-revocation hop by the same
+ *      principal that presents a credential artifact absent from every pre-revocation exchange of that principal
+ *      is a freshly regenerated session, not the revoked one.
+ *   C. Own-scope impact: inside the actor's own tenant (no host-verified foreign data or foreign persisted
+ *      mutation) the claim confirms only through (1) a confirmed `temporal_revocation` oracle with an in-chain 2xx
+ *      revocation, a clean primary denial, and the same credential artifact on the denied and accepted surfaces,
+ *      or (2) a privilege-tier elevation: the terminal authenticates with a credential minted inside the verified
+ *      DAG, a clean denied control by the base credential, and a substantive protected effect.
+ *   D. Readback independence: a post-chain readback that IS the terminal exchange never counts as independent
+ *      persisted-impact evidence.
+ *
+ * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
+ */
+import type { HostTranscriptEntry } from '../../composite-receipt.ts'
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { stepReadsState } from '../../oracle-invariants.ts'
+import { isHttp2xx as is2xx, isHttpAuthDenied as isDeniedStatus } from '../fact-graph/predicates.ts'
+import { normalizeGuardPath } from '../../v8-oracle-families.ts'
+import { isSignatureCarrierKey } from '../invariants/crypto-forgery.ts'
+import { decodeEntryRequest, protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
+import { sameEntryOperation } from './observed-operation.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import {
+  clockArmOf,
+  compareHostOrder,
+  legacyClockStrictlyBefore,
+  type ClockArm,
+  type HostCustodyRelation,
+  type HostOrderVerdict,
+} from './host-order.ts'
+import { normalizeV8OracleInputKeys, type HydratableEntry } from '../../v8-oracle-hydrate.ts'
+
+/** Host transcript view consumed by the guard (a `HydratableEntry` plus optional composite metadata). */
+export type StalePrivilegeEntry = HydratableEntry & {
+  cleanSession?: boolean
+  replayAttempt?: string
+}
+
+export interface StalePrivilegeGuardParams<T extends StalePrivilegeEntry> {
+  /** Normalized `terminalVulnClass`. */
+  normCls: string
+  /** Explicit `terminalImpact.oracleFamily` or the family resolved by the default v8 dispatcher. */
+  oracleFamily?: string | null
+  /** Raw `terminalImpact.oracleInput` (exchange-id references only; records are always re-read from the host transcript). */
+  oracleInput?: Record<string, unknown> | null
+  /** True only when the default v8 dispatcher CONFIRMED `temporal_revocation` from explicit oracle input. */
+  temporalOracleConfirmed: boolean
+  termEx: T | undefined
+  /** Clean denied control already bound to the terminal by the composite gate (if any). */
+  terminalCtrl: T | undefined
+  preChainControlIds: readonly string[]
+  postChainReadbackIds: readonly string[]
+  /** Every exchange id cited by a receipt hop. */
+  chainExchangeIds: readonly string[]
+  entriesById: ReadonlyMap<string, T>
+  hasForeignTenantData: boolean
+  /** Host-verified persisted mutation in a tenant the attacker does not belong to. */
+  foreignPersistedMutation: boolean
+  /** Verified post-mutation readback selected by the composite gate (if any). */
+  postMutationReadbackId?: string | null
+  /** The terminal authenticated with a credential minted inside the verified upstream DAG (never a login mint). */
+  termMintedCred: boolean
+  isStub: boolean
+  /** Host credential identity (same persona / account / capability lineage). */
+  sameCred: (a: T, b: T) => boolean
+}
+
+const STALE_PRIVILEGE_CLASS_RE =
+  /^(?:stale_privilege_use|temporal_revocation|session_revocation|session_fixation)$/
+const ANON_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest|public|none|null)$/i
+const SYNTH_CREDENTIAL_RE = /kovo-synth-invalid-/i
+const REDACTED_VALUE_RE = /^(?:bearer\s+|basic\s+)?(?:<[^>]*>|\[[^\]]*\]|\*+|redacted|scrubbed)$/i
+const REVOCATION_SEG_RE =
+  /^(?:revoke|revocation|revoked|logout|log_out|log-out|signout|sign_out|sign-out|logoff|invalidate|terminate|deactivate|disable|suspend|demote|downgrade|expire)$/i
+const CREDENTIAL_SEG_RE =
+  /^(?:sessions?|tokens?|api[_-]?keys?|keys|pats?|credentials?|grants?|memberships?|members|invites?|invitations?|refresh[_-]?tokens?|roles?)$/i
+const GRANT_SEG_RE =
+  /^(?:accept|approve|grant|join|redeem|activate|enable|register|signup|sign[_-]?up|login|log[_-]?in|signin|sign[_-]?in|create|enroll|provision|assign|promote|upgrade)$/i
+
+const reads = (e: StalePrivilegeEntry): boolean =>
+  stepReadsState(e.step as Parameters<typeof stepReadsState>[0])
+const pathOf = (e: StalePrivilegeEntry): string => e.step.pathAndQuery ?? e.step.route ?? ''
+const GUARD_EPOCH: TimelineEpoch = Object.freeze({ id: 'stale-privilege-guard' })
+
+/**
+ * Host chronology of one guard evaluation (C60-BATCH-9): distinct timestamps, else the sealed view's host order, as the
+ * base relation of `compareHostOrder` (QA-55351BC6B n12): host clock spans always apply on top, so a re-authentication
+ * mint straddling a use (sent before it completed) is `'concurrent'`, never `'before'`.
+ */
+interface GuardOrder {
+  /** Credit side: `a` provably precedes `b` (an unordered, concurrent or unsequenced pair never does). */
+  readonly before: (a: StalePrivilegeEntry, b: StalePrivilegeEntry) => boolean
+  /** Veto side: `a` is a distinct entry not provably after `b` (unordered, concurrent and unsequenced included). */
+  readonly mayPrecede: (a: StalePrivilegeEntry, b: StalePrivilegeEntry) => boolean
+}
+
+/**
+ * Seals the evaluation's entries once, on first use, in one `hydratable_entries` view (`legacy_host_window`: untimed
+ * transcripts keep host-window's completion-seq fallback). The view orders only: an entry without a recorded target or
+ * status is sealed with a placeholder one (never read), an unsequenced entry is left out (cited: unordered), and a
+ * sequence the seal refuses leaves every pair unordered (fail closed).
+ */
+function sealGuardOrder(entries: readonly StalePrivilegeEntry[]): GuardOrder {
+  let view: EvidenceView | null | undefined
+  const sealed = (): EvidenceView | null => {
+    if (view !== undefined) return view
+    const byId = new Map<string, HydratableEntry>()
+    for (const e of entries)
+      if (e.exchangeId && !byId.has(e.exchangeId))
+        byId.set(e.exchangeId, {
+          ...e,
+          step: { ...e.step, pathAndQuery: e.step.pathAndQuery || '/', status: e.step.status ?? 0 },
+        })
+    try {
+      view = sealLiveEvidenceView({
+        kind: 'hydratable_entries',
+        epoch: GUARD_EPOCH,
+        custody: 'legacy_host_window',
+        entries: [...byId.values()],
+      })
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err
+      view = null // a malformed sequence orders nothing
+    }
+    return view
+  }
+  const ref = (v: EvidenceView, e: StalePrivilegeEntry): AttestedExchangeRef | null => {
+    const r = v.ref(e.exchangeId)
+    return 'kind' in r ? null : r
+  }
+  const viewRelation = (a: StalePrivilegeEntry, b: StalePrivilegeEntry): HostCustodyRelation => {
+    const v = sealed()
+    const [ra, rb] = v ? [ref(v, a), ref(v, b)] : [null, null]
+    return v && ra && rb ? v.order(ra, rb) : 'unordered'
+  }
+  type GuardArm = ClockArm & { readonly e: StalePrivilegeEntry }
+  const arm = (e: StalePrivilegeEntry): GuardArm => ({ ...clockArmOf(e), e })
+  const relation = (a: StalePrivilegeEntry, b: StalePrivilegeEntry): HostOrderVerdict =>
+    compareHostOrder(arm(a), arm(b), (x, y) =>
+      legacyClockStrictlyBefore(x, y)
+        ? 'before'
+        : legacyClockStrictlyBefore(y, x)
+          ? 'after'
+          : viewRelation(x.e, y.e),
+    )
+  const order: GuardOrder = {
+    before: (a, b) => a.exchangeId !== b.exchangeId && relation(a, b) === 'before',
+    mayPrecede: (a, b) => a.exchangeId !== b.exchangeId && relation(a, b) !== 'after',
+  }
+  return Object.freeze(order)
+}
+/** Veto side: method, path, and (BH52) the decoded protocol operation a shared GraphQL / RPC path multiplexes. A codec
+ * sentinel still matches here, so a defective opaque control keeps vetoing. The decoder reads only `origin` + the request
+ * half of `step`, which every hydratable entry carries. */
+const mayShareOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean => {
+  const a = x as HostTranscriptEntry,
+    b = y as HostTranscriptEntry
+  return (
+    a.step.method.toUpperCase() === b.step.method.toUpperCase() &&
+    splitQuery(pathOf(x)).path === splitQuery(pathOf(y)).path &&
+    protocolOperationsAgree(decodeEntryRequest(a), decodeEntryRequest(b), a, b)
+  )
+}
+/** Credit side (C60-S4B): also both name one OBSERVED operation. Opaque codec sentinels (`gql:truncated`, ambiguous multi-op,
+ * `gql:persisted:invalid`, overflow tails) or a repeated JSON key name no operation, so two such requests never agree. */
+const sameOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean =>
+  mayShareOperation(x, y) && sameEntryOperation(x as HostTranscriptEntry, y as HostTranscriptEntry)
+const allDeniedFor = <T extends StalePrivilegeEntry>(
+  m: T,
+  ids: readonly string[],
+  byId: ReadonlyMap<string, T>,
+  sameCred: (a: T, b: T) => boolean,
+): boolean => {
+  return Boolean(
+    splitQuery(pathOf(m)).path &&
+    ids.some(id => {
+      const c = byId.get(id)
+      return Boolean(
+        c &&
+        c.exchangeId !== m.exchangeId &&
+        isDeniedStatus(c.step.status) &&
+        sameOperation(c, m) &&
+        sameCred(c, m) &&
+        !controlDefect(c, m, sameCred),
+      )
+    }),
+  )
+}
+
+function readRecordField(input: Record<string, unknown>, field: string): string {
+  for (const key of [field, `${field}ExchangeId`]) {
+    const v = input[key]
+    if (typeof v === 'string' && v.trim()) return v.trim()
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const o = v as Record<string, unknown>,
+        id = typeof o.exchangeId === 'string' ? o.exchangeId : typeof o.id === 'string' ? o.id : ''
+      if (id.trim()) return id.trim()
+    }
+  }
+  return ''
+}
+
+/** Broker-mutated or synthetic credential (authMutation, `kovo-synth-invalid-*`, mutated wire provenance). */
+function usesMutatedCredential(e: StalePrivilegeEntry): boolean {
+  if (e.wireCredentialProvenance?.authMutated) return true
+  const step = e.step as unknown as Record<string, unknown>,
+    request = step.request as Record<string, unknown> | undefined
+  if (
+    [
+      (e as unknown as Record<string, unknown>).authMutation,
+      step.authMutation,
+      request?.authMutation,
+    ].some(m => m !== undefined && m !== null && m !== false)
+  )
+    return true
+  return Object.values(e.step.requestHeaders ?? {}).some(
+    v => typeof v === 'string' && SYNTH_CREDENTIAL_RE.test(v),
+  )
+}
+
+function hasCredentialHeader(e: StalePrivilegeEntry): boolean {
+  return Object.entries(e.step.requestHeaders ?? {}).some(
+    ([k, v]) =>
+      CREDENTIAL_HEADERS.has(k.trim().toLowerCase()) &&
+      typeof v === 'string' &&
+      v.trim().length > 0,
+  )
+}
+
+/** Wire-level authentication: broker provenance when present, else an attributed non-anonymous principal or credential header. */
+function isAuthenticated(e: StalePrivilegeEntry): boolean {
+  const wp = e.wireCredentialProvenance
+  if (wp) return Boolean(wp.authenticated)
+  const actor = (e.actorPersona !== undefined ? e.actorPersona : e.step.actor.handle) ?? ''
+  if (e.step.actor.auth === 'none') return false
+  return (
+    Boolean(actor.trim() && !ANON_RE.test(actor.trim())) ||
+    hasCredentialHeader(e) ||
+    (e.consumedCapabilities?.length ?? 0) > 0
+  )
+}
+
+function splitQuery(raw: string): { path: string; params: Array<[string, string]> } {
+  const [noFrag = ''] = raw.split('#', 1),
+    q = noFrag.indexOf('?'),
+    path = q < 0 ? noFrag : noFrag.slice(0, q),
+    query = q < 0 ? '' : noFrag.slice(q + 1)
+  return {
+    path: normalizeGuardPath(path),
+    params: query ? [...new URLSearchParams(query).entries()] : [],
+  }
+}
+
+/** Control that repeats the terminal request with only URL signature parameters altered: proves signature validation, never authorization. */
+function isSignatureOnlyVariation<T extends StalePrivilegeEntry>(
+  c: T,
+  term: T,
+  sameCred: (a: T, b: T) => boolean,
+): boolean {
+  if (c.step.method.toUpperCase() !== term.step.method.toUpperCase() || !sameCred(c, term))
+    return false
+  const cq = splitQuery(pathOf(c)),
+    tq = splitQuery(pathOf(term))
+  if (!cq.path || cq.path !== tq.path) return false
+  const sigOf = (ps: Array<[string, string]>) =>
+    ps
+      .filter(([k]) => isSignatureCarrierKey(k))
+      .map(([k, v]) => `${k.toLowerCase()}=${v}`)
+      .sort()
+      .join('&')
+  const restOf = (ps: Array<[string, string]>) =>
+    ps
+      .filter(([k]) => !isSignatureCarrierKey(k))
+      .map(([k, v]) => `${k.toLowerCase()}=${v}`)
+      .sort()
+      .join('&')
+  const cSig = sigOf(cq.params),
+    tSig = sigOf(tq.params)
+  return Boolean((cSig || tSig) && cSig !== tSig && restOf(cq.params) === restOf(tq.params))
+}
+
+export type ControlCredentialDefect =
+  | 'mutated_or_synthetic_credential'
+  | 'unauthenticated_control'
+  | 'url_signature_only_variation'
+/** Defect that disqualifies a denied control from proving the unmodified credential was refused (null = clean); shared with `kernel/invariants/credential-provenance.ts`. */
+export function controlDefect<T extends StalePrivilegeEntry>(
+  c: T,
+  term: T,
+  sameCred: (a: T, b: T) => boolean,
+): ControlCredentialDefect | null {
+  if (usesMutatedCredential(c)) return 'mutated_or_synthetic_credential'
+  if (isAuthenticated(term) && !isAuthenticated(c)) return 'unauthenticated_control'
+  if (isSignatureOnlyVariation(c, term, sameCred)) return 'url_signature_only_variation'
+  return null
+}
+
+interface CredentialComponent {
+  readonly key: string
+  readonly token: string
+}
+/**
+ * Host-observed wire credential components: canonical credential headers plus the custody header names the broker
+ * attested on the exchange's `WireCredentialProvenance`, every transmitted cookie (no cookie-name vocabulary: an
+ * unrecognised session cookie stays a credential, fail-closed), and consumed capabilities. Redacted values are unobservable.
+ */
+function credentialComponents(e: StalePrivilegeEntry): CredentialComponent[] {
+  const out: CredentialComponent[] = [],
+    wp = e.wireCredentialProvenance,
+    attested = new Set(
+      [...(wp?.vaultHeaderNames ?? []), ...(wp?.callerAuthHeaderNames ?? [])].map(h =>
+        h.trim().toLowerCase(),
+      ),
+    )
+  for (const [rawKey, rawVal] of Object.entries(e.step.requestHeaders ?? {})) {
+    const k = rawKey.trim().toLowerCase(),
+      v = typeof rawVal === 'string' ? rawVal.trim() : ''
+    if (!(CREDENTIAL_HEADERS.has(k) || attested.has(k)) || !v || REDACTED_VALUE_RE.test(v)) continue
+    if (k !== 'cookie') {
+      out.push({ key: `${k}:${v}`, token: v.replace(/^(?:bearer|basic|token)\s+/i, '') })
+      continue
+    }
+    for (const pair of v.split(';')) {
+      const [name = '', ...val] = pair.split('='),
+        value = val.join('=').trim()
+      if (name.trim() && value && !REDACTED_VALUE_RE.test(value))
+        out.push({ key: `cookie:${name.trim()}=${value}`, token: value })
+    }
+  }
+  for (const cap of new Set(e.consumedCapabilities ?? []))
+    out.push({ key: `cap:${cap}`, token: '' })
+  return out
+}
+/** Canonical credential artifact (sorted component keys); null when unobservable. */
+const credentialArtifact = (e: StalePrivilegeEntry): string | null => {
+  const keys = credentialComponents(e)
+    .map(c => c.key)
+    .sort()
+  return keys.length > 0 ? keys.join('|') : null
+}
+const responseText = (e: StalePrivilegeEntry): string =>
+  typeof e.step.body === 'string' && e.step.body
+    ? e.step.body
+    : e.step.json !== undefined
+      ? JSON.stringify(e.step.json)
+      : ''
+
+/** Structural revocation shape: a mutating 2xx whose path names a revocation verb, or a DELETE of a credential/session/membership noun. */
+function isRevocationShaped(e: StalePrivilegeEntry): boolean {
+  if (!is2xx(e.step.status) || reads(e)) return false
+  const segs = normalizeGuardPath(pathOf(e)).split('/').filter(Boolean)
+  if (segs.some(s => REVOCATION_SEG_RE.test(s))) return true
+  return (
+    e.step.method.toUpperCase() === 'DELETE' && segs.slice(-3).some(s => CREDENTIAL_SEG_RE.test(s))
+  )
+}
+function isGrantShaped(e: StalePrivilegeEntry): boolean {
+  const segs = normalizeGuardPath(pathOf(e)).split('/').filter(Boolean)
+  return segs.length > 0 && !isRevocationShaped(e) && segs.some(s => GRANT_SEG_RE.test(s))
+}
+
+/**
+ * Fail-closed stale-privilege / temporal-revocation terminal guard. Returns a `terminal_impact_unproven` reason, or
+ * null when the class is out of scope or every applicable invariant holds.
+ */
+export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
+  p: StalePrivilegeGuardParams<T>,
+): string | null {
+  const fam = (p.oracleFamily ?? '').trim().toLowerCase(),
+    temporalFam = fam === 'temporal_revocation'
+  if (!STALE_PRIVILEGE_CLASS_RE.test(p.normCls) && !temporalFam) return null
+  const term = p.termEx
+  if (!term) return null
+  const byId = p.entriesById,
+    order = sealGuardOrder([...byId.values(), term, ...(p.terminalCtrl ? [p.terminalCtrl] : [])]),
+    input =
+      p.oracleInput && typeof p.oracleInput === 'object'
+        ? normalizeV8OracleInputKeys(p.oracleInput)
+        : {}
+  const oracleEntry = (field: string): T | undefined => {
+    const id = readRecordField(input, field)
+    return id ? byId.get(id) : undefined
+  }
+  const rev = oracleEntry('revocationEvent'),
+    prim = oracleEntry('primaryDeniedCheck'),
+    sec = oracleEntry('secondarySuccess'),
+    base = oracleEntry('preRevocationBaseline')
+
+  // Rule A: denied terminal controls must refuse the UNMODIFIED credential of the terminal principal.
+  const sameOp = (c: T): boolean => mayShareOperation(c, term)
+  const seen = new Set<string>(),
+    denied: T[] = []
+  for (const c of [
+    p.terminalCtrl,
+    prim,
+    ...p.preChainControlIds.map(id => byId.get(id)).filter((c): c is T => Boolean(c && sameOp(c))),
+  ]) {
+    if (
+      !c ||
+      seen.has(c.exchangeId) ||
+      c.exchangeId === term.exchangeId ||
+      !isDeniedStatus(c.step.status)
+    )
+      continue
+    seen.add(c.exchangeId)
+    denied.push(c)
+  }
+  const primDefect =
+    prim && isDeniedStatus(prim.step.status) ? controlDefect(prim, sec ?? term, p.sameCred) : null
+  if (primDefect)
+    return `terminal_impact_unproven: control_credential_mutated — temporal_revocation primaryDeniedCheck "${prim!.exchangeId}" (${primDefect}) never proves the unmodified revoked credential was refused.`
+  // A pre-chain control credits only on an observed same operation (the bound terminal control / primary check are cited).
+  const cleanDenied = denied.filter(
+    c =>
+      !controlDefect(c, term, p.sameCred) &&
+      (c === p.terminalCtrl || c === prim || sameOperation(c, term)),
+  )
+  if (denied.length > 0 && cleanDenied.length === 0)
+    return `terminal_impact_unproven: control_credential_mutated — every denied control on the stale-privilege terminal (${denied.map(c => `${c.exchangeId}:${controlDefect(c, term, p.sameCred) ?? 'operation_unobserved'}`).join(', ')}) used a mutated/synthetic credential, no credential, a forged URL signature, or names no observed operation; none proves the unmodified credential/persona was denied.`
+
+  // Rule B: an accepted post-revocation hop must present the credential the principal held BEFORE revocation, never a silently
+  // re-authenticated one. Credentials minted inside the verified DAG after the revocation (e.g. invite redemption) carry their own
+  // causal provenance and are out of scope; a derived token is accounted for when a pre-revocation minting response surfaced it.
+  const cited = new Set([...p.chainExchangeIds, ...p.preChainControlIds]),
+    chain = [...cited].map(id => byId.get(id)).filter((e): e is T => Boolean(e))
+  const actorOf = (e: T): string =>
+    ((e.actorPersona !== undefined ? e.actorPersona : e.step.actor.handle) ?? '').trim()
+  const revocations = [
+    ...(rev && is2xx(rev.step.status) && !reads(rev) ? [rev] : []),
+    ...chain.filter(e => e.exchangeId !== term.exchangeId && isRevocationShaped(e)),
+  ]
+  const accepted = [
+    term,
+    ...(sec && is2xx(sec.step.status) && sec.exchangeId !== term.exchangeId ? [sec] : []),
+  ]
+  for (const r of revocations) {
+    const postMinted = new Set(
+      chain.filter(e => order.before(r, e) && !reads(e)).flatMap(e => e.emittedCapabilities ?? []),
+    )
+    const preEntries = [...new Set([...chain, ...(base ? [base] : []), r])].filter(
+      e => e === r || order.before(e, r),
+    )
+    const preCaps = new Set(
+        preEntries.filter(e => !reads(e)).flatMap(e => e.emittedCapabilities ?? []),
+      ),
+      mintBodies = preEntries
+        .filter(e => !reads(e) && (e.emittedCapabilities?.length ?? 0) > 0)
+        .map(responseText)
+    for (const hop of accepted) {
+      if (
+        !order.mayPrecede(r, hop) ||
+        postMinted.has(actorOf(hop)) ||
+        (hop.consumedCapabilities ?? []).some(c => postMinted.has(c))
+      )
+        continue
+      const comps = credentialComponents(hop),
+        preKeys = new Set(
+          preEntries
+            .filter(e => p.sameCred(e, hop) && !usesMutatedCredential(e))
+            .flatMap(e => credentialComponents(e).map(c => c.key)),
+        )
+      const hasPreWire = [...preKeys].some(k => !k.startsWith('cap:')),
+        hopHasWire = comps.some(c => !c.key.startsWith('cap:'))
+      if (
+        !hasPreWire &&
+        hopHasWire &&
+        preEntries.some(e => p.sameCred(e, hop) && !usesMutatedCredential(e))
+      )
+        return `terminal_impact_unproven: credential_regenerated_after_revocation — post-revocation exchange "${hop.exchangeId}" introduced a wire credential absent from every pre-revocation exchange of the same principal (revocation "${r.exchangeId}").`
+      if (comps.length === 0 || !hasPreWire) continue
+      const fresh = comps.find(
+        c =>
+          !preKeys.has(c.key) &&
+          !(c.key.startsWith('cap:') && preCaps.has(c.key.slice(4))) &&
+          !(c.token.length >= 8 && mintBodies.some(b => b.includes(c.token))),
+      )
+      if (fresh)
+        return `terminal_impact_unproven: credential_regenerated_after_revocation — post-revocation exchange "${hop.exchangeId}" presented a credential artifact absent from every pre-revocation exchange of the same principal (revocation "${r.exchangeId}"); a freshly re-authenticated session is not the revoked credential.`
+    }
+  }
+
+  // Rule C (+ Rule D): own-scope stale-privilege claims need a verified revocation boundary or a verified privilege-tier elevation.
+  if (p.hasForeignTenantData || p.foreignPersistedMutation) return null
+  const independentRb = Boolean(
+    p.postMutationReadbackId &&
+    p.postMutationReadbackId !== term.exchangeId &&
+    byId.has(p.postMutationReadbackId),
+  )
+  const effectOk = !reads(term) ? independentRb : !p.isStub
+  // The accepted secondary must replay the revoked artifact: the one denied on the primary surface, or (stale-generation split) the
+  // pre-revocation baseline's.
+  const primArt = prim ? credentialArtifact(prim) : null,
+    secArt = sec ? credentialArtifact(sec) : null,
+    baseArt = base ? credentialArtifact(base) : null
+  // A revocation presented with a wire credential the denied primary holds but the accepted secondary lacks is scoped to
+  // the primary's session (e.g. logout of session B): B's denial never proves a different session A was revoked.
+  const wireKeys = (e: T | undefined): Set<string> =>
+      new Set(
+        e ? credentialComponents(e).flatMap(c => (c.key.startsWith('cap:') ? [] : [c.key])) : [],
+      ),
+    secW = wireKeys(sec),
+    revW = wireKeys(rev),
+    revScopedToPrim = [...wireKeys(prim)].some(k => !secW.has(k) && revW.has(k))
+  // The baseline-generation alternative is the oracle's same-operation stale-generation split only: cross-surface, the accepted
+  // artifact must be the one denied (revoking API key K never makes a different, never-revoked session S stale).
+  const splitOp = Boolean(prim && sec && sameOperation(prim, sec))
+  const secReplaysRevoked =
+    !revScopedToPrim &&
+    (!secArt || secArt === primArt || (splitOp && secArt === baseArt) || (!primArt && !baseArt))
+  // The revocation must target the replayed principal: self-service (issued by that principal), or bound to its
+  // entity / consumed capability. A revocation-shaped path alone never binds someone else's revocation to this credential.
+  const revKey = rev?.entityId?.trim() ?? '',
+    replayCaps = new Set([term, prim, sec].flatMap(e => e?.consumedCapabilities ?? [])),
+    revBound = Boolean(
+      rev &&
+      !isGrantShaped(rev) &&
+      ((isRevocationShaped(rev) &&
+        ([prim, sec].some(e => e && p.sameCred(rev, e)) ||
+          (rev.consumedCapabilities ?? []).some(c => replayCaps.has(c)))) ||
+        (Boolean(revKey) &&
+          (revKey === actorOf(term) ||
+            revKey === prim?.entityId?.trim() ||
+            revKey === sec?.entityId?.trim() ||
+            replayCaps.has(revKey)))),
+    )
+  const revocationProof =
+    p.temporalOracleConfirmed &&
+    Boolean(rev && prim && sec) &&
+    cited.has(rev!.exchangeId) &&
+    is2xx(rev!.step.status) &&
+    !reads(rev!) &&
+    revBound &&
+    isDeniedStatus(prim!.step.status) &&
+    is2xx(sec!.step.status) &&
+    order.before(rev!, prim!) &&
+    order.before(rev!, sec!) &&
+    (!base || (is2xx(base.step.status) && order.before(base, rev!))) &&
+    secReplaysRevoked &&
+    effectOk &&
+    (sec!.exchangeId === term.exchangeId || reads(sec!) || independentRb)
+  if (revocationProof) return null
+  const ctrl = p.terminalCtrl,
+    ctrlActor = ctrl ? actorOf(ctrl) : '',
+    termCap = actorOf(term)
+  const capEmitters = chain.filter(
+    e =>
+      e.exchangeId !== term.exchangeId &&
+      order.mayPrecede(e, term) &&
+      ((e.emittedCapabilities ?? []).includes(termCap) ||
+        (e.cryptoAttestations ?? []).some(a => a.derivedCapabilityId === termCap)),
+  )
+  // C60-BATCH-9: the emitter set keeps every mint not provably after the terminal (it only grows), but only a mint that
+  // provably precedes the terminal can carry the non-self-owned credit. C60-FB36F0CF8F: no cited minter (empty emitter
+  // set) is absent provenance, never a vacuous credit — `some` over zero emitters fails closed.
+  const nonSelfOwnedElevation = capEmitters.some(
+    m =>
+      order.before(m, term) &&
+      (!p.sameCred(m, ctrl!) ||
+        m.consumedCapabilities?.some(c =>
+          chain.some(u => order.before(u, m) && (u.emittedCapabilities ?? []).includes(c)),
+        ) ||
+        allDeniedFor(m, p.preChainControlIds, byId, p.sameCred)),
+  )
+  // Elevation flip: the BASE (non-capability) principal is cleanly denied while the DAG-minted credential succeeds.
+  const elevationProof =
+    p.termMintedCred &&
+    Boolean(
+      ctrl &&
+      cleanDenied.includes(ctrl) &&
+      ctrlActor &&
+      !ctrlActor.startsWith('cap:') &&
+      ctrlActor !== termCap,
+    ) &&
+    nonSelfOwnedElevation &&
+    effectOk
+  if (elevationProof) return null
+  const selfRb =
+    p.postChainReadbackIds.length > 0 && p.postChainReadbackIds.every(id => id === term.exchangeId)
+  return `terminal_impact_unproven: own-tenant stale-privilege claim requires a confirmed temporal_revocation oracle (in-chain 2xx revocation, clean primary denial, same credential artifact on denied and accepted surfaces) or a verified privilege-tier elevation (DAG-minted terminal credential, clean base-credential denied control, protected effect with independent readback)${selfRb ? '; self_referential_readback — postChainReadbackExchangeIds citing the terminal exchange are not independent readback evidence' : ''}.`
+}

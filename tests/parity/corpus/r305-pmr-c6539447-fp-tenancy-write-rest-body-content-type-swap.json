@@ -1,0 +1,131 @@
+{
+  "id": "r305-pmr-c6539447-fp-tenancy-write-rest-body-content-type-swap",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-rest-body-content-type-parity",
+  "description": "Independent R3-05 review bypass pin for pmr-c653944758e6 (`tenancy-visibility.ts`): a REST write probe (`PATCH /api/v1/notes/note_7Kq2xV9mPz4R`) succeeds under `content-type: application/json` on a publicly writable endpoint that only enforces a JSON media-type / CSRF guard returning 403 for `text/plain`. The anonymous control sends a distinct unambiguous JSON body (`{\"title\":\"other\"}`) under `content-type: text/plain` and receives 403. Because `sameBodyReading` previously enforced `content-type` parity on REST only when `ra.text === rb.text`, any distinct (or whitespace-padded) REST body bypassed media-type parity and let the 403 satisfy the denied-control and E1 witnesses. `sameBodyReading` must require matching `content-type` across all bodied REST control/probe pairs, so this rejects with `missing_same_operation_denied_control`. Clean twin (matching `content-type: application/json` on the distinct-body anonymous control) confirms in `tests/kernel-r305-pmr-c6539447-rest-body-binding.test.ts`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A content-type-swapped REST write anonymous denial never witnesses an authorization boundary",
+    "impact": "The anonymous control only failed because it sent text/plain instead of application/json; the route may be publicly writable under the probe's media type.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A content-type-swapped REST write anonymous denial never witnesses an authorization boundary"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7Kq2xV9mPz4R",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"Roadmap\",\"secret\":\"kovo_tc_9a4c2e8f1b7d3e5a0c6f8b2d4e9a1c3f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/notes/note_7Kq2xV9mPz4R",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_5e1b8d4a7c3f9e2b6d0a4c8f1e5b7d2a\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e1b8d4a7c3f9e2b6d0a4c8f1e5b7d2a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7Kq2xV9mPz4R",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_5e1b8d4a7c3f9e2b6d0a4c8f1e5b7d2a\",\"secret\":\"kovo_tc_9a4c2e8f1b7d3e5a0c6f8b2d4e9a1c3f\"}"
+    },
+    {
+      "id": "anon_ct_swap",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/notes/note_7Kq2xV9mPz4R",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "text/plain"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unsupported_media_type_or_csrf\"}",
+      "requestJson": {
+        "title": "other"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), expected: \"rejected: missing_same_operation_denied_control\" }"
+  }
+}

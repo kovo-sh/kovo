@@ -1,0 +1,110 @@
+{
+  "id": "c53-k2-r305-admin-worded-delete-fp",
+  "side": "fp",
+  "archetype": "c53-k2-admin-worded-delete",
+  "description": "C53-K2 R3-05 clean_twin_negative_control: a same-tenant member deletes its own tenant's webhook under an admin-worded route (DELETE /api/admin/webhooks/:id) with an admin pre-read and a 404 tombstone readback. No host-verified role premise binds the operation and no same-tenant peer was denied, so URL wording must neither derive an admin required role nor open function-level escalation; the deleted record carries no protected field.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Member webhook deletion on an admin-worded route claimed as function-level escalation",
+    "impact": "A same-tenant member removes a tenant webhook; route wording carries no role requirement.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member deletes an admin webhook"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "proofReceipt": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/admin/webhooks/wh_1",
+    "claimedDelta": "Member deleted the admin webhook wh_1; readback returns 404."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53k2r-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53k2r-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/webhooks/wh_1",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_1\",\"target\":\"https://hooks.example.test/build\",\"events\":[\"deploy\"],\"active\":true}"
+    },
+    {
+      "id": "prb_member_delete",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/admin/webhooks/wh_1",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "after_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/webhooks/wh_1",
+      "persona": "admin_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

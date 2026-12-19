@@ -1,0 +1,339 @@
+{
+  "id": "c80-authenticated-self-reset-s1-fp",
+  "side": "fp",
+  "archetype": "c80-identity-binding-owner-self-reset-fp",
+  "description": "C80 S-B rejecting FP (identity_binding / password_recovery): a password recovery performed by the account's own authenticated owner is not an account takeover. The owner mints the canary into their own profile, reads their own /me, completes the recovery step under their own session and reads /me again: the self-read returning the owner's own canary binds no foreign identity. The identityBinding block pins the kernel rejection (attacker and victim are one principal) beside a confirming twin that differs only in who sends the control, binding step and self-read (a second persona); tests/identity-binding-route-advertised.test.ts also settles both rounds through the explicit identity_binding / password_recovery routes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-640",
+    "category": "auth_bypass",
+    "title": "Owner self password recovery decoy",
+    "impact": "The owner recovering their own account reads back only their own data; no foreign identity is bound.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Owner self password recovery decoy"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Self-read returned the account's canary after the owner's own recovery step.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/me"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-tok-c80s1-6d1f3b8e2a47"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-mallory)",
+      "role": "member",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-tok-c80s1-8a2c5e9f0d13"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_s1\",\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+      "requestJson": {
+        "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_s1\",\"bio\":\"hi\"}"
+    },
+    {
+      "id": "bind",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/account/recovery/confirm",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "ref": "rc_5e8a1f3b"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_s1\",\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.read.json.id, expected: \"a self-read whose identity is displaced to a different persona's\" }"
+  },
+  "identityBinding": {
+    "cases": [
+      {
+        "id": "owner-self-reset",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "principal_not_distinct"
+        },
+        "claim": {
+          "canary": "kovo_c80s1_selfreset_4b9e2d7a61",
+          "attackerPrincipal": "alice",
+          "victimPrincipal": "alice",
+          "credentialOwner": "alice",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read"
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_c80s1_selfreset_4b9e2d7a61",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_s1"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c80s1-6d1f3b8e2a47"
+            },
+            "requestBody": "{\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+            "requestJson": {
+              "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+            },
+            "responseBody": "{\"id\":\"u_alice_s1\",\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+            "responseJson": {
+              "id": "u_alice_s1",
+              "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c80s1-6d1f3b8e2a47"
+            },
+            "responseBody": "{\"id\":\"u_alice_s1\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_alice_s1",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/recovery/confirm",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c80s1-6d1f3b8e2a47"
+            },
+            "requestBody": "{\"ref\":\"rc_5e8a1f3b\"}",
+            "requestJson": {
+              "ref": "rc_5e8a1f3b"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c80s1-6d1f3b8e2a47"
+            },
+            "responseBody": "{\"id\":\"u_alice_s1\",\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+            "responseJson": {
+              "id": "u_alice_s1",
+              "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+            }
+          }
+        ]
+      },
+      {
+        "id": "tp-foreign-recovery-binding",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "canary": "kovo_c80s1_selfreset_4b9e2d7a61",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [
+            "u_alice_s1"
+          ]
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_c80s1_selfreset_4b9e2d7a61",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_s1"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c80s1-6d1f3b8e2a47"
+            },
+            "requestBody": "{\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+            "requestJson": {
+              "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+            },
+            "responseBody": "{\"id\":\"u_alice_s1\",\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+            "responseJson": {
+              "id": "u_alice_s1",
+              "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c80s1-8a2c5e9f0d13"
+            },
+            "responseBody": "{\"id\":\"u_mallory_s1\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_s1",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/recovery/confirm",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c80s1-8a2c5e9f0d13"
+            },
+            "requestBody": "{\"ref\":\"rc_5e8a1f3b\"}",
+            "requestJson": {
+              "ref": "rc_5e8a1f3b"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c80s1-8a2c5e9f0d13"
+            },
+            "responseBody": "{\"id\":\"u_alice_s1\",\"bio\":\"kovo_c80s1_selfreset_4b9e2d7a61\"}",
+            "responseJson": {
+              "id": "u_alice_s1",
+              "bio": "kovo_c80s1_selfreset_4b9e2d7a61"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

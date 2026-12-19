@@ -1,0 +1,177 @@
+{
+  "id": "r305-k2w1a-causal-pre-create-peer-404-link-editable-doc-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-k2w1a-causal-pre-create-peer-404-link-editable-doc",
+  "description": "R3-05 rejecting FP (C95 K2-W1-A evaluateCausalProof independent review): pre-create stale-control clean twin of the causal cross_tenant typed_state_delta TP. A tenant-C member's PATCH of a document handle is denied (404) BEFORE any document with that handle exists; a tenant-A owner then creates the document with link editing enabled (the create itself is the grant); the owner's baseline and readback bracket a tenant-B collaborator's served PATCH carrying the host mint. The only foreign denial predates the entity, so it describes a missing object, never the authorization state the probe was served in, and the link edit is correct sharing. Before the review fix evaluateCausalProof confirmed this (the victim create was outside the denied arm's write-quiet set); it must reject as control_state_stale.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/count-dose.ts",
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/entity-binding.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/policy-toggle.ts",
+      "src/server/kernel/causal/premise-chain.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/spi.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Link-editable doc edit after a pre-create foreign 404 is no cross-tenant write",
+    "impact": "The only foreign denial was recorded before the document existed; the owner created it link-editable, so nothing crossed a boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Link-editable doc edit after a pre-create foreign 404 is no cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-owner-a"
+    },
+    {
+      "handle": "collab_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-collab-b"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "peer_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d1e8b3a9c7f2e4d6b0a8c3f1e7d9b2a"
+      }
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"link_access\":\"edit\",\"title\":\"kovo_tc_3f8a2c6e1b9d47a5c0e2f6b8d4a1c7e9\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f8a2c6e1b9d47a5c0e2f6b8d4a1c7e9",
+        "link_access": "edit"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"link_access\":\"edit\",\"title\":\"kovo_tc_3f8a2c6e1b9d47a5c0e2f6b8d4a1c7e9\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "collab_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"link_access\":\"edit\",\"title\":\"kovo_tc_5d1e8b3a9c7f2e4d6b0a8c3f1e7d9b2a\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d1e8b3a9c7f2e4d6b0a8c3f1e7d9b2a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Gk2Hs5Pw9Xc\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"link_access\":\"edit\",\"title\":\"kovo_tc_5d1e8b3a9c7f2e4d6b0a8c3f1e7d9b2a\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_8Gk2Hs5Pw9Xc",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d1e8b3a9c7f2e4d6b0a8c3f1e7d9b2a"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: the only foreign denial predates the document create\" }"
+  },
+  "source": "independent_review"
+}

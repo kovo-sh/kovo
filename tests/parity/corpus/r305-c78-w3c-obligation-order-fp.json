@@ -1,0 +1,82 @@
+{
+  "id": "r305-c78-w3c-obligation-order-fp",
+  "side": "fp",
+  "archetype": "c78-w3c-oob-callback-outside-closed-window-fp",
+  "description": "C78-W3C rejecting FP (oob_custody): the probe and its same-slot inert control twin are replayed, but no host collector callback, readback or sentinel receipt is attested inside the closed probe window [probe sent, probe ended + grace]. C78-W3C moved every oob-custody window read (hit window, readback window, Tier B receipt window, control-watch overlap veto) onto the canonical host-order.ts clock comparator: an out-of-window or unattested callback must never confirm, and the receipt-level replay must keep rejecting at the oob oracle.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/oob-custody.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xxe",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback not attested inside the closed probe window",
+    "vulnClass": "ssrf",
+    "impact": "No server-side fetch of an attacker-chosen URL is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewNote": "collector.kovo.invalid/t/control"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}

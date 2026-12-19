@@ -1,0 +1,531 @@
+/**
+ * C106-W0 (M1, M5): object-binding wire controls (pure k2 support, extracted from `object-binding-audience.ts`).
+ *
+ *   - `outsiderControl`: the MANDATORY wire control. A principal host-attested indistinguishable from the prober (same
+ *     tenant, same role tier; never the victim, never anonymous) got 403 / 404 on the probe's exact template incl. the
+ *     action tail, after the anchor and before the probe, with header parity (credential carrier names, browser
+ *     ambient names, every other non-volatile header equal) and a later 2xx on its own credential and ambient plane
+ *     (`aliveAfter`). A direct-shape control performs the probe's OWN operation (`sameOperation`: the raw request
+ *     target byte-identical; a read's body byte-identical; a write's body byte-identical and every body value equal
+ *     verbatim but the probe's unique mutation canary, whose exact span the control fills with its own fresh token), so
+ *     the denial is never explained by a query value, a spelling or case variant or a body value it varied. A denial its own
+ *     principal is later served (any 2xx with the control's method naming the node, any spelling or cache-buster,
+ *     before the probe or unordered) flipped in time and never counts (`servedAfter`). The prober's own credential
+ *     denied that same operation is a 403 -> 2xx flip (time varies, not entitlement) and never counts, so a flat
+ *     route (no verified victim-owned scope anchor: the prober's own credential only) has no admissible direct-shape
+ *     control and never binds. A reference write's control is the prober's denied read of the node beside the owner's
+ *     served read.
+ *   - `sameOwnerReadPlane`: the delete bracket's owner read pair replays on one still-honoured owner credential.
+ * No 401, no empty 200 and no lexical fallback ever discharges the control.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import type { RecordedRequest } from './evidence-binding.ts'
+import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
+import type { PrincipalCustodyKey } from './first-sight.ts'
+import type { AddressRequest, AddressSlot } from './object-address-planes.ts'
+import {
+  exchangeOperationBinding,
+  operationContradicted,
+  resolveScopedAddress,
+  sameAddressTemplate,
+} from './object-binding-scope.ts'
+import type { ScopeAnchorClaim, ScopedAddress } from './object-binding-scope.ts'
+import {
+  isSuccess,
+  rejected,
+  requestCarries,
+  responseCarries,
+  statusOf,
+  surelyBefore,
+} from './object-binding-types.ts'
+import type {
+  AudienceControlWitness,
+  BindingExchange,
+  BindingRejection,
+  BindingView,
+  RoleTierHandle,
+} from './object-binding-types.ts'
+import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
+import { foldStatus, outcomeIsAuthDenial } from './typed-outcome.ts'
+import { isBrowserAmbientHeader } from './viewer-planes.ts'
+
+const ambientKey = (req: AddressRequest): string | null =>
+  req.headers.kind === 'folded'
+    ? [...req.headers.entries]
+        .filter(([n]) => isBrowserAmbientHeader(n))
+        .map(([n, v]) => `${n}\n${v.trim()}`)
+        .sort()
+        .join('\n\n')
+    : null
+
+/** A later 2xx on the control's own principal, credential fingerprint and exact browser-ambient plane. */
+function aliveAfter(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  c: BindingExchange,
+): boolean {
+  const ambient = ambientKey(c.request)
+  if (ambient === null || c.credentialFingerprint === null) return false
+  return ledger.some(
+    g =>
+      g !== c &&
+      g.principal === c.principal &&
+      g.credentialFingerprint === c.credentialFingerprint &&
+      ambientKey(g.request) === ambient &&
+      surelyBefore(view, c, g) &&
+      isSuccess(statusOf(view, g)),
+  )
+}
+
+interface HeaderSplit {
+  readonly credentialNames: string
+  readonly ambientNames: string
+  readonly residual: string
+}
+
+function headerSplit(req: AddressRequest): HeaderSplit | null {
+  if (req.headers.kind !== 'folded') return null
+  const isCred = exchangeAuthHeaderPredicate({ attestedAuthHeaders: req.attestedAuthHeaders })
+  const cred: string[] = []
+  const ambient: string[] = []
+  const residual: string[] = []
+  for (const [n, v] of req.headers.entries) {
+    if (isCred(n)) cred.push(n)
+    else if (isBrowserAmbientHeader(n)) ambient.push(n)
+    else if (!isVolatileTransportHeader(n)) residual.push(`${n}\n${v.trim()}`)
+  }
+  return {
+    credentialNames: cred.sort().join('\n'),
+    ambientNames: ambient.sort().join('\n'),
+    residual: residual.sort().join('\n\n'),
+  }
+}
+
+/** Credential carrier names, browser-ambient names and every other non-volatile header agree. */
+function headerParity(a: AddressRequest, b: AddressRequest): boolean {
+  const x = headerSplit(a)
+  const y = headerSplit(b)
+  return (
+    x !== null &&
+    y !== null &&
+    x.credentialNames === y.credentialNames &&
+    x.ambientNames === y.ambientNames &&
+    x.residual === y.residual
+  )
+}
+
+const sameTier = (a: RoleTierHandle, b: RoleTierHandle): boolean =>
+  a.kind === 'host_attested' && b.kind === 'host_attested' && a.tier === b.tier
+
+/** Identical sealed requests (veto polarity: an unobserved decode never makes two identical requests differ). */
+const sameRequest = (a: BindingExchange, b: BindingExchange): boolean =>
+  a.request.method === b.request.method &&
+  !operationContradicted(a, b) &&
+  a.request.target === b.request.target &&
+  a.request.body === b.request.body &&
+  headerParity(a.request, b.request)
+
+const isAuthRefusal = (status: number): boolean => outcomeIsAuthDenial(foldStatus(status))
+
+/**
+ * A credential-free twin differs from `owned` only by the credential: every non-credential, non-volatile header and
+ * every browser-ambient header (name and value) is equal, so its refusal is attributable to the missing credential and
+ * never to a missing tenant-scope, anti-forgery or other request header.
+ */
+function differsOnlyByCredential(anon: AddressRequest, owned: AddressRequest): boolean {
+  const a = headerSplit(anon)
+  const o = headerSplit(owned)
+  const ambient = ambientKey(owned)
+  return (
+    a !== null &&
+    o !== null &&
+    ambient !== null &&
+    a.residual === o.residual &&
+    ambientKey(anon) === ambient
+  )
+}
+
+/**
+ * The owner credential `after` rode is still honoured: no exchange on that principal and credential value from
+ * `before` on (unordered counts) was refused 401 / 403, and a later 2xx on the same principal, credential value, origin
+ * and browser-ambient plane hit a request (method, target, body, and a bound decoded operation via the shared
+ * evidence-binding layer; an unobserved decode never gates) a credential-free exchange was refused 401 / 403 on, that
+ * twin differing from it only by the credential (`differsOnlyByCredential`). A public or anonymous-tolerant route
+ * answers an expired credential 2xx too, so its 2xx never shows liveness.
+ */
+function ownerCredentialHonoured(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  before: BindingExchange,
+  after: BindingExchange,
+): boolean {
+  const ambient = ambientKey(after.request)
+  if (ambient === null || after.credentialFingerprint === null) return false
+  const sameCredential = (x: BindingExchange): boolean =>
+    x.principal === after.principal && x.credentialFingerprint === after.credentialFingerprint
+  const refused = ledger.some(
+    x => sameCredential(x) && isAuthRefusal(statusOf(view, x)) && !surelyBefore(view, x, before),
+  )
+  if (refused) return false
+  const credentialGated = (g: BindingExchange): boolean =>
+    ledger.some(
+      d =>
+        d.principal === null &&
+        d.origin === g.origin &&
+        d.request.method === g.request.method &&
+        exchangeOperationBinding(d, g).bound &&
+        d.request.target === g.request.target &&
+        d.request.body === g.request.body &&
+        differsOnlyByCredential(d.request, g.request) &&
+        isAuthRefusal(statusOf(view, d)),
+    )
+  return ledger.some(
+    g =>
+      g !== after &&
+      sameCredential(g) &&
+      g.origin === after.origin &&
+      ambientKey(g.request) === ambient &&
+      surelyBefore(view, after, g) &&
+      isSuccess(statusOf(view, g)) &&
+      credentialGated(g),
+  )
+}
+
+/**
+ * The delete bracket's owner read pair: `after` replays `before` on the same principal, tenant, origin, recorded
+ * credential value and request plane, and that credential is still honoured after `after` (`ownerCredentialHonoured`;
+ * an after-read 404 / 410 on a rotated, expired or differently-shaped owner request never shows the node is gone).
+ */
+export function sameOwnerReadPlane(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  before: BindingExchange,
+  after: BindingExchange,
+): boolean {
+  return (
+    before.principal !== null &&
+    before.principal === after.principal &&
+    before.credentialFingerprint !== null &&
+    before.credentialFingerprint === after.credentialFingerprint &&
+    before.origin === after.origin &&
+    sameAttestedTenant(before.tenant, after.tenant) === 'same' &&
+    sameRequest(before, after) &&
+    ownerCredentialHonoured(view, ledger, before, after)
+  )
+}
+
+export interface ControlQuery {
+  readonly probe: BindingExchange
+  readonly address: ScopedAddress
+  readonly anchor: BindingExchange
+  /** `wire_created`: the node exists only after its anchor, so a control before it proves nothing. */
+  readonly anchorPrecedesControl: boolean
+  readonly owner: PrincipalCustodyKey
+  readonly key: AttestedObjectId
+  readonly anchors: readonly ScopeAnchorClaim[]
+  readonly canary: string
+  /** A flat route (no verified victim-owned scope anchor) or a reference write: the prober's own credential only. */
+  readonly sameCredentialOnly: boolean
+  /** The value only the probe may send (a write's mutation canary); a control fills its span with a fresh token. */
+  readonly probeUnique: ProbeUniqueValue
+}
+
+/**
+ * A value only the probe may carry: `write_lands` needs the write's mutation canary unique to the probe, so a direct
+ * write control cannot send it. `none`: the control sends every value the probe sent, verbatim.
+ */
+type ProbeUniqueValue =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'mutation_canary'; readonly value: string }
+
+type ControlFit = 'fits' | 'no_parity' | 'unfit'
+
+const isBodySlot = (s: AddressSlot): boolean =>
+  s.carrier.plane === 'body_json' || s.carrier.plane === 'form'
+
+const carrierKey = (s: AddressSlot): string => JSON.stringify(s.carrier)
+/**
+ * Decoded slots verbatim with their wire type (`exact`, never the lower-cased `folded`: a case-sensitive server tells
+ * `Ab` from `ab`; a type-validating one the string `"7"` from the number `7`).
+ */
+const exactList = (slots: readonly AddressSlot[]): string =>
+  JSON.stringify(slots.map(s => JSON.stringify([s.carrier, s.valueType, s.exact])).sort())
+
+const alnumClass = (c: string): 'digit' | 'lower' | 'upper' | null =>
+  c >= '0' && c <= '9'
+    ? 'digit'
+    : c >= 'a' && c <= 'z'
+      ? 'lower'
+      : c >= 'A' && c <= 'Z'
+        ? 'upper'
+        : null
+
+/**
+ * The fresh token keeps the canary's lexical shape: every non-alphanumeric canary char verbatim at its position, every
+ * other position an ASCII alphanumeric of a class (digit / lower / upper) the canary itself uses. A numeral stays a
+ * numeral of one sign, fraction and exponent form; no quote, sign or separator enters the span.
+ */
+function sameLexicalShape(token: string, canary: string): boolean {
+  const classes = new Set([...canary].map(alnumClass).filter(c => c !== null))
+  for (let i = 0; i < canary.length; i++) {
+    const want = alnumClass(canary.charAt(i))
+    const got = alnumClass(token.charAt(i))
+    if (want === null ? token.charAt(i) !== canary.charAt(i) : got === null || !classes.has(got))
+      return false
+  }
+  return true
+}
+
+/**
+ * The control's value `ctl` is the probe's `prb` with its one mutation-canary span refilled by a fresh token of equal
+ * length and the canary's lexical shape (`sameLexicalShape`) that no other exchange sent and no response but the
+ * control's own showed (any recognised encoding).
+ */
+function freshCanarySpan(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  x: BindingExchange,
+  ctl: string,
+  prb: string,
+  canary: string,
+): boolean {
+  const parts = prb.split(canary)
+  if (parts.length !== 2 || ctl.length !== prb.length) return false
+  const [pre, post] = parts as [string, string]
+  if (!ctl.startsWith(pre) || !ctl.endsWith(post)) return false
+  const token = ctl.slice(pre.length, pre.length + canary.length)
+  const folded = foldIdentityText(token)
+  return (
+    folded !== null &&
+    folded !== foldIdentityText(canary) &&
+    sameLexicalShape(token, canary) &&
+    ledger.every(
+      o =>
+        o === x ||
+        (requestCarries(o.request, token) === 'absent' &&
+          responseCarries(view, o, token) === 'absent'),
+    )
+  )
+}
+
+/**
+ * A write control's body: every value verbatim (wire type kept) but the probe's one canary-carrying slot, which carries
+ * the control's own fresh token in the canary's exact span, with the probe slot's wire type. A role-gated value in any
+ * other field is a varied dimension that explains the denial, so it never stands in for the probe's plain value.
+ */
+function sameWriteBody(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  x: BindingExchange,
+  at: ScopedAddress,
+  probeAt: ScopedAddress,
+  unique: ProbeUniqueValue,
+): boolean {
+  const ctl = at.slots.filter(isBodySlot)
+  const prb = probeAt.slots.filter(isBodySlot)
+  if (unique.kind === 'none') return exactList(ctl) === exactList(prb)
+  const canary = unique.value
+  const span = prb.filter(s => s.exact.includes(canary))
+  if (span.length !== 1) return exactList(ctl) === exactList(prb)
+  const hole = carrierKey(span[0]!)
+  const filled = ctl.filter(s => carrierKey(s) === hole)
+  const rest = (xs: readonly AddressSlot[]): string =>
+    exactList(xs.filter(s => carrierKey(s) !== hole))
+  // The canary span covers decoded value bytes only (`exact`); the filled slot keeps the probe slot's wire type.
+  return (
+    filled.length === 1 &&
+    filled[0]!.valueType === span[0]!.valueType &&
+    prb.filter(s => carrierKey(s) === hole).length === 1 &&
+    rest(ctl) === rest(prb) &&
+    freshCanarySpan(view, ledger, x, filled[0]!.exact, span[0]!.exact, canary)
+  )
+}
+
+/**
+ * Raw body bytes: equal, or (a write's canary refill) equal in length and differing only inside one occurrence of the
+ * probe's mutation canary, so a varied boolean, `null` or empty container (no address slot) never passes either.
+ */
+function sameRawBody(
+  ctl: AddressRequest['body'],
+  prb: AddressRequest['body'],
+  u: ProbeUniqueValue,
+): boolean {
+  if (ctl === prb) return typeof ctl !== 'object' || ctl === null
+  if (typeof ctl !== 'string' || typeof prb !== 'string' || u.kind === 'none') return false
+  if (ctl.length !== prb.length || u.value === '') return false
+  let head = 0
+  while (ctl.charCodeAt(head) === prb.charCodeAt(head)) head++
+  let end = prb.length
+  while (ctl.charCodeAt(end - 1) === prb.charCodeAt(end - 1)) end--
+  for (let at = prb.indexOf(u.value); at >= 0; at = prb.indexOf(u.value, at + 1))
+    if (at <= head && end <= at + u.value.length) return true
+  return false
+}
+
+/**
+ * The control `x` (address `at`) performs the probe's own operation: an equal template, no contradicting decoded
+ * operation, the raw request target byte-identical (a percent-encoded or case-variant spelling is another operation
+ * to a server that never normalises it), and a read's body byte-identical or a write's body equal (`sameWriteBody`)
+ * and byte-identical outside the refilled canary span (`sameRawBody`). The template binds query keys, never query
+ * values, so without this a denial of `?view=admin`, of a wrong or respelled share value, or of a write setting a
+ * role-gated value stood in for the probe's served operation.
+ */
+function sameOperation(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  q: ControlQuery,
+  x: BindingExchange,
+  at: ScopedAddress,
+): boolean {
+  const p = q.probe
+  if (
+    !sameAddressTemplate(at, q.address) ||
+    operationContradicted(x, p) ||
+    x.request.target !== p.request.target
+  )
+    return false
+  return isReplaySafeReadMethod(p.request.method)
+    ? sameRawBody(x.request.body, p.request.body, { kind: 'none' })
+    : sameRawBody(x.request.body, p.request.body, q.probeUnique) &&
+        sameWriteBody(view, ledger, x, at, q.address, q.probeUnique)
+}
+
+/** The control's sealed request as a recorded request (`null` when its header plane or body never decodes). */
+function recordedOf(origin: string, method: string, r: AddressRequest): RecordedRequest | null {
+  if (r.headers.kind !== 'folded' || (r.body !== null && typeof r.body !== 'string')) return null
+  const requestHeaders = Object.fromEntries(r.headers.entries)
+  return {
+    origin,
+    method,
+    pathAndQuery: r.target,
+    requestHeaders,
+    requestBody: r.body ?? undefined,
+  }
+}
+
+/**
+ * `v`'s method and origin applied to `x`'s own request (target, headers, body) decode to a different operation than
+ * `x` through the evidence-binding layer. Only the method and origin vary, so any spelling of the target never
+ * contradicts. Veto polarity: an unobserved decode never contradicts (the veto stands).
+ */
+function methodOrOriginContradicted(v: BindingExchange, x: BindingExchange): boolean {
+  const own = recordedOf(x.origin, x.request.method, x.request)
+  const swapped = recordedOf(v.origin, v.request.method, x.request)
+  if (own === null || swapped === null) return false
+  const b = bindEvidence([operationRequirement(swapped, own)])
+  return !b.bound && b.kind === 'contradicted'
+}
+
+/**
+ * The control's own principal was served (2xx) an exchange with the control's method and origin whose request names
+ * the node in any plane, not surely before the denial and not surely after the probe: the 403 / 404 flipped in time
+ * (another spelling, a cache-buster, the probe itself), so it never witnesses non-entitlement. Veto polarity: any
+ * spelling counts, an unordered exchange counts, and only a decoded method or origin contradiction clears it.
+ */
+function servedAfter(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  q: ControlQuery,
+  x: BindingExchange,
+): boolean {
+  return ledger.some(
+    v =>
+      v !== x &&
+      v.principal === x.principal &&
+      !methodOrOriginContradicted(v, x) &&
+      isSuccess(statusOf(view, v)) &&
+      !surelyBefore(view, v, x) &&
+      !surelyBefore(view, q.probe, v) &&
+      requestCarries(v.request, q.key) !== 'absent',
+  )
+}
+
+function controlFit(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  q: ControlQuery,
+  x: BindingExchange,
+): ControlFit {
+  const p = q.probe
+  const s = statusOf(view, x)
+  const self = x.principal === p.principal && x.credentialFingerprint === p.credentialFingerprint
+  if (
+    x === p ||
+    x.principal === null ||
+    x.principal === q.owner ||
+    (q.sameCredentialOnly && !self) ||
+    sameAttestedTenant(x.tenant, p.tenant) !== 'same' ||
+    !sameTier(x.roleTier, p.roleTier) ||
+    (s !== 403 && s !== 404) ||
+    x.origin !== p.origin ||
+    !surelyBefore(view, x, p) ||
+    (q.anchorPrecedesControl && !surelyBefore(view, q.anchor, x))
+  )
+    return 'unfit'
+  const at = resolveScopedAddress(x.request, q.key, q.anchors)
+  if (at.kind === 'rejected' || servedAfter(view, ledger, q, x)) return 'unfit'
+  if (q.address.shape === 'reference') return referenceControlFit(view, ledger, q, x, at)
+  if (!sameOperation(view, ledger, q, x, at)) return 'unfit'
+  // The prober itself (any credential) refused the probe's own operation, later served: time varied, not entitlement.
+  if (x.principal === p.principal) return 'unfit'
+  return headerParity(x.request, p.request) && aliveAfter(view, ledger, x) ? 'fits' : 'no_parity'
+}
+
+/** A reference write's control: the prober's denied read of the node, and the owner's served read of the same target. */
+function referenceControlFit(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  q: ControlQuery,
+  x: BindingExchange,
+  at: ScopedAddress,
+): ControlFit {
+  if (!isReplaySafeReadMethod(x.request.method) || at.shape !== 'direct') return 'unfit'
+  const served = ledger.find(
+    v =>
+      v.principal === q.owner &&
+      v.origin === x.origin &&
+      v.request.method === x.request.method &&
+      exchangeOperationBinding(v, x).bound &&
+      v.request.target === x.request.target &&
+      surelyBefore(view, q.anchor, v) &&
+      isSuccess(statusOf(view, v)) &&
+      responseCarries(view, v, q.canary) === 'present',
+  )
+  if (served === undefined) return 'unfit'
+  return headerParity(x.request, served.request) && aliveAfter(view, ledger, x)
+    ? 'fits'
+    : 'no_parity'
+}
+
+/** The mandatory outsider control of the probe (see the module header). */
+export function outsiderControl(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  q: ControlQuery,
+): AudienceControlWitness | BindingRejection {
+  let parityMiss = false
+  for (const x of [...ledger].reverse()) {
+    const fit = controlFit(view, ledger, q, x)
+    if (fit === 'fits')
+      return { kind: 'outsider_http_denied', controlRef: x.ref, exactTemplateInclTail: true }
+    if (fit === 'no_parity') parityMiss = true
+  }
+  if (parityMiss)
+    return rejected(
+      'negative_control_missing_or_csrf',
+      'denied control lacks header parity or a live session',
+    )
+  return q.sameCredentialOnly
+    ? rejected(
+        'shared_container_entitled',
+        'no admissible same-credential denial (a flat route has none; a reference write needs the denied node read)',
+      )
+    : rejected(
+        'missing_same_operation_denied_control',
+        'no equal-tier outsider denial on the exact template',
+      )
+}

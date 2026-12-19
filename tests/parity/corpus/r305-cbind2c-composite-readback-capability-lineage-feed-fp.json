@@ -1,0 +1,125 @@
+{
+  "id": "r305-cbind2c-composite-readback-capability-lineage-feed-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-bound-only-by-capability-lineage",
+  "description": "R3-05 independent review of C-BIND-2C-PROVENANCE-WITNESS-COMPOSITE (selectVerifiedPostMutationReadback): a single-tenant org_a member PATCHes org_b's project settings (clean same-request 403 control, then a 200 stub ack that returns only a rotated anti-forgery token). The token is sealed as a capability and presented by a capability-authenticated read of an unrelated, publicly readable activity feed. Consuming a value the terminal emitted says nothing about the mutated object, so capability lineage alone must never bind the readback (it confirmed on base and through the first C-BIND-2C relation set). Clean twin: cbind2c-composite-post-mutation-readback-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write",
+    "impact": "An org_a member changes the visibility of an org_b project.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed by another tenant's member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"csrfToken\":\"csrf_9f3a71c2\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "emittedCapabilities": [
+        "cap:csrf_rotated"
+      ]
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":2,\"events\":[{\"actor\":\"usr_c41\",\"action\":\"project.viewed\",\"target\":\"prj_11111\",\"ip\":\"10.0.0.4\"},{\"actor\":\"usr_c42\",\"action\":\"comment.created\",\"target\":\"doc_2207\",\"ip\":\"10.0.0.9\"}]}",
+      "requestHeaders": {
+        "x-csrf-token": "csrf_9f3a71c2"
+      },
+      "consumedCapabilities": [
+        "cap:csrf_rotated"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "R305-CBIND2C-CAPABILITY-LINEAGE-FEED-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited readback is an unrelated public feed read with a token the ack returned.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

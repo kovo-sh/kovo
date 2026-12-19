@@ -1,0 +1,22 @@
+{
+  "defect": "write",
+  "family": "tenancy_canary",
+  "pk": "int-seq",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "deny-403",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "form-urlencoded",
+    "denialShape": "status-404",
+    "idEcho": "location-header",
+    "idLocation": "nested-tenant"
+  }
+}

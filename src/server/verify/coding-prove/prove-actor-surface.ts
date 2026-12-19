@@ -1,0 +1,349 @@
+/**
+ * Unified actor surface (`layer: verify`): `kovo.users` and the explicit `kovo.sync` release barrier.
+ *
+ * `kovo.users` — `const { owner, outsider, peer, admin, anon, all } = kovo.users`. Every entry is the round's full
+ * `SandboxPersonaView` (`id`, `rank`, `tenant`, `role`, `authenticated`, `label`) plus `fetch(url, init?)` (the round's
+ * brokered `kovo.http` as that persona, Web-`fetch`-shaped, no `role` tag: `kovo.diff` attributes arms) and
+ * `secret(slot)` (the host-custodied vault-value placeholder, substituted only on its allowed login hops). Slots
+ * are chosen from the configured topology alone (tenant + declared role rank, never names or vocabulary), in
+ * `kovo.personas` order:
+ *   - `owner`    — the first authenticated persona;
+ *   - `outsider` — the first authenticated persona in a different (configured) tenant than `owner`;
+ *   - `peer`     — another authenticated persona of `owner`'s tenant with the same declared rank;
+ *   - `admin`    — an authenticated persona of `owner`'s tenant whose declared rank outranks `owner`'s;
+ *   - `anon`     — the unauthenticated `kovo.personas` entry: ALWAYS present (`sandboxPersonaViews` appends it to
+ *                  every run), so it is typed non-optional; a persona list without one fails closed.
+ * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
+ * lists every user in `kovo.personas` order. Every user also drives live Playwright pages bound to its host-custodied jar
+ * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
+ *
+ * `user.loginAs(target | externalFlow)` — a fresh host sign-in, resolved as a NEW user bound to the persona the host
+ * registered for it (`prove-auth-handshake-round.ts`): `target` = a `kovo.users` entry replays that persona's vault
+ * login (a frozen generation `<id>#g<n>`); `externalFlow` = `{ label, steps }`, script-built OAuth / OIDC / SSO /
+ * magic-link steps (persona `auth-handshake:<label>`). The sign-in rides its own fresh jar, never the caller's; a
+ * failed sign-in rejects with its closed `code` (`login_rejected`, `capture_missing`, ...); its message lists the masked hops.
+ *
+ * `kovo.sync([() => req1, () => req2, ...])` — the explicit, host-attested release barrier. Each thunk runs in its own
+ * capture slot and must issue exactly ONE request (`user.fetch` / `kovo.http` / a verb) synchronously-or-after
+ * non-network awaits; that request is captured (normalized, not sent). Only when EVERY arm is captured does the host
+ * prepare them, require the round's exclusive `round_lease` quiesce admission (`burst_not_quiesced` otherwise), and
+ * release all sends on one host order tick (`BurstRelease`). A thunk that returns or throws without a request fails
+ * the whole barrier closed (`burst_partial_arms`); more arms than the broker's in-flight ceiling fail closed
+ * (`burst_over_ceiling`); a `5xx` / `429` arm voids the barrier (`burst_arm_unstable`). After a release, replaying one
+ * of its state-changing arms serially in the same round (a post-burst serial twin on the mutated object) fails closed
+ * (`burst_serial_twin_after_release`): run the serial twin BEFORE `kovo.sync`, or on an independently seeded object.
+ * `Promise.all` stays the untouched language intrinsic.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { SandboxPersonaView } from './prove-host-core.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
+import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
+import { enrolDiffArmPage } from './prove-diff.ts'
+
+const KOVO_SYNC_USAGE =
+  'await kovo.sync([() => userA.fetch(urlA, initA), () => userB.fetch(urlB, initB), ...]) -> responses in index ' +
+  `order; each thunk issues exactly one request; 2..${BURST_ARM_CEILING} arms`
+
+/** One `kovo.users` entry: the persona view plus its brokered request and secret capabilities. */
+export interface SandboxUser extends SandboxPersonaView {
+  readonly fetch: (url: unknown, init?: unknown) => Promise<unknown>
+  readonly secret: (slot: unknown) => unknown
+  /** A live Playwright page as this persona; tracked and closed on round exit. */
+  readonly newPage: (options?: unknown) => Promise<KovoPage>
+  /** This persona's open pages (`newPage` pages and the popups they opened). */
+  readonly pages: () => readonly KovoPage[]
+  /** Resolves with this persona's next opened page (`'page'` only). */
+  readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
+  /** A fresh host sign-in (`target`'s vault login or a script-built external flow) as a new user. */
+  readonly loginAs: (target: unknown) => Promise<SandboxUser>
+}
+
+/** What `user.loginAs` signs in: a `kovo.users` entry's vault persona login, or a script-built external flow. */
+export type UserLoginTarget =
+  | { readonly kind: 'persona_login'; readonly persona: string }
+  | { readonly kind: 'external_flow'; readonly flow: unknown }
+
+export type UserSlot = 'owner' | 'outsider' | 'peer' | 'admin' | 'anon'
+
+export interface KovoUsers {
+  readonly owner: SandboxUser | undefined
+  readonly outsider: SandboxUser | undefined
+  readonly peer: SandboxUser | undefined
+  readonly admin: SandboxUser | undefined
+  readonly anon: SandboxUser
+  readonly all: readonly SandboxUser[]
+}
+
+export interface KovoUsersDeps {
+  /** The round's frozen `kovo.personas` views. */
+  readonly personas: readonly SandboxPersonaView[]
+  /** The round's own `kovo.http`. */
+  readonly http: (...args: unknown[]) => Promise<unknown>
+  /** The round's vault-value placeholder of `persona`'s `slot` (`user.secret`). */
+  readonly secret: (persona: unknown, slot: unknown) => unknown
+  /** The round's live browser pages (required: an unbound run browser rejects `browser_unavailable`). */
+  readonly pages: UserPagesPort
+  /** The round's host sign-in: resolves with the view of the persona it registered (round-scoped). */
+  readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
+}
+
+const LOGIN_AS_USAGE =
+  'const fresh = await anon.loginAs(owner) (a kovo.users entry: its vault login) | ' +
+  "await anon.loginAs({ label: 'sso', steps: [{ request, capture? }] }) (external flow)"
+
+const sameRank = (a: SandboxPersonaView, b: SandboxPersonaView): boolean => a.rank === b.rank
+const outranks = (a: SandboxPersonaView, b: SandboxPersonaView): boolean =>
+  a.rank !== null && b.rank !== null && a.rank > b.rank
+
+/** The structural slot assignment over `kovo.personas` (see the module doc). */
+export function userSlotsOf<P extends SandboxPersonaView>(
+  personas: readonly P[],
+): Readonly<Record<Exclude<UserSlot, 'anon'>, P | undefined> & { readonly anon: P }> {
+  const anon = personas.find(p => !p.authenticated)
+  if (anon === undefined) {
+    // Host invariant: `sandboxPersonaViews` appends the unauthenticated `anonymous` entry to every run.
+    throw new Error(
+      'kovo.users: the persona views carry no unauthenticated entry (anon is required)',
+    )
+  }
+  const authed = personas.filter(p => p.authenticated)
+  const owner = authed[0]
+  const tenant = owner?.tenant ?? null
+  const tenantMates =
+    owner === undefined || tenant === null
+      ? []
+      : authed.filter(p => p.id !== owner.id && p.tenant === tenant)
+  return {
+    owner,
+    outsider:
+      tenant === null ? undefined : authed.find(p => p.tenant !== null && p.tenant !== tenant),
+    peer: owner === undefined ? undefined : tenantMates.find(p => sameRank(p, owner)),
+    admin: owner === undefined ? undefined : tenantMates.find(p => outranks(p, owner)),
+    anon,
+  }
+}
+
+/**
+ * `user.fetch` init: the brokered `kovo.http` options minus `role`. Slot attribution of a user request is `kovo.diff`
+ * (or `kovo.bind`): a `role` key fails closed instead of silently tagging a settlement slot.
+ */
+function userFetchInit(init: unknown): unknown {
+  if (init !== null && typeof init === 'object' && Object.hasOwn(init, 'role')) {
+    throw new ProveSandboxApiMisuseError(
+      'user.fetch takes no role option; attribute control / probe arms with kovo.diff (or kovo.bind)',
+      'const { control, probe } = await kovo.diff({ control: () => owner.fetch(url, init), ' +
+        'probe: () => outsider.fetch(url, init) })',
+    )
+  }
+  return init
+}
+
+/** `kovo.users` over the round's persona views (every entry a frozen view + bound capabilities). */
+export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
+  // Every user id this surface built (`kovo.users` entries and `loginAs` results). A target arrives as the membrane's
+  // host-owned copy (never the frozen original), so a user is recognized by its `id`; an object with `steps` is a flow.
+  const userIds = new Set<string>()
+  const loginTargetOf = (target: unknown): UserLoginTarget => {
+    if (target !== null && typeof target === 'object' && !Array.isArray(target)) {
+      if (Object.hasOwn(target, 'steps')) return { kind: 'external_flow', flow: target }
+      const id = (target as { readonly id?: unknown }).id
+      if (typeof id === 'string' && userIds.has(id)) return { kind: 'persona_login', persona: id }
+    }
+    throw new ProveSandboxApiMisuseError(
+      'user.loginAs takes a kovo.users entry or an external flow { label, steps }',
+      LOGIN_AS_USAGE,
+    )
+  }
+  const userOf = (view: SandboxPersonaView): SandboxUser => {
+    const user: SandboxUser = Object.freeze({
+      id: view.id,
+      tenant: view.tenant,
+      role: view.role,
+      authenticated: view.authenticated,
+      rank: view.rank,
+      label: view.label,
+      fetch: (url: unknown, init?: unknown) =>
+        init === undefined ? deps.http(view.id, url) : deps.http(view.id, url, userFetchInit(init)),
+      secret: (slot: unknown) => deps.secret(view.id, slot),
+      newPage: async (options?: unknown) =>
+        enrolDiffArmPage(await deps.pages.newPage(view.id, options)),
+      pages: () => deps.pages.pages(view.id),
+      waitForEvent: async (event: unknown, options?: unknown) => {
+        if (event !== 'page') {
+          throw new ProveSandboxApiMisuseError(
+            `user.waitForEvent supports 'page' only, got ${typeof event === 'string' ? event : typeof event}`,
+            "await user.waitForEvent('page', { timeout? })",
+          )
+        }
+        return deps.pages.waitForPage(view.id, options)
+      },
+      loginAs: async (target: unknown) => userOf(await deps.loginAs(loginTargetOf(target))),
+    })
+    userIds.add(view.id)
+    return user
+  }
+  const users = deps.personas.map(userOf)
+  const slots = userSlotsOf(users)
+  return Object.freeze({ ...slots, all: Object.freeze(users) })
+}
+
+const syncMisuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(`kovo.sync: ${problem}`, KOVO_SYNC_USAGE, code)
+
+/** One thunk's capture slot: `capturing` until its one request is captured, then `released` (requests run live). */
+interface SyncSlot {
+  phase: 'capturing' | 'captured' | 'released'
+  readonly index: number
+  arm: ProveBurstArm | null
+  readonly captured: PromiseWithResolvers<void>
+  readonly response: PromiseWithResolvers<unknown>
+}
+
+const syncSlotStore = new AsyncLocalStorage<SyncSlot>()
+
+/**
+ * The `kovo.http` capture seam: inside a capturing `kovo.sync` thunk, the request is normalized and captured (its
+ * response promise resolves at the barrier release); anywhere else `null` (the caller sends live).
+ */
+export function captureSyncArm(arm: () => ProveBurstArm): Promise<unknown> | null {
+  const slot = syncSlotStore.getStore()
+  if (slot === undefined || slot.phase === 'released') return null
+  if (slot.phase === 'captured') {
+    throw syncMisuse(`thunk ${slot.index} issued a second request before the release`)
+  }
+  const captured = arm()
+  if (captured.followRedirects) {
+    throw syncMisuse(`thunk ${slot.index}: followRedirects is not allowed in a barrier arm`)
+  }
+  slot.arm = captured
+  slot.phase = 'captured'
+  slot.captured.resolve()
+  return slot.response.promise
+}
+
+/** Any other host capability inside a capturing thunk fails closed (an arm is exactly one request). */
+export function assertNoSyncCapture(capability: string): void {
+  const slot = syncSlotStore.getStore()
+  if (slot !== undefined && slot.phase !== 'released') {
+    throw syncMisuse(
+      `thunk ${slot.index} called ${capability}; a barrier arm is exactly one request`,
+    )
+  }
+}
+
+/** Released state-changing arms per round (`method url`): a later serial replay of one fails closed. */
+const releasedArmsByRound = new WeakMap<RoundState, Set<string>>()
+const armKeyOf = (arm: ProveBurstArm): string | null => {
+  const method = canonicalMethod(arm.req.method ?? 'GET')
+  return isReplaySafeReadMethod(method) ? null : `${method} ${arm.req.url}`
+}
+
+/** Fail closed on a post-release serial twin: the same state-changing request after a `kovo.sync` release. */
+export function assertNoPostSyncSerialTwin(state: RoundState, arm: ProveBurstArm): void {
+  const key = armKeyOf(arm)
+  if (key === null || !releasedArmsByRound.get(state)?.has(key)) return
+  throw syncMisuse(
+    `${key} replays a released barrier arm serially; the burst already mutated the object, so a post-burst ` +
+      'serial twin compares against a changed state. Run the serial twin before kovo.sync, or on an ' +
+      'independently seeded equal-state object',
+    'burst_serial_twin_after_release',
+  )
+}
+
+export interface KovoSyncDeps {
+  readonly state: RoundState
+  /** Run one realm thunk (watchdog-bounded `scope.call`); rejects with the thunk's own error. */
+  readonly callScript: (
+    fn: (...a: unknown[]) => unknown,
+    args: readonly unknown[],
+  ) => Promise<unknown>
+  /** Dispatch the captured arms as one round-lease-admitted barrier (`dispatchBurst` in `sync` mode). */
+  readonly release: (arms: readonly ProveBurstArm[]) => Promise<readonly RecordedProveExchange[]>
+  readonly frame: (recorded: RecordedProveExchange) => unknown
+  readonly onCounter: ((name: string, delta?: number) => void) | undefined
+}
+
+/** `kovo.sync(thunks)`: capture one request per thunk, then release them together (see the module doc). */
+export async function runKovoSync(
+  thunks: unknown,
+  deps: KovoSyncDeps,
+): Promise<readonly unknown[]> {
+  if (!Array.isArray(thunks)) throw syncMisuse('expected an array of thunks')
+  if (thunks.length > BURST_ARM_CEILING) {
+    throw syncMisuse(
+      `${thunks.length} arms exceed the broker's per-origin in-flight ceiling (${BURST_ARM_CEILING})`,
+      'burst_over_ceiling',
+    )
+  }
+  if (thunks.length < 2) throw syncMisuse(`a barrier needs 2..${BURST_ARM_CEILING} arms`)
+  thunks.forEach((t, i) => {
+    if (typeof t !== 'function') throw syncMisuse(`arm ${i} must be a thunk () => user.fetch(...)`)
+  })
+  deps.onCounter?.('coding_prove.sync.called')
+  const slots: SyncSlot[] = thunks.map((_t, index) => ({
+    phase: 'capturing',
+    index,
+    arm: null,
+    captured: Promise.withResolvers<void>(),
+    response: Promise.withResolvers<unknown>(),
+  }))
+  // Every thunk starts in its own capture slot; a thunk that settles before capturing ends its slot as partial.
+  const runs = slots.map((slot, i) =>
+    syncSlotStore.run(slot, () => deps.callScript(thunks[i] as (...a: unknown[]) => unknown, [])),
+  )
+  const ready = await Promise.all(
+    slots.map((slot, i) =>
+      Promise.race([
+        slot.captured.promise.then(() => ({ ok: true as const })),
+        runs[i]!.then(
+          () => ({ ok: false as const, why: 'returned without a request' }),
+          (err: unknown) => ({ ok: false as const, why: 'threw before its request', err }),
+        ),
+      ]),
+    ),
+  )
+  const partial = ready.findIndex(r => !r.ok)
+  const voidSlots = (err: unknown) => {
+    for (const s of slots) {
+      s.phase = 'released'
+      s.response.reject(err)
+      // The thunk's own promise observes the rejection; the barrier's caller gets the error once.
+      s.response.promise.catch(() => {})
+    }
+  }
+  if (partial !== -1) {
+    const miss = ready[partial]!
+    const err =
+      !miss.ok && 'err' in miss
+        ? miss.err
+        : syncMisuse(
+            `arm ${partial} ${miss.ok ? '' : miss.why}; every arm issues exactly one request`,
+            'burst_partial_arms',
+          )
+    voidSlots(err)
+    deps.onCounter?.('coding_prove.sync.partial_arms')
+    throw err
+  }
+  const arms = slots.map(s => s.arm!)
+  for (const s of slots) s.phase = 'released'
+  let recorded: readonly RecordedProveExchange[]
+  try {
+    recorded = await deps.release(arms)
+  } catch (err) {
+    voidSlots(err)
+    throw err
+  }
+  const released = releasedArmsByRound.get(deps.state) ?? new Set<string>()
+  for (const arm of arms) {
+    const key = armKeyOf(arm)
+    if (key !== null) released.add(key)
+  }
+  releasedArmsByRound.set(deps.state, released)
+  const framed = recorded.map(r => deps.frame(r))
+  slots.forEach((s, i) => s.response.resolve(framed[i]))
+  return Object.freeze(framed)
+}

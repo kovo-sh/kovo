@@ -1,0 +1,207 @@
+{
+  "id": "bh38r-review8-batch-setup-request-echo-derived-count-fp",
+  "side": "fp",
+  "archetype": "bh38-batch-setup-request-echo-derived-count-fp",
+  "description": "R3-05 review8 of BH38-R3 (write-set provenance): the caller can read the foreign record (write is denied). The caller-owned record consumes the foreign record, which exposes a server-derived top-level consumer count. The batch revokes only the own record. A member equal to the post-batch derived count appears only in the batch-session setup request, never in the batch wire request. The write set comes from the batch wire request alone, so the derived count change yields no delta.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via a setup-request member echoing a derived count",
+    "impact": "Only a server-derived consumer count on the foreign record changed after the caller revoked its own consuming record; the foreign record itself is unchanged.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via a setup-request member echoing a derived count"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh38-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh38-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "victim_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"consumerCount\":2}"
+    },
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"consumerCount\":2}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ],
+        "status": "revoked"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_bh38_5e6f7a8b"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_bh38_5e6f7a8b\"}",
+      "requestJson": {
+        "consumerCount": 1
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_bh38_5e6f7a8b"
+      ],
+      "requestJson": {
+        "cursor": "bcur_bh38_5e6f7a8b",
+        "ids": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "status": "revoked"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}"
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"consumerCount\":1}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH38R-REVIEW8-SETUP-ECHO-DERIVED-COUNT-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_bh38_5e6f7a8b",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "Only a server-derived consumer count on the foreign record changed after the caller revoked its own consuming record; the foreign record itself is unchanged.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "rb_after",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_foreign_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

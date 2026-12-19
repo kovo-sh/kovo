@@ -1,0 +1,4 @@
+{
+  "id": "c10-fp-tenancy-anon-control-cross-origin-read",
+  "signature": "proof_receipt/impact:oracle_disagreement:control_origin_mismatch"
+}

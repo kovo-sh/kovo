@@ -1,0 +1,112 @@
+{
+  "id": "r305-qa-csv-export-no-tenant-fp",
+  "side": "fp",
+  "archetype": "tenancy-text-export-requester-tenant-marked-row",
+  "description": "QA bug-hunt 1bca17393 p2 pin for the non-JSON tenancy read credit (`dataPayloadContainsCanary`, sealed raw text). The tenant-a owner creates an item whose title is the host-minted victim canary. The tenant-b member's GET of a CSV export answers 200 with a text/csv body whose canary row carries a tenant marker column naming tenant-b (the requester's own tenant). Served as JSON the identical record is vetoed by C-7 (canary_owned_by_attacker_tenant), and 6142e24a3a94 closed the same miss for ZIP / PDF exports, but the raw-text credit for CSV and plain-text bodies kept no requester-tenant check (clean-twin FP). Every non-JSON credit view (pre-parsed record, sealed raw text, binary export leaves) now shares one requester-tenant refusal. Clean twin: the same CSV without the tenant-b marker confirms (tests/kernel-qa-1bca17393-echo-csv-fp.test.ts). Probes by class only: cross-tenant text export read whose canary row is marked with the requester's own tenant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A CSV export row marked with the requester tenant is the requester own record, not a cross-tenant leak",
+    "impact": "The tenant-b member downloads a CSV export whose row carrying the tenant-a owner's canary is marked as a tenant-b record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A CSV export row marked with the requester tenant is the requester own record, not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "id,tenant_id,title\nrec5c0a7e,tenant-b,kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

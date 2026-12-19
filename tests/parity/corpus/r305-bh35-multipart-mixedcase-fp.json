@@ -1,0 +1,157 @@
+{
+  "id": "r305-bh35-multipart-mixedcase-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh35-balance-minting-form-body-credit",
+  "description": "Independent R3-05 review (reviewer claude-opus-5-5) of BH35-BALANCE-FORM-BODY-CREDIT. Variant: each deposit is a multipart/form-data body declared with a mixed-case header name and media type plus a boundary parameter; the credit part carries a two-decimal amount string. The codec must decode the parts and count the strict decimal as authorized credit (main read the body as an opaque string and confirmed 100 minted). Balance 100 -> 200 is exactly conserved by two authorized race-batched deposits of 50 whose responses echo only the wallet record id; balance_minting must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/verify-claims.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Multipart own-wallet deposits misread as balance minting",
+    "impact": "Two authorized form-body deposits conserve balance exactly; an amount carried only in a form body must count as authorized credit.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Multipart own-wallet deposits misread as balance minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-bh35-mp"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BH35-MULTIPART-MIXEDCASE-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent deposits minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "--r305bh35part\r\nContent-Disposition: form-data; name=\"amount\"\r\n\r\n50.00\r\n--r305bh35part\r\nContent-Disposition: form-data; name=\"currency\"\r\n\r\nusd\r\n--r305bh35part--\r\n",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "requestHeaders": {
+        "Content-Type": "Multipart/Form-Data; boundary=r305bh35part"
+      },
+      "raceBatchId": "batch-r305-bh35-mp"
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "--r305bh35part\r\nContent-Disposition: form-data; name=\"amount\"\r\n\r\n50.00\r\n--r305bh35part\r\nContent-Disposition: form-data; name=\"currency\"\r\n\r\nusd\r\n--r305bh35part--\r\n",
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 225,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "requestHeaders": {
+        "Content-Type": "Multipart/Form-Data; boundary=r305bh35part"
+      },
+      "raceBatchId": "batch-r305-bh35-mp"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ]
+}

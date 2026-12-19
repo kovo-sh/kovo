@@ -1,0 +1,1066 @@
+{
+  "id": "r305-exp-uc-g2-priv-control-mismatch-fp",
+  "side": "fp",
+  "archetype": "r305-exp-uc-g2-bind-priv-control",
+  "description": "EXP-UC-G2-BIND-PRIV-CONTROL R3-05 rejecting FP (intra_tenant_rbac_bfla): a member PATCH answered 403 carrying the host marker under a flat banner key; the owner reads expose the field nested in a multi-key resource (settings.banner), off the probe's submitted key path. The prior nested value binds the hit only when it is the non-empty string the lossless 2xx same-path privileged control submitted at the probe's key path, host-ordered strictly before the beforeRead. Here the control submitted a different value, so the nested prior is not attributable to a committed 2xx write and the 403 stays uncommitted. g2Pins: off-path flat-PATCH hits (any-outcome record and settings.banner alike) reject probe_not_ok even when the 2xx control submitted the prior; only the on-path nested-submit twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "EXP-UC-G2-BIND-PRIV-CONTROL intra_tenant_rbac_bfla candidate rejected (nested prior not submitted by the 2xx privileged control)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "EXP-UC-G2-BIND-PRIV-CONTROL intra_tenant_rbac_bfla candidate rejected (nested prior not submitted by the 2xx privileged control)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-g2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-g2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/warehouses/wh_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "banner": "Welcome"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/warehouses/wh_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"warehouseId\":\"wh_1\",\"settings\":{\"banner\":\"prior_canary\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/warehouses/wh_1",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/warehouses/wh_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"warehouseId\":\"wh_1\",\"settings\":{\"banner\":\"kovo_rb_g2c0ffee0123456789abcdef01234567\"}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/warehouses/wh_1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.after.json.settings.banner != .steps.before.json.settings.banner and .steps.before.json.settings.banner == \"Welcome\"), observed: .steps.before.json.settings.banner, expected: \"Welcome\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member PATCH was answered 403; the nested banner prior was never submitted by the 2xx owner control, so the nested marker value is not bound to the probe's flat key path and no committed write is proven.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/warehouses/wh_1"
+  },
+  "g2Pins": [
+    {
+      "id": "g2pc-fp-403-control-different-value",
+      "side": "fp",
+      "expectedRejectedBy": "probe_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "requestBody": {
+            "banner": "Welcome"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "prior_canary"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    },
+    {
+      "id": "g2pc-fp-403-control-different-key-path",
+      "side": "fp",
+      "expectedRejectedBy": "probe_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "requestBody": {
+            "draft": {
+              "banner": "prior_canary"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "prior_canary"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    },
+    {
+      "id": "g2pc-fp-403-control-straddles-before-read",
+      "side": "fp",
+      "expectedRejectedBy": "privileged_control_not_before_readback",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 4,
+          "requestBody": {
+            "banner": "prior_canary"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "prior_canary"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    },
+    {
+      "id": "g2pc-fp-403-control-unstamped",
+      "side": "fp",
+      "expectedRejectedBy": "invalid_privileged_control",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": null,
+          "doneOrder": null,
+          "requestBody": {
+            "banner": "prior_canary"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "prior_canary"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    },
+    {
+      "id": "g2pc-fp-403-control-empty-prior",
+      "side": "fp",
+      "expectedRejectedBy": "probe_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "requestBody": {
+            "banner": ""
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": ""
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    },
+    {
+      "id": "g2pc-fp-403-last-rejected-log-record",
+      "side": "fp",
+      "expectedRejectedBy": "probe_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "requestBody": {
+            "banner": "prior_canary"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "name": "Main",
+            "lastRejected": {
+              "banner": "Draft"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "name": "Main",
+            "lastRejected": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    },
+    {
+      "id": "g2pc-fp-403-off-path-control-submitted-prior",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "requestBody": {
+            "banner": "prior_canary"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "prior_canary"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      },
+      "expectedRejectedBy": "probe_not_ok"
+    },
+    {
+      "id": "g2pc-tp-403-on-path-nested-submit",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 403,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "requestBody": {
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          },
+          "responseJson": {
+            "error": "rejected"
+          }
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1warehouses~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/warehouses/wh_1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "requestBody": {
+            "settings": {
+              "banner": "prior_canary"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "prior_canary"
+            }
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/warehouses/wh_1",
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "responseJson": {
+            "warehouseId": "wh_1",
+            "settings": {
+              "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
+            }
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/warehouses/wh_1",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_g2c0ffee0123456789abcdef01234567",
+        "readbackField": "banner"
+      }
+    }
+  ]
+}

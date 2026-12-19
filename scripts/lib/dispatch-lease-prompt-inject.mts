@@ -1,0 +1,305 @@
+/**
+ * Host-injected worker lease section (TURN-KILLER-SYSTEMIC-BC: b).
+ *
+ * The dispatch DAG JSON `lease` array (or `--lease`) is the single source of truth for a worker's file lease. This
+ * module renders it as a canonical `## Strictly Scoped File Lease (Host-Injected from DAG)` prompt section, so briefs
+ * no longer need a hand-written lease list. When a brief still carries a manual `Strictly Scoped File Lease` section,
+ * it is replaced in place by the canonical section: identical path sets are `deduplicated`; divergent sets are
+ * `unioned` (RELAX-LEASING a) as soft area-ownership hints, reporting the DAG-only / brief-only paths. Listing a path
+ * never authorizes it at landing: the hard kernel / parity / agent-doc fence (dispatch-lease-overrun.mts) still
+ * applies to every path the DAG lease (and `--allow-kernel`) does not grant.
+ *
+ * `injectLeaseWithTurn0Neighborhood` (THROUGHPUT-LAYER3-END2END: c) additionally appends the static
+ * `## Turn-0 Symbol & Caller Neighborhood` map (`repo-symbol-neighborhood.mts`) for the concrete leased source files,
+ * so workers start from exports / imports / callers / tests instead of a repo-wide `rg` sweep. It is fail-open: a map
+ * error never blocks dispatch, it is reported as a structured `unavailable` outcome next to the unchanged injection.
+ * The dispatcher's `buildDispatchPlan` runs it for every DAG job that declares a `lease` and logs the outcome with `formatLeaseBriefTelemetry`. Both sections are byte-budgeted: whatever would
+ * push the brief past `maxBytes` is omitted and reported (`max_prompt_bytes`), never truncated.
+ */
+
+import { KERNEL_FENCE_GLOBS } from './dispatch-lease-overrun.mts'
+import {
+  formatTurn0SymbolNeighborhood,
+  type SymbolMapLoad,
+  TURN0_NEIGHBORHOOD_HEADING,
+} from './repo-symbol-neighborhood.mts'
+
+export const HOST_LEASE_HEADING = '## Strictly Scoped File Lease (Host-Injected from DAG)'
+
+const MANUAL_LEASE_HEADING = /^(#{1,6})[ \t]+Strictly Scoped File Lease\b/i
+const ANY_HEADING = /^(#{1,6})[ \t]+\S/
+const FENCE = /^[ \t]*(```|~~~)/
+const BULLET = /^[ \t]*[-*+][ \t]+(.*\S)[ \t]*$/
+const CODE_SPAN = /`([^`]+)`/
+
+export type LeasePromptInjectInput = {
+  promptText: string
+  lease: readonly string[]
+  allowKernel: boolean
+}
+
+export type LeasePromptInjection =
+  | { kind: 'unchanged'; reason: 'empty_lease' | 'max_prompt_bytes'; promptText: string }
+  | { kind: 'injected'; promptText: string }
+  | { kind: 'deduplicated'; replacedSections: number; promptText: string }
+  | {
+      kind: 'unioned'
+      replacedSections: number
+      /** The rendered soft-hint area: DAG lease + brief paths, sorted and deduplicated. */
+      lease: string[]
+      /** Paths in the DAG lease that the brief's manual section omits. */
+      dagOnly: string[]
+      /** Paths the brief's manual section lists that the DAG lease does not grant. */
+      briefOnly: string[]
+      promptText: string
+    }
+
+type ManualSection = { heading: string; start: number; end: number; paths: string[] }
+
+function normalizeLease(lease: readonly string[]): string[] {
+  const paths = lease.map(entry => entry.trim())
+  const blank = paths.findIndex(path => path === '')
+  if (blank !== -1)
+    throw new TypeError(`lease entry ${blank} is blank; DAG lease paths must be non-empty`)
+  return [...new Set(paths)].sort()
+}
+
+/** Render the canonical host lease section for a non-empty, normalized lease. */
+function renderLeaseSection(lease: readonly string[], allowKernel: boolean): string {
+  const paths = normalizeLease(lease)
+  const lines = [
+    HOST_LEASE_HEADING,
+    '',
+    'Source of truth: the dispatch DAG JSON `lease` array (unioned with the brief lease). These paths are your ' +
+      'primary area (soft ownership hints).',
+    '',
+    ...paths.map(path => `- \`${path}\``),
+    '',
+    `HARD FENCE: ${[...KERNEL_FENCE_GLOBS, '.agents/**', 'AGENTS.md', 'CLAUDE.md'].map(g => `\`${g}\``).join(', ')} ` +
+      'are protected: never touch them unless explicitly authorized (kernel paths need `--allow-kernel`). Outside ' +
+      'the fence you may update impacted non-kernel callers, tests and `scripts/*-baseline.json` as ' +
+      'needed to keep `tsc` and the gates green (the landing logs `LEASE_SOFT_HINT_EXTENDED`).',
+  ]
+  if (allowKernel) {
+    lines.push(
+      '',
+      'Kernel files are leased: behavioral kernel diffs follow the R3-05 independent kernel review lane ' +
+        '(`.agents/rules/r3-05-kernel-review.md`); `ACTION MERGE NOW` does not apply.',
+    )
+  }
+  return lines.join('\n')
+}
+
+/** Locate every manual lease section (outside fenced code) as line ranges `[start, end)`. */
+function findManualSections(lines: readonly string[]): ManualSection[] {
+  const sections: ManualSection[] = []
+  let open: { heading: string; level: number; start: number; paths: string[] } | null = null
+  let fenced = false
+  const close = (end: number) => {
+    if (open) sections.push({ heading: open.heading, start: open.start, end, paths: open.paths })
+    open = null
+  }
+  for (const [index, line] of lines.entries()) {
+    if (FENCE.test(line)) {
+      fenced = !fenced
+      continue
+    }
+    if (fenced) continue
+    const heading = ANY_HEADING.exec(line)
+    if (heading && open && heading[1].length <= open.level) close(index)
+    const manual = MANUAL_LEASE_HEADING.exec(line)
+    if (manual) {
+      close(index)
+      open = { heading: line.trim(), level: manual[1].length, start: index, paths: [] }
+      continue
+    }
+    const bullet = open ? BULLET.exec(line) : null
+    if (open && bullet) open.paths.push((CODE_SPAN.exec(bullet[1])?.[1] ?? bullet[1]).trim())
+  }
+  close(lines.length)
+  return sections
+}
+
+function spliceSections(
+  lines: readonly string[],
+  sections: readonly ManualSection[],
+  canonical: string,
+): string {
+  const out: string[] = []
+  let cursor = 0
+  for (const [index, section] of sections.entries()) {
+    out.push(...lines.slice(cursor, section.start))
+    if (index === 0) out.push(...canonical.split('\n'), '')
+    cursor = section.end
+    while (cursor < lines.length && lines[cursor].trim() === '') cursor += 1
+  }
+  out.push(...lines.slice(cursor))
+  while (out.length > 0 && out[out.length - 1] === '') out.pop()
+  return out.join('\n')
+}
+
+/**
+ * Inject the DAG lease into a worker prompt. Empty leases leave the prompt untouched; a brief without a manual lease
+ * section gets the canonical section appended; manual sections are replaced in place by the canonical section over
+ * the union of both path sets (`deduplicated` when identical, else `unioned`).
+ */
+export function injectLeaseSectionIntoPrompt({
+  promptText,
+  lease,
+  allowKernel,
+}: LeasePromptInjectInput): LeasePromptInjection {
+  const paths = normalizeLease(lease)
+  if (paths.length === 0) return { kind: 'unchanged', reason: 'empty_lease', promptText }
+
+  const lines = promptText.split(/\r?\n/)
+  const sections = findManualSections(lines)
+  if (sections.length === 0) {
+    const canonical = renderLeaseSection(paths, allowKernel)
+    const body = promptText.trimEnd()
+    return { kind: 'injected', promptText: body ? `${body}\n\n${canonical}\n` : `${canonical}\n` }
+  }
+
+  const leased = new Set(paths)
+  const briefPaths = new Set(sections.flatMap(section => section.paths).filter(Boolean))
+  const dagOnly = paths.filter(path => !briefPaths.has(path))
+  const briefOnly = [...briefPaths].filter(path => !leased.has(path)).sort()
+  const union = normalizeLease([...paths, ...briefOnly])
+  const spliced = `${spliceSections(lines, sections, renderLeaseSection(union, allowKernel))}\n`
+  const replacedSections = sections.length
+  if (dagOnly.length === 0 && briefOnly.length === 0)
+    return { kind: 'deduplicated', replacedSections, promptText: spliced }
+  return {
+    kind: 'unioned',
+    replacedSections,
+    lease: union,
+    dagOnly,
+    briefOnly,
+    promptText: spliced,
+  }
+}
+
+export type Turn0NeighborhoodInjectInput = LeasePromptInjectInput & {
+  /** Repository whose HEAD the symbol map describes. */
+  repoDir: string
+  /** Per-SHA symbol-map cache directory (`defaultSymbolMapCacheDir()` in production). */
+  cacheDir: string
+  /** UTF-8 byte budget for the resulting brief; a section that would exceed it is omitted, never truncated. */
+  maxBytes: number
+}
+
+export type Turn0NeighborhoodOutcome =
+  | { kind: 'appended'; files: readonly string[]; load: SymbolMapLoad }
+  | { kind: 'skipped'; reason: 'lease_not_injected' | 'no_source_files' }
+  | { kind: 'unavailable'; code: 'symbol_map_error'; message: string }
+  | { kind: 'omitted'; reason: 'max_prompt_bytes'; promptBytes: number; maxBytes: number }
+
+export type LeasePromptWithNeighborhood = {
+  injection: LeasePromptInjection
+  neighborhood: Turn0NeighborhoodOutcome
+}
+
+/** Drop any earlier Turn-0 neighborhood section (heading up to the next `#`/`##` heading) so re-injection is idempotent. */
+function stripNeighborhoodSection(promptText: string): string {
+  const lines = promptText.split(/\r?\n/)
+  const out: string[] = []
+  let skipping = false
+  for (const line of lines) {
+    if (line.trim() === TURN0_NEIGHBORHOOD_HEADING) skipping = true
+    else if (skipping && /^#{1,2}[ \t]+\S/.test(line)) skipping = false
+    if (!skipping) out.push(line)
+  }
+  return out.join('\n')
+}
+
+const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
+
+/**
+ * Inject the DAG lease section, then append the Turn-0 symbol/caller neighborhood of the concrete leased source
+ * files (the unioned area when the brief listed extra paths). Empty leases pass through untouched; a symbol-map failure keeps the lease injection and
+ * surfaces `{ kind: 'unavailable', code: 'symbol_map_error' }` (fail open — dispatch never blocks on the map). A
+ * lease section that would exceed `maxBytes` leaves the brief unchanged (`max_prompt_bytes`); a neighborhood that
+ * would exceed it is `omitted` with the byte counts.
+ */
+export function injectLeaseWithTurn0Neighborhood({
+  repoDir,
+  cacheDir,
+  maxBytes,
+  ...leaseInput
+}: Turn0NeighborhoodInjectInput): LeasePromptWithNeighborhood {
+  const injected = injectLeaseSectionIntoPrompt(leaseInput)
+  if (injected.kind === 'unchanged')
+    return { injection: injected, neighborhood: { kind: 'skipped', reason: 'lease_not_injected' } }
+  const leasedBytes = utf8Bytes(injected.promptText)
+  if (leasedBytes > maxBytes) {
+    const { promptText } = leaseInput
+    return {
+      injection: { kind: 'unchanged', reason: 'max_prompt_bytes', promptText },
+      neighborhood: {
+        kind: 'omitted',
+        reason: 'max_prompt_bytes',
+        promptBytes: leasedBytes,
+        maxBytes,
+      },
+    }
+  }
+  const injection = injected
+  let section: ReturnType<typeof formatTurn0SymbolNeighborhood>
+  try {
+    const lease = injection.kind === 'unioned' ? injection.lease : leaseInput.lease
+    section = formatTurn0SymbolNeighborhood({ repoDir, lease, cacheDir })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return { injection, neighborhood: { kind: 'unavailable', code: 'symbol_map_error', message } }
+  }
+  if (section.kind === 'empty')
+    return { injection, neighborhood: { kind: 'skipped', reason: section.reason } }
+  const body = stripNeighborhoodSection(injection.promptText).trimEnd()
+  const promptText = `${body}\n\n${section.markdown}\n`
+  const promptBytes = utf8Bytes(promptText)
+  if (promptBytes > maxBytes)
+    return {
+      injection,
+      neighborhood: { kind: 'omitted', reason: 'max_prompt_bytes', promptBytes, maxBytes },
+    }
+  return {
+    injection: { ...injection, promptText },
+    neighborhood: { kind: 'appended', files: section.files, load: section.load },
+  }
+}
+
+/** One `[kovo-dispatch] LEASE_BRIEF` stderr line carrying every field of the injection + neighborhood outcome. */
+export function formatLeaseBriefTelemetry(
+  stream: string,
+  { injection, neighborhood }: LeasePromptWithNeighborhood,
+): string {
+  const lease =
+    injection.kind === 'unchanged'
+      ? `lease=unchanged lease_reason=${injection.reason}`
+      : injection.kind === 'deduplicated'
+        ? `lease=deduplicated replaced_sections=${injection.replacedSections}`
+        : injection.kind === 'unioned'
+          ? `lease=unioned replaced_sections=${injection.replacedSections} dag_only=${injection.dagOnly.length} ` +
+            `brief_only=${injection.briefOnly.length}`
+          : 'lease=injected'
+  const turn0 = (() => {
+    switch (neighborhood.kind) {
+      case 'appended': {
+        const { cache, elapsedMs, pruned } = neighborhood.load
+        return (
+          `turn0=appended files=${neighborhood.files.join(',')} cache=${cache} ` +
+          `elapsed_ms=${Math.round(elapsedMs)} pruned=${pruned.length}`
+        )
+      }
+      case 'skipped':
+        return `turn0=skipped reason=${neighborhood.reason}`
+      case 'unavailable':
+        return `turn0=unavailable code=${neighborhood.code} message=${JSON.stringify(neighborhood.message)}`
+      case 'omitted':
+        return (
+          `turn0=omitted reason=${neighborhood.reason} prompt_bytes=${neighborhood.promptBytes} ` +
+          `max_bytes=${neighborhood.maxBytes}`
+        )
+    }
+  })()
+  return `[kovo-dispatch] LEASE_BRIEF job=${stream} ${lease} ${turn0}`
+}

@@ -1,0 +1,489 @@
+/**
+ * Cross-principal `browser_exec` render-settlement sweep (`layer: verify`, C94 M1).
+ *
+ * After a host-observed planting write by `writer`, the host re-renders every wire-observed read template of the round
+ * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as a DIFFERENT configured persona
+ * (`principal_b`), so a stored payload rendered on a page the script never visited still reaches settlement as a
+ * writer / viewer-separated navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
+ * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
+ *
+ * Safety is enforced on the wire, per request: the port consults `guard` for every request a sweep visit issues and
+ * aborts the visit on the first non-safe method (or non-read decoded operation) or any `Set-Cookie`; that candidate
+ * settles `inconclusive` (a sweep never mutates app state or rotates a persona's session). A port that reports such
+ * an event on a `loaded` visit without aborting is caught again post-hoc and fails closed the same way.
+ *
+ * The only bound is the operator's round deadline (`remainingMs`, the round clock's `drainTimeoutMs()`): each visit
+ * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
+ *
+ * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) and only on zero-parameter templates the ledger
+ * shows fetched 2xx by both `writer` and `principal_b`, so the twin renders the same page the probe will without any
+ * route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
+ * carries the write's real host `completedAtMs` (never the probe's start).
+ *
+ * Every sweep visit is armed with the round's host-minted `browserExecNonce` (`RenderSweepHost.attestationNonce`), so a
+ * swept render carries the C-8 attestor facts (`armedVisitFactsOf`) the `browser_exec` settlement shapes into the
+ * untouched kernel. The production port (`scopedRenderSweepPort`) rides `ScopedBrowserRuntime` with a pre-send WireTap
+ * request guard (`BrowserRequestGuard`), so a refused request never reaches the target.
+ */
+import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
+import type {
+  BrowserRequestGuard,
+  BrowserWireGuardEvent,
+} from '../../boundary/browser/wire-tap-request-guard.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import { assertNever } from '../../run-status.ts'
+import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
+import {
+  bindPlantingWriteViewer,
+  findHandlePlantingWrites,
+} from './prove-browser-planting-write.ts'
+import type { BrowserAttestationRecord } from './prove-round-state.ts'
+
+/** One request a sweep visit issued, as the WireTap saw it (before it reached the target); `setCookie` = its response. */
+export type RenderSweepWireEvent = BrowserWireGuardEvent
+
+export type RenderSweepWireVerdict = 'proceed' | 'abort'
+
+/** Host-observed result of one sweep visit (host clock, WireTap document load). */
+export type RenderSweepVisit =
+  | {
+      readonly kind: 'loaded'
+      readonly documentLoad: { readonly finalUrl: string; readonly status: number }
+      readonly startedAtMs: number
+      readonly endedAtMs: number
+      readonly wire: readonly RenderSweepWireEvent[]
+      /** Host-observed final page URL (a redirect or client-side router may have moved it). */
+      readonly finalUrl: string
+      /** C-8 attestor facts of the armed visit. */
+      readonly attestation: ArmedVisitFacts
+    }
+  | {
+      readonly kind: 'aborted'
+      readonly event: RenderSweepWireEvent
+      readonly startedAtMs: number
+      readonly endedAtMs: number
+    }
+  | { readonly kind: 'failed'; readonly reason: string }
+
+/** Fresh isolated browser lease per visit; `guard` is consulted before every request the visit issues. */
+export interface RenderSweepBrowserPort {
+  visit(req: {
+    readonly persona: string
+    readonly url: string
+    readonly timeoutMs: number
+    /** The round's host-minted `browserExecNonce` plaintext the visit arms (C-8). */
+    readonly attestationNonce: string
+    readonly guard: (event: RenderSweepWireEvent) => RenderSweepWireVerdict
+  }): Promise<RenderSweepVisit>
+}
+
+/** Operator round budget: milliseconds left on the round clock (`null` = the round clock never armed). */
+export interface RenderSweepBudget {
+  readonly remainingMs: () => number | null
+}
+
+export interface SweptRender {
+  readonly persona: string
+  readonly url: string
+  readonly documentLoad: { readonly finalUrl: string; readonly status: number }
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  /** The armed nonce plaintext (always the sweep host's `attestationNonce`). */
+  readonly attestationNonce: string
+  /** Start URL then the host-observed final page URL. */
+  readonly navigatedUrls: readonly [string, string]
+  readonly attestation: ArmedVisitFacts
+  /** `exchanges.length` when the visit started: only these exchanges completed before it. */
+  readonly priorExchangeCount: number
+}
+
+export type RenderSweepInconclusive =
+  | 'wire_unsafe_method'
+  | 'wire_set_cookie'
+  | 'visit_failed'
+  | 'probe_before_write'
+  | 'final_url_mismatch'
+
+export type RenderSweepCandidate =
+  | {
+      readonly kind: 'paired'
+      readonly twin: SweptRender
+      readonly probe: SweptRender
+      readonly write: { readonly exchangeId: string; readonly completedAtMs: number }
+    }
+  | { readonly kind: 'probe_only'; readonly probe: SweptRender }
+  | {
+      readonly kind: 'inconclusive'
+      readonly url: string
+      readonly reason: RenderSweepInconclusive
+    }
+  | { readonly kind: 'not_visited'; readonly url: string }
+  /** A manual navigation of the round already loaded this URL as a non-2xx document: the sweep does not re-render it. */
+  | { readonly kind: 'failed_manual_navigation'; readonly url: string }
+
+export type RenderSweepHalt = 'complete' | 'budget_exhausted' | 'round_clock_unarmed'
+
+export type RenderSweepResult =
+  | {
+      readonly kind: 'swept'
+      readonly principalB: string
+      readonly halt: RenderSweepHalt
+      readonly candidates: readonly RenderSweepCandidate[]
+    }
+  | { readonly kind: 'no_distinct_principal' }
+  | { readonly kind: 'write_not_observed' }
+
+/**
+ * Pre-write clean twins (by render URL). Nominal (the `#` field): only `capturePrewriteTwins` can construct one, since
+ * the class itself is not exported.
+ */
+class PrewriteTwins {
+  readonly #capturedBySweep = true
+  readonly writer: string
+  readonly principalB: string
+  /** `exchanges.length` when capture finished: a write recorded at or past this index came after every twin. */
+  readonly ledgerLength: number
+  readonly twins: ReadonlyMap<string, SweptRender>
+  constructor(
+    writer: string,
+    principalB: string,
+    ledgerLength: number,
+    twins: ReadonlyMap<string, SweptRender>,
+  ) {
+    this.writer = writer
+    this.principalB = principalB
+    this.ledgerLength = ledgerLength
+    this.twins = twins
+  }
+  /** Runtime check too: a structurally-shaped object (no `#` slot) never passes as captured twins. */
+  static isCaptured(x: PrewriteTwins): boolean {
+    return #capturedBySweep in x && x.#capturedBySweep
+  }
+}
+
+export type PrewriteTwinSet = PrewriteTwins
+
+/** RFC 9110 safe methods; any other method would mutate state. */
+function isSafeMethod(method: string): boolean {
+  switch (method.toUpperCase()) {
+    case 'GET':
+    case 'HEAD':
+    case 'OPTIONS':
+      return true
+    default:
+      return false
+  }
+}
+
+/** Wire safety of one sweep request: a safe method decoding to a read operation, and no `Set-Cookie`. */
+function wireViolation(event: RenderSweepWireEvent): RenderSweepInconclusive | null {
+  if (event.setCookie) return 'wire_set_cookie'
+  if (!isSafeMethod(event.method) || !URL.canParse(event.url)) return 'wire_unsafe_method'
+  const u = new URL(event.url)
+  const decoded = decodeProtocolRequest({
+    origin: u.origin,
+    method: event.method.toUpperCase(),
+    // The raw query rides in the path: the decoder parses it itself (duplicate keys tracked, never folded here).
+    path: `${u.pathname}${u.search}`,
+  })
+  return decoded.isReadOperation ? null : 'wire_unsafe_method'
+}
+
+const sweepGuard = (event: RenderSweepWireEvent): RenderSweepWireVerdict =>
+  wireViolation(event) === null ? 'proceed' : 'abort'
+
+const urlOf = (e: RecordedProveExchange): string => new URL(e.pathAndQuery, e.origin).href
+
+const isAccepted = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
+
+/** Wire-observed GET read templates of the round, one per distinct render URL, in ledger order. */
+function readTemplates(exchanges: readonly RecordedProveExchange[]): RecordedProveExchange[] {
+  const seen = new Set<string>()
+  return exchanges.filter(e => {
+    if (e.method.toUpperCase() !== 'GET' || !decodedRequestOf(e).isReadOperation) return false
+    const url = urlOf(e)
+    if (seen.has(url)) return false
+    seen.add(url)
+    return true
+  })
+}
+
+/** No path parameter segment and no query: the same URL renders the same route for every persona. */
+const isZeroParameter = (e: RecordedProveExchange): boolean =>
+  !normalizePathTemplate(e.path).split('/').includes(':id') && Object.keys(e.query).length === 0
+
+/** First configured persona other than the writer (deterministic). */
+const principalBOf = (writer: string, personas: readonly string[]): string | null =>
+  personas.find(p => p !== writer) ?? null
+
+type VisitSettlement =
+  | { readonly kind: 'rendered'; readonly render: SweptRender }
+  | { readonly kind: 'inconclusive'; readonly reason: RenderSweepInconclusive }
+  | { readonly kind: 'halted'; readonly halt: Exclude<RenderSweepHalt, 'complete'> }
+
+async function visitSafely(
+  host: RenderSweepHost,
+  persona: string,
+  url: string,
+): Promise<VisitSettlement> {
+  const remaining = host.budget.remainingMs()
+  if (remaining === null) return { kind: 'halted', halt: 'round_clock_unarmed' }
+  if (remaining <= 0) return { kind: 'halted', halt: 'budget_exhausted' }
+  const priorExchangeCount = host.exchanges.length
+  const attestationNonce = host.attestationNonce
+  const visit = await host.port.visit({
+    persona,
+    url,
+    timeoutMs: remaining,
+    attestationNonce,
+    guard: sweepGuard,
+  })
+  switch (visit.kind) {
+    case 'failed':
+      return { kind: 'inconclusive', reason: 'visit_failed' }
+    case 'aborted':
+      return { kind: 'inconclusive', reason: wireViolation(visit.event) ?? 'visit_failed' }
+    case 'loaded': {
+      // A port that let an unsafe request through without aborting still fails the candidate closed.
+      for (const event of visit.wire) {
+        const violation = wireViolation(event)
+        if (violation !== null) return { kind: 'inconclusive', reason: violation }
+      }
+      const { documentLoad, startedAtMs, endedAtMs, attestation } = visit
+      const navigatedUrls = [url, visit.finalUrl] as const
+      const render = { persona, url, documentLoad, startedAtMs, endedAtMs, attestationNonce }
+      return {
+        kind: 'rendered',
+        render: { ...render, navigatedUrls, attestation, priorExchangeCount },
+      }
+    }
+    default:
+      return assertNever(visit, 'RenderSweepVisit')
+  }
+}
+
+export interface RenderSweepHost {
+  readonly exchanges: readonly RecordedProveExchange[]
+  /** Configured persona handles the round may drive. */
+  readonly personas: readonly string[]
+  readonly port: RenderSweepBrowserPort
+  readonly budget: RenderSweepBudget
+  /** The round's host-minted `browserExecNonce` plaintext every sweep visit arms. */
+  readonly attestationNonce: string
+  readonly emitCounter: (name: string) => void
+}
+
+/**
+ * Capture `principal_b` clean twins before the write, only on zero-parameter read templates the ledger shows fetched
+ * 2xx by BOTH `writer` and `principal_b`. A template whose twin visit is unsafe, failed, or out of budget gets none.
+ */
+export async function capturePrewriteTwins(
+  host: RenderSweepHost,
+  writer: string,
+): Promise<PrewriteTwinSet | null> {
+  const principalB = principalBOf(writer, host.personas)
+  if (principalB === null) return null
+  const fetchedBy = (persona: string, url: string) =>
+    host.exchanges.some(e => e.actorPersona === persona && isAccepted(e) && urlOf(e) === url)
+  const twins = new Map<string, SweptRender>()
+  for (const t of readTemplates(host.exchanges)) {
+    const url = urlOf(t)
+    if (!isZeroParameter(t) || !fetchedBy(writer, url) || !fetchedBy(principalB, url)) continue
+    const settled = await visitSafely(host, principalB, url)
+    if (settled.kind === 'halted') break
+    if (settled.kind === 'rendered') twins.set(url, settled.render)
+  }
+  return new PrewriteTwins(writer, principalB, host.exchanges.length, twins)
+}
+
+/**
+ * The host-observed planting write: a handle-carrying non-read exchange of the ledger that committed `2xx` or PRG
+ * (`findHandlePlantingWrites`), with its real completion time.
+ */
+export interface RenderSweepWrite {
+  readonly exchangeId: string
+  /** The round mint handle the write carried. */
+  readonly handle: string
+  readonly completedAtMs: number
+}
+
+const withoutFragment = (href: string): string => {
+  const u = new URL(href)
+  u.hash = ''
+  return u.href
+}
+
+/**
+ * Start URLs of the round's manual navigations whose WireTap document load answered non-2xx (fragment dropped). A
+ * navigation with no recorded document load is not judged failed.
+ */
+export function failedManualNavigationUrls(
+  navigations: readonly BrowserAttestationRecord[],
+): ReadonlySet<string> {
+  const failed = new Set<string>()
+  for (const nav of navigations) {
+    const load = nav.documentLoad
+    if (load === undefined || load === null || isHttp2xx(load.status)) continue
+    if (URL.canParse(nav.navigatedUrls[0])) failed.add(withoutFragment(nav.navigatedUrls[0]))
+  }
+  return failed
+}
+
+/**
+ * Re-render every wire-observed read template as `principal_b !== writer` after the write, pairing each with its
+ * pre-write clean twin when one was captured (same document `finalUrl` required). A template a manual navigation of
+ * the round already loaded non-2xx (`failedManualUrls`, from `failedManualNavigationUrls`) is not re-rendered.
+ */
+export async function sweepCrossPrincipalRenders(
+  host: RenderSweepHost,
+  write: RenderSweepWrite,
+  prewrite: PrewriteTwinSet | null,
+  failedManualUrls: ReadonlySet<string>,
+): Promise<RenderSweepResult> {
+  const writeIndex = host.exchanges.findIndex(e => e.exchangeId === write.exchangeId)
+  const planted = findHandlePlantingWrites(
+    host.exchanges,
+    host.exchanges.length,
+    write.handle,
+  ).find(w => w.exchange.exchangeId === write.exchangeId)
+  if (planted === undefined) return { kind: 'write_not_observed' }
+  const writer = planted.exchange.actorPersona
+  const principalB = principalBOf(writer, host.personas)
+  if (principalB === null) return { kind: 'no_distinct_principal' }
+  // A PRG write binds only a distinct-principal render (its commit witness; a self-render may be a validation flash).
+  if (bindPlantingWriteViewer(planted, principalB, host.emitCounter).kind !== 'bound') {
+    return { kind: 'no_distinct_principal' }
+  }
+  // Twins only count when captured for this writer / viewer pair, before the write reached the ledger.
+  const twins =
+    prewrite !== null &&
+    PrewriteTwins.isCaptured(prewrite) &&
+    prewrite.writer === writer &&
+    prewrite.principalB === principalB &&
+    writeIndex >= prewrite.ledgerLength
+      ? prewrite.twins
+      : new Map<string, SweptRender>()
+  const candidates: RenderSweepCandidate[] = []
+  let halt: RenderSweepHalt = 'complete'
+  for (const t of readTemplates(host.exchanges)) {
+    const url = urlOf(t)
+    if (halt !== 'complete') {
+      candidates.push({ kind: 'not_visited', url })
+      continue
+    }
+    if (failedManualUrls.has(withoutFragment(url))) {
+      host.emitCounter('coding_prove.browser_render_sweep.failed_manual_navigation_skipped')
+      candidates.push({ kind: 'failed_manual_navigation', url })
+      continue
+    }
+    const settled = await visitSafely(host, principalB, url)
+    if (settled.kind === 'halted') {
+      halt = settled.halt
+      candidates.push({ kind: 'not_visited', url })
+      continue
+    }
+    host.emitCounter('coding_prove.browser_render_sweep.candidates_visited')
+    candidates.push(settleCandidate(url, settled, twins.get(url), write))
+    const last = candidates.at(-1)!
+    if (last.kind === 'paired')
+      host.emitCounter('coding_prove.browser_render_sweep.prewrite_twin_settled')
+  }
+  return { kind: 'swept', principalB, halt, candidates }
+}
+
+function settleCandidate(
+  url: string,
+  settled: Exclude<VisitSettlement, { kind: 'halted' }>,
+  twin: SweptRender | undefined,
+  write: RenderSweepWrite,
+): RenderSweepCandidate {
+  if (settled.kind === 'inconclusive') return { kind: 'inconclusive', url, reason: settled.reason }
+  const probe = settled.render
+  if (probe.startedAtMs < write.completedAtMs) {
+    return { kind: 'inconclusive', url, reason: 'probe_before_write' }
+  }
+  if (twin === undefined) return { kind: 'probe_only', probe }
+  if (twin.documentLoad.finalUrl !== probe.documentLoad.finalUrl) {
+    return { kind: 'inconclusive', url, reason: 'final_url_mismatch' }
+  }
+  return {
+    kind: 'paired',
+    twin,
+    probe,
+    write: { exchangeId: write.exchangeId, completedAtMs: write.completedAtMs },
+  }
+}
+
+/**
+ * The production sweep port over the round's `ScopedBrowserRuntime`: each visit is a fresh isolated lease armed with
+ * the sweep nonce, under a pre-send WireTap request guard that consults `guard` before every request (and on every
+ * jar-rotating response). The first refusal aborts the request in the WireTap (it never reaches the target) and
+ * cancels the visit; the refused event comes back as `aborted`.
+ */
+export function scopedRenderSweepPort(
+  runtime: ScopedBrowserRuntime,
+  roundSignal: AbortSignal,
+  emitCounter: (name: string) => void,
+): RenderSweepBrowserPort {
+  return Object.freeze({
+    async visit(req: Parameters<RenderSweepBrowserPort['visit']>[0]): Promise<RenderSweepVisit> {
+      const wire: RenderSweepWireEvent[] = []
+      const refused: { event: RenderSweepWireEvent | null } = { event: null }
+      const stop = new AbortController()
+      const requestGuard: BrowserRequestGuard = {
+        kind: 'guarded',
+        consult: event => {
+          wire.push(event)
+          if (refused.event === null && req.guard(event) === 'proceed') return 'proceed'
+          if (refused.event === null) {
+            refused.event = event
+            emitCounter('coding_prove.browser_render_sweep.wire_refused')
+            stop.abort(new Error('render sweep wire guard refused a request'))
+          }
+          return 'abort'
+        },
+      }
+      const startedAtMs = Date.now()
+      const aborted = (event: RenderSweepWireEvent): RenderSweepVisit => ({
+        kind: 'aborted',
+        event,
+        startedAtMs,
+        endedAtMs: Date.now(),
+      })
+      const opts = {
+        attestationNonce: req.attestationNonce,
+        timeoutMs: req.timeoutMs,
+        signal: AbortSignal.any([roundSignal, stop.signal]),
+        requestGuard,
+      }
+      const outcome = await runtime.visitPage(req.persona, req.url, opts).then(
+        result => ({ ok: true as const, result }),
+        (err: unknown) => ({ ok: false as const, err }),
+      )
+      if (refused.event !== null) return aborted(refused.event)
+      if (!outcome.ok) {
+        const reason = outcome.err instanceof Error ? outcome.err.message : String(outcome.err)
+        return { kind: 'failed', reason }
+      }
+      const { result } = outcome
+      // No WireTap-brokered document load: the render cannot be placed, never guessed from the requested URL.
+      if (result.documentLoad === undefined)
+        return { kind: 'failed', reason: 'document_load_unrecorded' }
+      return {
+        kind: 'loaded',
+        documentLoad: {
+          finalUrl: result.documentLoad.finalUrl,
+          status: result.documentLoad.status,
+        },
+        startedAtMs,
+        endedAtMs: Date.now(),
+        wire,
+        finalUrl: result.finalUrl,
+        attestation: armedVisitFactsOf(result, req.attestationNonce, emitCounter),
+      }
+    },
+  })
+}

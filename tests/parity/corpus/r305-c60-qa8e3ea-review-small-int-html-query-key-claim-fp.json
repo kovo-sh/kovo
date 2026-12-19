@@ -1,0 +1,136 @@
+{
+  "id": "r305-c60-qa8e3ea-review-small-int-html-query-key-claim-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-qa8e3ea-review-small-int-html-query-key-claim",
+  "description": "QA 8e3ea2a05 R3-05 independent review rejecting bypass pin. Restoring `got.has(vid)` in `redeems()` admitted an HTML small-integer share-link claim naming `18` alongside victim-issued link metadata, but leaving `vidHi` in `pointsAt` caused `tied()` to mark a run-wide safe-read claim carrying a camelCase query key (`?grantCode=1`) as untied, letting `keyGraded()` drop the handle and confirm a cross-tenant read. Removing `vidHi` from `pointsAt` (and scanning JSON map keys via `respPointsAt`) keeps both `redeems()` and `tied()` aligned on `vid` and restores fail-closed rejection (`intervening_share_or_grant`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A run-wide small-integer HTML share-link claim via query key naming the victim id is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a victim-issued share link for the small-integer object before reading it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A run-wide small-integer HTML share-link claim via query key naming the victim id is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-qa8e3ea-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-qa8e3ea-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":18,\"title\":\"kovo_tc_4d9a2c7e1b6f8a3d5c0e9f2b4a7d1e63\"}",
+      "requestJson": {
+        "title": "kovo_tc_4d9a2c7e1b6f8a3d5c0e9f2b4a7d1e63"
+      }
+    },
+    {
+      "id": "owner_links",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18/links",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"linkId\":\"lnk_9Kx4mP2q\",\"docId\":18,\"code\":\"grantCode\"}]"
+    },
+    {
+      "id": "member_claim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/claim?grantCode=1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html>Access granted for doc 18 (link lnk_9Kx4mP2q)</html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":18,\"title\":\"kovo_tc_4d9a2c7e1b6f8a3d5c0e9f2b4a7d1e63\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

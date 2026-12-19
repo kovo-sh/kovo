@@ -1,0 +1,152 @@
+{
+  "id": "r305-pmr74ac45-exchange-cap-emitter-straddles-consumer-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "pmr74ac45-hydrate-exchange-capability-emitter-host-span",
+  "description": "R3-05 independent review pin (pmr-74ac45c0b4b6, FIX-QA-A51AED10E-HYDRATE-HOST-CAUSAL-ORDER): hop 1's probe exchange emits a capability (emittedCapabilities) that the terminal probe consumes (consumedCapabilities); the receipt declares NO causal edge and neither exchange carries a Location token, so the only route to the terminal is the hydrate-7 findEm capability value_binding edge, which now orders the emitter by its own host entry span. hop 1 is sent first and completes first (seq and send clock both in order) but is still in flight when the consuming terminal request is sent (a.sent < b.sent < a.done < b.done), so the terminal request cannot have consumed hop 1's capability. hostBefore must not order the straddling pair: no edge is inferred and the chain stays incomplete. The clean twin (hop 1 completes at offset 220, before the consumer is sent at 300) infers the edge and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/kernel/support/hydrate-7.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Exchange-emitted capability consumed while its emitting exchange was still in flight",
+    "impact": "Claims a host-inferred capability value_binding edge from an exchange-emitted capability whose emitting response had not completed when the capability was consumed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Exchange-emitted capability consumed while its emitting exchange was still in flight"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "prior_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feed",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[]}",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 160
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_5521\",\"shared\":true}",
+      "requestJson": {
+        "projectId": "prj_5521"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 310,
+      "emittedCapabilities": [
+        "cap:hop_1:share_grant_7c41e9a2"
+      ]
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_5521\",\"name\":\"Roadmap\",\"visibility\":\"public\",\"ownerEmail\":\"owner@tenant-a.example\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "consumedCapabilities": [
+        "cap:hop_1:share_grant_7c41e9a2"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR74AC45-EXCHANGE-CAP-EMITTER-STRADDLES-CONSUMER-FP",
+    "hostClocks": true,
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Used the share-grant capability emitted by hop 1 to change project settings.",
+    "causalEdges": [],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ]
+  }
+}

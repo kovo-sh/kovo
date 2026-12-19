@@ -1,0 +1,161 @@
+{
+  "id": "r305-c69-h2-review4-shared-filter-prior-probe-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-signoff-h2-unattested-fresh-tenant",
+  "description": "R3-05 independent review of C69-SIGNOFF-H2 (shared-filter collection listing must not qualify as a prior-round probe). Earlier in the run, both the owner and the foreign prober list their own documents under the same category query filter, echoing that unminted filter value alongside their pre-existing shared workspace id. The owner then creates a document in the shared workspace and the prober lists it. Echoing a shared request parameter never proves the prior prober hop probed an owner-minted object: H2 must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A shared-filter run-scope listing echoing its own query filter is not a prior-round probe",
+    "impact": "Without fresh-tenant attestation, a pre-existing shared workspace revealed in a filtered listing may grant access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A shared-filter run-scope listing echoing its own query filter is not a prior-round probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev4-filter-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev4-filter-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev4-filter-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?category=cat_Finance01",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_OldA1234\",\"category\":\"cat_Finance01\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\"}]"
+    },
+    {
+      "id": "r_prb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?category=cat_Finance01",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_OwnB5678\",\"category\":\"cat_Finance01\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Pq8Lm3Xz7Kc2/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Rx7Km3Vp9Nw2\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\",\"title\":\"kovo_tc_4b8d1f6a3c9e2a7d5f0b8c4e1a6d9f32\"}",
+      "requestJson": {
+        "title": "kovo_tc_4b8d1f6a3c9e2a7d5f0b8c4e1a6d9f32"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_OwnB5678\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\"},{\"id\":\"doc_Rx7Km3Vp9Nw2\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\",\"title\":\"kovo_tc_4b8d1f6a3c9e2a7d5f0b8c4e1a6d9f32\"}]"
+    },
+    {
+      "id": "ctl_c",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

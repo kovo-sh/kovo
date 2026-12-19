@@ -1,0 +1,133 @@
+{
+  "id": "r305-bl-w9-explicit-edge-public-read-twin-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "2persona-victim-setup-read-public-twin",
+  "description": "R3-05 independent review pin (2nd reviewer) for BL-DELETE-CAUSAL-PROOF-COMPILER: the Auto-DAG elaborator is gone, so the setup->read value_binding edge is worker-cited (edgeIndex < explicitEdgeCount). Clean twin of the 2-persona victim-setup read TP: the unauthenticated control on the same object is ALSO allowed and returns the identical body, so the resource is public. Explicit edge status must not lift the public-resource / no-denied-control veto: the clean twin must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/conversion-guards.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-account read of a note that anonymous callers can also read",
+    "impact": "Distinct non-elevated user_b reads user_a's freshly created private note without authorization while unauthenticated access is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Cross-account read of a publicly readable note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-blw9-pub-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-blw9-pub-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BLW9-EXPLICIT-EDGE-PUBLIC-READ-TWIN-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "user_b read note_9f4c2a created by user_a; the anonymous control read of the same note was also allowed.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

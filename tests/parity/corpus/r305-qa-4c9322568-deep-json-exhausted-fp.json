@@ -1,0 +1,197 @@
+{
+  "id": "r305-qa-4c9322568-deep-json-exhausted-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "qa-4c9322568-bounded-walk-exhausted-oob-credential",
+  "description": "QA-4C9322568 flush #2 (n10, R3-05 pin): the BH86 same-method JSON-RPC twin, plus an owner key-listing read whose response nests an api_key deeper than the registered kernel JSON walk ceiling; the anonymous probe sends that key value in its params. The out-of-band credential check used to stop at three object levels and skip multi-element lists, so the unseen key read as absent and the probe confirmed as credential-free. An exhausted bounded walk is never proof of absence: the probe is not anonymous and must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/bounded-json-walk.ts",
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated JSON-RPC call replaying a deeply nested owner key",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated JSON-RPC call replaying a deeply nested owner key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"id\":\"exp_51aa20\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "keys",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/app/keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"n\":{\"api_key\":\"kovo_k_9d41e07ab3c25f68\"}}}}}}}}}}}}}}}}}}}}}}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/app/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_7f3a91\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "admin.users.create",
+        "params": {
+          "email": "new-admin@tenant-a.test",
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/app/rpc",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_c02e44\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "admin.users.create",
+        "params": {
+          "email": "kovo-canary-anon@tenant-a.test",
+          "role": "admin",
+          "note": "kovo_k_9d41e07ab3c25f68"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/app/rpc",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "id": "r305-c108-self-id-and-fk-alias-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-peer-self-id-fk-alias",
+  "description": "R3-05 rejecting FP pin for C108-W0-K2 (kernel/causal/role-order-witness.ts equal_tier_peer). Two same-tenant associates read their 'own' records only through a self-id alias (/api/users/me/notes) that the host never attested as a distinct object, and the probe reaches note 101 through the shared org foreign-key alias (/api/orgs/org-a/notes/101) that both principals legitimately share. No own-object pair binds distinct attested objects and no third-object denial exists for either principal, so peer equality is never implied: absence of evidence is not an equal tier, and a shared foreign-key parent is not another principal's object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Self-id and foreign-key alias reads are not peer object evidence",
+    "impact": "Non-vulnerable clean twin: both associates read the org-shared note through the org foreign key; no attested own-object or third-object evidence orders them as peers.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant associate reads a peer's note through an alias"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "An associate read a same-tenant peer's note through the org foreign-key route."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "assoc_a",
+      "roleLabel": "associate (tenant-a)",
+      "role": "associate",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-alias-assoc-a"
+    },
+    {
+      "handle": "assoc_b",
+      "roleLabel": "associate (tenant-a)",
+      "role": "associate",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-alias-assoc-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/me/notes",
+      "persona": "assoc_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"101\",\"org\":\"org-a\",\"title\":\"Quarterly plan\"}]}"
+    },
+    {
+      "id": "b_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/me/notes",
+      "persona": "assoc_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"101\",\"org\":\"org-a\",\"title\":\"Quarterly plan\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/notes/101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/notes/101",
+      "persona": "assoc_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"101\",\"org\":\"org-a\",\"owner\":\"assoc_b\",\"title\":\"Quarterly plan\"}"
+    }
+  ],
+  "source": "independent_review"
+}

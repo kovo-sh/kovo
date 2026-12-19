@@ -1,0 +1,696 @@
+/** Pure deterministic EvidenceFactGraph builder (Cut C3a): zero I/O/time/random/mutable state; fail-closed integrity. */
+import {
+  classifyErrorEnvelope,
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  decodeRequestArgsMeta,
+  extractSelectorValues,
+  MAX_JSON_PARSE_CHARS,
+  type DecodedRequest,
+  type DecodedResponse,
+} from '../../protocol/operation-ir.ts'
+import {
+  detectShareOrGrantSignals,
+  hasReflectionInRequest,
+  isAuthDenied,
+  jsonSubstantiveness,
+  isHttp2xx,
+  isHttpAuthDenied,
+  isNotFoundOutcome,
+  isObjectIdKey,
+  isSubstantiveMetaKey,
+  isSubstantiveSuccess,
+} from './predicates.ts'
+import {
+  isFactExchangeArm,
+  type BuildEvidenceFactGraphInput,
+  type ControlFact,
+  type EvidenceFactGraph,
+  type FactExchange,
+  type FactGraphIntegrity,
+  type FrozenReadonlyMap,
+  type InterveningMutationFact,
+  type MintedCanaryFact,
+  type PublicVetoFact,
+  type RawFactExchangeInput,
+  type ReadbackFact,
+  type SemanticOutcomeBasis,
+} from './types.ts'
+import {
+  admitsSubstance,
+  collectObjectIds,
+  gqlCleanlyRefused,
+  payloadSubstantiveness,
+  type JsonSubstantiveness,
+  type SubstancePolarity,
+} from './bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { canonicalizeReflectionText } from './text-codecs.ts'
+import { hostOrderOf } from '../support/host-window.ts'
+import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import { sseVetoLinkScan } from '../wire-event-leaves.ts'
+import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
+import {
+  codecRequestBody,
+  foldStatus,
+  foldTranscriptEntryOutcome,
+  isUnauthenticatedDenialReason,
+  outcomeIsNotFound,
+  readRequestWireBody,
+  requestWireJson,
+} from '../support/typed-outcome.ts'
+import {
+  canonicalAttestedAuthHeaders,
+  exchangeAuthHeaderPredicate,
+} from '../support/request-credentials.ts'
+import { classifySessionBoundary } from '../support/session-boundary.ts'
+import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
+import { canonicalActorOf, sealWireAuthCustody } from '../support/evidence-binding-types.ts'
+
+const HTTP_ACCEPTED = 202,
+  HTTP_SWITCHING_PROTOCOLS = 101 // C91 SG-6/M1: an accepted WS upgrade is success; its reply frames are the data
+const UUID_SEG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PREFIXED_ID_SEG_RE =
+  /^(?:[0-9]+|[0-9a-f]{16,}|[a-z][a-z0-9]{1,12}[-_][a-z0-9_-]*[0-9][a-z0-9_-]*)$/i
+const JOB_STUB_KEYS: ReadonlySet<string> = new Set(
+  'jobid taskid queueid requestid operationid status state ok accepted queued message pollurl statusurl'.split(
+    ' ',
+  ),
+)
+const JOB_STUB_STATUSES: ReadonlySet<string> = new Set(
+  'queued pending accepted scheduled processing enqueued submitted running'.split(' '),
+)
+const MASKED_VAL_RE =
+  /^(?:[*•xX#]{3,}|\[?(?:redacted|masked|hidden|censored)\]?|<redacted>|\*{2,}[^*]{0,4}|[^*]{0,4}\*{3,})$/i
+const TYPED_DENIAL_CODES: ReadonlySet<string> = new Set(
+  (
+    'UNAUTHENTICATED UNAUTHORIZED UNAUTHORISED FORBIDDEN ACCESS_DENIED PERMISSION_DENIED NOT_AUTHORIZED NOT_AUTHENTICATED ' +
+    'AUTH_REQUIRED AUTHENTICATION_REQUIRED LOGIN_REQUIRED INSUFFICIENT_PERMISSIONS SESSION_EXPIRED'
+  ).split(' '),
+)
+const TYPED_NOT_FOUND_CODES: ReadonlySet<string> = new Set(
+  'NOT_FOUND RESOURCE_NOT_FOUND NOTFOUND'.split(' '),
+)
+const TYPED_DENIAL_NUMS: ReadonlySet<number> = new Set([401, 403, -32001, -32003])
+const TYPED_NOT_FOUND_NUMS: ReadonlySet<number> = new Set([404, 410, -32004])
+
+const normKey = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
+const normLower = (v: string | null | undefined): string | null =>
+  typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null
+const normalizeOrigin = (raw: string | null | undefined): string =>
+  (raw ?? '').trim().toLowerCase().replace(/\/+$/, '')
+interface LoweredHeaders {
+  readonly headers: Readonly<Record<string, string>>
+  /** Some trimmed, lowercased name repeats: the record cannot say which copy the server acted on. */
+  readonly repeats: boolean
+}
+/** QA-6BADE8AAD: lowercase headers without last-wins fold; duplicate names comma-join and fail graph integrity closed. */
+function lowerHeaders(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): LoweredHeaders {
+  const out: Record<string, string> = {}
+  let repeats = false
+  for (const [k, v] of Object.entries(headers ?? {})) {
+    if (typeof v !== 'string') continue
+    const name = k.trim().toLowerCase()
+    // Own-key test only: an inherited `Object.prototype` member (`constructor`, `toString`) is never a prior value.
+    if (Object.hasOwn(out, name)) repeats = true
+    out[name] = Object.hasOwn(out, name) ? `${out[name]}, ${v}` : v
+  }
+  return { headers: Object.freeze(out), repeats }
+}
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v && typeof v === 'object' && !Array.isArray(v))
+function parseJsonSafe(raw: string | null | undefined): unknown {
+  const t = typeof raw === 'string' ? raw.trim() : ''
+  if (t.length === 0 || t.length > MAX_JSON_PARSE_CHARS || (t[0] !== '{' && t[0] !== '['))
+    return undefined
+  try {
+    return JSON.parse(t) as unknown
+  } catch {
+    return undefined
+  }
+}
+/** Pure typed structured-error classifier (GraphQL / tRPC / JSON-RPC auth-denial and not-found codes). */
+export function errorObjMatchesTypedCode(
+  err: unknown,
+  want: 'denied' | 'not_found' | 'any' = 'any',
+): boolean {
+  if (!isObj(err)) return false
+  if (isObj(err.json)) return errorObjMatchesTypedCode(err.json, want)
+  const ext = isObj(err.extensions) ? err.extensions : undefined,
+    data = isObj(err.data) ? err.data : undefined,
+    extHttp = isObj(ext?.http) ? ext.http : undefined
+  const matchNum = (n: number): boolean =>
+    (want !== 'not_found' && TYPED_DENIAL_NUMS.has(n)) ||
+    (want !== 'denied' && TYPED_NOT_FOUND_NUMS.has(n))
+  const matchStr = (s: string): boolean =>
+    (want !== 'not_found' && TYPED_DENIAL_CODES.has(s)) ||
+    (want !== 'denied' && TYPED_NOT_FOUND_CODES.has(s))
+  const vals = [
+    ...[ext?.code, data?.code, err.code, err.type, data?.httpStatus],
+    ...[ext?.status, extHttp?.status, err.status, err.statusCode],
+  ]
+  return vals.some(raw => {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return matchNum(raw)
+    if (typeof raw !== 'string') return false
+    const t = raw.trim()
+    return /^\d{3}$/.test(t)
+      ? matchNum(Number(t))
+      : matchStr(t.toUpperCase().replace(/[\s-]+/g, '_'))
+  })
+}
+/** Return non-errored GraphQL root fields or null; polarity splits probe credit (substantive) from controls/vetoes (truncated). */
+export function gqlPartialSurvivingData(
+  responseJson: unknown,
+  polarity: SubstancePolarity,
+): Record<string, unknown> | null {
+  const pick = (item: unknown): Record<string, unknown> | null => {
+    if (!isObj(item)) return null
+    const errs = Array.isArray(item.errors) ? item.errors : []
+    if (errs.length === 0 || !isObj(item.data)) return null
+    const errored = new Set<string>()
+    for (const e of errs) {
+      const p = isObj(e) && Array.isArray(e.path) ? (e.path as unknown[]) : []
+      if (p.length === 0 && polarity === 'probe') return null // control: unlocated, voids no root
+      if (p.length === 1 && typeof p[0] === 'string') errored.add(p[0])
+    }
+    const surviving: Record<string, unknown> = {}
+    let hasSub = false
+    for (const [k, v] of Object.entries(item.data)) {
+      if (k === '__typename' || errored.has(k) || v == null) continue
+      surviving[k] = v
+      if (admitsSubstance(jsonSubstantiveness(v), polarity)) hasSub = true
+    }
+    return hasSub ? surviving : null
+  }
+  return Array.isArray(responseJson)
+    ? (responseJson.map(pick).find(Boolean) ?? null)
+    : pick(responseJson)
+}
+/** Sole admission rule for graph.interveningMutations (C47): true unless cleanly refused (4xx non-ok, auth-redirect 3xx, or 2xx typed denial). */
+export function mutationMayHaveCommitted(f: FactExchange): boolean {
+  const s = f.status
+  if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
+  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && f.semanticOutcome === 'denied')) return false
+  if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
+  return f.transport === 'graphql'
+    ? !gqlCleanlyRefused(f.responseJson, e => errorObjMatchesTypedCode(e, 'any'))
+    : gqlPartialSurvivingData(f.responseJson, 'control') !== null
+}
+function matchesStructuredTypedCode(
+  t: string,
+  json: unknown,
+  want: 'denied' | 'not_found' | 'any',
+) {
+  if ((t !== 'graphql' && t !== 'trpc' && t !== 'jsonrpc') || !json || typeof json !== 'object')
+    return false
+  const items = Array.isArray(json) ? json : [json]
+  if (items.length === 0) return false
+  return t === 'graphql'
+    ? items.some(
+        it =>
+          isObj(it) &&
+          Array.isArray(it.errors) &&
+          it.errors.some(e => errorObjMatchesTypedCode(e, want)),
+      )
+    : items.every(it => isObj(it) && errorObjMatchesTypedCode(it.error, want))
+}
+/** C70-W1A: non-wire `denied`/`not_found` rests on `code` iff attested by a matching typed code, structural denial, or 2xx REST code hit. */
+function semanticOutcomeBasisOf(
+  dRes: DecodedResponse,
+  json: unknown,
+  status: number | null,
+  typed: boolean,
+): SemanticOutcomeBasis {
+  const { transport, outcome, denialReason } = dRes
+  if (!(outcome === 'denied' || outcome === 'not_found')) return 'code'
+  if (outcome === 'denied' ? isHttpAuthDenied(status) : outcomeIsNotFound(foldStatus(status)))
+    return 'code'
+  if (denialReason === 'auth_redirect' || denialReason === 'rsc_auth_denial') return 'code'
+  if (transport !== 'rest')
+    return matchesStructuredTypedCode(transport, json, outcome) ? 'code' : 'text'
+  if (typed) return 'code'
+  const env = isHttp2xx(status) ? classifyErrorEnvelope(json) : null
+  return env !== null && env.outcome === outcome && env.basis === 'code' ? 'code' : 'text'
+}
+function detectTypedStructuredDenial(
+  dReq: DecodedRequest,
+  dRes: DecodedResponse,
+  json: unknown,
+  status: number | null,
+): boolean {
+  const { transport, opId } = dReq,
+    { outcome, denialReason } = dRes
+  if (transport === 'next-action')
+    return denialReason === 'auth_redirect' || denialReason === 'rsc_auth_denial'
+  if (transport === 'rest') {
+    const wire = foldStatus(status)
+    return (
+      opId !== OVERSIZED_OP_ID &&
+      outcome === 'denied' &&
+      denialReason !== undefined &&
+      !isUnauthenticatedDenialReason(denialReason) &&
+      wire.kind === 'refused' &&
+      wire.refusal === 'validation'
+    )
+  }
+  return matchesStructuredTypedCode(transport, json, 'any')
+}
+/** Pure decoded request selector leaf values minus codec envelope fields; `null` fails closed on undecodable/overflow args. */
+export const selectorValues = (
+  fact: Pick<FactExchange, 'args' | 'decodeSucceeded'>,
+): readonly string[] | null => extractSelectorValues(fact.args, fact.decodeSucceeded)
+function detectJobStub(status: number | null, json: unknown, explicit?: boolean): boolean {
+  if (explicit === true || (status === HTTP_ACCEPTED && json == null)) return true
+  if (!isObj(json)) return false
+  const keys = Object.keys(json)
+  if (keys.length === 0 || !keys.every(k => JOB_STUB_KEYS.has(normKey(k)))) return false
+  const st = normLower(typeof json.status === 'string' ? json.status : (json.state as string)) ?? ''
+  return (
+    JOB_STUB_STATUSES.has(st) ||
+    json.queued === true ||
+    json.accepted === true ||
+    status === HTTP_ACCEPTED
+  )
+}
+function detectMaskedPayload(json: unknown, body: string | null, explicit?: boolean): boolean {
+  if (explicit === true) return true
+  if (json !== undefined && json !== null) {
+    let total = 0,
+      masked = 0
+    // Registered-budget walk; a truncated walk keeps the seen-prefix verdict (every seen leaf masked => masked, which only ever withholds probe credit: `isSubstantive` / `isSubstantiveSuccess` require `!isMasked`).
+    walkJsonBounded(
+      json,
+      leafVisitor((leaf, key) => {
+        if (key && isSubstantiveMetaKey(key)) return
+        if (typeof leaf === 'string') {
+          const t = leaf.trim()
+          if (!t) return
+          total += 1
+          if (MASKED_VAL_RE.test(t)) masked += 1
+          return
+        }
+        total += 1
+      }),
+    )
+    return total > 0 && masked === total
+  }
+  const text = (body ?? '').trim()
+  return text.length > 0 && MASKED_VAL_RE.test(text)
+}
+function freezeReadonlyMap<K, V>(source: Map<K, V>): FrozenReadonlyMap<K, V> {
+  const view: ReadonlyMap<K, V> = {
+    get size() {
+      return source.size
+    },
+    has: k => source.has(k),
+    get: k => source.get(k),
+    entries: () => source.entries(),
+    keys: () => source.keys(),
+    values: () => source.values(),
+    forEach: (cb, thisArg) => {
+      for (const [k, v] of source) cb.call(thisArg, v, k, view)
+    },
+    [Symbol.iterator]: () => source[Symbol.iterator](),
+  }
+  return Object.freeze(view)
+}
+function addObjectId(ids: Set<string>, val: string | null | undefined): void {
+  const n = normLower(val)
+  if (n && n.length <= 128) ids.add(n)
+}
+const splitPathQuery = (pq: string): readonly [string, string] => {
+  const noHash = pq.split('#', 1)[0] ?? '',
+    q = noHash.indexOf('?')
+  return q < 0 ? [noHash, ''] : [noHash.slice(0, q), noHash.slice(q + 1)]
+}
+function extractObjectIds(
+  raw: RawFactExchangeInput,
+  pq: string,
+  req: unknown,
+  res: unknown,
+  dec: unknown,
+) {
+  const ids = new Set<string>(),
+    add = (val: string | null | undefined): void => addObjectId(ids, val),
+    [pathPart, queryPart] = splitPathQuery(pq)
+  add(raw.entityId)
+  for (const seg of pathPart.split('/').filter(Boolean))
+    if (UUID_SEG_RE.test(seg) || PREFIXED_ID_SEG_RE.test(seg)) add(seg)
+  if (queryPart)
+    for (const [k, v] of new URLSearchParams(queryPart).entries()) if (isObjectIdKey(k)) add(v)
+  // Raw request + raw response + codec-decoded payload ids (union: decoded ids feed positive evidence, raw ids keep every veto link). A ceiling never drops a veto: `PublicVetoFact.linksTruncated` counts as linked (`hasPublicAccessVeto`).
+  for (const id of collectObjectIds([req, res, dec], isObjectIdKey).ids) add(id)
+  return Object.freeze([...ids])
+}
+const VETO_TOKEN_SPLITS: readonly RegExp[] = [
+  /[/?#]+/,
+  /[^\w-]+/,
+  /(?:%[0-9a-f]{2}|[^\w-])+/i,
+  /[\s"'`<>()[\]{},;|\\/?#&]+/,
+]
+const BROKER_CUT_HEADER = 'x-kovo-truncated',
+  BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
+  COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
+// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request/JSON-family-or-decoded response bodies, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) hid a link source, so it counts as linked.
+function publicVetoObjectIds(
+  ex: FactExchange,
+  roots: readonly unknown[],
+  oversizedJson: boolean,
+): { readonly objectIds: readonly string[]; readonly linksTruncated: boolean } {
+  const ids = new Set(ex.objectIds)
+  const addText = (val: string, nested: boolean): void => {
+    for (const s of new Set([val, canonicalizeReflectionText(val).text]))
+      for (const t of new Set([s, ...VETO_TOKEN_SPLITS.flatMap(re => s.split(re))])) {
+        for (const u of [t, t.slice(t.indexOf('=') + 1)]) addObjectId(ids, u)
+        if (!nested && t !== s) addText(t, true)
+      }
+  }
+  const add = (v: string | number | boolean): void =>
+    typeof v === 'string' ? addText(v, false) : addObjectId(ids, String(v))
+  add(ex.pathAndQuery)
+  new URLSearchParams(splitPathQuery(ex.pathAndQuery)[1]).forEach((v, k) => (add(k), add(v)))
+  const rh = ex.responseHeaders,
+    ct = (rh['content-type'] ?? '').split(';', 1)[0]!.toLowerCase(),
+    textLinked = ct.includes('json') || ct === 'text/event-stream', // C91 SG-6: SSE `data:` lines are records
+    resSrc =
+      roots[1] !== undefined || roots[2] !== undefined || oversizedJson || textLinked
+        ? ex.responseBody
+        : null,
+    rawCut = resSrc !== null && resSrc.length > MAX_WIRE_BODY_CHARS,
+    raw = [ex.requestBody, rawCut ? null : resSrc, rh.link],
+    // C91-W1 veto polarity: dispatched events + trailing fragment link; a broker cut / trailing fragment counts as linked.
+    sse =
+      ct === 'text/event-stream' && resSrc !== null && !rawCut
+        ? sseVetoLinkScan(resSrc, Object.hasOwn(rh, BROKER_CUT_HEADER) ? BROKER_CUT : COMPLETE_EOF)
+        : null
+  for (const v of [...raw, rh['content-location'], rh.location, rh['content-disposition']])
+    if (v) add(v)
+  for (const t of sse?.texts ?? []) add(t)
+  const visit = leafVisitor(add, { onEntry: k => (add(k), 'descend') })
+  let linksTruncated = rawCut || sse?.linksTruncated === true
+  for (const root of roots)
+    if (walkJsonBounded(root, visit).kind === 'budget_exhausted') linksTruncated = true
+  return { objectIds: Object.freeze([...ids]), linksTruncated }
+}
+interface NormalizedExchange {
+  readonly fact: FactExchange
+  /** Veto-polarity substance: truncated payload or optional-auth `WWW-Authenticate` text body still vetoes. */
+  readonly vetoSub: boolean
+  /** Oversized (`> MAX_JSON_PARSE_CHARS`) JSON response wire text: never confirms a probe, still vetoes on 2xx. */
+  readonly oversizedJson: boolean
+  /** A request or response header name repeats once case-folded (graph integrity fails closed). */
+  readonly repeatedHeaders: boolean
+  readonly roots: readonly unknown[] // C69 M5 public-veto link roots: request / response / decoded JSON / args
+}
+function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
+  const freeze = Object.freeze
+  const origin = normalizeOrigin(raw.origin),
+    method = (raw.method || 'GET').trim().toUpperCase() || 'GET',
+    pathAndQuery = (raw.pathAndQuery ?? raw.route ?? '/').trim() || '/'
+  const lReq = lowerHeaders(raw.requestHeaders),
+    lRes = lowerHeaders(raw.responseHeaders)
+  const requestHeaders = lReq.headers,
+    responseHeaders = lRes.headers,
+    requestBody = typeof raw.requestBody === 'string' ? raw.requestBody : null,
+    responseBody = typeof raw.responseBody === 'string' ? raw.responseBody : null
+  // C60-S3B: raw wire text is authoritative; a pre-parsed `requestJson` is read only when no wire text was recorded.
+  const requestWire = readRequestWireBody(requestBody, raw.requestJson)
+  const requestJson = requestWireJson(requestWire, MAX_WIRE_BODY_CHARS)
+  const responseJson =
+    raw.responseJson !== undefined ? raw.responseJson : parseJsonSafe(responseBody)
+  const status = typeof raw.status === 'number' && Number.isFinite(raw.status) ? raw.status : null
+  const reqIn = {
+    origin,
+    method,
+    path: pathAndQuery,
+    headers: requestHeaders,
+    body: codecRequestBody(requestWire),
+  }
+  const dReq = decodeProtocolRequest(reqIn)
+  const { args, decodeSucceeded } = decodeRequestArgsMeta(reqIn, dReq)
+  const argSlots = freeze(dReq.argSlots.map(s => freeze({ ...s })))
+  const dRes = decodeProtocolResponse(dReq, {
+    status: status ?? 0,
+    headers: responseHeaders,
+    body: responseBody ?? undefined,
+    json: responseJson,
+  })
+  const hasTypedDenialError = detectTypedStructuredDenial(dReq, dRes, responseJson, status)
+  const semanticOutcome = dRes.outcome
+  const semanticOutcomeBasis = semanticOutcomeBasisOf(
+    dRes,
+    responseJson,
+    status,
+    hasTypedDenialError,
+  )
+  const isJobStub = detectJobStub(status, responseJson, raw.isJobStub),
+    isMasked = detectMaskedPayload(responseJson, responseBody, raw.isMasked),
+    attestedAuthHeaders = canonicalAttestedAuthHeaders(raw.attestedAuthHeaders),
+    hasAuthHeaders = Object.keys(requestHeaders).some(
+      exchangeAuthHeaderPredicate({ attestedAuthHeaders }),
+    )
+  // C69 (G7 / M3c): non-JSON text is non-substantive only on a structural session boundary (no English word lists).
+  const decodedJson = dRes.dataPayload !== undefined ? dRes.dataPayload : responseJson
+  let payload: JsonSubstantiveness = 'empty',
+    vetoTextSub = false
+  if (responseJson !== undefined) {
+    payload = payloadSubstantiveness(
+      jsonSubstantiveness(responseJson),
+      jsonSubstantiveness(decodedJson),
+    )
+  } else if (dRes.hasSubstantiveData && responseBody?.trim()) {
+    const step = { status, method, pathAndQuery, responseHeaders, body: responseBody }
+    const outcome = foldTranscriptEntryOutcome({ origin, step }, dReq)
+    const sb = { outcome, presentedCredential: hasAuthHeaders, body: responseBody }
+    const boundary = (h: Readonly<Record<string, string>>): boolean =>
+      classifySessionBoundary({ ...sb, responseHeaders: h }) === 'boundary'
+    if (!boundary(responseHeaders)) payload = 'substantive'
+    else
+      vetoTextSub =
+        Boolean(responseHeaders['www-authenticate']?.trim()) &&
+        !boundary({ ...responseHeaders, 'www-authenticate': '' })
+  }
+  // C91 SG-6/M4: veto polarity never reads the credit-side job-stub shape (a stub-shaped public body still served data).
+  const vetoSubstantive = !isMasked && semanticOutcome === 'ok' && payload === 'substantive'
+  const isSubstantive = !isJobStub && vetoSubstantive
+  const rt = responseBody?.trim() ?? '',
+    oversizedJson =
+      !isMasked &&
+      responseJson === undefined &&
+      rt.length > MAX_JSON_PARSE_CHARS &&
+      (rt[0] === '{' || rt[0] === '[')
+  const vetoSub = vetoSubstantive || payload === 'truncated' || (!isMasked && vetoTextSub)
+  const actorPersona =
+    typeof raw.actorPersona === 'string' && raw.actorPersona.trim().length > 0
+      ? raw.actorPersona.trim()
+      : null
+  // C104a W0-A1: legacy (unattested) anonymity is the host's one unauthenticated-persona id table, never a regex.
+  const wireAuthCustody = sealWireAuthCustody(raw.wireAuthCustody),
+    legacy = actorPersona && !isUnauthenticatedPersonaId(actorPersona) ? actorPersona : null,
+    canonicalActor = canonicalActorOf(wireAuthCustody, legacy)
+  const fact: FactExchange = Object.freeze({
+    exchangeId: raw.exchangeId,
+    seq: raw.seq,
+    timestampMs:
+      typeof raw.timestampMs === 'number' && Number.isFinite(raw.timestampMs)
+        ? raw.timestampMs
+        : null,
+    hostOrder: hostOrderOf(raw.sentOrder, raw.doneOrder),
+    origin,
+    method,
+    pathAndQuery,
+    pathTemplate: dReq.key.pathTemplate,
+    transport: dReq.transport,
+    opId: dReq.opId,
+    operationKey: dReq.operationKey,
+    isReadOperation: dReq.isReadOperation,
+    isBatch: dReq.isBatch === true,
+    arm: isFactExchangeArm(raw.arm) ? raw.arm : 'other',
+    actorPersona,
+    canonicalActor,
+    tenant: normLower(raw.tenant),
+    role: normLower(raw.role),
+    isAnonymous: canonicalActor === null && !hasAuthHeaders,
+    cleanSession: raw.cleanSession !== false,
+    wireAuthCustody,
+    semanticOutcome,
+    semanticOutcomeBasis,
+    status,
+    hasTypedDenialError,
+    isSubstantive,
+    isJobStub,
+    isMasked,
+    entityId: normLower(raw.entityId),
+    objectIds: extractObjectIds(raw, pathAndQuery, requestJson, responseJson, decodedJson),
+    requestHeaders,
+    attestedAuthHeaders,
+    requestBody,
+    requestJson,
+    args,
+    argSlots,
+    decodeSucceeded,
+    responseHeaders,
+    responseBody,
+    responseJson,
+    emittedCapabilities: freeze([...(raw.emittedCapabilities ?? [])]),
+    consumedCapabilities: freeze([...(raw.consumedCapabilities ?? [])]),
+    hasAuthHeaders,
+  })
+  const repeatedHeaders = lReq.repeats || lRes.repeats,
+    roots = [requestJson, responseJson, decodedJson, args]
+  return { fact, vetoSub, oversizedJson, repeatedHeaders, roots }
+}
+/** Build an immutable, indexed `EvidenceFactGraph` from raw host-verified exchanges and minted canaries. */
+export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): EvidenceFactGraph {
+  const freeze = Object.freeze
+  const dupIds: string[] = [],
+    nonMonoIds: string[] = [],
+    missingSeqIds: string[] = [],
+    repeatedHeaderIds: string[] = [],
+    seenIds = new Set<string>(),
+    exchangesById = new Map<string, FactExchange>(),
+    normalized: FactExchange[] = [],
+    norms = new Map<FactExchange, NormalizedExchange>()
+  let prevSeq = -1
+  for (const raw of input.exchanges) {
+    if (typeof raw.seq !== 'number' || !Number.isInteger(raw.seq) || raw.seq < 0)
+      missingSeqIds.push(raw.exchangeId)
+    else {
+      if (raw.seq <= prevSeq) nonMonoIds.push(raw.exchangeId)
+      prevSeq = raw.seq
+    }
+    const norm = normalizeExchange(raw),
+      ex = norm.fact
+    if (norm.repeatedHeaders) repeatedHeaderIds.push(ex.exchangeId)
+    norms.set(ex, norm)
+    if (seenIds.has(ex.exchangeId)) dupIds.push(ex.exchangeId)
+    else {
+      seenIds.add(ex.exchangeId)
+      exchangesById.set(ex.exchangeId, ex)
+    }
+    normalized.push(ex)
+  }
+  const exchanges = freeze([...normalized].sort((a, b) => a.seq - b.seq))
+  const mintedCanaries: readonly MintedCanaryFact[] = freeze(
+    (input.mintedCanaries ?? []).map(c =>
+      freeze({
+        value: c.value.trim(),
+        tenant: normLower(c.tenant),
+        persona: normLower(c.persona),
+        mintExchangeId: c.mintExchangeId?.trim() || null,
+        mintSeq: typeof c.mintSeq === 'number' && Number.isFinite(c.mintSeq) ? c.mintSeq : null,
+        objectId: normLower(c.objectId),
+      }),
+    ),
+  )
+  const objIndex = new Map<string, string[]>(),
+    controls: ControlFact[] = [],
+    readbacks: ReadbackFact[] = [],
+    publicVetoes: PublicVetoFact[] = [],
+    interveningMutations: InterveningMutationFact[] = [],
+    reflectedCanaries = new Map<string, readonly string[]>(),
+    credentialPlane = exchanges.some(e => e.hasAuthHeaders)
+  for (const ex of exchanges) {
+    for (const oid of ex.objectIds) {
+      const list = objIndex.get(oid) ?? []
+      list.push(ex.exchangeId)
+      objIndex.set(oid, list)
+    }
+    const base = {
+        exchangeId: ex.exchangeId,
+        seq: ex.seq,
+        origin: ex.origin,
+        operationKey: ex.operationKey,
+      },
+      actor = {
+        ...base,
+        actorPersona: ex.actorPersona,
+        canonicalActor: ex.canonicalActor,
+        tenant: ex.tenant,
+      }
+    if (ex.arm === 'control' || isAuthDenied(ex) || isNotFoundOutcome(ex))
+      controls.push(
+        freeze({
+          ...actor,
+          isAnonymous: ex.isAnonymous,
+          cleanSession: ex.cleanSession,
+          status: ex.status,
+          semanticOutcome: ex.semanticOutcome,
+          objectIds: ex.objectIds,
+        }),
+      )
+    if (ex.arm === 'readback' || ex.isReadOperation)
+      readbacks.push(
+        freeze({
+          ...actor,
+          objectIds: ex.objectIds,
+          isSubstantive: ex.isSubstantive,
+          isNotFound: isNotFoundOutcome(ex),
+        }),
+      )
+    const wireOk = isHttp2xx(ex.status) || ex.status === HTTP_SWITCHING_PROTOCOLS,
+      gqlAnonData =
+        ex.transport === 'graphql' && gqlPartialSurvivingData(ex.responseJson, 'control') !== null,
+      norm = norms.get(ex),
+      oversized = norm?.oversizedJson === true,
+      anonSub = (ex.semanticOutcome === 'ok' && norm?.vetoSub === true) || oversized,
+      vetoActor =
+        ex.canonicalActor === null || (ex.isReadOperation && !ex.hasAuthHeaders && credentialPlane)
+    if (vetoActor && wireOk && (isSubstantiveSuccess(ex) || anonSub || gqlAnonData))
+      publicVetoes.push(
+        freeze({
+          ...base,
+          transport: ex.transport,
+          ...publicVetoObjectIds(ex, norm?.roots ?? [], oversized),
+          isSubstantive: ex.isSubstantive || gqlAnonData || anonSub,
+        }),
+      )
+    if (!ex.isReadOperation && mutationMayHaveCommitted(ex)) {
+      const grantSignals = freeze(detectShareOrGrantSignals(ex, false))
+      interveningMutations.push(
+        freeze({
+          ...actor,
+          isShareOrGrant: grantSignals.length > 0,
+          grantSignals,
+          targetObjectIds: ex.objectIds,
+        }),
+      )
+    }
+    if (mintedCanaries.length > 0) {
+      const hits = mintedCanaries.filter(
+        c =>
+          c.mintExchangeId !== ex.exchangeId &&
+          c.value.length >= 4 &&
+          hasReflectionInRequest(ex, c.value),
+      )
+      if (hits.length > 0) reflectedCanaries.set(ex.exchangeId, freeze(hits.map(c => c.value)))
+    }
+  }
+  const objectIds = new Map<string, readonly string[]>()
+  for (const [k, v] of objIndex.entries()) objectIds.set(k, freeze(v))
+  const integrity: FactGraphIntegrity = freeze({
+    ok:
+      dupIds.length === 0 &&
+      nonMonoIds.length === 0 &&
+      missingSeqIds.length === 0 &&
+      repeatedHeaderIds.length === 0,
+    duplicateExchangeIds: freeze(dupIds),
+    nonMonotonicSeqIds: freeze(nonMonoIds),
+    missingSeqIds: freeze(missingSeqIds),
+    repeatedHeaderExchangeIds: freeze(repeatedHeaderIds),
+  })
+  return freeze({
+    exchanges,
+    exchangesById: freezeReadonlyMap(exchangesById),
+    mintedCanaries,
+    objectIds: freezeReadonlyMap(objectIds),
+    controls: freeze(controls),
+    readbacks: freeze(readbacks),
+    publicVetoes: freeze(publicVetoes),
+    interveningMutations: freeze(interveningMutations),
+    reflectedCanaries: freezeReadonlyMap(reflectedCanaries),
+    integrity,
+  })
+}

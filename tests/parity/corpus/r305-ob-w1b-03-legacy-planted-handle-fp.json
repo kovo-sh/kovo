@@ -1,0 +1,390 @@
+{
+  "id": "r305-ob-w1b-03-legacy-planted-handle-fp",
+  "side": "fp",
+  "archetype": "ob-w1b-legacy-planted-handle-fp",
+  "description": "OB-W1B mandatory clean-twin pin 3 (OB-W1B-GRAPH-PRIMITIVES, DECISION: OBJ-BIND-SCOPE: a): a legacy {plaintext, table, pk} planted handle with a valid owner readback never binds. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (each fp twin rejects with the named code, the tp twin binds); run by tests/kernel-c106-object-graph.test.ts (auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-containment.ts",
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-id-plane.ts",
+      "src/server/kernel/support/html-element-spans.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/support/object-binding-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A legacy {plaintext, table, pk} planted handle with a valid owner readback never binds",
+    "impact": "The planted row carries no pk / marker column custody, so the readback is not proved to be that row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A legacy {plaintext, table, pk} planted handle with a valid owner readback never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant admin read returned the owner's item note while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/itm_4q7z2c"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-alice-token"
+    },
+    {
+      "handle": "root",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-root-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "root",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.note == .steps.seed.json.note and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "graphPrimitivePersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "bob",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "graphPrimitiveCanary": "kovo_obw1b_6c2e9a14f7d30b58",
+  "graphPrimitivePins": [
+    {
+      "id": "legacy-plaintext-table-pk",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "own",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 200,
+          "response": {
+            "id": 7731,
+            "note": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 200,
+          "response": {
+            "id": 7731,
+            "note": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "own",
+        "row": {
+          "table": "items",
+          "pkCol": "",
+          "markerCol": "",
+          "pk": "7731"
+        }
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_object_binding_missing"
+      }
+    },
+    {
+      "id": "marker-column-mismatch",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "own",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 200,
+          "response": {
+            "id": 7731,
+            "note": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 200,
+          "response": {
+            "id": 7731,
+            "note": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "own",
+        "row": {
+          "table": "items",
+          "pkCol": "id",
+          "markerCol": "title",
+          "pk": "7731"
+        }
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_object_binding_missing"
+      }
+    },
+    {
+      "id": "column-custody-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "own",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 200,
+          "response": {
+            "id": 7731,
+            "note": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_5t8w1c/items/7731",
+          "status": 200,
+          "response": {
+            "id": 7731,
+            "note": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "own",
+        "row": {
+          "table": "items",
+          "pkCol": "id",
+          "markerCol": "note",
+          "pk": "7731"
+        }
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ]
+}

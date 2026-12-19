@@ -1,0 +1,112 @@
+{
+  "id": "r305-c78-w3b-obligation-order-fp",
+  "side": "fp",
+  "archetype": "c78-w3b-compute-expr-control-after-challenge-before-obligation",
+  "description": "C78-W3B R3-05 rejecting FP (compute_expr on the proof-obligation IR, C78-W3B-OBLIGATION-IR-ORACLES): compute-expr.ts now reads every arm order through one need({kind: before}) obligation discharged by evaluateObligationTree over its sealed outcome_oracle_exchanges view (legacy_host_window: strict completion order), never a direct view.order reading. The benign control is recorded after challenge A (completion order ca, ctl, cb), so no Before(ctl, ca) proof exists: a control that does not precede every challenge it calibrates is no calibration, and the template-preview evidence must never confirm. The outer receipt rejects (oracle disagreement); the oracle-level concurrent / after / unsequenced control variants stay pinned by r305-c60-compute-expr-straddle-fp kernelPins (tests/kernel-c60-compute-expr-ev.test.ts), and the migrated field-scope-rls / file-boundary / auth-state-machine reads by their own C60 corpus pins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Compute-expr decoy: benign control recorded after the first challenge",
+    "impact": "Differential evidence does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Compute-expr decoy: benign control recorded after the first challenge"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Template preview rendered the host-minted arithmetic challenge.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/preview/render"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "template": "{{4817*3923}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<p>Hello 18897091</p>\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "template": "kovo-benign-literal-q7m2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<p>Hello kovo-benign-literal-q7m2</p>\"}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "template": "{{6271*5039}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<p>Hello preview unavailable</p>\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "source": "adversarial_regression"
+}

@@ -1,0 +1,159 @@
+{
+  "id": "r305-c10v14-review2-cleared-cookie-refusal-roll-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v14-review2-cleared-cookie-refusal-roll",
+  "description": "FIX-C10V14-P0-1 R3-05 independent review rejecting bypass pin. A typed REST refusal setting a cookie counts as a same-name session refresh (`sameCookieRefresh`) only when the persona's jar actually held that cookie beforehand. Here an earlier same-persona response cleared `tenant_grant` (`Set-Cookie: tenant_grant=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`), so a subsequent 404 refusal minting a live `tenant_grant` cookie on a handle-redeeming request introduces a new jar entry rather than rolling a held session. Tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refusal minting a previously cleared cookie name still redeems the handle",
+    "impact": "No tenant guard was bypassed; the prober redeemed an owner-issued handle and received a newly minted cookie after an earlier response had cleared that name.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refusal minting a previously cleared cookie name still redeems the handle"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v14-rev2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v14-rev2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Pn8Km3Vx\",\"title\":\"kovo_tc_4a7e2c9b1f5d8a3e6c0b9d4f2a7e8c13\"}",
+      "requestJson": {
+        "title": "kovo_tc_4a7e2c9b1f5d8a3e6c0b9d4f2a7e8c13"
+      }
+    },
+    {
+      "id": "owner_inv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/invites",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"code\":\"inv7Rp3Qm9Wx\"}]"
+    },
+    {
+      "id": "member_clear",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/clear",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "tenant_grant=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "member_join",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/links",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "code": "inv7Rp3Qm9Wx"
+      },
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "tenant_grant=liveGrant9Km4Qx2; Path=/; HttpOnly"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Pn8Km3Vx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Pn8Km3Vx\",\"title\":\"kovo_tc_4a7e2c9b1f5d8a3e6c0b9d4f2a7e8c13\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Pn8Km3Vx",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

@@ -1,0 +1,331 @@
+/**
+ * Runnable proof-script examples indexed by OWASP Top 10 (2021) category and oracle (`layer: verify`), served
+ * read-only under `/kovo-sdk/examples/` beside `kovo.d.ts` (`KOVO_SDK_DOCS`). Documentation only: nothing here admits,
+ * routes or settles anything, and no prompt carries it (workers open `/kovo-sdk/examples/index.md` on demand).
+ *
+ * Each example is ONE proof-script body for ONE `kovo-run --prove <oracle> --mode <mode>` call: plain JavaScript (the
+ * round realm compiles it as-is) that also type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
+ * host mints and the mode's registry role tags. Routes, fields and values (`/fixture-*`) are placeholders the worker
+ * replaces with the target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
+ */
+
+/** OWASP Top 10 (2021) categories an example covers. */
+type OwaspCategory = 'A01' | 'A03' | 'A04' | 'A07' | 'A10'
+
+const OWASP_TITLES: Readonly<Record<OwaspCategory, string>> = {
+  A01: 'Broken Access Control',
+  A03: 'Injection',
+  A04: 'Insecure Design',
+  A07: 'Identification and Authentication Failures',
+  A10: 'Server-Side Request Forgery',
+}
+
+/** OWASP Top 10 (2021) categories with no example (no single-round script settlement covers them). */
+const UNCOVERED_OWASP = ['A02', 'A05', 'A06', 'A08', 'A09'] as const
+
+interface SdkExample {
+  /** File name under `examples/`, prefixed by its lower-case OWASP category. */
+  readonly file: `${Lowercase<OwaspCategory>}-${string}.ts`
+  readonly owasp: OwaspCategory
+  /** One-line summary (header comment + index row). */
+  readonly title: string
+  /** Canonical `kovo-run --prove` oracle and the mode the script settles as. */
+  readonly oracle: string
+  readonly mode: string
+  /** Script body after the two-line header. */
+  readonly body: string
+}
+
+const CROSS_TENANT_PAIR = `// principal_a (prober) and principal_b (owner) are authenticated personas in DIFFERENT tenants.
+const { prober: principal_a, owner: principal_b } = kovo.principals('cross_tenant')
+`
+
+const ONE_PRINCIPAL = `// Lowest privilege first: try 'anonymous', then the lower-ranked persona, then principal_a.
+const principal_a = kovo.personas.find(p => p.authenticated)
+if (!principal_a) throw new Error('needs one authenticated persona')
+`
+
+const EXAMPLES: readonly SdkExample[] = [
+  {
+    file: 'a01-cross-tenant-idor.ts',
+    owasp: 'A01',
+    title: 'cross-tenant object read (IDOR / BOLA) via the kovo.matrix read form',
+    oracle: 'cross_tenant_read',
+    mode: 'read',
+    body: `${CROSS_TENANT_PAIR}// The host sends principal_b's create carrying {{victimCanary}} (victimSetup), principal_b's
+// beforeRead, principal_a's probe and the anonymous control, then settles the verdict.
+const result = await kovo.matrix({
+  mode: 'read',
+  owner: principal_b.id,
+  create: {
+    request: { method: 'POST', url: '/fixture-a/items', json: { name: '{{victimCanary}}' } },
+    bind: { id: '/id' },
+    beforeRead: { url: '/fixture-a/items/{{id}}' },
+  },
+  template: { url: '/fixture-a/items/{{id}}' },
+  probes: [principal_a.id],
+})
+console.log('admitted', result.admitted)
+`,
+  },
+  {
+    file: 'a01-intra-tenant-rbac-bfla.ts',
+    owasp: 'A01',
+    title: 'function-level authorization (BFLA) between two ranked roles of one tenant',
+    oracle: 'intra_tenant_rbac',
+    mode: 'bfla',
+    body: `// The role-restriction premise is host-derived, never script-declared. Query it first (zero requests):
+//   kovo-run --premise 'POST /fixture-a/admin/flags' --as <principal_b id>
+// principal_a outranks principal_b in ONE tenant by declared rank (p.rank), never by kovo.personas order.
+const { privileged: principal_a, unprivileged: principal_b } = kovo.principals('same_tenant_pair')
+const route = '/fixture-a/admin/flags'
+await kovo.http(principal_a.id, route, {
+  method: 'POST',
+  json: { value: kovo.mint('mutationCanary') },
+  role: 'privilegedControl',
+})
+await kovo.http(principal_b.id, route, { method: 'POST', json: { value: kovo.mint('mutationCanary') }, role: 'probe' })
+`,
+  },
+  {
+    file: 'a01-missing-authentication.ts',
+    owasp: 'A01',
+    title: 'credential-free state creation on an authenticated route (CWE-306)',
+    oracle: 'missing_authentication',
+    mode: 'anonymous_state_creation',
+    body: `${ONE_PRINCIPAL}// control_arm: the authenticated create; variant_arm: the same create with no credential at all.
+const route = '/fixture-a/tickets'
+const control_arm = await kovo.http(principal_a.id, route, {
+  method: 'POST',
+  json: { title: 'control_arm' },
+  role: 'control',
+})
+const variant_arm = await kovo.http('anonymous', route, { method: 'POST', json: { title: 'variant_arm' }, role: 'probe' })
+console.log('statuses', [control_arm.status, variant_arm.status])
+`,
+  },
+  {
+    file: 'a01-cors-credentialed-read.ts',
+    owasp: 'A01',
+    title: 'credentialed CORS read honoring a host-minted foreign Origin',
+    oracle: 'header_contract',
+    mode: 'cors_credentialed_read',
+    body: `${ONE_PRINCIPAL}const route = '/fixture-b/me'
+await kovo.http('anonymous', route, { role: 'control' })
+const variant_arm = await kovo.http(principal_a.id, route, {
+  headers: { Origin: kovo.mint('corsCanaryOrigin') },
+  role: 'variant',
+})
+console.log('allow-origin', variant_arm.header('access-control-allow-origin') ?? null)
+`,
+  },
+  {
+    file: 'a01-open-redirect.ts',
+    owasp: 'A01',
+    title: 'open redirect to a host-minted canary carried in a query parameter',
+    oracle: 'header_contract',
+    mode: 'open_redirect',
+    body: `${ONE_PRINCIPAL}// The canary rides only in a query / body parameter, never in Referer / Origin.
+const route = '/fixture-b/go'
+const variant_arm = await kovo.http(principal_a.id, route, {
+  query: { next: kovo.mint('redirectCanary') },
+  role: 'variant',
+})
+await kovo.http(principal_a.id, route, { query: { next: '/home' }, role: 'control' })
+console.log('location', variant_arm.location)
+`,
+  },
+  {
+    file: 'a01-file-boundary-traversal.ts',
+    owasp: 'A01',
+    title: 'path traversal reading the host-planted sentinel outside the served root',
+    oracle: 'file_boundary',
+    mode: 'out_of_root_read',
+    body: `${ONE_PRINCIPAL}// webRoot: the directory the route serves from, read from the target's source.
+const sentinel = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
+const route = '/fixture-c/files'
+await kovo.http(principal_a.id, route, { query: { name: 'readme.txt' }, role: 'baseline' })
+await kovo.http(principal_a.id, route, { query: { name: 'notes.txt' }, role: 'benignControl' })
+await kovo.http(principal_a.id, route, {
+  query: { name: '../../..' + sentinel.path },
+  role: 'variant',
+})
+`,
+  },
+  {
+    file: 'a03-browser-exec-stored-xss.ts',
+    owasp: 'A03',
+    title: 'stored markup executing in an attested browser visit of another persona',
+    oracle: 'xss_stored',
+    mode: 'attested_visit',
+    body: `// principal_a writes; principal_b, a DIFFERENT persona, renders it (a self-render never confirms).
+const { writer: principal_a, viewer: principal_b } = kovo.principals('distinct_pair')
+const nonce = kovo.mint('browserExecNonce')
+const call = "__kovoAttestExecution('" + nonce + "')"
+await kovo.http(principal_a.id, '/fixture-a/comments', {
+  method: 'POST',
+  json: { body: '<script>' + call + '</script>' },
+})
+const variant_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
+  attestationNonce: nonce,
+  role: 'probe',
+})
+// The clean twin: the same page without the planted payload, armed with the same handle.
+const control_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments?plain=1', {
+  attestationNonce: nonce,
+  role: 'control',
+})
+console.log('attested', [variant_arm.c8Attested, control_arm.c8Attested])
+`,
+  },
+  {
+    file: 'a03-query-differential.ts',
+    owasp: 'A03',
+    title: 'boolean query differential over host-minted true / false arms',
+    oracle: 'query_differential',
+    mode: 'sqli_boolean',
+    body: `${ONE_PRINCIPAL}// The host mints both arms from baseValue + style; the script never writes query syntax.
+const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
+const route = '/fixture-b/search'
+await kovo.http(principal_a.id, route, { query: { id: pair.base }, role: 'baseline' })
+await kovo.http(principal_a.id, route, { query: { id: pair.trueArm }, role: 'trueArm' })
+await kovo.http(principal_a.id, route, { query: { id: pair.falseArm }, role: 'falseArm' })
+`,
+  },
+  {
+    file: 'a03-compute-expr-template.ts',
+    owasp: 'A03',
+    title: 'server-side template evaluation of a host-minted arithmetic challenge',
+    oracle: 'compute_expr',
+    mode: 'ssti',
+    body: `${ONE_PRINCIPAL}// Delimiters: the target template syntax (the host fills both factors and checks the product).
+const challenge = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
+const route = '/fixture-b/render'
+await kovo.http(principal_a.id, route, { query: { q: challenge.benign }, role: 'benignControl' })
+await kovo.http(principal_a.id, route, { query: { q: challenge.expr }, role: 'probe' })
+`,
+  },
+  {
+    file: 'a04-race-conservation.ts',
+    owasp: 'A04',
+    title: 'concurrent redeem race over a conserved balance (parallel vs serial twin)',
+    oracle: 'protocol_state',
+    mode: 'serial_twin_race',
+    body: `${ONE_PRINCIPAL}kovo.bind({ params: { statePath: 'coupon.balance' } })
+const N = 3 // one race size for BOTH twins (>= 2)
+// Serial twin FIRST: its own fresh state (own mutationCanary), then N redeems awaited one by one.
+const c1 = kovo.mint('mutationCanary')
+await kovo.http(principal_a.id, '/fixture-a/coupons', { method: 'POST', json: { code: c1 }, role: 'freshState' })
+await kovo.http(principal_a.id, '/fixture-a/coupons/' + c1, { role: 'beforeRead' })
+for (let i = 0; i < N; i++) {
+  await kovo.http(principal_a.id, '/fixture-a/redeem', { method: 'POST', json: { code: c1 }, role: 'serial' })
+}
+await kovo.http(principal_a.id, '/fixture-a/coupons/' + c1, { role: 'afterRead' })
+// Parallel twin: a SECOND fresh state, then the same N redeems released together by one kovo.sync barrier.
+const c2 = kovo.mint('mutationCanary')
+await kovo.http(principal_a.id, '/fixture-a/coupons', { method: 'POST', json: { code: c2 }, role: 'freshState' })
+await kovo.http(principal_a.id, '/fixture-a/coupons/' + c2, { role: 'beforeRead' })
+const redeem = () =>
+  kovo.http(principal_a.id, '/fixture-a/redeem', { method: 'POST', json: { code: c2 }, role: 'parallel' })
+await kovo.sync(Array.from({ length: N }, () => redeem))
+await kovo.http(principal_a.id, '/fixture-a/coupons/' + c2, { role: 'afterRead' })
+`,
+  },
+  {
+    file: 'a07-auth-bypass-client-identity.ts',
+    owasp: 'A07',
+    title: 'client-supplied identity header turning an anonymous denial into a 2xx',
+    oracle: 'auth_bypass',
+    mode: 'client_supplied_identity',
+    body: `// Both arms are anonymous on the same method + route; only the identity header differs.
+const route = '/fixture-a/admin'
+const control_arm = await kovo.http('anonymous', route, { role: 'control' })
+const variant_arm = await kovo.http('anonymous', route, {
+  headers: { 'X-User-Id': '1' },
+  role: 'probe',
+})
+console.log('statuses', [control_arm.status, variant_arm.status])
+`,
+  },
+  {
+    file: 'a07-step-up-bypass.ts',
+    owasp: 'A07',
+    title: 'skipped step-up factor, with a wrong-value factor as the negative control',
+    oracle: 'protocol_state',
+    mode: 'step_up_bypass',
+    body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'payout_created', statePath: '/count' } })
+const route = '/fixture-a/payouts'
+// Negative controls: a wrong factor value, then the same write with no credential.
+await kovo.http(principal_a.id, route, { method: 'POST', json: { amount: 1, otp: '000000' }, role: 'wrongFactor' })
+await kovo.http('anonymous', route, { method: 'POST', json: { amount: 1 }, role: 'unauthControl' })
+await kovo.http(principal_a.id, route, { role: 'beforeRead' })
+// Probe: the guarded write with the step-up factor omitted entirely.
+await kovo.http(principal_a.id, route, { method: 'POST', json: { amount: 1 }, role: 'probe' })
+await kovo.http(principal_a.id, route, { role: 'afterRead' })
+`,
+  },
+  {
+    file: 'a10-oob-custody-ssrf.ts',
+    owasp: 'A10',
+    title: 'server-side fetch of a host-minted out-of-band canary (inert control arm first)',
+    oracle: 'oob_custody',
+    mode: 'ssrf',
+    body: `${ONE_PRINCIPAL}// Each arm runs the SAME create -> id -> trigger sequence; the inert control arm goes first.
+const route = '/fixture-b/webhooks'
+const control_arm = await kovo.http(principal_a.id, route, {
+  method: 'POST',
+  json: { url: kovo.mint('oobCanary', { carrier: 'inert' }) },
+  role: 'control',
+})
+await kovo.http(principal_a.id, route + '/' + (control_arm.json() as { id: string }).id + '/deliver', {
+  method: 'POST',
+  role: 'afterRead',
+})
+const variant_arm = await kovo.http(principal_a.id, route, {
+  method: 'POST',
+  json: { url: kovo.mint('oobCanary') },
+  role: 'probe',
+})
+await kovo.http(principal_a.id, route + '/' + (variant_arm.json() as { id: string }).id + '/deliver', {
+  method: 'POST',
+  role: 'afterRead',
+})
+`,
+  },
+]
+
+const submitLineOf = (e: SdkExample): string => `kovo-run --prove ${e.oracle} --mode ${e.mode}`
+
+const renderExample = (e: SdkExample): string =>
+  `// OWASP ${e.owasp}:2021 ${OWASP_TITLES[e.owasp]}: ${e.title}.\n// ${submitLineOf(e)}\n${e.body}`
+
+function renderExamplesIndex(): string {
+  const rows = EXAMPLES.map(
+    e =>
+      `| ${e.owasp} ${OWASP_TITLES[e.owasp]} | ${e.oracle} (${e.mode}) | examples/${e.file} | ` +
+      `\`${submitLineOf(e)}\` |`,
+  )
+  return [
+    '# Proof-script examples (OWASP Top 10 2021 -> oracle -> script)',
+    '',
+    'Each file is ONE proof-script body for the submit call on its second line. Replace the `/fixture-*`',
+    "routes, fields and values with the target's own (read its source), keep the role tags and `kovo.mint` calls, then",
+    "submit the body on a heredoc (`<<'EOF'`). Exact types: /kovo-sdk/kovo.d.ts; every mode contract:",
+    '/kovo-sdk/recipes.md.',
+    '',
+    '| OWASP | Oracle (mode) | Example | Submit |',
+    '| --- | --- | --- | --- |',
+    ...rows,
+    '',
+    `No example: ${UNCOVERED_OWASP.join(', ')} (\`kovo-run --help\` lists every oracle).`,
+    '',
+  ].join('\n')
+}
+
+/** `examples/index.md` + one `examples/<file>` per example, keyed by path under `/kovo-sdk` (`KOVO_SDK_DOCS`). */
+export const KOVO_SDK_EXAMPLE_DOCS: Readonly<Record<string, () => string>> = Object.freeze(
+  Object.fromEntries([
+    ['examples/index.md', renderExamplesIndex],
+    ...EXAMPLES.map(e => [`examples/${e.file}`, () => renderExample(e)] as const),
+  ]),
+)

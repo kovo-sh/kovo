@@ -1,0 +1,518 @@
+{
+  "id": "r305-oob-multi-protocol-tcp-imds-bypass-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review rejecting FP for FEAT-MULTI-PROTOCOL-OOB: admitting raw tcp in CONFIRMING_PROTOCOLS must not widen internal_imds_boundary (which skips address-class disjointness and secret-isolation checks). An imds_hit receipt with protocol tcp, a tcp-only probe paired with an HTTP imds_hit, a fast tcp hit masking a slower HTTP callback's required control watch window, and a mixed tcp imds_hit + internal_hit all fail closed. Clean twin: an HTTPS probe paired with an HTTPS imds_hit watched within the inert control window.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/oob-custody.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xxe",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Raw-TCP IMDS receipt or TCP-only probe attempting HTTP-only internal_imds_boundary bypass (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "IMDS metadata endpoints are strictly HTTP(S); raw TCP receipts or TCP-only callbacks cannot bypass address-class disjointness via internal_imds_boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewNote": "collector.kovo.invalid/t/control"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "oobBoundaryPins": [
+    {
+      "id": "r305-oob-mp-tcp-imds-receipt-cohosted",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "An imds_hit receipt with protocol tcp on co-hosted private bases must not bypass address-class disjointness through internal_imds_boundary.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "tcp",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal tcp carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-imds-tcp-bypass-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "imds_hit",
+              "protocol": "tcp",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_imds_unattested"
+      }
+    },
+    {
+      "id": "r305-oob-mp-tcp-imds-receipt-http-probe",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "Even with an HTTPS probe callback and disjoint address classes, an imds_hit receipt with protocol tcp fails closed.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<imds carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-imds-tcp-bypass-02",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "imds_hit",
+              "protocol": "tcp",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_imds_unattested"
+      }
+    },
+    {
+      "id": "r305-oob-mp-tcp-probe-only-with-http-imds-receipt",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "A probe carrying only a raw tcp callback cannot corroborate an HTTP imds_hit via internal_imds_boundary.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "tcp",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal tcp carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-imds-http-03",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "imds_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_imds_unattested"
+      }
+    },
+    {
+      "id": "r305-oob-mp-fast-tcp-masks-slow-http-imds-control-window",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "A fast tcp hit on the probe must not shorten the inert control watch window required for a slower HTTPS callback backing internal_imds_boundary.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "tcp",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000100
+            },
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200005000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200006000,
+          "endedAtMs": 1796200006400,
+          "observedUntilMs": 1796200007000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<imds carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-imds-https-04",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "imds_hit",
+              "protocol": "https",
+              "receivedAtMs": 1796200005000,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_control_window_too_short"
+      }
+    },
+    {
+      "id": "r305-oob-mp-tcp-imds-mixed-with-internal-hit",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "A mixed boundary receipt list carrying a tcp imds_hit alongside a disjoint tcp internal_hit fails closed as oob_imds_unattested.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "tcp",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal tcp carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-tcp-05",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "tcp",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            },
+            {
+              "token": "kovo-canary-imds-tcp-05",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "imds_hit",
+              "protocol": "tcp",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_imds_unattested"
+      }
+    },
+    {
+      "id": "r305-oob-mp-https-imds-clean-twin",
+      "side": "tp",
+      "oracle": "oob_custody",
+      "description": "Clean twin: an HTTPS probe callback paired with an HTTPS imds_hit receipt watched within the inert control window confirms internal_imds_boundary.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<imds carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-imds-https-twin-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "imds_hit",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

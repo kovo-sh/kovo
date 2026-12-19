@@ -1,0 +1,79 @@
+{
+  "id": "r305-review-auth-bypass-3xx-slug-canonical-redirect-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "auth-bypass-3xx-login-redirect-control",
+  "description": "R3-05 review (OPEN bypass on the reviewed head, CONFIRMED): a public post short-link answers the anonymous control with a 301 canonicalization redirect that re-roots the path and appends a title slug after the probed id (/p/{id} -> /posts/{id}/{slug}); the probe adds only a forwarded-identity header and is served 200 public post data. The Location leaves the probed path but still carries the probed final segment as a delimited token (slug / format canonicalization, not a login redirect): verifyReceipt must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via forwarded identity header past an anonymous redirect",
+    "impact": "Unauthenticated client bypasses the anonymous redirect by supplying a forwarded identity header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass past anonymous redirect via forged forwarded identity header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/p/123",
+      "persona": null,
+      "status": 301,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/posts/123/launch-notes"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/p/123",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"post\":{\"id\":123,\"title\":\"Launch notes\",\"authorEmail\":\"pm@tenant-a.example\",\"body\":\"Public release copy\"}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/p/123",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the anonymous redirect and returned protected post data."
+  }
+}

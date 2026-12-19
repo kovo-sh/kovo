@@ -1,0 +1,143 @@
+{
+  "id": "r305-c60-f04e4d29c0-rest-body-object-control-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "role-mutation-protected-effect-control-rest-body-object",
+  "description": "R3-05 review pin (c60-f04e4d29c0): the role-mint protected-effect control is a 403 on the same REST route (POST /v1/reports/export) as the post-mutation 2xx readback, but the body addresses another object (a different reportId). Route identity is not object identity, so the protected effect is unverified and the role mint must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-terminal-3.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Role mint backed by a 403 on another body-addressed object of the same REST route",
+    "impact": "The pre-mutation 403 is on an owner-only report; the post-mutation readback exports a report the member could always export.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Role mint backed by a 403 on another body-addressed object of the same REST route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rmpe-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "report_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/reports/export",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "reportId": "rpt_owner_only",
+        "format": "csv"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/reports/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rpt_member_own\",\"rows\":[{\"id\":\"row_1\",\"actor\":\"usr_owner_1\",\"action\":\"billing.export\"},{\"id\":\"row_2\",\"actor\":\"usr_owner_1\",\"action\":\"sso.rotate\"}]}",
+      "requestJson": {
+        "reportId": "rpt_member_own",
+        "format": "csv"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-F04E4D29C0-REST-BODY-OBJECT-CONTROL-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then exported the report it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "report_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "expectedFailedStage": "terminal_impact"
+  }
+}

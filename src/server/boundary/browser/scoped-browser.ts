@@ -1,0 +1,339 @@
+import { containsDestructivePayload } from '../../../replay-spec.ts'
+import type { Grant, RequestBroker } from '../transport/broker.ts'
+import {
+  formatChromiumSandboxError,
+  isChromiumSandboxFailure,
+  isInsecureNoSandboxEnabled,
+  type PlaywrightChromiumLaunchOptions,
+} from './launch.ts'
+import { personaSecrets } from '../custody/vault.ts'
+import { EgressGateway } from '../egress/gateway.ts'
+import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import { filterCookiesForOrigin, originLockInitScript } from './session-seed.ts'
+import type { NamedSecret } from '../../redact.ts'
+import type {
+  BrowserVisitRequest,
+  AssetOriginScope,
+  BrowserVisitResult,
+  ScopedBrowserOptions,
+} from './scoped-browser-types.ts'
+import {
+  KOVO_EXECUTION_ATTESTATION_BINDING,
+  NO_PRIOR_NONCES,
+  SettledNonceLedger,
+  buildVerifiedTraceSinks,
+  createHostExecutionAttestor,
+  mintExecutionAttestationNonce,
+  type PriorNonceLookup,
+} from './scoped-browser-attestor.ts'
+import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
+import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
+import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
+import { runCrossSiteRead, runCrossSiteWsProbe } from './cross-site-browser-session.ts'
+import type {
+  BrowserCrossOriginWsWitness,
+  CorsCrossOriginReadOutcome,
+  CrossOriginReadRequest,
+  CrossOriginWsProbeRequest,
+} from './cross-site-browser-session.ts'
+import { openIsolatedLivePage } from './scoped-browser-live-page.ts'
+import type { LivePageRequest, LivePageSession } from './scoped-browser-live-page-types.ts'
+import type {
+  IsolatedBrowserHost,
+  ScopedBrowserVisitHelpers,
+  VisitLoopbackProxyParams,
+} from './scoped-browser-isolated-visit.ts'
+
+export type {
+  BrowserSameSiteFetchRequest,
+  BrowserSessionBundle,
+  AssetOriginScope,
+  BrowserInteractiveAction,
+  BrowserDomSinkTrace,
+  BrowserActionOutcome,
+  BrowserVisitRequest,
+  BrowserFormSummary,
+  BrowserXhrRecord,
+  BrowserPostMessageSummary,
+  BrowserSelectorResult,
+  BrowserFetchResult,
+  BrowserRedirectSummary,
+  BrowserExecutionAttestation,
+  BrowserAttestedCallback,
+  BrowserBindingChannel,
+  BrowserVisitResult,
+  PlaywrightBrowserLike,
+  ScopedBrowserOptions,
+  PlaywrightWebSocketRoute,
+  HostExecutionAttestor,
+  BrowserRequestClassification,
+} from './scoped-browser-types.ts'
+export {
+  isBrowserConnectPortAllowed,
+  installScopedBrowserEgressGuards,
+  launchChromium,
+  buildDomSinkHookScript,
+} from './scoped-browser-launch-guards.ts'
+export {
+  BROWSER_HTTPONLY_COOKIE_PLACEHOLDER_PREFIX,
+  BROWSER_AUTH_HEADER_PLACEHOLDER_PREFIX,
+  BrowserWirePlaceholderVault,
+} from './scoped-browser-wire-vault.ts'
+export {
+  resolvePersonaForBrowserRequest,
+  isAssetOriginAllowed,
+  isReadOnlyGraphqlOperation,
+  classifyBrowserHttpRequest,
+} from './scoped-browser-request-policy.ts'
+export { formatChromiumSandboxError, isChromiumSandboxFailure, isInsecureNoSandboxEnabled }
+export type { PlaywrightChromiumLaunchOptions }
+export { filterCookiesForOrigin, originLockInitScript }
+
+/** A cookie lifted from a persona session bundle; `httpOnly` is preserved for real hydration. */
+export interface BrowserSeedCookie {
+  name: string
+  value: string
+  domain: string
+  path: string
+  secure?: boolean
+  httpOnly?: boolean
+  sameSite?: 'Strict' | 'Lax' | 'None'
+  expires?: number
+}
+
+// ---------------------------------------------------------------------------------------------
+// C-8: Host-minted execution attestation (host CDP binding; implementation in `scoped-browser-attestor.ts`)
+// ---------------------------------------------------------------------------------------------
+
+export {
+  KOVO_EXECUTION_ATTESTATION_BINDING,
+  buildVerifiedTraceSinks,
+  createHostExecutionAttestor,
+  mintExecutionAttestationNonce,
+}
+
+/** The same URL on plain `http:` (WHATWG protocol setter: an explicit `:443` stays, `:80` drops as the default). */
+function httpSchemeOf(url: URL): URL {
+  const http = new URL(url.href)
+  http.protocol = 'http:'
+  return http
+}
+
+function collectSecrets(req: BrowserVisitRequest, grant: Grant): NamedSecret[] {
+  const out: NamedSecret[] = []
+  if (grant.personas) out.push(...personaSecrets(grant.personas))
+  if (grant.secrets) out.push(...grant.secrets)
+  if (req.secrets) out.push(...req.secrets)
+  return out
+}
+
+function hasDestructiveInput(text: string): boolean {
+  if (containsDestructivePayload(text)) return true
+  try {
+    const decoded = decodeURIComponent(text.replaceAll('+', ' '))
+    if (decoded !== text && containsDestructivePayload(decoded)) return true
+  } catch {
+    const plusDecoded = text.replaceAll('+', ' ')
+    if (plusDecoded !== text && containsDestructivePayload(plusDecoded)) return true
+  }
+  return false
+}
+
+/**
+ * Facade-pinned helpers handed to the visit/session sub-modules (they stay here: path-keyed clone/test pins). Every
+ * attestor reads the visit run's settled-nonce ledger, so a prior round's armed nonce is classified, never counted.
+ */
+function visitHelpersFor(priorNonces: PriorNonceLookup): ScopedBrowserVisitHelpers {
+  const helpers: ScopedBrowserVisitHelpers = {
+    hasDestructiveInput,
+    collectSecrets,
+    createHostExecutionAttestor: options => createHostExecutionAttestor({ ...options, priorNonces }),
+    buildVerifiedTraceSinks,
+    executionAttestationBinding: KOVO_EXECUTION_ATTESTATION_BINDING,
+  }
+  return Object.freeze(helpers)
+}
+
+/** Broker-proxied browser: every visit is one-shot isolated (dedicated Chromium + context, torn down after). */
+export class ScopedBrowser {
+  private readonly broker: RequestBroker
+  private readonly options: ScopedBrowserOptions
+  /** In-flight isolated visits (each owns a Chromium + loopback proxy); entries leave the set when the visit settles. */
+  private readonly inFlight = new Map<AbortController, Promise<unknown>>()
+  /** Every armed attestation nonce per run: armed while a visit carrying it runs, settled when the last one ends. */
+  private readonly nonces = new SettledNonceLedger()
+  /**
+   * C94 M1 ledger run of each visit grant. The run scope is the grant object itself: `bindScopedBrowserGrant` binds ONE
+   * grant per run seam and every visit + proof round of that run presents it, whereas no caller sets the optional
+   * `req.runId` (keying on it left the ledger a no-op). Host-minted keys, so two runs' grants never share a ledger run.
+   */
+  private readonly grantRuns = new WeakMap<Grant, string>()
+  private grantRunSeq = 0
+  private closed = false
+
+  constructor(broker: RequestBroker, options: ScopedBrowserOptions = {}) {
+    this.broker = broker
+    this.options = options
+  }
+
+  private assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined {
+    const origins = [...(this.options.assetOrigins ?? []), ...(req.assetOrigins ?? [])]
+    if (origins.length === 0 && !this.options.assetOriginAllowlist) return undefined
+    return {
+      ...(origins.length > 0 ? { origins } : {}),
+      ...(this.options.assetOriginAllowlist ? { allowlist: this.options.assetOriginAllowlist } : {}),
+    }
+  }
+
+  private async createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy> {
+    const { grant, tier, allowLocalLab, assetScope, wireVault, getBlockedOrigins } = params
+    return await EgressGateway.createLoopbackProxy({
+      allowLocalLab,
+      // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
+      allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),
+      // B5 rebind guard: only granted target origins (never asset/third-party names) may resolve non-public.
+      allowLocalLabOrigin: origin => grant.canRead(origin),
+      ...(grant.scopePolicy ? { scopePolicy: grant.scopePolicy } : {}),
+      allowConnectPort: (port, hostname) => isBrowserConnectPortAllowed({
+        port,
+        hostname,
+        grant,
+        allowLocalLab,
+        assetScope,
+      }),
+      allowOrigin: (origin, method, url) => {
+        const decision = classifyBrowserHttpRequest({
+          method: method === 'CONNECT' ? 'GET' : method,
+          url: url.href,
+          tier,
+          canRead: o => grant.canRead(o),
+          allowLocalLab,
+          assetScope,
+          scopePolicy: grant.scopePolicy,
+        })
+        if (decision.allowed) return true
+        if (method === 'CONNECT' && allowLocalLab && url.protocol === 'https:') {
+          const httpDecision = classifyBrowserHttpRequest({
+            method: 'GET',
+            url: httpSchemeOf(url).href,
+            tier,
+            canRead: o => grant.canRead(o),
+            allowLocalLab,
+            assetScope,
+            scopePolicy: grant.scopePolicy,
+          })
+          if (httpDecision.allowed) return true
+        }
+        return { allowed: false, reason: decision.reason ?? `Browser proxy denied origin "${origin}".` }
+      },
+      ...(wireVault
+        ? {
+            transformRequestHeaders: (url, headers) =>
+              wireVault.substituteWireHeaders(url, headers, origin => grant.canRead(origin)),
+          }
+        : {}),
+      ...(this.options.proxyResolveHost ? { resolveHost: this.options.proxyResolveHost } : {}),
+      onDenied: event => {
+        if (event.origin) getBlockedOrigins().add(event.origin)
+        try { grant.audit('denied', event.origin || event.url) } catch { /* ignore */ }
+      },
+    })
+  }
+
+  private ledgerRunOf(grant: Grant): string {
+    const known = this.grantRuns.get(grant)
+    if (known !== undefined) return known
+    this.grantRunSeq += 1
+    const run = `grant-run-${this.grantRunSeq}`
+    this.grantRuns.set(grant, run)
+    return run
+  }
+
+  private isolatedHost(priorNonces: PriorNonceLookup): IsolatedBrowserHost {
+    return {
+      broker: this.broker,
+      options: this.options,
+      helpers: visitHelpersFor(priorNonces),
+      assetScopeFor: req => this.assetScopeFor(req),
+      createVisitLoopbackProxy: params => this.createVisitLoopbackProxy(params),
+    }
+  }
+
+  /** One-shot isolated visit: dedicated Chromium + context behind a per-visit loopback proxy, torn down after. */
+  async visitPage(req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> {
+    const run = this.ledgerRunOf(grant)
+    const armed = this.nonces.arm(run, req.attestationNonce)
+    try {
+      const host = this.isolatedHost(this.nonces.lookupFor(run))
+      return await this.track(signal, owned => runIsolatedVisit(host, req, grant, owned))
+    } finally {
+      armed.settle()
+    }
+  }
+
+  /**
+   * Cross-origin WebSocket (CSWSH) witness: one Mode 2 cross-site Chromium session (`cross-site-browser-session.ts`) opens
+   * the target socket with the persona's issued cookies; Chromium's own SameSite enforcement decides the handshake.
+   */
+  async runCrossOriginWsProbe(
+    req: CrossOriginWsProbeRequest,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<BrowserCrossOriginWsWitness> {
+    return this.track(signal, owned => runCrossSiteWsProbe(req, grant, owned))
+  }
+
+  /**
+   * CORS credentialed-read witness: one Mode 2 cross-site Chromium session reads the target with ONLY the persona's own
+   * cookies seeded; Chromium's own CORS / SameSite enforcement decides whether the page can read the body.
+   */
+  async runCrossOriginRead(
+    req: CrossOriginReadRequest,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<CorsCrossOriginReadOutcome> {
+    return this.track(signal, owned => runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant))
+  }
+
+  /**
+   * Long-lived persona page lease (own Chromium + loopback proxy + WireTap) under owner teardown: `close()` aborts it and
+   * waits for its teardown, exactly like an in-flight visit; it leaves the in-flight set once torn down.
+   */
+  async openLivePage(req: LivePageRequest, grant: Grant, signal: AbortSignal): Promise<LivePageSession> {
+    if (this.closed) throw new Error('ScopedBrowser was closed; no new live page can open.')
+    const owner = new AbortController()
+    const host = this.isolatedHost(NO_PRIOR_NONCES)
+    const opening = openIsolatedLivePage(host, req, grant, AbortSignal.any([signal, owner.signal]))
+    const lifetime = opening.then(session => session.closed)
+    this.inFlight.set(owner, lifetime)
+    const untrack = (): void => void this.inFlight.delete(owner)
+    lifetime.then(untrack, untrack)
+    return opening
+  }
+
+  /** Run one isolated browser job under owner teardown: `close()` aborts it and waits for it to settle. */
+  private async track<T>(signal: AbortSignal, run: (owned: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.closed) throw new Error('ScopedBrowser was closed; no new browser visit can start.')
+    const owner = new AbortController()
+    const job = run(AbortSignal.any([signal, owner.signal]))
+    this.inFlight.set(owner, job)
+    try {
+      return await job
+    } finally {
+      this.inFlight.delete(owner)
+    }
+  }
+
+  /**
+   * Owner teardown (`Execution.stop()`): rejects new visits, aborts every in-flight visit (its abort handler closes
+   * that visit's Chromium + loopback proxy) and waits for them to settle. Idempotent.
+   */
+  async close(): Promise<void> {
+    this.closed = true
+    const visits = [...this.inFlight]
+    this.inFlight.clear()
+    for (const [owner] of visits) owner.abort(new Error('ScopedBrowser was closed during an in-flight visit.'))
+    await Promise.allSettled(visits.map(([, visit]) => visit))
+    this.nonces.clear()
+  }
+}

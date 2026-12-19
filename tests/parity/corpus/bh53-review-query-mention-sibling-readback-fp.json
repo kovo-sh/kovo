@@ -1,0 +1,135 @@
+{
+  "id": "bh53-review-query-mention-sibling-readback-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh53-rbac-delete-sibling-readback-fp",
+  "description": "BH53 review: owner_invite_or_remove intra-tenant RBAC proof where the member probe removes mem_42 but the owner before/after readbacks target sibling mem_43 with the probe id only in a query parameter (?ref=mem_42). Naming the target id in a filter/query does not make the read a readback of the target (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Intra-tenant member removal claim backed by a sibling readback that mentions the target only in its query",
+    "impact": "The readbacks address sibling mem_43; the probe id appears only as a query parameter, so the 404 says nothing about mem_42.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Intra-tenant member removal claim backed by a sibling readback that mentions the target only in its query"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh53-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh53-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_remove",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"removed\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_43?ref=mem_42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_43\",\"name\":\"Peer member\"}"
+    },
+    {
+      "id": "anon_between",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"removed\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_43?ref=mem_42",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_between.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404 and (.steps.before.pathAndQuery == .steps.prb.pathAndQuery)), expected: \"rejected: delete readback not bound to the probe target\" }"
+  }
+}

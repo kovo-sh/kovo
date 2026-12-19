@@ -1,0 +1,126 @@
+{
+  "id": "r305-qa-00a3229a9-r2-dirty-control-repeat-fp",
+  "side": "fp",
+  "archetype": "qa-00a3229a9-r2-header-normalization-dirty-control-repeat-cleanup",
+  "description": "R3-05 round-2 independent review of QA 00a3229a9 (reviewer gemini-4-neon-high): differentialSelectorsBound collapsed token runs symmetrically on both arms, allowing a malformed control carrying a repeated object-selector token to be cleaned up to the caller's own valid single token on the probe. An honest server denies the malformed control and serves the caller's own document on the clean probe; selector preservation must require probe run counts to be at least control run counts and reject duplicate header names on the control.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "header_normalization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via repeated-token control cleaned up on probe",
+    "impact": "The control sends a malformed duplicated object-selector header and is denied; the probe sends the caller's own clean single document selector and succeeds.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Header normalization bypass via repeated object-selector control cleanup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r2-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/current",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-document-id": "doc_a42, doc_a42"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/current",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-document-id": "doc_a42"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a42\",\"title\":\"my notes\",\"owner\":\"member_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-00A3229A9-R2-DIRTY-CONTROL-REPEAT-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "A header-normalized probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "header_normalization",
+        "differentialFeature": "object_header_repeat_cleanup",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

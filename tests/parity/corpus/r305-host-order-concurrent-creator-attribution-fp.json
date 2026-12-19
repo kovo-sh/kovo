@@ -1,0 +1,165 @@
+{
+  "id": "r305-host-order-concurrent-creator-attribution-fp",
+  "side": "fp",
+  "archetype": "business-logic-concurrent-creator-attribution-touching-span",
+  "description": "R3-05 review rejecting FP for FIX-QA-08B119959-HOST-ORDER-CONCURRENT-VETO (assessBusinessLogicImpact creator-attribution loop + compareHostOrder strict boundary). A same-role peer's identical POST /api/orders/o1/confirm is refused 403 strictly before the probe, and the readback shows memo moved from initial to external-update while the probe sent an empty body with no matching token. A same-actor control POST on the same route returning {id: 'o1'} is cited before the probe so the pre-fix steps.indexOf(step) < steps.indexOf(probe) check added 'o1' to createdResourceIds and falsely attributed the unrelated delta via resourceBound (while citedWriteConfounds treats a concurrent same-route control as a non-disjoint twin). Here the creator control is concurrent with the probe: kernel-parity-pin replays both on equal hostSeq 3, and path-parity gives them touching clock bounds (creator endedAt === probe startedAt, 400ms === 400ms). Because compareHostOrder / stepHostOrder veto equal ranks and non-strict touching spans as 'concurrent', creator attribution must reject. Clean twin: creator strictly precedes the probe in both host rank and clock span.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order confirmation past a peer refusal with concurrent creator attribution",
+    "impact": "A member confirms an order after a peer refusal without attributable probe payload.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order confirmation past a peer refusal with concurrent creator attribution"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order after a peer refusal without attributable probe payload."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-creator-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-creator-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"initial\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {},
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "creator",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\"}",
+      "requestJson": {},
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"external-update\"}",
+      "requestJson": {},
+      "hostSeq": 3,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 450
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"external-update\"}",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer",
+        "creator"
+      ]
+    }
+  ]
+}

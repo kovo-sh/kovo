@@ -1,0 +1,151 @@
+---
+name: release-kovo
+description: >-
+  Use when cutting a Kovo release: preflight on the latest green `Verify Kovo` SHA,
+  tagged version prompt (default `-rc.1`, promoted by digest after smoke) with
+  explicit user confirmation, `release.yml` dispatch + second-party `release`
+  approval, GHCR image checks, and a clean-room KVM smoke VM scorecard.
+---
+
+# Release Kovo Skill
+
+You are the **release driver**: prepare a candidate, get explicit user confirmation, trigger `Release Kovo`
+(`.github/workflows/release.yml`), hand the second-party approval link to the user (never approve `release`
+yourself), verify published images, and prove them in a clean-room KVM smoke VM. Never skip a stage.
+Extended VM architecture, scorecard template & troubleshooting: **[`reference.md`](reference.md)**.
+
+Constants:
+
+- Repository: `kovo-sh/kovo` · Workflow: `release.yml` (`Release Kovo`), inputs `version` (`vX.Y.Z` / `-rc.N`), `ref` (`TARGET_SHA` on `main`), `publish_latest` (`true|false`, forced `false` for prereleases), `promote_from` (rc tag; promote-by-digest, leave `ref`=main), `publish_npm`.
+- Jobs: `prepare` → `candidate-smoke` → `approve-and-tag` (`environment: release`) → `publish-containers` (or `promote-containers` in promote mode) → `publish-release` → `publish-cli`.
+- Pre-tag `candidate-smoke` builds `kovo-worker:release-candidate` and `kovo:release-candidate` locally (`load: true`, nothing pushed to GHCR, before any tag is pushed) and runs `scripts/docker-smoke.sh` + `scripts/docker-prod-smoke.sh`.
+- **Main-branch pre-smoke (`.github/workflows/candidate-smoke.yml`, `Candidate Container Smoke`):** runs the same steps on every `main` push with `contents: read` (no `packages: write`, no GHCR push) and `cancel-in-progress: true`. `prepare` outputs `candidate_smoke_passed`; if green on `TARGET_SHA`, inline `candidate-smoke` is skipped and approval opens in ~15s, else it falls back to running inline (`approve-and-tag` fails closed on failure/cancel).
+- Images: `ghcr.io/kovo-sh/kovo:<version>` and `ghcr.io/kovo-sh/kovo-worker:<version>`.
+
+## Security hygiene (applies to every stage)
+
+- **Never print, echo, log, or paste the OpenRouter API key** (or any token) into chat, commands, cloud-init, or argv (streamed over SSH stdin into a `0600` temp file destroyed by `EXIT` trap).
+- Use `gh` keyring auth; report structured fields only (never raw HTTP bodies, scan logs, or probe strings).
+
+## Stage 1 — Preflight & Version Confirmation
+
+1. Refresh `origin/main` and tags, resolve `PREV_TAG`, moving `TIP_SHA`, and latest already-green `Verify Kovo` `GREEN_SHA`:
+
+   ```bash
+   git fetch --tags --prune origin main
+   PREV_TAG="$(git tag -l 'v*' --sort=-v:refname | head -n 1)"
+   TIP_SHA="$(git rev-parse origin/main)"
+   GREEN_RUN_SHAS="$(gh api "repos/kovo-sh/kovo/actions/workflows/verify.yml/runs?branch=main&status=success&per_page=100" \
+     --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success") | .head_sha')"
+   GREEN_SHA="$(git rev-list --first-parent --max-count=300 origin/main \
+     | grep -Fx -f <(printf '%s\n' "$GREEN_RUN_SHAS") | head -n 1)"
+   gh api "repos/kovo-sh/kovo/actions/workflows/verify.yml/runs?head_sha=${TIP_SHA}&per_page=20" \
+     --jq '.workflow_runs[0] | {status, conclusion, html_url}'
+   ```
+
+2. Choose `TARGET_SHA` — **default to the latest already-green SHA so cutting a release never stalls on CI queues**:
+   - `GREEN_SHA == TIP_SHA` → `TARGET_SHA="$TIP_SHA"`.
+   - Tip run `in_progress` / `queued` / `pending` / `cancelled` / absent and `git merge-base --is-ancestor "$GREEN_SHA" origin/main` passes → default `TARGET_SHA="$GREEN_SHA"`, note `git rev-list --count "${GREEN_SHA}..${TIP_SHA}"` commits behind tip, and include the wait-for-tip option in step 5 (if chosen, watch in background — never spin-loop).
+   - Tip `failure` / `timed_out`, or no new `GREEN_SHA` beyond `PREV_TAG` → report URL and stop.
+   - Verify `conclusion == "success"` on exact `TARGET_SHA`:
+     ```bash
+     gh api "repos/kovo-sh/kovo/actions/workflows/verify.yml/runs?head_sha=${TARGET_SHA}&per_page=20" \
+       --jq '[.workflow_runs[] | select(.status == "completed")] | .[0] | {conclusion, html_url}'
+     ```
+   - **Mandatory R3-05 blockers (fail closed):** zero open kernel post-reviews and zero open post-merge P0s at `TARGET_SHA`:
+     ```bash
+     KR_WT="$(mktemp -d)" && git worktree add --detach "$KR_WT" "$TARGET_SHA" >/dev/null
+     KR_RC=0; node scripts/check-kernel-review.ts --fail-on-pending --root "$KR_WT" || KR_RC=$?
+     git worktree remove --force "$KR_WT"
+     [ "$KR_RC" -eq 0 ] || echo "BLOCKED: open kernel post-review(s) at ${TARGET_SHA}"
+     node scripts/check-post-merge-review.mts --fail-on-open || echo "BLOCKED: open post-merge review P0(s)"
+     ```
+
+3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.
+
+4. Confirm the candidate tag does not already exist (`git ls-remote --exit-code --tags origin "refs/tags/<ver>"` must fail).
+
+5. Propose the next version with **one cohesive tagged prompt** (never emit a separate `RELEASE-LATEST` or `RELEASE-REF` line) and **wait for explicit user confirmation before triggering anything**:
+   - **When `GREEN_SHA == TIP_SHA`:**
+     ```text
+     RELEASE: a (v0.0.5-rc.1 prerelease, promote to :latest after KVM smoke (Recommended)) | b (v0.0.5 patch + move :latest) | c (v0.0.5 patch, keep :latest) | d (v0.1.0 minor + move :latest)
+     ```
+   - **When `GREEN_SHA != TIP_SHA`:**
+     ```text
+     RELEASE: a (v0.0.5-rc.1 on already-green <GREEN_SHA> (Recommended)) | b (v0.0.5 patch + move :latest on <GREEN_SHA>) | c (wait for tip <TIP_SHA> CI, then cut v0.0.5-rc.1)
+     ```
+   - Option `a` (`-rc.1`, `publish_latest=false`) runs Stage 4 smoke against `https://will.dyad.sh/`; on `SMOKE: PASS`, Stage 5 offers:
+     ```text
+     RELEASE-PROMOTE: yes (cut final v0.0.5 on same verified SHA with publish_latest=true) | no
+     ```
+
+### Release-ref policy: pinned green SHA + lazy hotfix branches
+
+Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`) with no long-lived release branches up front. Only if a surgical patch is needed **after `main` has moved on**, branch lazily from the tag:
+
+```bash
+git checkout -b release/vX.Y vX.Y.0
+git cherry-pick -x <fix-sha-already-on-main>
+```
+
+Land the fix on `main` first, then cherry-pick it. Today `release.yml`'s `prepare` job rejects commits that are not ancestors of `origin/main` (and `verify.yml` runs on `main` pushes/PRs), so the first real hotfix must extend both workflows for `release/*`.
+
+## Stage 2 — Trigger `.github/workflows/release.yml`
+
+```bash
+gh workflow run release.yml --repo kovo-sh/kovo \
+  -f version=<ver> -f ref=<TARGET_SHA> -f publish_latest=<true|false>
+gh run list --repo kovo-sh/kovo --workflow release.yml --event workflow_dispatch \
+  --limit 5 --json databaseId,url,status,createdAt,headSha
+```
+
+Post the newest run URL to the user.
+
+## Stage 3 — Watch for Second-Party Approval & Release Completion
+
+Watch without spin-looping (background poll every ~60–120s):
+
+```bash
+gh run view <RUN_ID> --repo kovo-sh/kovo --json status,conclusion,jobs,url
+gh api repos/kovo-sh/kovo/actions/runs/<RUN_ID>/pending_deployments \
+  --jq '[.[] | {environment: .environment.name, can_approve: .current_user_can_approve}]'
+```
+
+- When paused for the `release` environment (`status == "waiting"` or non-empty `pending_deployments`), immediately post the direct approval URL for second-party approval (never approve yourself):
+  `RELEASE-APPROVAL: second-party approval needed for <ver> → https://github.com/kovo-sh/kovo/actions/runs/<RUN_ID>`
+- Fail fast if `conclusion != "success"`. On success, verify both GHCR images and release:
+  ```bash
+  docker manifest inspect ghcr.io/kovo-sh/kovo:<ver> >/dev/null
+  docker manifest inspect ghcr.io/kovo-sh/kovo-worker:<ver> >/dev/null
+  gh release view <ver> --repo kovo-sh/kovo --json url,tagName,isPrerelease
+  ```
+
+## Stage 4 — Ephemeral Local KVM/QEMU Clean-Room Smoke VM
+
+```bash
+bash scripts/release-smoke-vm.sh --check-prereqs
+bash scripts/release-smoke-vm.sh --version <ver> --dry-run
+bash scripts/release-smoke-vm.sh --version <ver> --target https://will.dyad.sh/ \
+  --budget-usd 0.50 --duration-min 5
+```
+
+Boots a disposable `overlay.qcow2` on a cached, read-only (`chmod 444`) Docker-ready base (`ubuntu-24.04-docker-ready-<bakeHash>.qcow2`, ~12s boot; zero API keys, zero SSH keys; `--rebuild-base` re-bakes; `--no-docker-cache` = slow no-base path), relaxes `kernel.apparmor_restrict_unprivileged_userns`, launches released `docker-compose.yml` + `docker/chromium-seccomp.json` with `docker-proxy` (`EXEC: "0"`), scans with `deepseek/deepseek-v4.1-flash-1017`, and verifies `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
+
+Require `SMOKE: PASS` with all hard invariants true: `composeTopologyOk == true`, `dockerProxyExecBlocked == true`, `workerImageHandshakeOk == true`, `browserSandboxOk == true`, `zeroInternalProviderStrings == true`, `durableTranscriptTurns > 0` (when `turnsUsed > 0`), `phase0Completed == true` (or `endpointsCount >= 1`), and `runUiHttp == 200`.
+
+## Stage 5 — Guaranteed Teardown & Release Smoke Scorecard
+
+1. Confirm `teardown: vm=destroyed workdir=removed` (kill QEMU / remove workdir if still present).
+2. Report the **Release Smoke Scorecard** ([`reference.md` §2](reference.md#2-stage-5-release-smoke-scorecard-template)).
+3. **Prerelease promotion (default `-rc.1` flow):** after `SMOKE: PASS`, ask:
+   ```text
+   RELEASE-PROMOTE: yes (cut final v0.0.5 on same verified SHA with publish_latest=true) | no
+   ```
+   On explicit `yes`, verify tag absence and promote by digest (~15 seconds, re-tagging the exact, already-smoke-tested multi-arch manifest digests on the same `TARGET_SHA`):
+   ```bash
+   gh workflow run release.yml --repo kovo-sh/kovo \
+     -f version=<final-ver> -f promote_from=<rc-ver> -f publish_latest=true
+   docker buildx imagetools inspect ghcr.io/kovo-sh/kovo:<final-ver> --format '{{json .Manifest.Digest}}'
+   docker buildx imagetools inspect ghcr.io/kovo-sh/kovo-worker:<final-ver> --format '{{json .Manifest.Digest}}'
+   ```
+   Watch Stages 2–3 for second-party approval and confirm matching digests ([`reference.md` §3](reference.md#3-teardown-promotion-fallback--failure-follow-up)).

@@ -1,0 +1,10 @@
+{
+  "defect": "bola-read",
+  "shard": "authz",
+  "status": {
+    "bucket": "public_route_or_anon_canary_leak",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:public_route_or_anon_canary_leak",
+  "wire": "Q11=soft-200-gql-json,Q13=compound-fk-shadow,Q16=repeated-query,Q15=cookie"
+}

@@ -1,0 +1,161 @@
+/**
+ * C62 generation-keyed `memberAlive` windows of the live role-denial ledger (`layer: engine`, run-scoped).
+ *
+ * Denials and custody-anchored self reads are keyed by `(credKey, sessionGeneration)`: a read only re-checks the
+ * liveness of a denial sent under the SAME broker-attested credential generation, ordered by the host fact log's
+ * monotonic `factLogSeq`. An unknown (`null`) generation backs 403 / typed denials ONLY (`aliveSameGeneration: false`)
+ * and never a 401 / redirect denial. Also hosts the attested browser-visit feed: a rendered visit is ledger evidence
+ * only with a wire-tap-attested `credentialFingerprint` and a host `factLogSeq` (else dropped and counted).
+ * Budgets: `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
+ */
+import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
+import type { LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
+
+const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
+export const LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED =
+  'rbac.live_denial_ledger.browser_unattested_dropped'
+
+/**
+ * `soft_2xx`: a 2xx that is neither a substantive success nor a typed denial (never a typed pair; P0-1 only).
+ * `other_status`: any other unsafe-method status (never paired; anti-forgery control evidence only).
+ */
+export type MemberClass =
+  | 'typed_denied'
+  | 'forbidden'
+  | 'unauth'
+  | 'redirect_away'
+  | 'soft_2xx'
+  | 'other_status'
+
+export interface AliveEvent {
+  readonly seq: number
+  /** Ledger completions observed at dispatch: post-denial iff `sentAfter >= denial.seq` (never completion order). */
+  readonly sentAfter: number
+  readonly exchangeId: string
+  readonly snapshot: RecordedRequestExchange
+  readonly generation: string | null
+}
+
+/** Denial classes an unknown (`null`) session generation may back: a 403 or a typed denial, never 401 / redirect. */
+const NULL_GENERATION_BACKED: ReadonlySet<MemberClass> = new Set(['forbidden', 'typed_denied'])
+
+/**
+ * `memberAlive` admission of a self read against a denial: same generation key only. `same` = both generations known
+ * and equal (the only bridge a 401 / redirect role witness accepts downstream).
+ */
+export function aliveAdmission(
+  memberClass: MemberClass,
+  memberGen: string | null,
+  aliveGen: string | null,
+): { readonly ok: boolean; readonly same: boolean } {
+  if (memberGen !== aliveGen) return { ok: false, same: false }
+  if (memberGen === null) return { ok: NULL_GENERATION_BACKED.has(memberClass), same: false }
+  return { ok: true, same: true }
+}
+
+const windowKey = (credKey: string, generation: string | null): string =>
+  generation === null ? `${credKey}\u0000null` : `${credKey}\u0000gen:${generation}`
+
+/** Per `(credKey, generation)` denial windows and the first anchored self read inside each (run-scoped). */
+export class LiveDenialAliveWindows {
+  private readonly lastDenialSeq = new Map<string, number>()
+  private readonly alive = new Map<string, AliveEvent[]>()
+  private readonly targets = new Map<string, string>()
+  private readonly truncated: () => void
+
+  constructor(truncated: () => void) {
+    this.truncated = truncated
+  }
+
+  /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
+  target(credKey: string, origin: string): string | null {
+    return this.targets.get(`${credKey}|${origin}`) ?? null
+  }
+
+  noteDenial(credKey: string, generation: string | null, seq: number): void {
+    const key = windowKey(credKey, generation),
+      prior = this.lastDenialSeq.get(key)
+    if (prior === undefined && this.lastDenialSeq.size >= B.maxIndexedKeys) return this.truncated()
+    this.lastDenialSeq.set(key, Math.max(prior ?? seq, seq))
+  }
+
+  /**
+   * Anchored self read `ev` of `credKey`: records its alive-probe target, and returns `true` when it is the first read
+   * DISPATCHED after the latest denial of the same generation key completed (an in-flight straddle never bridges; the
+   * caller back-fills that member's alive-less pairs).
+   */
+  admit(credKey: string, origin: string, pathAndQuery: string, ev: AliveEvent): boolean {
+    const targetKey = `${credKey}|${origin}`
+    if (this.targets.has(targetKey) || this.targets.size < B.maxIndexedKeys)
+      this.targets.set(targetKey, pathAndQuery)
+    const key = windowKey(credKey, ev.generation),
+      denied = this.lastDenialSeq.get(key),
+      events = this.alive.get(key) ?? []
+    if (denied === undefined || ev.sentAfter < denied || events.some(a => a.sentAfter >= denied))
+      return false
+    const full =
+      (events.length === 0 && this.alive.size >= B.maxIndexedKeys) ||
+      events.length >= B.maxEntriesPerKey
+    if (full) {
+      this.truncated()
+      return false
+    }
+    this.alive.set(key, [...events, ev])
+    return true
+  }
+
+  /** First admitted self read of the denial's own generation key DISPATCHED after `seq` completed, else `null`. */
+  firstAfter(
+    credKey: string,
+    memberClass: MemberClass,
+    generation: string | null,
+    seq: number,
+  ): AliveEvent | null {
+    const events = this.alive.get(windowKey(credKey, generation)) ?? []
+    return (
+      events.find(
+        a => a.sentAfter >= seq && aliveAdmission(memberClass, generation, a.generation).ok,
+      ) ?? null
+    )
+  }
+
+  dispose(): void {
+    this.lastDenialSeq.clear()
+    this.alive.clear()
+    this.targets.clear()
+  }
+}
+
+/** A rendered browser visit projected for the ledger plus its wire-tap attestation stamps (absent = unattested). */
+export interface BrowserVisitEvidence {
+  readonly exchange: Omit<LiveRoleDenialExchange, 'factLogSeq'>
+  readonly credentialFingerprint: string | undefined
+  readonly factLogSeq: number | undefined
+}
+
+/**
+ * Attested browser feed: a persona visit reaches the ledger only with a wire-tap-attested credential fingerprint and a
+ * host fact-log stamp (its generation is that fingerprint); otherwise it is dropped and counted. Anonymous visits are
+ * never ledger evidence (neither fed nor counted).
+ */
+export function createAttestedBrowserLedgerFeed(record: (ex: LiveRoleDenialExchange) => void): {
+  feed(visit: BrowserVisitEvidence): boolean
+  readonly dropped: number
+} {
+  let dropped = 0
+  return {
+    feed: ({ exchange, credentialFingerprint, factLogSeq }) => {
+      if (!exchange.credKey) return false
+      if (!credentialFingerprint || factLogSeq === undefined || !Number.isFinite(factLogSeq)) {
+        dropped += 1
+        return false
+      }
+      record({ ...exchange, factLogSeq, sessionGeneration: credentialFingerprint })
+      return true
+    },
+    get dropped() {
+      return dropped
+    },
+  }
+}

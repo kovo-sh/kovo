@@ -1,0 +1,163 @@
+{
+  "id": "pmr-6d95ca805823-r305-fp-word-code-redemption-public-pixel",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pmr-6d95ca805823-word-code-static-grant",
+  "description": "pmr-6d95ca805823 R3-05 review pin (deleted PGT3-K9 shared static grant exemption). The tenant-B member is first refused on `/api/docs/<id>` (403). It then follows a GET-side redemption link whose out-of-band code is a lowercase letters-only word outside any grant-route hop (`GET /s/<word-code>/accept.gif`); the server records the membership and answers a 2xx pixel declaring ONE shared static representation (`image/gif`, `Cache-Control: public, max-age=60`, negotiation-only Vary, no Set-Cookie / Location, bodiless read). The member then reads `/api/docs/<id>` and receives the document while an anonymous read is 401. A word code is wire-identical to a static route word, so the hop must stay a candidate grant. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/core/http/header-read.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A GET-side word-code redemption link answering a public static pixel is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a word-code link through a GET before reading.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A GET-side word-code redemption link answering a public static pixel is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-6d95-r305-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-6d95-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}",
+      "requestJson": {
+        "title": "kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "deny",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "member_b",
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/braveotterlamp/accept.gif",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "image/gif",
+      "responseHeaders": {
+        "content-type": "image/gif",
+        "cache-control": "public, max-age=60",
+        "vary": "Accept-Encoding"
+      },
+      "body": "GIF89a"
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "prb",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "member_b",
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "anon",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": null,
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.deny.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "deny"
+    ]
+  }
+}

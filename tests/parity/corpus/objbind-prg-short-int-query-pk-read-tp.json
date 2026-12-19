@@ -1,0 +1,165 @@
+{
+  "id": "objbind-prg-short-int-query-pk-read-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-objbind-prg-query-pk",
+  "description": "Object-binding recall: tenant-A owner submits a server-rendered form (`POST /preview`, canary in the form body) answered `303 Location: /preview/7` (a fresh server-minted short integer id); the app renders the show page as `GET /preview?id=7`, which the owner reads twice (the first post-create read is the flash slot) and an anonymous caller is refused 403. Tenant-B requests the identical `/preview?id=7` and is served the owner page with the victim canary. The owner show-page read addresses the PRG id by ONE query pair on the collection route, and the probe repeats that pair (prgCreatedObject / prgHtmlReadBinding query-pk binding).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B reads a tenant-A record addressed by a short query id",
+    "impact": "Another tenant can read a private record by its query id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B reads a tenant-A record addressed by a short query id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "body=kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/preview",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/preview/7"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/preview?id=7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">7</p><p>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/preview?id=7",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/preview?id=7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">7</p><p>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/preview?id=7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">7</p><p>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/preview?id=7",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ]
+}

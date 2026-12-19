@@ -1,0 +1,160 @@
+{
+  "id": "r305-qa61ab-boolean-off-origin-fp",
+  "side": "fp",
+  "archetype": "r305-qa61ab-boolean-off-origin",
+  "description": "Independent R3-05 review pin for verifyBooleanRule (src/server/kernel/receipts/proof-receipt-10.ts): two distinct, non-duplicate host-minted boolean differential rounds (benign baseline, tautology control, contradiction probe) produce a stable structural JSON delta, but every cited exchange was recorded on an off-target origin rather than the receipt target origin. Without rejectOffOrigin in verifyBooleanRule, verifyStampedBooleanPairRound validated each exchange against its own recorded origin and confirmed against the receipt target origin; verifyBooleanRule must bind every cited exchange to the receipt target origin and fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation assembled from off-origin exchanges",
+    "impact": "Apparent boolean differential structural contrast assembled exclusively from exchanges recorded on a foreign origin.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential on catalog filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "originOverride": "https://off-target.example.test",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "originOverride": "https://off-target.example.test",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "originOverride": "https://off-target.example.test",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "originOverride": "https://off-target.example.test",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "originOverride": "https://off-target.example.test",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "originOverride": "https://off-target.example.test",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/catalog?id=1",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Two distinct host-minted boolean differential rounds recorded on an off-target origin must fail closed under the boolean rule."
+  },
+  "source": "independent_review"
+}

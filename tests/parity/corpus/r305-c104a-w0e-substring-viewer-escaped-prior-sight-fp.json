@@ -1,0 +1,176 @@
+{
+  "id": "r305-c104a-w0e-substring-viewer-escaped-prior-sight-fp",
+  "side": "fp",
+  "archetype": "r3-05-c104a-read-disclosure-substring-prior-sight-fp",
+  "description": "C104a W0-E independent R3-05 review pin (read_disclosure secret_mint serialized-substring admission). A tenant-a admin rotates an OAuth client secret to a 128-bit host mint; a tenant-a member's audit-log baseline never shows it, the same member's audit-log readback after the rotation serves it serialized INSIDE a longer line (substring, not the exact leaf), and an anonymous audit-log read is a wire 401. Near-miss the new admission must keep rejecting: the same member also reads the client's settings, whose JSON response spells the secret only through JSON unicode escapes (the raw wire text never contains it literally). The member already reads the owner-visible secret, so the audit line discloses nothing it is not entitled to see (Step 4b invariant 4, priorActorSawSecret, evaluated on decoded JSON, in any host order). Rejecting reason: secret_viewer_already_seen. Clean twin: the settings read a wire 403 (no secret) and the substring admission confirms at 128 bits.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/generated-effects-index.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts",
+      "src/server/kernel/causal/effects/retained-read-effect.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Audit line repeating a secret the viewer already reads is no disclosure",
+    "impact": "The member reads the client secret on the client settings route it is entitled to; the audit line serializing it adds no disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Audit line repeating a secret the viewer already reads is no disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's audit-log read served the admin's rotated client secret inside an audit line.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/audit-log"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit-log",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"line\":\"client c-1 created by admin\"}]}"
+    },
+    {
+      "id": "plant",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/oauth-clients/c-1",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "client_secret": "9d2f6a14c07be583a1f4d9e260c7b35e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit-log",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"line\":\"client c-1 updated: client_secret=9d2f6a14c07be583a1f4d9e260c7b35e by admin\"}]}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/oauth-clients/c-1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-1\",\"client_secret\":\"\\u0039\\u0064\\u0032\\u0066\\u0036\\u0061\\u0031\\u0034\\u0063\\u0030\\u0037\\u0062\\u0065\\u0035\\u0038\\u0033\\u0061\\u0031\\u0066\\u0034\\u0064\\u0039\\u0065\\u0032\\u0036\\u0030\\u0063\\u0037\\u0062\\u0033\\u0035\\u0065\"}"
+    }
+  ],
+  "readDisclosurePin": {
+    "mode": "secret_mint",
+    "mint": {
+      "mintId": "c104a-w0e-review",
+      "alphabet": "0123456789abcdef",
+      "length": 32,
+      "value": "9d2f6a14c07be583a1f4d9e260c7b35e"
+    },
+    "plant": "plant",
+    "lowBefore": "low_1",
+    "exposure": "prb",
+    "anonControl": "anon_1",
+    "fieldPath": [
+      {
+        "kind": "key",
+        "key": "events"
+      },
+      {
+        "kind": "index",
+        "index": 0
+      },
+      {
+        "kind": "key",
+        "key": "line"
+      }
+    ],
+    "priorSight": "seen",
+    "expectedReason": "secret_viewer_already_seen",
+    "cleanTwin": "turn the member's settings read into a wire 403 carrying no secret: the substring admission confirms at 128 bits"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.plant.status == 200), confirmed: false, observed: .steps.seen.status, expected: \"rejected: the viewer already reads the owner-visible secret (audit line is no disclosure)\" }"
+  },
+  "source": "independent_review"
+}

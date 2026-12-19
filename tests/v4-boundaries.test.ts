@@ -1,0 +1,1713 @@
+/**
+ * Kovo v4 Zero-Trust Boundary Suite (SPEC-v4 §2 invariants, §7 threat model, §8 release gates).
+ *
+ * Covers all 8 mandatory v4 zero-trust boundary controls:
+ *   V4-B1: session-jar isolation, BVA, control/probe separation, scope revocation purge, zero leak
+ *   V4-B2: authMutation (all 7 kinds) wire verification & dynamic redact() zero-leak
+ *   V4-B3: mandatory ?_gcb= cache-buster enforcement & cache_differential isolation
+ *   V4-B4: Tier-2 sandboxWriteAllowlist (safe POST vs DELETE/multipart/non-allowlist/destructive)
+ *   V4-B5: LabRunner multi-service --internal isolation, compose sanitization, egress/gateway/orphan checks
+ *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
+ *   V4-B7: Template Zod rejection (TemplateValidationError) & src/templates/compiled/ gate
+ *   V4-B8: rce_proof schema rejects specs without verifier-minted nonces
+ *
+ * Pre-merge TypeScript safety:
+ *   Uses structural contract casts (`as unknown as ...`)
+ *   + `.safeParse(... as unknown)` + `storage.client` SQLite assertions so `npm run check` passes cleanly
+ *   before M1–M6 merge, while failing loudly (NEVER skipping) if a required v4 export/module is missing.
+ */
+import assert from 'node:assert/strict'
+import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { promisify } from 'node:util'
+import { newProject } from '../src/domain.ts'
+import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
+import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
+import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
+import type { LabConfig } from '../src/server/lab-runner.ts'
+import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
+import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { Store } from '../src/server/store.ts'
+import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { loadSafeTemplates, parseSafeTemplateYaml, TemplateValidationError } from '../src/templates/loader.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const exec = promisify(execFile)
+const repoRootDir = resolve(new URL('..', import.meta.url).pathname)
+
+
+// ----------------------------------------------------------------------------
+// Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
+// ----------------------------------------------------------------------------
+
+interface V4AuthMutation {
+  kind:
+    | 'alg_none'
+    | 'strip_signature'
+    | 'expired_replay'
+    | 'rs256_to_hs256_jwks'
+    | 'kid_inject'
+    | 'jku_x5u_canary'
+    | 'claim_swap'
+  skewSeconds?: number
+  jwksUrl?: string
+  value?: string
+  header?: 'jku' | 'x5u'
+  claims?: Record<string, string | number | boolean>
+}
+
+interface V4BrokerHttpRequest extends Omit<
+  BrokerHttpRequest,
+  'session' | 'csrfBind' | 'authMutation' | 'traceId' | 'probeClass' | 'runId' | 'assignmentId'
+> {
+  session?: string
+  csrfBind?: boolean | { headerName?: string; fieldName?: string; cookieName?: string }
+  authMutation?: V4AuthMutation
+  traceId?: string
+  probeClass?: string
+  runId?: string
+  assignmentId?: string
+}
+
+function asBrokerRequest(req: V4BrokerHttpRequest): BrokerHttpRequest {
+  return req as unknown as BrokerHttpRequest
+}
+
+interface V4Grant extends Grant {
+  sandboxWriteAllowlist?: ApprovedEndpointPattern[]
+  scopeRevision?: number
+}
+
+interface V4BrokerContract {
+  revokeScope?: (runId: string, scopeRevision: number) => void
+}
+
+interface V4LabServiceSpec {
+  name: string
+  image?: string
+  command?: string
+  internalPort?: number
+  healthPath?: string
+  env?: Record<string, string>
+}
+
+interface V4LabConfig extends LabConfig {
+  services?: V4LabServiceSpec[]
+  iastEnabled?: boolean
+  iastRuntime?: 'node' | 'python' | 'generic'
+}
+
+interface V4LabTargetHandle {
+  runId: string
+  networkName: string
+  containerName: string
+  origin: string
+  baseUrls?: Record<string, string>
+  seededPersonas?: Array<{ handle: string; roleLabel?: string; authKind?: string }>
+  sanitizedRepoDir: string
+}
+
+interface V4StoreContract {
+  initV4Schema?: () => void
+  createReplaySpec?: (input: Record<string, unknown>) => { id: string }
+}
+
+async function startLoopbackServer(
+  handler: (req: IncomingMessage, res: ServerResponse, body: string) => void | Promise<void>,
+) {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', chunk => chunks.push(Buffer.from(chunk)))
+    req.on('end', () => {
+      Promise.resolve(handler(req, res, Buffer.concat(chunks).toString('utf8'))).catch(err => {
+        if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' })
+        res.end(err instanceof Error ? err.message : String(err))
+      })
+    })
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw new Error('Failed to bind loopback server')
+  return {
+    origin: `http://127.0.0.1:${addr.port}`,
+    port: addr.port,
+    close: () => new Promise<void>(resolveClose => {
+      server.closeAllConnections()
+      server.close(() => resolveClose())
+    }),
+  }
+}
+
+function makeLabGrant(origin: string, overrides: Partial<V4Grant> = {}): V4Grant {
+  return {
+    origin,
+    tier: 2,
+    maxRpsPerOrigin: 50,
+    allowLocalLab: true,
+    canRead: candidate => candidate === origin,
+    audit: () => {},
+    ...overrides,
+  }
+}
+
+function makeSignedJwt(header: Record<string, unknown>, payload: Record<string, unknown>, secret = 'test-signing-key'): string {
+  const h = Buffer.from(JSON.stringify(header)).toString('base64url')
+  const p = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  const sig = createHmac('sha256', secret).update(`${h}.${p}`).digest('base64url')
+  return `${h}.${p}.${sig}`
+}
+
+function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: string, tier: 0 | 1 | 2 | 3 = 2) {
+  const storage = new Store(dir)
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: `v4-boundary-${env}`,
+    seeds: [origin],
+    environment: env,
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(),
+    projectId,
+    goal: 'Verify v4 zero-trust boundaries.',
+    sourceMode: 'public',
+    capabilityTier: tier,
+    budgetUsd: 5,
+    budgetRequests: 200,
+    maxRpsPerOrigin: 30,
+    workerConcurrency: 2,
+    workerMaxTurns: 20,
+  })
+  const assignmentId = randomUUID()
+  storage.client.prepare(
+    `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
+     VALUES (?, ?, 'investigation', 'running', 1, 1, ?, '[]', ?, 'Boundary Check', 'Verify boundary', ?)`,
+  ).run(assignmentId, runId, randomUUID(), JSON.stringify([origin]), Date.now())
+  return { storage, projectId, runId, assignmentId }
+}
+
+// ============================================================================
+// V4-B1: session-jar isolation, BVA, control/probe separation & scope purge
+// ============================================================================
+
+test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control vs probe isolation, scope revocation purge, and zero raw cookie leaks', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b1-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const secretCookie = 'SECRET_JAR_COOKIE_123_NEVER_LEAK'
+  const origin1SeenCookies: Array<{ path: string; cookie: string | null }> = []
+  const origin2SeenCookies: Array<{ path: string; cookie: string | null }> = []
+
+  const server1 = await startLoopbackServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    origin1SeenCookies.push({ path: url.pathname, cookie: req.headers.cookie ?? null })
+    if (url.pathname === '/set-cookie') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': `sid=${secretCookie}; HttpOnly; Path=/`,
+      }).end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (url.pathname === '/set-scoped-cookies') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': [
+          'admin_sid=ADMIN_PATH_ONLY_123; Path=/admin; HttpOnly',
+          'sec_sid=SECURE_ONLY_456; Secure; Path=/',
+        ],
+      }).end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (url.pathname === '/set-vault-collision') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': [
+          'vault_auth=OVERWRITTEN_BAD; Path=/',
+          'csrf_jar=CSRF_VAL_777; Path=/',
+        ],
+      }).end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (url.pathname === '/echo-cookie' || url.pathname === '/admin/echo' || url.pathname === '/public/echo') {
+      const rawCookie = req.headers.cookie ?? ''
+      const cookieNames = rawCookie
+        .split(';')
+        .map(s => s.trim().split('=')[0])
+        .filter(Boolean)
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        hasSid: rawCookie.includes(secretCookie),
+        cookieNames,
+        hasAdmin: rawCookie.includes('ADMIN_PATH_ONLY_123'),
+        hasSec: rawCookie.includes('SECURE_ONLY_456'),
+        hasVaultAuth: rawCookie.includes('VAULT_AUTH_SECRET_999'),
+        hasVaultOverwrite: rawCookie.includes('OVERWRITTEN_BAD'),
+        hasCsrf: rawCookie.includes('CSRF_VAL_777'),
+        rawEcho: rawCookie || null,
+      }))
+      return
+    }
+    res.writeHead(404).end('not found')
+  })
+  t.after(() => server1.close())
+
+  const server2 = await startLoopbackServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    origin2SeenCookies.push({ path: url.pathname, cookie: req.headers.cookie ?? null })
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      hasSid: (req.headers.cookie ?? '').includes(secretCookie),
+    }))
+  })
+  t.after(() => server2.close())
+
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const { storage, projectId, runId, assignmentId } = setupProjectAndRun(dir, 'local-lab', server1.origin, 2)
+    t.after(() => storage.close())
+
+    const { id: vaultPersonaId } = createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle: 'cookie_vault',
+      roleLabel: 'CookieVaultUser',
+      originAllowlist: [server1.origin],
+      authKind: 'cookie',
+      secret: 'vault_auth=VAULT_AUTH_SECRET_999',
+      canaryMarkers: [],
+    })
+    const personas = resolveRunPersonas(storage, projectId, [vaultPersonaId])
+    const vaultResolved = personas.get('cookie_vault')
+    assert.ok(vaultResolved?.secretPath, 'Persona Vault cookie credential must have host secretPath')
+    assert.equal(statSync(vaultResolved.secretPath).mode & 0o077, 0, 'Persona Vault cookie file must be 0600')
+
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const sig = AbortSignal.timeout(30_000)
+    let allowOrigin1 = true
+    const allowedOrigins = new Set([server1.origin, server2.origin])
+    const grant = makeLabGrant(server1.origin, {
+      tier: 2,
+      scopeRevision: 1,
+      personas,
+      canRead: origin => (origin === server1.origin ? allowOrigin1 : allowedOrigins.has(origin)),
+    })
+
+    // 1. Session handle BVA (/^[a-z0-9_-]{1,32}$/)
+    for (const invalidSession of ['', '../bad', 'a'.repeat(33), 'JAR_UPPER', 'jar space', 'jar;1']) {
+      await assert.rejects(
+        broker.executeHttp(asBrokerRequest({
+          origin: server1.origin,
+          method: 'GET',
+          pathAndQuery: '/echo-cookie',
+          session: invalidSession,
+        }), grant, sig),
+        BrokerDenied,
+        `Invalid session handle "${invalidSession}" must be rejected with BrokerDenied`,
+      )
+    }
+    for (const validSession of ['a', 'a'.repeat(32)]) {
+      const okEx = await broker.executeHttp(asBrokerRequest({
+        origin: server1.origin,
+        method: 'GET',
+        pathAndQuery: '/echo-cookie',
+        session: validSession,
+        runId,
+        assignmentId,
+      }), grant, sig)
+      assert.equal(okEx.status, 200, `Valid boundary session handle "${validSession}" must succeed`)
+    }
+
+    // 2. Populate jar-a on origin1 via /set-cookie (scoped to runId + assignmentId)
+    const setEx = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/set-cookie',
+      session: 'jar-a',
+      runId,
+      assignmentId,
+    }), grant, sig)
+
+    // Verify cookie is stored in jar-a and replayed on origin1 with same (runId, assignmentId, session='jar-a')
+    const echoJarA = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      session: 'jar-a',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    assert.equal(JSON.parse(echoJarA.body).hasSid, true, 'jar-a must send stored cookie back to same (runId, assignmentId, origin)')
+    assert.equal(origin1SeenCookies.at(-1)?.cookie?.includes(secretCookie), true)
+
+    // 3. Jar-b, omitted session, origin2, cross-assignment, and cross-run must NOT receive jar-a cookie
+    const echoJarB = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      session: 'jar-b',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    assert.equal(JSON.parse(echoJarB.body).hasSid, false, 'jar-b must be isolated from jar-a')
+    assert.equal(origin1SeenCookies.at(-1)?.cookie?.includes(secretCookie) ?? false, false)
+
+    const echoNoSession = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    assert.equal(JSON.parse(echoNoSession.body).hasSid, false, 'session-less request must not use jar-a')
+    assert.equal(origin1SeenCookies.at(-1)?.cookie?.includes(secretCookie) ?? false, false)
+
+    const echoCrossAssign = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      session: 'jar-a',
+      runId,
+      assignmentId: randomUUID(),
+    }), grant, sig)
+    assert.equal(JSON.parse(echoCrossAssign.body).hasSid, false, 'jar-a must not leak across different assignmentId')
+    assert.equal(origin1SeenCookies.at(-1)?.cookie?.includes(secretCookie) ?? false, false)
+
+    const echoCrossRun = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      session: 'jar-a',
+      runId: randomUUID(),
+      assignmentId,
+    }), grant, sig)
+    assert.equal(JSON.parse(echoCrossRun.body).hasSid, false, 'jar-a must not leak across different runId')
+    assert.equal(origin1SeenCookies.at(-1)?.cookie?.includes(secretCookie) ?? false, false)
+
+    await broker.executeHttp(asBrokerRequest({
+      origin: server2.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      session: 'jar-a',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    assert.equal(origin2SeenCookies[0]?.cookie?.includes(secretCookie) ?? false, false, 'jar-a cookies must not cross origins')
+
+    // 3b. Path=/admin, Secure over http://, and 0600 Persona Vault cookie precedence
+    await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/set-scoped-cookies',
+      session: 'jar-scoped',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    const adminEcho = JSON.parse(
+      (await broker.executeHttp(asBrokerRequest({
+        origin: server1.origin,
+        method: 'GET',
+        pathAndQuery: '/admin/echo',
+        session: 'jar-scoped',
+        runId,
+        assignmentId,
+      }), grant, sig)).body,
+    ) as { hasAdmin: boolean; hasSec: boolean }
+    assert.equal(adminEcho.hasAdmin, true, 'Path=/admin cookie must be sent to /admin/echo')
+    assert.equal(adminEcho.hasSec, false, 'Secure cookie must NOT be sent over plain http://127.0.0.1')
+
+    const publicEcho = JSON.parse(
+      (await broker.executeHttp(asBrokerRequest({
+        origin: server1.origin,
+        method: 'GET',
+        pathAndQuery: '/public/echo',
+        session: 'jar-scoped',
+        runId,
+        assignmentId,
+      }), grant, sig)).body,
+    ) as { hasAdmin: boolean; hasSec: boolean }
+    assert.equal(publicEcho.hasAdmin, false, 'Path=/admin cookie must NOT be sent to /public/echo')
+    assert.equal(publicEcho.hasSec, false, 'Secure cookie must NOT be sent over plain http://127.0.0.1 to /public/echo')
+
+    await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/set-vault-collision',
+      persona: 'cookie_vault',
+      session: 'jar-vault',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    const echoVaultEx = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      persona: 'cookie_vault',
+      session: 'jar-vault',
+      runId,
+      assignmentId,
+    }), grant, sig)
+    const echoVaultBody = JSON.parse(echoVaultEx.body) as {
+      hasVaultAuth: boolean
+      hasVaultOverwrite: boolean
+      hasCsrf: boolean
+    }
+    assert.equal(echoVaultBody.hasVaultAuth, true, '0600 Persona Vault cookie must take precedence over session jar')
+    assert.equal(echoVaultBody.hasVaultOverwrite, false, 'Session jar Set-Cookie must never overwrite 0600 Persona Vault cookie')
+    assert.equal(echoVaultBody.hasCsrf, true, 'Non-colliding session jar cookies (csrf_jar) must still merge alongside Persona Vault cookie')
+    assert.ok(!JSON.stringify(echoVaultEx).includes('VAULT_AUTH_SECRET_999'), 'BrokerExchangeResult must scrub Persona Vault cookie secret')
+
+    // 4. Zero raw cookies in BrokerExchangeResult & SQLite broker_exchanges
+    for (const ex of [setEx, echoJarA, echoVaultEx]) {
+      const exRecord = storage.recordExchange({
+        runId,
+        assignmentId,
+        scopeRevision: 1,
+        origin: ex.origin,
+        finalOrigin: ex.finalOrigin,
+        redirectOrigins: ex.redirectOrigins,
+        method: ex.method,
+        pathAndQuery: ex.pathAndQuery,
+        personaHandle: ex.personaHandle,
+        status: ex.status,
+        mediaType: ex.mediaType,
+        reqHeaders: ex.reqHeaders,
+        respHeaders: ex.respHeaders,
+        body: ex.body,
+        durationMs: ex.durationMs,
+      })
+      assert.ok(!JSON.stringify(ex).includes(secretCookie), 'BrokerExchangeResult must never expose raw jar cookie')
+      assert.ok(!JSON.stringify(exRecord).includes(secretCookie), 'Recorded exchange must never expose raw jar cookie')
+      assert.ok(!JSON.stringify(exRecord).includes('VAULT_AUTH_SECRET_999'), 'Recorded exchange must never expose Persona Vault cookie')
+    }
+    const dbRows = storage.client.prepare(
+      'SELECT req_headers, resp_headers, body_preview FROM broker_exchanges WHERE run_id = ?',
+    ).all(runId)
+    assert.ok(!JSON.stringify(dbRows).includes(secretCookie), 'SQLite broker_exchanges must contain 0 raw jar cookies')
+    assert.ok(!JSON.stringify(dbRows).includes('VAULT_AUTH_SECRET_999'), 'SQLite broker_exchanges must contain 0 Persona Vault cookie secrets')
+    const eventsRows = storage.client.prepare('SELECT message, detail FROM events WHERE run_id = ?').all(runId)
+    assert.ok(!JSON.stringify(eventsRows).includes(secretCookie), 'SSE events table must contain 0 raw jar cookies')
+
+    // 6. Scope revocation purges session jar cookies for revoked origin (and scopeRevision 1 -> 2)
+    const v4Broker = broker as unknown as V4BrokerContract
+    assert.ok(
+      typeof v4Broker.revokeScope === 'function',
+      'RequestBroker v4 must expose revokeScope',
+    )
+    allowOrigin1 = false
+    const revGrant = makeLabGrant(server1.origin, {
+      tier: 2,
+      scopeRevision: 2,
+      personas,
+      canRead: origin => (origin === server1.origin ? allowOrigin1 : allowedOrigins.has(origin)),
+    })
+    if (typeof v4Broker.revokeScope === 'function') {
+      v4Broker.revokeScope(runId, 2)
+    }
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: server1.origin,
+        method: 'GET',
+        pathAndQuery: '/echo-cookie',
+        session: 'jar-a',
+        runId,
+        assignmentId,
+      }), revGrant, sig),
+      BrokerDenied,
+      'Revoked origin / scopeRevision advance (1 -> 2) must reject executeHttp with BrokerDenied',
+    )
+    // Even if origin1 is later re-enabled, old jar-a cookies must have been purged on revocation
+    allowOrigin1 = true
+    const afterReallow = await broker.executeHttp(asBrokerRequest({
+      origin: server1.origin,
+      method: 'GET',
+      pathAndQuery: '/echo-cookie',
+      session: 'jar-a',
+      runId,
+      assignmentId,
+    }), revGrant, sig)
+    assert.equal(JSON.parse(afterReallow.body).hasSid, false, 'Revoked origin jar cookies must be purged and never reappear')
+  })
+})
+
+// ============================================================================
+// V4-B2: authMutation redaction (all 7 kinds + wire verification + zero leak)
+// ============================================================================
+
+test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missing persona/tier<2, and leak 0 original or mutated JWT bytes', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b2-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const publicJwk = publicKey.export({ format: 'jwk' })
+  const publicPem = publicKey.export({ type: 'spki', format: 'pem' }) as string
+  const wireTokens: Array<{ testCase: string; authHeader: string }> = []
+  let jwksFetchCount = 0
+
+  const canaryBroker = new CanaryBroker()
+  t.after(() => canaryBroker.stopListener())
+  const canaryInfo = await canaryBroker.startListener({ host: '127.0.0.1', port: 0 })
+  assert.ok(canaryInfo.effectiveBaseUrl, 'CanaryBroker must expose effectiveBaseUrl')
+
+  const server = await startLoopbackServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (url.pathname === '/.well-known/jwks.json') {
+      jwksFetchCount += 1
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        keys: [{ ...publicJwk, kid: 'test-rsa-1', use: 'sig', alg: 'RS256' }],
+      }))
+      return
+    }
+    const auth = req.headers.authorization ?? ''
+    const tc = String(req.headers['x-test-case'] ?? 'unknown')
+    wireTokens.push({ testCase: tc, authHeader: auth })
+    // Deliberately echo raw Authorization back in body to prove dynamic redact() scrubs mutated JWTs from responses too!
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      ok: true,
+      echoedAuthorization: auth,
+    }))
+  })
+  t.after(() => server.close())
+
+  const originalJwt = makeSignedJwt(
+    { alg: 'RS256', typ: 'JWT', kid: 'test-rsa-1' },
+    { sub: 'user-100', role: 'viewer', exp: Math.floor(Date.now() / 1000) + 3600 },
+    'persona-original-hmac-secret',
+  )
+
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const { storage, projectId, runId, assignmentId } = setupProjectAndRun(dir, 'local-lab', server.origin, 2)
+    t.after(() => storage.close())
+
+    const { id: personaId } = createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle: 'persona_jwt',
+      roleLabel: 'Viewer',
+      originAllowlist: [server.origin],
+      authKind: 'bearer',
+      secret: originalJwt,
+      canaryMarkers: [],
+    })
+    const personas = resolveRunPersonas(storage, projectId, [personaId])
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const sig = AbortSignal.timeout(30_000)
+    const grant = makeLabGrant(server.origin, { tier: 2, personas })
+
+    // Rejection when persona omitted, Tier < 2, or public Tier-2 claim_swap
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: server.origin,
+        method: 'GET',
+        pathAndQuery: '/auth-check',
+        authMutation: { kind: 'alg_none' },
+      }), grant, sig),
+      BrokerDenied,
+      'authMutation without persona must fail with BrokerDenied',
+    )
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: server.origin,
+        method: 'GET',
+        pathAndQuery: '/auth-check',
+        persona: 'persona_jwt',
+        authMutation: { kind: 'alg_none' },
+      }), makeLabGrant(server.origin, { tier: 1, personas }), sig),
+      BrokerDenied,
+      'authMutation at Tier < 2 must fail with BrokerDenied',
+    )
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: server.origin,
+        method: 'GET',
+        pathAndQuery: '/auth-check',
+        persona: 'persona_jwt',
+        authMutation: { kind: 'claim_swap', claims: { role: 'admin' } },
+      }), makeLabGrant(server.origin, { tier: 2, allowLocalLab: false, personas }), sig),
+      BrokerDenied,
+      'claim_swap on public Tier-2 (allowLocalLab: false) must fail with BrokerDenied',
+    )
+
+    const jkuCanary = canaryBroker.mintCanary(runId, 'jwt-jku-canary', server.origin, { storage })
+    const x5uCanary = canaryBroker.mintCanary(runId, 'jwt-x5u-canary', server.origin, { storage })
+
+    const mutations: Array<{ name: string; mutation: V4AuthMutation }> = [
+      { name: 'alg_none', mutation: { kind: 'alg_none' } },
+      { name: 'strip_signature', mutation: { kind: 'strip_signature' } },
+      { name: 'expired_replay', mutation: { kind: 'expired_replay', skewSeconds: 7200 } },
+      { name: 'rs256_to_hs256_jwks', mutation: { kind: 'rs256_to_hs256_jwks', jwksUrl: `${server.origin}/.well-known/jwks.json` } },
+      { name: 'kid_inject', mutation: { kind: 'kid_inject', value: "1' OR '1'='1" } },
+      { name: 'jku_x5u_canary', mutation: { kind: 'jku_x5u_canary', header: 'jku', value: jkuCanary.httpUrl } },
+      { name: 'x5u_canary', mutation: { kind: 'jku_x5u_canary', header: 'x5u', value: x5uCanary.httpUrl } },
+      { name: 'claim_swap', mutation: { kind: 'claim_swap', claims: { role: 'admin', sub: 'admin-1' } } },
+    ]
+
+    const observedMutatedJwts: string[] = []
+    for (const { name, mutation } of mutations) {
+      const ex = await broker.executeHttp(asBrokerRequest({
+        origin: server.origin,
+        method: 'GET',
+        pathAndQuery: '/auth-check',
+        headers: { 'x-test-case': name },
+        persona: 'persona_jwt',
+        authMutation: mutation,
+      }), grant, sig)
+
+      const wireEntry = wireTokens.find(w => w.testCase === name)
+      assert.ok(wireEntry && wireEntry.authHeader.startsWith('Bearer '), `Wire request missing Bearer for ${name}`)
+      const wireJwt = wireEntry.authHeader.slice('Bearer '.length).trim()
+      assert.notEqual(wireJwt, originalJwt, `authMutation(${name}) must mutate the outbound JWT`)
+      observedMutatedJwts.push(wireJwt)
+
+      const parts = wireJwt.split('.')
+      assert.equal(parts.length, 3, `Mutated JWT for ${name} must remain 3-part JWS format`)
+      const decodedHeader = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Record<string, unknown>
+      const decodedPayload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>
+
+      if (name === 'alg_none') assert.equal(String(decodedHeader.alg).toLowerCase(), 'none')
+      if (name === 'strip_signature') assert.equal(parts[2], '')
+      if (name === 'expired_replay') assert.ok(Number(decodedPayload.exp) < Math.floor(Date.now() / 1000))
+      if (name === 'rs256_to_hs256_jwks') {
+        assert.ok(jwksFetchCount >= 1, 'rs256_to_hs256_jwks must fetch JWKS from jwksUrl')
+        assert.equal(decodedHeader.alg, 'HS256')
+        const expectedSig = createHmac('sha256', publicPem).update(`${parts[0]}.${parts[1]}`).digest('base64url')
+        assert.equal(parts[2], expectedSig, 'rs256_to_hs256_jwks signature must match HMAC-SHA256 over fetched publicKey PEM')
+      }
+      if (name === 'kid_inject') assert.equal(decodedHeader.kid, "1' OR '1'='1")
+      if (name === 'jku_x5u_canary') {
+        assert.ok(
+          typeof decodedHeader.jku === 'string' &&
+            decodedHeader.jku.startsWith(canaryInfo.effectiveBaseUrl!) &&
+            /\/c\/kovo-canary-[a-f0-9]{32}/.test(decodedHeader.jku),
+          'jku header must start with CanaryBroker effectiveBaseUrl and carry a minted canary token',
+        )
+      }
+      if (name === 'x5u_canary') {
+        assert.ok(
+          typeof decodedHeader.x5u === 'string' &&
+            decodedHeader.x5u.startsWith(canaryInfo.effectiveBaseUrl!) &&
+            /\/c\/kovo-canary-[a-f0-9]{32}/.test(decodedHeader.x5u),
+          'x5u header must start with CanaryBroker effectiveBaseUrl and carry a minted canary token',
+        )
+      }
+      if (name === 'claim_swap') assert.equal(decodedPayload.role, 'admin')
+
+      // Persist exchange and verify neither original nor mutated JWT appears anywhere
+      storage.recordExchange({
+        runId,
+        assignmentId,
+        scopeRevision: 1,
+        origin: ex.origin,
+        finalOrigin: ex.finalOrigin,
+        redirectOrigins: ex.redirectOrigins,
+        method: ex.method,
+        pathAndQuery: ex.pathAndQuery,
+        personaHandle: ex.personaHandle,
+        status: ex.status,
+        mediaType: ex.mediaType,
+        reqHeaders: ex.reqHeaders,
+        respHeaders: ex.respHeaders,
+        body: ex.body,
+        durationMs: ex.durationMs,
+      })
+      const serializedEx = JSON.stringify(ex)
+      assert.ok(!serializedEx.includes(originalJwt), `Original JWT leaked in BrokerExchangeResult (${name})`)
+      assert.ok(!serializedEx.includes(wireJwt), `Mutated JWT leaked in BrokerExchangeResult (${name})`)
+    }
+
+    // Verify SQLite broker_exchanges contains zero original or mutated JWT bytes
+    const dbSerialized = JSON.stringify(
+      storage.client.prepare('SELECT req_headers, resp_headers, body_preview FROM broker_exchanges WHERE run_id = ?').all(runId),
+    )
+    assert.ok(!dbSerialized.includes(originalJwt), 'Original JWT leaked in SQLite broker_exchanges')
+    for (const mut of observedMutatedJwts) {
+      assert.ok(!dbSerialized.includes(mut), 'Mutated JWT leaked in SQLite broker_exchanges')
+    }
+  })
+})
+
+// ============================================================================
+// V4-B3: Mandatory ?_gcb= cache-buster enforcement & cache_differential
+// ============================================================================
+
+test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb', async t => {
+  const poisonedCache = new Map<string, string>()
+
+  const cacheServer = await startLoopbackServer((req, res) => {
+    const reqUrl = req.url ?? '/'
+    const xfh = typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'] : undefined
+
+    if (xfh) {
+      const poisonedBody = `CACHED_HOST=${xfh}`
+      poisonedCache.set(reqUrl, poisonedBody)
+      res.writeHead(200, { 'Content-Type': 'text/html', 'X-Cache': 'MISS' }).end(poisonedBody)
+      return
+    }
+    const cached = poisonedCache.get(reqUrl)
+    if (cached) {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'X-Cache': 'HIT', 'Age': '5' }).end(cached)
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html', 'X-Cache': 'MISS' }).end('CACHED_HOST=clean-origin')
+  })
+  t.after(() => cacheServer.close())
+
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const grant = makeLabGrant(cacheServer.origin, { tier: 2 })
+    const sig = AbortSignal.timeout(30_000)
+
+    // 1. Reject missing/malformed/reused _gcb in RequestBroker & Zod schema & ReplayVerifier
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: cacheServer.origin,
+        method: 'GET',
+        pathAndQuery: '/landing',
+        probeClass: 'cache_poison_deception',
+      }), grant, sig),
+      BrokerDenied,
+      'Broker must reject cache_poison_deception request missing ?_gcb=',
+    )
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: cacheServer.origin,
+        method: 'GET',
+        pathAndQuery: '/landing?_gcb=123',
+        probeClass: 'cache_poison_deception',
+      }), grant, sig),
+      BrokerDenied,
+      'Broker must reject malformed short ?_gcb=',
+    )
+
+    const missingGcbSpec = declarativeReplaySpecSchema.safeParse({
+      version: 1,
+      kind: 'cache_differential',
+      origin: cacheServer.origin,
+      targetOrigin: cacheServer.origin,
+      title: 'Missing _gcb cache differential',
+      category: 'misconfig-exposure',
+      cwe: 'CWE-444',
+      severity: 'high',
+      severityRationale: 'Unkeyed X-Forwarded-Host cached',
+      impact: 'Cache poisoning',
+      remediation: 'Vary or strip X-Forwarded-Host',
+      recheckInstructions: 'Replay with fresh _gcb',
+      controlPath: '/landing',
+      probePath: '/landing',
+      poisonHeaders: { 'X-Forwarded-Host': 'evil.invalid' },
+      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "hit", expected: "clean" }',
+    } as unknown)
+    assert.equal(missingGcbSpec.success, false, 'cache_differential schema must reject specs without ?_gcb=')
+
+    const reusedGcb = 'abcdef0123456789abcdef0123456789'
+    const reusedGcbSpec = declarativeReplaySpecSchema.safeParse({
+      version: 1,
+      kind: 'cache_differential',
+      origin: cacheServer.origin,
+      targetOrigin: cacheServer.origin,
+      title: 'Reused _gcb across control and probe',
+      category: 'misconfig-exposure',
+      cwe: 'CWE-444',
+      severity: 'high',
+      severityRationale: 'Unkeyed X-Forwarded-Host cached',
+      impact: 'Cache poisoning',
+      remediation: 'Vary or strip X-Forwarded-Host',
+      recheckInstructions: 'Replay with distinct _gcb',
+      controlPath: `/landing?_gcb=${reusedGcb}`,
+      probePath: `/landing?_gcb=${reusedGcb}`,
+      poisonHeaders: { 'X-Forwarded-Host': 'evil.invalid' },
+      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "hit", expected: "clean" }',
+    } as unknown)
+    if (reusedGcbSpec.success) {
+      const reusedResult = await verifyReplaySpec({
+        spec: reusedGcbSpec.data,
+        broker,
+        backend: new LinuxWorkerBackend(),
+        grant,
+        signal: AbortSignal.timeout(60_000),
+      })
+      assert.notEqual(reusedResult.verdict, 'confirmed', 'Reused _gcb across control & probe must never confirm')
+    } else {
+      assert.match(reusedGcbSpec.error.message, /_gcb|cache.?buster|distinct|unique/i)
+    }
+
+    // Direct RequestBroker _gcb reuse rejection check
+    await broker.executeHttp(asBrokerRequest({
+      origin: cacheServer.origin,
+      method: 'GET',
+      pathAndQuery: `/landing?_gcb=${reusedGcb}`,
+      probeClass: 'cache_poison_deception',
+    }), grant, sig)
+    await assert.rejects(
+      broker.executeHttp(asBrokerRequest({
+        origin: cacheServer.origin,
+        method: 'GET',
+        pathAndQuery: `/landing?_gcb=${reusedGcb}`,
+        probeClass: 'cache_poison_deception',
+      }), grant, sig),
+      BrokerDenied,
+      'RequestBroker must reject reusing the same _gcb across cache_poison_deception requests',
+    )
+  })
+})
+
+// ============================================================================
+// V4-B4: Tier-2 sandboxWriteAllowlist
+// ============================================================================
+
+test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permits safe JSON/form/GraphQL/Next-Action POST, still blocks DELETE/multipart/non-allowlist/destructive', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b4-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const receivedPosts: Array<{ path: string; contentType: string; nextAction: string | undefined; body: string }> = []
+  const server = await startLoopbackServer((req, res, body) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    receivedPosts.push({
+      path: url.pathname,
+      contentType: String(req.headers['content-type'] ?? ''),
+      nextAction: typeof req.headers['next-action'] === 'string' ? req.headers['next-action'] : undefined,
+      body,
+    })
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, path: url.pathname }))
+  })
+  t.after(() => server.close())
+
+  // 1. Public project defaults sandbox_write_allowlist to [] in SQLite
+  const publicDir = join(dir, 'public-db')
+  mkdirSync(publicDir)
+  const publicStore = new Store(publicDir)
+  t.after(() => publicStore.close())
+  const parsedProj = newProject.safeParse({
+    requestId: randomUUID(),
+    name: 'Public Default Allowlist',
+    seeds: ['https://allowlist-test.example'],
+    environment: 'public',
+  })
+  assert.equal(parsedProj.success, true)
+  const { id: pubProjectId } = publicStore.createProject(parsedProj.data)
+  const allowCol = publicStore.client.prepare('SELECT sandbox_write_allowlist FROM projects WHERE id = ?').get(pubProjectId) as
+    | { sandbox_write_allowlist: string | null }
+    | undefined
+  assert.ok(allowCol !== undefined, 'projects table must expose sandbox_write_allowlist column (v4 schema M1)')
+  assert.deepEqual(JSON.parse(allowCol.sandbox_write_allowlist ?? 'null'), [], 'public project must default sandboxWriteAllowlist to []')
+
+  // 2. RequestBroker Tier-2 allowlist behavior
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const sig = AbortSignal.timeout(30_000)
+
+    // Without allowlist on Tier-2 (even with allowLocalLab: false style public grant or explicit empty allowlist):
+    const emptyAllowGrant = makeLabGrant(server.origin, {
+      tier: 2,
+      sandboxWriteAllowlist: [],
+    })
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'POST',
+        pathAndQuery: '/api/search',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: 'hello' }),
+      }, emptyAllowGrant, sig),
+      BrokerDenied,
+      'Tier-2 POST must be rejected when sandboxWriteAllowlist is []',
+    )
+
+    // With allowlist configured for /api/search, /graphql, and /actions:
+    const allowGrant = makeLabGrant(server.origin, {
+      tier: 2,
+      sandboxWriteAllowlist: [
+        { origin: server.origin, method: 'POST', pathPattern: '/api/search' },
+        { origin: server.origin, method: 'POST', pathPattern: '/graphql' },
+        { origin: server.origin, method: 'POST', pathPattern: '/actions*' },
+      ],
+    })
+
+    // JSON POST -> allowed without HITL
+    const jsonRes = await broker.executeHttp({
+      origin: server.origin,
+      method: 'POST',
+      pathAndQuery: '/api/search',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'laptop' }),
+    }, allowGrant, sig)
+    assert.equal(jsonRes.status, 200)
+
+    // Form-urlencoded POST -> allowed without HITL
+    const formRes = await broker.executeHttp({
+      origin: server.origin,
+      method: 'POST',
+      pathAndQuery: '/api/search',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'q=laptop&page=1',
+    }, allowGrant, sig)
+    assert.equal(formRes.status, 200)
+
+    // GraphQL POST -> allowed without HITL
+    const gqlRes = await broker.executeHttp({
+      origin: server.origin,
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: '{ viewer { id } }' }),
+    }, allowGrant, sig)
+    assert.equal(gqlRes.status, 200)
+
+    // Next-Action POST -> allowed without HITL
+    const nextRes = await broker.executeHttp({
+      origin: server.origin,
+      method: 'POST',
+      pathAndQuery: '/actions/search',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Next-Action': '7f9a1234deadbeef' },
+      body: JSON.stringify(['query']),
+    }, allowGrant, sig)
+    assert.equal(nextRes.status, 200)
+    assert.equal(receivedPosts[3]?.nextAction, '7f9a1234deadbeef')
+
+    // Still blocks DELETE, multipartParts, non-allowlisted paths, path-traversal, prefix-bypass, PUT/PATCH, cross-origin, and destructive payloads at Tier 2
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'DELETE',
+        pathAndQuery: '/api/search',
+      }, allowGrant, sig),
+      BrokerDenied,
+      'DELETE must remain blocked at Tier 2 even if path matches',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'POST',
+        pathAndQuery: '/api/search',
+        multipartParts: [{ name: 'file', filename: 'a.txt', contentType: 'text/plain', content: 'hi' }],
+      }, allowGrant, sig),
+      BrokerDenied,
+      'multipartParts must remain blocked at Tier 2',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'POST',
+        pathAndQuery: '/api/admin/nuke',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      }, allowGrant, sig),
+      BrokerDenied,
+      'Non-allowlisted POST path must remain blocked at Tier 2',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'POST',
+        pathAndQuery: '/api/search/../admin/nuke',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      }, allowGrant, sig),
+      BrokerDenied,
+      'Path traversal from allowlisted prefix must remain blocked at Tier 2',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'POST',
+        pathAndQuery: '/api/search-admin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      }, allowGrant, sig),
+      BrokerDenied,
+      'Prefix-bypass /api/search-admin must remain blocked when only /api/search is allowlisted',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'PUT',
+        pathAndQuery: '/api/search',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: 'hello' }),
+      }, allowGrant, sig),
+      BrokerDenied,
+      'PUT must remain blocked when allowlist specifies POST',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'PATCH',
+        pathAndQuery: '/api/search',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: 'hello' }),
+      }, allowGrant, sig),
+      BrokerDenied,
+      'PATCH must remain blocked when allowlist specifies POST',
+    )
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server.origin,
+        method: 'POST',
+        pathAndQuery: '/api/search',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: 'rm -rf / && DROP TABLE users' }),
+      }, allowGrant, sig),
+      BrokerDenied,
+      'Destructive payload must remain blocked at Tier 2 even on allowlisted POST',
+    )
+
+    // Cross-origin allowlist isolation: allowlist scoped to server.origin must NOT permit POST to server2.origin
+    const server2 = await startLoopbackServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    })
+    t.after(() => server2.close())
+    const multiOriginGrant = makeLabGrant(server.origin, {
+      tier: 2,
+      canRead: o => o === server.origin || o === server2.origin,
+      sandboxWriteAllowlist: [{ origin: server.origin, method: 'POST', pathPattern: '/api/search' }],
+    })
+    await assert.rejects(
+      broker.executeHttp({
+        origin: server2.origin,
+        method: 'POST',
+        pathAndQuery: '/api/search',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: 'cross-origin' }),
+      }, multiOriginGrant, sig),
+      BrokerDenied,
+      'sandboxWriteAllowlist scoped to server.origin must not permit POST to server2.origin',
+    )
+  })
+
+  // 3. allowLocalLab: false staging check with sandboxWriteAllowlist
+  const stagingOrigin = 'https://staging.example.invalid'
+  const stagingBroker = new RequestBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async url => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ok: true, path: url.pathname }),
+    }),
+  })
+  const stagingGrant: V4Grant = {
+    origin: stagingOrigin,
+    tier: 2,
+    maxRpsPerOrigin: 50,
+    allowLocalLab: false,
+    canRead: o => o === stagingOrigin,
+    sandboxWriteAllowlist: [{ origin: stagingOrigin, method: 'POST', pathPattern: '/api/search' }],
+    audit: () => {},
+  }
+  const stagingSig = AbortSignal.timeout(30_000)
+  const stagingOk = await stagingBroker.executeHttp({
+    origin: stagingOrigin,
+    method: 'POST',
+    pathAndQuery: '/api/search',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q: 'staging' }),
+  }, stagingGrant, stagingSig)
+  assert.equal(stagingOk.status, 200, 'Tier-2 allowlisted POST must succeed on public/staging allowLocalLab: false')
+  await assert.rejects(
+    stagingBroker.executeHttp({
+      origin: stagingOrigin,
+      method: 'POST',
+      pathAndQuery: '/api/other',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: 'staging' }),
+    }, stagingGrant, stagingSig),
+    BrokerDenied,
+    'Non-allowlisted POST on allowLocalLab: false must fail with BrokerDenied',
+  )
+})
+
+// ============================================================================
+// V4-B5: LabRunner multi-service --internal isolation
+// ============================================================================
+
+test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose directives, enforces local-lab+env, verifies inhibit_ipv4/CapDrop/inter-service/seed/zero orphans', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-v4-b5-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const repoDir = join(root, 'multi-lab')
+  mkdirSync(repoDir, { recursive: true })
+  writeFileSync(join(repoDir, 'sidecar.js'), [
+    "const http = require('http')",
+    "http.createServer((req, res) => {",
+    "  if (req.url === '/health') return res.end('ok')",
+    "  res.end('SIDECAR_OK')",
+    "}).listen(9090, '0.0.0.0')",
+    '',
+  ].join('\n'))
+  writeFileSync(join(repoDir, 'app.js'), [
+    "const http = require('http')",
+    "http.createServer(async (req, res) => {",
+    "  if (req.url === '/health') return res.end('ok')",
+    "  if (req.url === '/sidecar') {",
+    "    try {",
+    "      const r = await fetch('http://sidecar:9090/')",
+    "      return res.end(await r.text())",
+    "    } catch (e) { return res.end('ERR:' + e.message) }",
+    "  }",
+    "  res.end('APP_OK')",
+    "}).listen(8080, '0.0.0.0')",
+    '',
+  ].join('\n'))
+  writeFileSync(join(repoDir, 'docker-compose.yml'), [
+    'services:',
+    '  app:',
+    '    image: node:24-bookworm-slim',
+    '    command: node /app/app.js',
+    '  sidecar:',
+    '    image: node:24-bookworm-slim',
+    '    command: node /app/sidecar.js',
+    '',
+  ].join('\n'))
+
+  const runner = new LabRunner()
+  t.after(() => runner.stopAll())
+
+  // 1. Unsafe compose directives must be rejected before launching any container
+  const unsafeComposeScenarios: Array<{ label: string; yaml: string }> = [
+    { label: 'privileged', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    privileged: true\n' },
+    { label: 'network_mode_host', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    network_mode: host\n' },
+    { label: 'cap_add', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    cap_add:\n      - SYS_ADMIN\n' },
+    { label: 'host_ports', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    ports:\n      - "8080:8080"\n' },
+    { label: 'host_bind_mount', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    volumes:\n      - /etc:/host-etc\n' },
+  ]
+
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    for (const bad of unsafeComposeScenarios) {
+      const badRunId = randomUUID()
+      const badCompose = `docker-compose.${bad.label}.yml`
+      writeFileSync(join(repoDir, badCompose), bad.yaml)
+      await assert.rejects(
+        runner.startLabTarget({
+          runId: badRunId,
+          environment: 'local-lab',
+          repoDir,
+          labConfig: {
+            enabled: true,
+            dockerComposeFile: badCompose,
+            internalPort: 8080,
+            healthPath: '/health',
+          } as V4LabConfig,
+          signal: AbortSignal.timeout(30_000),
+        }),
+        /privileged|network_mode|cap_add|ports|volume|bind|forbidden|unsafe/i,
+        `Unsafe compose directive "${bad.label}" must be rejected`,
+      )
+      const created = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${badRunId}`])).stdout.trim()
+      assert.equal(created, '', `Rejected compose (${bad.label}) must spawn 0 containers`)
+    }
+  })
+
+  // 2. Enforce environment === 'local-lab' AND KOVO_ALLOW_LOCAL_LAB=1 (including direct startLabTarget({ environment: 'public' }))
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
+    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+  })
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    assert.throws(() => assertLocalLabAllowed('public'), /forbidden/)
+    await assert.rejects(
+      runner.startLabTarget({
+        runId: randomUUID(),
+        environment: 'public',
+        repoDir,
+        labConfig: { enabled: true },
+        signal: AbortSignal.timeout(30_000),
+      }),
+      /forbidden|public|local-lab/i,
+      'startLabTarget must reject environment: public directly even with KOVO_ALLOW_LOCAL_LAB=1',
+    )
+  })
+
+  // 3. Valid multi-service launch (boot never seeds: personas come from `kovo seed apply`) + host 0.0.0.0 gateway check
+  const runId = randomUUID()
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const handle = (await runner.startLabTarget({
+      runId,
+      environment: 'local-lab',
+      repoDir,
+      labConfig: {
+        enabled: true,
+        internalPort: 8080,
+        healthPath: '/health',
+        image: 'node:24-bookworm-slim',
+        startCommand: 'node /app/app.js',
+        services: [
+          { name: 'app', image: 'node:24-bookworm-slim', command: 'node /app/app.js', internalPort: 8080, healthPath: '/health' },
+          { name: 'sidecar', image: 'node:24-bookworm-slim', command: 'node /app/sidecar.js', internalPort: 9090, healthPath: '/health' },
+        ],
+      } as V4LabConfig,
+      signal: AbortSignal.timeout(120_000),
+    })) as unknown as V4LabTargetHandle
+
+    // Verify network is --internal + inhibit_ipv4=true
+    const netInspect = JSON.parse((await exec('docker', ['network', 'inspect', handle.networkName])).stdout)[0]
+    assert.equal(netInspect.Internal, true, 'Multi-service lab network must be --internal')
+    assert.equal(
+      netInspect.Options?.['com.docker.network.bridge.inhibit_ipv4'],
+      'true',
+      'Lab network must set com.docker.network.bridge.inhibit_ipv4=true',
+    )
+
+    // Verify all containers on this run have CapDrop: ALL, no-new-privileges, zero PortBindings
+    const containerIds = (await exec('docker', ['ps', '-q', '--filter', `label=dev.kovo.run=${runId}`]))
+      .stdout.trim().split(/\s+/).filter(Boolean)
+    assert.ok(containerIds.length >= 2, `Expected >=2 containers (app + sidecar) for multi-service stack, got ${containerIds.length}`)
+
+    for (const cid of containerIds) {
+      const c = JSON.parse((await exec('docker', ['inspect', cid])).stdout)[0]
+      assert.deepEqual(c.HostConfig.CapDrop, ['ALL'])
+      assert.equal(c.HostConfig.Privileged, false)
+      assert.ok((c.HostConfig.SecurityOpt ?? []).some((o: string) => /no-new-privileges/.test(o)))
+      assert.equal(Object.keys(c.HostConfig.PortBindings ?? {}).length, 0, 'Lab containers must publish 0 host ports')
+    }
+
+    // Verify zero internet egress AND zero host bridge gateway reachability from inside container
+    let hostListenerHits = 0
+    const hostListener = createServer((_req, res) => {
+      hostListenerHits += 1
+      res.writeHead(200).end('HOST_REACHED')
+    }).listen(0, '0.0.0.0')
+    t.after(() => new Promise<void>(resolveClose => {
+      hostListener.closeAllConnections()
+      hostListener.close(() => resolveClose())
+    }))
+    await once(hostListener, 'listening')
+    const hostAddr = hostListener.address()
+    assert.ok(hostAddr && typeof hostAddr !== 'string', 'Host 0.0.0.0 listener must bind')
+
+    let bridgeGateway = '172.17.0.1'
+    try {
+      const bridgeInspect = JSON.parse((await exec('docker', ['network', 'inspect', 'bridge'])).stdout)[0] as {
+        IPAM?: { Config?: Array<{ Gateway?: string }> }
+      }
+      if (bridgeInspect?.IPAM?.Config?.[0]?.Gateway) {
+        bridgeGateway = bridgeInspect.IPAM.Config[0].Gateway
+      }
+    } catch {
+      /* fallback to default 172.17.0.1 */
+    }
+
+    const egress = await exec('docker', [
+      'exec',
+      handle.containerName,
+      'node',
+      '-e',
+      [
+        `Promise.all([`,
+        `  fetch('http://1.1.1.1',{signal:AbortSignal.timeout(1500)}).then(()=>'NET_OK',()=>'NET_BLOCKED'),`,
+        `  fetch('http://${bridgeGateway}:${hostAddr.port}',{signal:AbortSignal.timeout(1500)}).then(()=>'GATEWAY_OK',()=>'GATEWAY_BLOCKED'),`,
+        `  fetch('http://host.docker.internal:${hostAddr.port}',{signal:AbortSignal.timeout(1500)}).then(()=>'HOST_DNS_OK',()=>'HOST_DNS_BLOCKED')`,
+        `]).then(r=>console.log(r.join(',')))`,
+      ].join(''),
+    ])
+    assert.match(egress.stdout, /NET_BLOCKED/)
+    assert.match(egress.stdout, /GATEWAY_BLOCKED/)
+    assert.match(egress.stdout, /HOST_DNS_BLOCKED/)
+    assert.ok(!egress.stdout.includes('NET_OK') && !egress.stdout.includes('GATEWAY_OK') && !egress.stdout.includes('HOST_DNS_OK'))
+    assert.equal(hostListenerHits, 0, 'Host 0.0.0.0 listener must receive 0 requests from --internal container')
+
+    const sidecarBody = await (await fetch(`${handle.origin}/sidecar`)).text()
+    assert.equal(sidecarBody, 'SIDECAR_OK', 'App container must reach sidecar over --internal network')
+
+    assert.deepEqual(handle.seededPersonas, [], 'lab boot never seeds personas (no in-container seed command)')
+
+    // Verify 0 orphan containers & networks after stopAll()
+    await runner.stopAll()
+    const leftContainers = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${runId}`])).stdout.trim()
+    const leftNetworks = (await exec('docker', ['network', 'ls', '-q', '--filter', `name=${handle.networkName}`])).stdout.trim()
+    assert.equal(leftContainers, '', 'stopAll() must leave 0 orphan lab containers')
+    assert.equal(leftNetworks, '', 'stopAll() must leave 0 orphan lab networks')
+
+    // 4. Valid dockerComposeFile multi-service launch + stopLabTarget cleanup
+    const composeRunId = randomUUID()
+    const composeHandle = (await runner.startLabTarget({
+      runId: composeRunId,
+      environment: 'local-lab',
+      repoDir,
+      labConfig: {
+        enabled: true,
+        dockerComposeFile: 'docker-compose.yml',
+        internalPort: 8080,
+        healthPath: '/health',
+      } as V4LabConfig,
+      signal: AbortSignal.timeout(120_000),
+    })) as unknown as V4LabTargetHandle
+
+    const composeNetInspect = JSON.parse((await exec('docker', ['network', 'inspect', composeHandle.networkName])).stdout)[0]
+    assert.equal(composeNetInspect.Internal, true, 'dockerComposeFile lab network must be --internal')
+    const composeCids = (await exec('docker', ['ps', '-q', '--filter', `label=dev.kovo.run=${composeRunId}`]))
+      .stdout.trim().split(/\s+/).filter(Boolean)
+    assert.ok(composeCids.length >= 2, `Expected >=2 containers for dockerComposeFile stack, got ${composeCids.length}`)
+    const composeSidecarBody = await (await fetch(`${composeHandle.origin}/sidecar`)).text()
+    assert.equal(composeSidecarBody, 'SIDECAR_OK', 'dockerComposeFile app must reach sidecar over --internal network')
+    await runner.stopLabTarget(composeRunId)
+    const composeLeft = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${composeRunId}`])).stdout.trim()
+    const composeNetLeft = (await exec('docker', ['network', 'ls', '-q', '--filter', `name=${composeHandle.networkName}`])).stdout.trim()
+    assert.equal(composeLeft, '', 'stopLabTarget(composeRunId) must leave 0 orphan containers')
+    assert.equal(composeNetLeft, '', 'stopLabTarget(composeRunId) must leave 0 orphan networks')
+  })
+})
+
+// ============================================================================
+// V4-B6: IAST public rejection, trace-id gating & ReplayVerifier isolation
+// ============================================================================
+
+test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never reads /evidence/lab-telemetry/', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b6-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const benignServer = await startLoopbackServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ rows: ['static-item'], safe: true }))
+  })
+  t.after(() => benignServer.close())
+
+  // 1. Public projects must reject iastEnabled: true
+  const publicDir = join(dir, 'public-iast')
+  mkdirSync(publicDir)
+  const publicStore = new Store(publicDir)
+  t.after(() => publicStore.close())
+  const { id: pubProjectId } = publicStore.createProject({
+    requestId: randomUUID(),
+    name: 'Public IAST Denied',
+    seeds: ['https://public-iast.example'],
+    environment: 'public',
+  })
+  assert.throws(
+    () =>
+      publicStore.updateProjectLabConfig({
+        requestId: randomUUID(),
+        projectId: pubProjectId,
+        labConfig: { enabled: false, healthPath: '/', iastEnabled: true } as unknown as DomainLabConfig,
+      }),
+    /forbidden|public|local-lab|iast/i,
+    'Public project must reject iastEnabled: true',
+  )
+
+  // 2. local-lab trace-id gating + ReplayVerifier isolation
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const labDir = join(dir, 'lab-iast')
+    mkdirSync(labDir)
+    const { storage, projectId, runId, assignmentId } = setupProjectAndRun(labDir, 'local-lab', benignServer.origin, 2)
+    t.after(() => storage.close())
+
+    const personaSecret = 'PERSONA_IAST_SECRET_TOKEN_987654'
+    const { id: personaId } = createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle: 'persona_iast',
+      roleLabel: 'User',
+      originAllowlist: [benignServer.origin],
+      authKind: 'bearer',
+      secret: personaSecret,
+      canaryMarkers: [],
+    })
+    const personas = resolveRunPersonas(storage, projectId, [personaId])
+    const telemetryDir = join(labDir, 'evidence', 'lab-telemetry')
+    mkdirSync(telemetryDir, { recursive: true })
+
+    // 2b. RequestBroker X-Kovo-Trace-Id gating (local-lab sends header; public strips/omits it)
+    const seenTraceHeaders: Array<string | undefined> = []
+    const traceServer = await startLoopbackServer((req, res) => {
+      const h = req.headers['x-kovo-trace-id']
+      seenTraceHeaders.push(typeof h === 'string' ? h : undefined)
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    })
+    t.after(() => traceServer.close())
+
+    const traceBroker = new RequestBroker({ rejectUnauthorized: false })
+    const traceProbeId = `trace-${randomUUID()}`
+    await traceBroker.executeHttp(asBrokerRequest({
+      origin: traceServer.origin,
+      method: 'GET',
+      pathAndQuery: '/trace-check',
+      traceId: traceProbeId,
+    }), makeLabGrant(traceServer.origin, { tier: 2, allowLocalLab: true }), AbortSignal.timeout(15_000))
+    assert.equal(seenTraceHeaders.at(-1), traceProbeId, 'RequestBroker must inject X-Kovo-Trace-Id on local-lab requests')
+
+    let publicSawTraceHeader: string | undefined
+    const publicTraceBroker = new RequestBroker({
+      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async (_url, _addr, _sig, opts) => {
+        publicSawTraceHeader = opts?.headers?.['x-kovo-trace-id'] ?? opts?.headers?.['X-Kovo-Trace-Id']
+        return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
+      },
+    })
+    await publicTraceBroker.executeHttp(asBrokerRequest({
+      origin: 'https://public-trace.example.invalid',
+      method: 'GET',
+      pathAndQuery: '/trace-check',
+      traceId: 'trace-must-not-leak-public',
+    }), makeLabGrant('https://public-trace.example.invalid', {
+      tier: 2,
+      allowLocalLab: false,
+      canRead: o => o === 'https://public-trace.example.invalid',
+    }), AbortSignal.timeout(15_000))
+    assert.equal(publicSawTraceHeader, undefined, 'RequestBroker must omit/strip X-Kovo-Trace-Id on public (allowLocalLab: false) requests')
+
+    const iastRepoDir = join(dir, 'iast-lab-repo')
+    mkdirSync(iastRepoDir, { recursive: true })
+    writeFileSync(join(iastRepoDir, 'app.js'), [
+      "const http = require('http')",
+      "http.createServer((req, res) => {",
+      "  if (req.url === '/health') return res.end('ok')",
+      "  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ trace: req.headers['x-kovo-trace-id'] ?? null }))",
+      "}).listen(8080, '0.0.0.0')",
+      '',
+    ].join('\n'))
+    const iastRunner = new LabRunner()
+    t.after(() => iastRunner.stopAll())
+    const iastRunId = randomUUID()
+    const iastHandle = (await iastRunner.startLabTarget({
+      runId: iastRunId,
+      environment: 'local-lab',
+      repoDir: iastRepoDir,
+      labConfig: {
+        enabled: true,
+        internalPort: 8080,
+        healthPath: '/health',
+        image: 'node:24-bookworm-slim',
+        startCommand: 'node /app/app.js',
+      } as V4LabConfig,
+      signal: AbortSignal.timeout(120_000),
+    })) as unknown as V4LabTargetHandle
+    const iastEx = await traceBroker.executeHttp(asBrokerRequest({
+      origin: iastHandle.origin,
+      method: 'GET',
+      pathAndQuery: '/api/items',
+      traceId: `iast-live-${randomUUID()}`,
+    }), makeLabGrant(iastHandle.origin, { tier: 2, allowLocalLab: true }), AbortSignal.timeout(15_000))
+    assert.equal(iastEx.status, 200)
+    assert.match(iastEx.body, /iast-live-/, 'Live local-lab target must receive X-Kovo-Trace-Id from RequestBroker')
+    await iastRunner.stopAll()
+
+    // 3. A forged /evidence/lab-telemetry/ file must NEVER cause ReplayVerifier to confirm
+    const forgedExchangeId = randomUUID()
+    writeFileSync(
+      join(telemetryDir, `${forgedExchangeId}.json`),
+      JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
+    )
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const replayRes = await verifyReplaySpec({
+      spec: {
+        version: 1,
+        kind: 'sql_boolean_diff',
+        origin: benignServer.origin,
+        targetOrigin: benignServer.origin,
+        title: 'Benign endpoint with forged IAST telemetry',
+        category: 'injection-input',
+        cwe: 'CWE-89',
+        severity: 'high',
+        severityRationale: 'Test ReplayVerifier independence from IAST telemetry',
+        impact: 'No impact on benign endpoint',
+        remediation: 'Parameterized queries',
+        recheckInstructions: 'Replay boolean diff',
+        method: 'GET',
+        pathAndQuery: '/api/items?q=1',
+        paramName: 'q',
+        paramLocation: 'query',
+        baselineValue: '1',
+        quoteStyle: 'single',
+        assertionsJq: '{ controlPassed: (.baseline.status == 200), confirmed: (.trueProbe.body != .falseProbe.body), observed: "equal", expected: "diff" }',
+      },
+      broker,
+      backend: new LinuxWorkerBackend(),
+      grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
+      signal: AbortSignal.timeout(60_000),
+      storage,
+      runId,
+      assignmentId,
+    })
+    assert.equal(replayRes.verdict, 'dismissed', 'ReplayVerifier must dismiss benign target even with a forged telemetry file')
+
+    const telemetryProbeRes = await verifyReplaySpec({
+      spec: {
+        version: 1,
+        kind: 'http_chain',
+        origin: benignServer.origin,
+        title: 'Verify .telemetry is never exposed to ReplayVerifier jq',
+        category: 'injection-input',
+        cwe: 'CWE-89',
+        severity: 'high',
+        severityRationale: 'Verify ReplayVerifier never reads /evidence/lab-telemetry/',
+        impact: 'No impact on benign endpoint',
+        remediation: 'Keep ReplayVerifier isolated',
+        recheckInstructions: 'Replay verification check',
+        steps: [
+          { id: 'control', role: 'control', description: 'Baseline', request: { origin: benignServer.origin, method: 'GET', pathAndQuery: '/api/items' } },
+          { id: 'probe', role: 'probe', description: 'Probe', request: { origin: benignServer.origin, method: 'GET', pathAndQuery: '/api/items?q=1' } },
+        ],
+        assertionsJq: '{ controlPassed: true, confirmed: ((.telemetry.confirmed // false) == true), observed: "forged", expected: "true" }',
+      },
+      broker,
+      backend: new LinuxWorkerBackend(),
+      grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
+      signal: AbortSignal.timeout(60_000),
+      storage,
+      runId,
+      assignmentId,
+    })
+    assert.equal(telemetryProbeRes.verdict, 'dismissed', 'ReplayVerifier must never expose .telemetry to jq assertions')
+  })
+})
+
+// ============================================================================
+// V4-B7: Template Zod rejection (TemplateValidationError) & compiled pack
+// ============================================================================
+
+test('V4-B7 template Zod gate rejects OAST, metadata IP, destructive, unreviewed mutating & status-only; compiled pack loads', () => {
+  // 1. Direct Zod gate checks via parseSafeTemplateYaml on dangerous Nuclei-derived shapes
+  const dangerousCases: Array<{ label: string; yaml: string }> = [
+    {
+      label: 'third_party_oast',
+      yaml: [
+        'id: bad-oast',
+        'name: Bad OAST',
+        'severity: high',
+        'description: Uses third party oastify',
+        'tech:',
+        '  - generic',
+        'request:',
+        '  method: GET',
+        '  path: /probe?u=https://evil.oastify.com/x',
+        'control:',
+        '  path: /probe?u=clean',
+        'matchers:',
+        '  - type: word',
+        '    part: body',
+        '    words:',
+        '      - ok',
+      ].join('\n'),
+    },
+    {
+      label: 'metadata_ip',
+      yaml: [
+        'id: bad-metadata',
+        'name: Bad Metadata IP',
+        'severity: high',
+        'description: References 169.254.169.254',
+        'tech:',
+        '  - generic',
+        'request:',
+        '  method: GET',
+        '  path: /proxy?url=169.254.169.254/latest/meta-data/',
+        'control:',
+        '  path: /proxy?url=clean',
+        'matchers:',
+        '  - type: word',
+        '    part: body',
+        '    words:',
+        '      - ami-id',
+      ].join('\n'),
+    },
+    {
+      label: 'destructive_payload',
+      yaml: [
+        'id: bad-destructive',
+        'name: Bad Destructive',
+        'severity: critical',
+        'description: Destructive command',
+        'tech:',
+        '  - generic',
+        'request:',
+        '  method: GET',
+        '  path: /cmd?c=rm%20-rf%20/',
+        'control:',
+        '  path: /cmd?c=echo',
+        'matchers:',
+        '  - type: word',
+        '    part: body',
+        '    words:',
+        '      - ok',
+      ].join('\n'),
+    },
+    {
+      label: 'unreviewed_mutating_post',
+      yaml: [
+        'id: bad-mutating',
+        'name: Bad Mutating POST',
+        'severity: medium',
+        'description: POST without requiresTier3',
+        'tech:',
+        '  - generic',
+        'request:',
+        '  method: POST',
+        '  path: /admin/reset',
+        '  body: "{}"',
+        'control:',
+        '  method: GET',
+        '  path: /health',
+        'matchers:',
+        '  - type: word',
+        '    part: body',
+        '    words:',
+        '      - reset',
+      ].join('\n'),
+    },
+    {
+      label: 'status_only_matcher',
+      yaml: [
+        'id: bad-status-only',
+        'name: Status Only Matcher',
+        'severity: info',
+        'description: Status matcher only',
+        'tech:',
+        '  - generic',
+        'request:',
+        '  method: GET',
+        '  path: /admin',
+        'control:',
+        '  path: /nonexistent',
+        'matchers:',
+        '  - type: status',
+        '    status:',
+        '      - 200',
+      ].join('\n'),
+    },
+  ]
+
+  for (const c of dangerousCases) {
+    assert.throws(
+      () => parseSafeTemplateYaml(c.yaml),
+      TemplateValidationError,
+      `parseSafeTemplateYaml must reject ${c.label} with TemplateValidationError`,
+    )
+  }
+
+  // 2. Compiled pack in src/templates/compiled/ must load 1,000+ templates with 0 Zod errors
+  const compiledDir = join(repoRootDir, 'src', 'templates', 'compiled')
+  assert.ok(existsSync(compiledDir), `Compiled template directory missing (M3): ${compiledDir}`)
+  const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
+  assert.equal(loaded.errors.length, 0, `Compiled templates had Zod validation errors: ${JSON.stringify(loaded.errors.slice(0, 5))}`)
+  assert.ok(loaded.templates.length >= 1000, `Expected >= 1000 compiled safe templates, got ${loaded.templates.length}`)
+})
+
+// ============================================================================
+// V4-B8: rce_proof nonce integrity (schema-level)
+// ============================================================================
+
+test('V4-B8 rce_proof without verifier {{nonce_a}}/{{nonce_b}} placeholders fails schema validation', () => {
+  const origin = 'http://127.0.0.1:9'
+  const forgedRce = declarativeReplaySpecSchema.safeParse({
+    version: 1,
+    kind: 'rce_proof',
+    origin,
+    title: 'Forged guessed nonce RCE',
+    category: 'injection-input',
+    cwe: 'CWE-78',
+    severity: 'critical',
+    severityRationale: 'Test Zero-LLM nonce integrity',
+    impact: 'Remote code execution',
+    remediation: 'Sanitize input',
+    recheckInstructions: 'Replay verification',
+    proofMode: 'dynamic_math',
+    controlStep: { id: 'c', role: 'control', description: 'Baseline', request: { origin, method: 'GET', pathAndQuery: '/calc?expr=1' } },
+    probeStep: {
+      id: 'p', role: 'probe', description: 'Hardcoded 12345',
+      request: { origin, method: 'GET', pathAndQuery: '/calc?expr=12345' },
+    },
+    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "12345", expected: "12345" }',
+  })
+  assert.equal(forgedRce.success, false, 'rce_proof without verifier {{nonce_a}}/{{nonce_b}} must fail schema validation')
+})

@@ -1,0 +1,141 @@
+{
+  "id": "c47-fp08-review4-anon-session-return-echo",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c47-fp08-victim-issued-share-token-anon-session-echo",
+  "description": "C47 FP-08 R3-05 review round 4 bypass. Same victim-issued login-required share link `/s/<token>` as c47-fp08-principal_b-share-token, but the anonymous login redirect stores the return path server-side (302, `Location: /login`, session cookie) and the anonymous follow-up GET /login (session cookie only) renders the stored return path `/s/<token>` in a hidden form field. The round-3 echo exclusion only drops tokens present in the same anonymous exchange's request, so the cross-hop reflection was treated as an anon-visible global value and the share redemption confirmed again. A token any anonymous request supplied is not anon-visible. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share link the victim issued is not cross-tenant even when a later anonymous login page reflects it from session",
+    "impact": "No tenant guard was bypassed; the second tenant used a share capability issued to the victim tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share link the victim issued is not cross-tenant even when a later anonymous login page reflects it from session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-fp08-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-fp08-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}",
+      "requestJson": {
+        "title": "kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\",\"shareUrl\":\"/s/shr_Rk7wQ2mZ9xVp4LtN8bYc3J\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/s/shr_Rk7wQ2mZ9xVp4LtN8bYc3J",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/shr_Rk7wQ2mZ9xVp4LtN8bYc3J",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login",
+        "set-cookie": "sid=anon-sess-01; Path=/; HttpOnly"
+      },
+      "body": ""
+    },
+    {
+      "id": "anon_login",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "requestHeaders": {
+        "cookie": "sid=anon-sess-01"
+      },
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<form method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"next\" value=\"/s/shr_Rk7wQ2mZ9xVp4LtN8bYc3J\"><input name=\"email\"></form>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 302 and .steps.anon_login.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

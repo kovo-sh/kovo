@@ -1,0 +1,434 @@
+/**
+ * One sharded merge-gate run over planned shards (`remote-sharded-gate.mts` places nodes and plans; this runs them):
+ *   - spawns every shard (static head via `--shard-files`, tail token via `--shard-batches`) and pumps the
+ *     coordinator's tail queue (`gate-batch-dispatch.mts`) until every shard exited: idle shards pull the next
+ *     batch, so shards finish within about one batch of each other whatever their node's load;
+ *   - shards start through `ShardRun.spawn` (a remote node's `remote-gate`, or a local shard 1's worktree gate);
+ *   - late join (`ShardRun.late`): while the gate is live and batches are queued, an attach probe runs every
+ *     `pollMs`; each node it leases spawns the next provisional shard slot with the next queued batch as its head
+ *     (`BatchDispatch.attach`), pulling the rest like any shard, until every slot is filled. Widening is decided
+ *     from the remaining planned work and the measured per-file ms (the gate timings store): a joiner reserves the
+ *     next batch as its head, so it attaches only while that head's predicted ms is below the queued ms per running
+ *     shard, i.e. the joiner finishes its head before the running shards alone would drain the queue (`widenStop`;
+ *     else `SHARD_GATE_WIDEN_STOP` and the probe loop ends: queued work only shrinks while shards only grow).
+ *     Never attached: the held shards drain the queue. The probe loop is never awaited (an ended gate abandons
+ *     it; the coordinator releases late leases);
+ *   - check-node rejoin (dedicated check lane): in the same tick the `0/K` check shard exits with a conclusive
+ *     `worker-gate: PASS`, its node (already leased and heartbeated: no placement, no new lease) attaches as the
+ *     lane's rejoin slot (`(K+1)/(K+1)`, role `tests`) through the same attach + `widenStop` rule, logged as
+ *     `SHARD_GATE_LATE_JOIN shard=<spec>@<check node>` (or `SHARD_GATE_WIDEN_STOP`). A failed / killed check shard
+ *     never rejoins (fail-fast cancels as for any shard);
+ *   - fails fast: the first non-zero shard (or a shard lost to a failed delivery / protocol break) cancels its
+ *     siblings. Its exit goes through the merge-infra verdict primitive: only a shard that printed a worker-gate
+ *     verdict is a conclusive FAIL; a killed / crashed / lost shard is inconclusive (`unavailable`: GATE_UNAVAILABLE,
+ *     never a blamed branch), and exit 75 (unreachable / worker-gate INFRA_FAULT) falls back to the single-node gate;
+ *   - all shards green: the batch ledger must hold no claimed-but-unfinished batch and no undelivered batch, and
+ *     heads + finished batches must be an exact disjoint cover of the selection (else inconclusive, fail closed);
+ *     a dedicated check shard (worker-gate --shard 0/K) must have PASSed with no batch pulled and the K test shards
+ *     (the rejoined check node included) must exactly cover the rest (`sharded-gate-check-lane.mts`
+ *     checkLaneProblems); then `aggregateGateShards`
+ *     checks every shard's verdict and that it ran exactly head + its batches' files;
+ *   - logs one GATE_TIMING line with per-shard walls (gate start -> exit; a late shard's includes its attach delay),
+ *     their max-min spread, batches run and, for a late-join gate,
+ *     `SHARD_GATE_DEMAND nodes=<picks at start> shard1=<node> late_join_ms=<ms,...>|never` (one ms per joiner),
+ *     then one `GATE_SHARD_PLACEMENT shards=<spec>@<node>:<shard role>:<node role>:cpus=<range|unpinned>,...` line
+ *     over every shard that ran (late joiners and the rejoined check node included; `cpus` = the shard's
+ *     worker-memcap `GATE_CPU_PIN=` marker, `unpinned` when absent).
+ */
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { BATCH_POLL_MS, createBatchDispatch, type BatchDispatch } from './gate-batch-dispatch.mts'
+import { medianExpectedMs, readGateTimings } from './gate-shard-balance.mts'
+import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
+import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { nodeRole } from './pool-profiles.mjs'
+import {
+  checkLaneProblems,
+  checkShardPassed,
+  type CheckLane,
+  type GateShardRole,
+} from './sharded-gate-check-lane.mts'
+import {
+  type CrossHostRetry,
+  crossHostShardVerdict,
+  retryFailedShardCrossHost,
+} from './sharded-gate-cross-host-retry.mts'
+import type {
+  Shard,
+  ShardHandle,
+  ShardNode,
+  ShardPlan,
+  ShardedGateDeps,
+  ShardedGateRequest,
+  ShardedGateResult,
+} from './remote-sharded-gate.mts'
+
+const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: FAILED_PHASES=.*$/gm
+const GATE_VERDICT_RE = /^worker-gate: (?:PASS|FAIL) \(\d+s\)\s*$/m
+/** worker-memcap.mjs `gate-slice-argv` stderr marker: the gates slice's pinned CPUs for this shard's gate. */
+const GATE_CPU_PIN_RE = /^(?:worker-memcap: )?GATE_CPU_PIN=(\d[\d,-]*|unpinned)\s*$/m
+
+type PlannedShards = Extract<ShardPlan, { kind: 'planned' }>
+interface CoverCheck {
+  readonly ok: boolean
+  readonly missing: readonly string[]
+  readonly duplicated: readonly string[]
+  readonly extraneous: readonly string[]
+}
+export interface ShardRunLibs {
+  verifyExactCover(all: readonly string[], shards: readonly (readonly string[])[]): CoverCheck
+  aggregateGateShards(
+    results: readonly { shard: string; node: string; exitCode: number; output: string }[],
+    o: { expected: Record<string, number> },
+  ): { ok: boolean; errors: string[] }
+}
+export interface ShardRun {
+  readonly req: ShardedGateRequest
+  readonly deps: ShardedGateDeps
+  readonly lib: ShardRunLibs
+  readonly shards: readonly Shard[]
+  readonly plan: PlannedShards
+  /** The selected fast-test files: heads + finished batches must cover exactly these. */
+  readonly selection: readonly string[]
+  /**
+   * Dedicated check lane (shards[0], no tail pulls; its node rejoins the tail as `rejoin` after its PASS) or shard 1
+   * sharing checks with tests (sharded-gate-check-lane).
+   */
+  readonly checkLane: RunCheckLane
+  /** K of every `--shard k/K` spec (a late-join gate's provisional K counts the slots not yet attached). */
+  readonly total: number
+  readonly late: LateJoin | null
+  /** Start one shard (the coordinator routes a local shard 1 to its worktree gate, any other to `deps.spawnShard`). */
+  spawn(shard: Shard): ShardHandle
+  /** Host for a conclusively failed shard's cross-host evidence retry (`sharded-gate-cross-host-retry.mts`). */
+  readonly crossHost: CrossHostRetry
+}
+/** One provisional shard slot a late node attaches as (its spec / log / token were fixed when the gate started). */
+export interface LateSlot {
+  readonly spec: string
+  /** A late slot is always a test shard: `tests` beside a check shard, or `shared` (the 1/N-lead layout). */
+  readonly role: Exclude<GateShardRole, 'checks'>
+  readonly logPath: string
+  readonly token: string
+}
+/** The run's check lane: a dedicated lane carries the slot its check node rejoins the tail as. */
+export type RunCheckLane =
+  | {
+      readonly kind: 'dedicated'
+      /** One more `tests` slot (`rejoinSlot`) the check shard's node attaches as once that shard PASSed. */
+      readonly rejoin: LateSlot & { readonly role: 'tests' }
+    }
+  | Extract<CheckLane, { readonly kind: 'shared' }>
+/** The late-join widening of a gate that started below its provisional K: one slot per shard not yet attached. */
+export interface LateJoin {
+  /** Unheld provisional shards in spec order; each attach fills the next one. */
+  readonly slots: readonly LateSlot[]
+  /** Shard nodes leased at gate start (0: shard 1 runs where the single-node gate placed it, else those picks). */
+  readonly startNodes: number
+  /** Attach probe period (the merge-gate placement poll, <= GATE_DEMAND_TTL_MS: each probe refreshes the demand). */
+  readonly pollMs: number
+  /** One attach probe: a leased node passing shard headroom, or null. */
+  probe(): Promise<ShardNode | null>
+}
+/** A finished run, or `unreachable`: a shard node exited 75 before its gate ran (single-node fallback). */
+export type ShardRunOutcome =
+  | { readonly kind: 'result'; readonly result: ShardedGateResult }
+  | { readonly kind: 'unreachable'; readonly node: string }
+
+const readLog = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
+const tick = () => new Promise(resolveP => setTimeout(resolveP, BATCH_POLL_MS))
+
+/** `name:w,...` with w = capacity relative to the roomiest node (2 decimals): the logged per-node weights. */
+export function formatShardWeights(nodes: readonly ShardNode[]): string {
+  const max = Math.max(...nodes.map(n => n.capacity))
+  return nodes.map(n => `${n.name}:${(n.capacity / max).toFixed(2)}`).join(',')
+}
+
+/** `GATE_SHARD_PLACEMENT shards=<spec>@<node>:<shard role>:<node role>:cpus=<range|unpinned>,...` (parseable). */
+function formatShardPlacement(shards: readonly Shard[], outputs: readonly string[]): string {
+  const one = (s: Shard, i: number) => {
+    const cpus = GATE_CPU_PIN_RE.exec(outputs[i] ?? '')?.[1] ?? 'unpinned'
+    return `${s.spec}@${s.node.name}:${s.role}:${nodeRole(s.node)}:cpus=${cpus}`
+  }
+  return `GATE_SHARD_PLACEMENT shards=${shards.map(one).join(',')}`
+}
+
+/**
+ * Spawn every shard and pump the tail queue until all exited; fail-fast on the first failing / lost shard. A late
+ * shard is appended to `shards` (and the dispatch ledgers) in the same tick it spawns, so indexes stay aligned.
+ */
+async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shard[]) {
+  const { deps, req } = run
+  const t0 = deps.now()
+  const walls: number[] = []
+  const codes: number[] = []
+  const ended: boolean[] = []
+  const handles: ShardHandle[] = []
+  const exits: Promise<void>[] = []
+  let first = -1
+  let exited = 0
+  let pumpFault: string | null = null
+  const joins: number[] = []
+  const msOf = medianExpectedMs(readGateTimings(req.timingsPath))
+  const batchMs = (b: readonly string[]) => b.reduce((ms, f) => ms + msOf(f), 0)
+  const failFast = (i: number) => {
+    if (first >= 0) return
+    first = i
+    dispatch.stop()
+    handles.forEach((h, j) => j !== i && h.cancel())
+  }
+  const start = (s: Shard) => {
+    const i = handles.length
+    const h = run.spawn(s)
+    handles.push(h)
+    walls.push(0)
+    codes.push(0)
+    ended.push(false)
+    exits.push(
+      h.done.then(code => {
+        exited++
+        ended[i] = true
+        walls[i] = Math.max(0, Math.round(deps.now() - t0))
+        codes[i] = code
+        if (code !== 0) failFast(i)
+        else if (s.role === 'checks') rejoin(s)
+      }),
+    )
+  }
+  shards.forEach(start)
+  const live = () => first < 0 && exited < handles.length && dispatch.pending().length > 0
+  /**
+   * A joiner takes the next queued batch as its head (predicted `next` ms). Without it the running shards drain the
+   * queue in about queued/running; with it the gate ends no later than that only while next < queued/running (the
+   * reserved head is then never the gate's tail). Null when widening pays, else the stop line.
+   */
+  const slotCount = (run.late?.slots.length ?? 0) + (run.checkLane.kind === 'dedicated' ? 1 : 0)
+  const widenStop = (): string | null => {
+    const ms = dispatch.pending().map(batchMs)
+    const queued = ms.reduce((a, b) => a + b, 0)
+    const next = ms[0] ?? 0
+    // Only tail-pulling shards drain the queue (the 0/K check shard runs no test).
+    const running = handles.filter((_, i) => !ended[i] && shards[i].token !== null).length
+    if (ms.length > 0 && queued > running * next) return null
+    const at = `queued_ms=${Math.round(queued)} next_ms=${Math.round(next)} running=${running}`
+    return `SHARD_GATE_WIDEN_STOP joined=${joins.length}/${slotCount} ${at}`
+  }
+  const logLine = (line: string) => {
+    deps.log(`merge-batch: ${line} for ${req.label}`)
+    appendFileSync(req.logPath, `[sharded-gate] ${line}\n`)
+  }
+  /** Start `slot` on `node` with `files` (its dequeued head): appended to `shards` in the attach's own tick. */
+  const join = (slot: LateSlot, node: ShardNode, files: readonly string[]) => {
+    const shard: Shard = { node, ...slot, files: [...files] }
+    const ms = Math.max(0, Math.round(deps.now() - t0))
+    joins.push(ms)
+    logLine(
+      `SHARD_GATE_LATE_JOIN shard=${slot.spec}@${node.name} late_join_ms=${ms} head=${files.length}`,
+    )
+    shards.push(shard)
+    start(shard)
+  }
+  /**
+   * Check-node rejoin, in the check shard's exit tick: only after its conclusive PASS (exit 0 + verdict line), never
+   * once the gate failed. Its node is held for the whole gate, so the join needs no probe and no placement.
+   */
+  const rejoin = (check: Shard) => {
+    if (run.checkLane.kind !== 'dedicated' || first >= 0) return
+    if (!checkShardPassed(readLog(check.logPath))) return
+    const stop = widenStop()
+    if (stop) return logLine(stop)
+    const slot = run.checkLane.rejoin
+    const files = dispatch.attach({
+      token: slot.token,
+      logPath: slot.logPath,
+      host: check.node.host,
+    })
+    if (files) join(slot, check.node, files)
+  }
+  const attachOne = async (late: LateJoin, slot: LateSlot): Promise<boolean> => {
+    while (live()) {
+      const stop = widenStop()
+      if (stop) {
+        logLine(stop)
+        return false
+      }
+      await deps.sleep(late.pollMs)
+      const node = live() ? await late.probe() : null
+      if (!node) continue
+      // Same tick: no shard exits, fails or claims between this check and the spawn.
+      const files =
+        live() && widenStop() === null
+          ? dispatch.attach({ token: slot.token, logPath: slot.logPath, host: node.host })
+          : null
+      if (!files) return false // the coordinator releases the unused lease with the gate's others
+      join(slot, node, files)
+      return true
+    }
+    return false
+  }
+  const attach = async (late: LateJoin) => {
+    for (const slot of late.slots) if (!(await attachOne(late, slot))) return
+  }
+  if (run.late)
+    void attach(run.late).catch(err =>
+      deps.log(`merge-batch: sharded gate attach probe failed (${err})`),
+    )
+  const pump = (async () => {
+    try {
+      while (exited < handles.length) {
+        for (const i of await dispatch.poll()) {
+          handles[i].cancel()
+          failFast(i)
+        }
+        await tick()
+      }
+      await dispatch.poll()
+    } catch (err) {
+      pumpFault = `batch dispatch failed: ${(err as Error)?.message ?? err}`
+      handles.forEach(h => h.cancel())
+    }
+  })()
+  await pump // ends once every shard (a late one included: it spawns only while one is live) has exited
+  await Promise.all(exits)
+  return { codes, walls, first, pumpFault: pumpFault as string | null, joins }
+}
+
+/** The first failing shard's verdict: conclusive only when it printed a worker-gate verdict and was not lost. */
+/** Exit 75 (`setup`: node unreachable / worker-gate INFRA_FAULT) is the single-node fallback, never a FAIL. */
+function shardVerdict(lost: string | null, code: number, output: string, label: string) {
+  const v: InfraVerdict<true> = lost
+    ? inconclusive('no_verdict', `${label}: ${lost}`)
+    : gateVerdict(code, label, () => (GATE_VERDICT_RE.test(output) ? true : null))
+  return v
+}
+
+/** Ledger problems that leave a selected file unverified (empty = every file ran exactly once). */
+function ledgerProblems(
+  run: ShardRun,
+  dispatch: BatchDispatch,
+  shards: readonly Shard[],
+): string[] {
+  const out: string[] = []
+  for (const [i, l] of dispatch.ledgers.entries()) {
+    const spec = shards[i].spec
+    if (l.lost) out.push(`shard ${spec}: ${l.lost}`)
+    for (const c of l.claimed) out.push(`shard ${spec}: batch ${c.n} claimed but never finished`)
+  }
+  if (dispatch.pending().length > 0)
+    out.push(`${dispatch.pending().length} tail batch(es) never dispatched`)
+  const ran = shards.flatMap((s, i) => [s.files, ...dispatch.ledgers[i].done.map(d => d.files)])
+  const c = run.lib.verifyExactCover(run.selection, ran)
+  if (!c.ok)
+    out.push(
+      `heads + finished batches are not an exact cover (missing=${c.missing.length}, ` +
+        `duplicated=${c.duplicated.length}, extraneous=${c.extraneous.length})`,
+    )
+  const shardsRan = shards.map((s, i) => ({
+    spec: s.spec,
+    head: s.files,
+    batches: dispatch.ledgers[i].done.map(d => d.files),
+    output: readLog(s.logPath),
+  }))
+  out.push(...checkLaneProblems(run.checkLane, run.selection, shardsRan, run.lib.verifyExactCover))
+  return out
+}
+
+export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
+  const { req, deps, plan } = run
+  const shards = [...run.shards]
+  const dispatch = createBatchDispatch(
+    // A check lane (token null) never announces a WANT; '' matches no marker token (`\S+`).
+    shards.map(s => ({ token: s.token ?? '', logPath: s.logPath, host: s.node.host })),
+    plan.batches,
+    deps.deliverBatch,
+  )
+  const { codes, walls, first, pumpFault, joins } = await spawnAndPump(run, dispatch, shards)
+  // A rejoined check node runs two shards: one name per node.
+  const host = `sharded:${[...new Set(shards.map(s => s.node.name))].join('+')}`
+  const weights = `K=${run.total} weights=${formatShardWeights(shards.map(s => s.node))}`
+  const demand = run.late
+    ? ` SHARD_GATE_DEMAND nodes=${run.late.startNodes} shard1=${shards[0].node.name} late_join_ms=${joins.join(',') || 'never'}`
+    : ''
+  const outputs = shards.map(s => readLog(s.logPath))
+  const timing = sampleGateLog('', outputs)
+  const doneBatches = dispatch.ledgers.reduce((n, l) => n + l.done.length, 0)
+  const spread = Math.max(...walls) - Math.min(...walls)
+  const timingLine =
+    `${formatGateTiming({
+      phases: Object.entries(timing?.phases ?? {}),
+      selected: plan.files,
+      total: plan.total,
+      shardsMs: (timing?.shardFastS ?? []).map(sec => sec * 1000),
+    })} ${weights} walls_ms=${walls.join(',')} spread_ms=${spread} ` +
+    `batches=${doneBatches}/${plan.batches.length - (shards.length - run.shards.length)}${demand}`
+  deps.log(`merge-batch: ${timingLine}`)
+  appendFileSync(req.logPath, `${timingLine}\n`)
+  const placement = formatShardPlacement(shards, outputs)
+  deps.log(`merge-batch: ${placement}`)
+  appendFileSync(req.logPath, `${placement}\n`)
+  const section = (i: number) => {
+    const note = first >= 0 && i !== first && codes[i] !== 0 ? ', cancelled' : ''
+    const s = shards[i]
+    const pulled = dispatch.ledgers[i].done.map(d => d.n).join(',') || '-'
+    // WANT read -> inbox written per answered batch (merge-train-critpath.mts "Shard idle breakdown").
+    const deliver = dispatch.ledgers[i].deliveries.map(d => `${d.n}:${d.ms}`).join(',') || '-'
+    return (
+      `\n==== shard ${s.spec} @ ${s.node.name} (exit ${codes[i]}${note})\n` +
+      `[sharded-gate] shard ${s.spec}: head=${s.files.length} batches=${pulled} deliver_ms=${deliver}\n` +
+      `${outputs[i]}\n`
+    )
+  }
+  const result = (ok: boolean, rc: number, unavailable: boolean) => ({
+    kind: 'result' as const,
+    result: { ok, host, rc, logPath: req.logPath, unavailable },
+  })
+  if (first >= 0) {
+    const s = shards[first]
+    const order = [first, ...shards.map((_, i) => i).filter(i => i !== first)]
+    const body = order.map(section).join('')
+    const label = `shard ${s.spec} @ ${s.node.name}`
+    const lost = dispatch.ledgers[first].lost ?? pumpFault
+    const v = shardVerdict(lost, codes[first], outputs[first], label)
+    if (v.kind === 'inconclusive' && v.fault === 'setup' && !dispatch.ledgers[first].lost) {
+      const msg = `[sharded-gate] shard ${s.spec} node ${s.node.name} unreachable (${v.detail}); siblings cancelled\n`
+      appendFileSync(req.logPath, msg + body)
+      return { kind: 'unreachable', node: s.node.name }
+    }
+    if (v.kind === 'inconclusive') {
+      const head = `[sharded-gate] INCONCLUSIVE (${v.fault}): ${v.detail}; siblings cancelled\n`
+      appendFileSync(req.logPath, head + body)
+      return result(false, codes[first] || 1, true)
+    }
+    const failing = outputs[first].match(FAILING_LINE_RE) ?? []
+    const head =
+      `[sharded-gate] FAIL: ${label} exited ${codes[first]}; siblings cancelled\n` +
+      `${failing.map(l => `  ${l.trim()}`).join('\n')}\n`
+    appendFileSync(req.logPath, head + body)
+    // Evidence (a pass elsewhere blames this host, gate-worker-health); for overloaded-host timeout hand-offs only,
+    // the retry decides: all passed elsewhere -> inconclusive (unblamed), else the FAIL above is final.
+    const retried = await retryFailedShardCrossHost(run, s, outputs[first])
+    return result(false, codes[first], crossHostShardVerdict(retried, req.logPath, s).unavailable)
+  }
+  const problems = [...(pumpFault ? [pumpFault] : []), ...ledgerProblems(run, dispatch, shards)]
+  if (problems.length > 0) {
+    const lines = problems.map(p => `  ${p}`).join('\n')
+    const head = `[sharded-gate] INCONCLUSIVE (no_verdict): selected files unaccounted\n${lines}\n`
+    appendFileSync(req.logPath, head + shards.map((_, i) => section(i)).join(''))
+    return result(false, 1, true)
+  }
+  const expected = Object.fromEntries(
+    shards.map((s, i) => [
+      s.spec,
+      s.files.length + dispatch.ledgers[i].done.reduce((n, d) => n + d.files.length, 0),
+    ]),
+  )
+  const agg = run.lib.aggregateGateShards(
+    shards.map((s, i) => ({ shard: s.spec, node: s.node.name, exitCode: 0, output: outputs[i] })),
+    { expected },
+  )
+  const verdict = agg.ok ? 'PASS' : `FAIL\n${agg.errors.map(e => `  FAIL ${e}`).join('\n')}`
+  appendFileSync(
+    req.logPath,
+    `[sharded-gate] ${verdict}\n${shards.map((_, i) => section(i)).join('')}`,
+  )
+  return result(agg.ok, agg.ok ? 0 : 1, false)
+}

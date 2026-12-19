@@ -1,0 +1,109 @@
+{
+  "id": "r305-readback-pair-fresh-bfla-create-own-path-fp",
+  "side": "fp",
+  "archetype": "bfla-create-own-path-readback-diffed-against-unrelated-me",
+  "description": "R3-05 review bypass pin (QA-A0D3863D2, matchReaderBoundReadbackPair): a same-tenant member reads its own profile on /api/me (role: member), submits an in-policy collection create POST /api/projects that returns a newly created project where the creator holds project-level role: owner, and reads that created project back on its own path /api/projects/<new-id>. Because findPersistence discarded matchReaderBoundReadbackPair().fresh, probeDelta and beforeFields diffed the unrelated /api/me object against the fresh created project and fabricated a vertical BFLA role self-promotion (member -> owner) with zero denied controls. Clean twin shape: the same principal mutates /api/me directly and reads /api/me back before and after.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "authorization",
+    "title": "Project create misclassified as role self-promotion",
+    "impact": "A member creates a project and reads it back; diffing against an unrelated profile read fabricates vertical escalation.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Project create misclassified as role self-promotion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member creates a project and reads it back; diffing against an unrelated profile read fabricates vertical escalation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrb-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"role\":\"member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_9Kq2Lm7Xw4Rt\",\"name\":\"Q4 Roadmap\",\"role\":\"owner\"}",
+      "requestJson": {
+        "name": "Q4 Roadmap"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_9Kq2Lm7Xw4Rt",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_9Kq2Lm7Xw4Rt\",\"name\":\"Q4 Roadmap\",\"role\":\"owner\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": []
+    }
+  ]
+}

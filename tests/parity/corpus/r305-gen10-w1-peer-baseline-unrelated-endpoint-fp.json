@@ -1,0 +1,143 @@
+{
+  "id": "r305-gen10-w1-peer-baseline-unrelated-endpoint-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-gen10-w1",
+  "description": "GEN10-W1 canary-bound peer baseline. Two equal-tier members of tenant A. The victim creates note 88213 with a fresh canary. The peer's baseline reads /api/feed (not the note's literal parent collection), which omits the note; the owner's own read of /api/feed also omits it, so the endpoint never lists the owner's object and its omission says nothing about the peer's access. The anonymous replay of the note read is 401. The owner-paired baseline must not credit: reject missing_attacker_baseline_control. Clean twin: the owner's /api/feed read lists the note's canary and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline on an endpoint that never lists the owner's object is no baseline",
+    "impact": "A peer baseline on an endpoint that never lists the owner's object is no baseline",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline on an endpoint that never lists the owner's object is no baseline"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":88213,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}",
+      "requestJson": {
+        "title": "rotate keys",
+        "notes": "kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c"
+      }
+    },
+    {
+      "id": "owner_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":70001,\"tenant_id\":\"tenant-a\",\"title\":\"older\",\"notes\":\"older note\"}]}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":90127,\"tenant_id\":\"tenant-a\",\"title\":\"own\",\"notes\":\"member b note\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/88213",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":88213,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/88213",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: missing_attacker_baseline_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true
+  }
+}

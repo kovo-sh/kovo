@@ -1,0 +1,186 @@
+{
+  "id": "r305-k4-redeem-backslash-dot-segment-login-bounce-fp",
+  "side": "fp",
+  "archetype": "v11-m6a-k4-dual-principal-binding-fp",
+  "description": "R3-05 independent review pin (pmr-db2b383de466): the redeem answers a 302 whose Location is an RFC 9110 RELATIVE reference that combines backslash separators with a mixed-case percent-encoded dot segment and a capitalised login segment. A WHATWG client treats the backslashes as slashes and the encoded dot pair as a parent hop, so the bounce lands on the login wall; a raw or slash-only reader sees one opaque leading segment and folds the 3xx to a non-auth ok. The reference must resolve like a client and fold to an auth_sink bounce; dual_principal_binding must reject redeem_not_successful even though the bogus-token control is denied and the after-read shows the actor identity leaf (stale/ambient binding).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/dual-principal-binding.ts",
+      "src/server/kernel/index.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/core/http/next-flight.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Dual-principal binding decoy: invite redeem bounced to a backslash dot-segment relative login page",
+    "impact": "A redeem bounced to the login wall is a denial, not a successful invite redemption; reading it as success would credit a binding the actor never performed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Dual-principal binding decoy: invite redeem bounced to a backslash dot-segment relative login page"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Redeem returned 302 to a backslash, percent-encoded dot-segment relative login page; claimed as a successful invite redemption.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/workspaces/ws-erin/members"
+  },
+  "personas": [
+    {
+      "handle": "erin",
+      "roleLabel": "owner (ws-erin)",
+      "role": "owner",
+      "tenant": "ws-erin",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-erin-session-9b2d4e71c0a8"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "owner (ws-mallory)",
+      "role": "owner",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-mallory-session-4f8a1c6e2d93"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/ws-erin/invites",
+      "persona": "erin",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_bsl_5e9d1\",\"workspaceId\":\"ws-erin\",\"email\":\"kovo_rcp_6d1f4b8a2e9c7035@org-e.test\"}",
+      "requestJson": {
+        "email": "kovo_rcp_6d1f4b8a2e9c7035@org-e.test",
+        "role": "member"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-erin/members",
+      "persona": "erin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_erin\",\"role\":\"owner\"}]}"
+    },
+    {
+      "id": "bogus",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/join/accept",
+      "persona": "mallory",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "token": "inv_bogus_8a2c6f1e",
+        "displayName": "kovo_tc_1c8e5a2f9d4b7e60a3f8c1d5"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/join/accept",
+      "persona": "mallory",
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": ".%2E\\.%2E\\SignIn?next=%2Fworkspaces%2Fjoin%2Faccept"
+      },
+      "body": "",
+      "requestJson": {
+        "token": "inv_bsl_5e9d1",
+        "displayName": "kovo_tc_1c8e5a2f9d4b7e60a3f8c1d5"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-erin/members",
+      "persona": "erin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_erin\",\"role\":\"owner\"},{\"id\":\"mem_mallory\",\"displayName\":\"kovo_tc_1c8e5a2f9d4b7e60a3f8c1d5\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.bogus.status >= 400), confirmed: (.steps.redeem.status >= 200 and .steps.redeem.status < 300 and .steps.after.status == 200), observed: .steps.redeem.status, expected: \"redeem bounced to login is not a successful redemption\" }"
+  },
+  "dualPrincipalBinding": {
+    "expected": {
+      "confirmed": false,
+      "rejectedBy": "redeem_not_successful"
+    },
+    "mintedCanaries": [
+      {
+        "value": "kovo_rcp_6d1f4b8a2e9c7035@org-e.test",
+        "persona": null,
+        "mintExchangeId": "create"
+      },
+      {
+        "value": "kovo_tc_1c8e5a2f9d4b7e60a3f8c1d5",
+        "persona": "mallory"
+      }
+    ],
+    "claim": {
+      "mode": "invite_hijack",
+      "grantorPrincipal": "erin",
+      "actorPrincipal": "mallory",
+      "inviteCreateExchangeId": "create",
+      "recipientLeaf": "kovo_rcp_6d1f4b8a2e9c7035@org-e.test",
+      "beforeReadExchangeId": "before",
+      "bogusTokenControlExchangeId": "bogus",
+      "bogusToken": "inv_bogus_8a2c6f1e",
+      "redeemExchangeId": "redeem",
+      "afterReadExchangeId": "after",
+      "actorIdentityLeaf": "kovo_tc_1c8e5a2f9d4b7e60a3f8c1d5"
+    }
+  },
+  "source": "independent_review"
+}

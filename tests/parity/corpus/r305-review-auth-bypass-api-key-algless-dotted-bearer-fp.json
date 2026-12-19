@@ -1,0 +1,87 @@
+{
+  "id": "r305-review-auth-bypass-api-key-algless-dotted-bearer-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-p0-fp-auth-bypass-api-key",
+  "description": "R3-05 independent review near-miss (FIX-P0-FP-AUTH-BYPASS-API-KEY): anonymous probe presents an Authorization bearer shaped like an empty-signature token whose first segment decodes to a JSON object WITHOUT a string alg (an opaque dotted integration credential) against a headerless 401. The unsigned-JWT unissuable exemption must not widen to every dotted value ending in a dot: this is normal credential authentication, never an auth bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Alg-less dotted bearer against a headerless 401 is normal authentication",
+    "impact": "Probe adds an opaque dotted bearer credential the denied headerless control lacked; the route simply requires a credential.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Opaque dotted bearer presented to a credential-gated route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"api key required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer eyJraWQiOiJrMSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZW5hbnQtYS1pbnRlZ3JhdGlvbiJ9."
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vaultItems\":[{\"id\":\"vi-301\",\"title\":\"Quarterly payroll export\",\"owner\":\"ops@tenant-a.example\",\"recordCount\":14}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/integrations/vault/items",
+    "claimedDelta": "Probe adding an opaque dotted bearer to a headerless 401 control must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

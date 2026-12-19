@@ -1,0 +1,347 @@
+/**
+ * Multi-hop FK ownership walk of lab DB seed adoption (`layer: runtime`, `lab-db-seed-adoption.ts` sibling): settles a
+ * located marker row whose own declared FKs reach no owner row (`owner_fk_unproven` at hop 1) from the live DB's
+ * declared FK graph alone (never a table or column name), and proves each direct non-owner principal FK parent of a
+ * located row owner-anchored (`principal_parent` start: rule 3's shared-parent guard, the parent's own FK-ancestor
+ * closure alone, never re-entering the marker row):
+ *   - the walk starts at the marker row's single-column outbound FK parents and, for every table `J` holding an FK to
+ *     the marker row's table, at each `J` row referencing the marker row (membership: `item <- J -> parent`): a
+ *     single-primary-key `J` row is entered itself, so a persona's own row pointing straight at the marker row (an
+ *     identity row, or a row whose ancestry reaches a persona) is an anchor of the walk like any parent, and a
+ *     composite-key `J` row contributes its other outbound FK parents; only the marker row itself is entered through
+ *     such an inbound edge;
+ *   - every reached row continues through its own outbound FKs to single-primary-key parents (`child.fk -> parent.pk`),
+ *     so the walk is the row's finite FK-ancestor closure: each row is entered once (cycle-safe, no depth cap), and an
+ *     owner / foreign anchor row ends its branch;
+ *   - every reached row past hop 1 also reads each pure FK link table referencing it (`row <- L -> far`, `isPureLink`:
+ *     catalog metadata only) and classifies L's far rows without entering them: any foreign anchor refuses, and the
+ *     link proves ownership only when EVERY far row of L for that row is one of the owner's tenant roots (never the
+ *     owner's identity row: a bookmark / favorite / like row is no tenant ownership), else it proves nothing;
+ *   - the row is `owned` only when the walk reaches an owner anchor and NO foreign anchor (a row both tenants reach is
+ *     shared, never one owner's victim object); a foreign anchor anywhere refuses `owner_fk_foreign`, no anchor at all
+ *     `owner_fk_unproven` (`U6`);
+ *   - while an outsider persona is unresolved (`OutsiderGuard` `unresolved`), a reached non-owner row of a principal
+ *     table ends its branch as `owner_fk_unproven` (`U4`: it may be that outsider's identity / tenant-root row), and only
+ *     a reached owner tenant root (never the owner's identity row alone) makes the row `owned` (else `U5`).
+ * An `owner_fk_unproven` outcome also names the tables that stopped the proof (`blockedTables`, telemetry only): `U4`
+ * the reached non-owner principal rows' tables, `U5` / `U6` every table the walk reached.
+ * The walk costs one batched engine read for the membership rows plus one per ancestor depth, shared by every request.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type {
+  DbForeignKey,
+  DbPlant,
+  DbRowRef,
+  DbRowSelect,
+  DbSchemaGraph,
+  DbTableSchema,
+} from './db-plant.ts'
+import { singlePkOf } from './db-plant-reads.ts'
+
+/** Row identity key shared by the adoption checks (`[table, pk]`, the catalog's text form of the key). */
+export const rowKey = (r: DbRowRef): string => JSON.stringify([r.table, r.pk])
+
+/**
+ * How unresolved outsider personas constrain the walk: none (`all_resolved`: every outsider's anchors are known), or
+ * some (`unresolved`): the principal tables (holding any resolved persona's identity row or proven tenant root) whose
+ * non-owner rows may be the unresolved outsider's.
+ */
+export type OutsiderGuard =
+  | { readonly kind: 'all_resolved' }
+  | { readonly kind: 'unresolved'; readonly principalTables: ReadonlySet<string> }
+
+/**
+ * A request's anchor rows by `rowKey`: the owner's identity + exclusive tenant roots (`own`), those tenant roots alone
+ * (`ownRoots`: the only anchors an unresolved-outsider walk or a pure link may prove ownership by), every foreign anchor.
+ */
+export interface OwnershipAnchors {
+  readonly own: ReadonlySet<string>
+  readonly ownRoots: ReadonlySet<string>
+  readonly foreign: ReadonlySet<string>
+  readonly outsiders: OutsiderGuard
+}
+
+/**
+ * Where one walk starts:
+ *   - `marker_row`: the located row itself (its hop-1 FKs proved no owner): its outbound FK parents read from `cells`
+ *     (every declared FK column selected) and the rows referencing it (membership);
+ *   - `principal_parent`: one direct non-owner principal FK parent of the located row, entered itself and followed
+ *     through its own FK-ancestor closure only (rule 3: a row shared under a parent no owner anchor reaches is no one
+ *     owner's).
+ */
+export type WalkStart =
+  | { readonly kind: 'marker_row'; readonly cells: ReadonlyMap<string, string | null> }
+  | { readonly kind: 'principal_parent'; readonly parent: DbRowRef }
+
+/** One walk over a located marker row (`row`: never re-entered by any walk of it). */
+export interface OwnershipWalkInput {
+  readonly row: DbRowRef
+  readonly start: WalkStart
+  readonly anchors: OwnershipAnchors
+}
+
+/**
+ * Why a walked row stays `owner_fk_unproven` (the walk-owned slice of the adoption's `OwnerFkUnprovenReason`):
+ *   - `U4`: an outsider is unresolved and the walk reached a non-owner row of a principal table (may be the outsider's);
+ *   - `U5`: an outsider is unresolved and the walk reached no owner tenant root (at most the owner's identity row, which
+ *     alone proves nothing while the outsider's anchors are unknown);
+ *   - `U6`: every outsider is resolved, but the walk reached no anchor at all (a dead end, an undeclared / polymorphic
+ *     link, an impure link table, or a pure link table not exclusively to owner tenant roots).
+ */
+export type WalkUnprovenReason = 'U4' | 'U5' | 'U6'
+
+export type OwnershipWalkOutcome =
+  | { readonly kind: 'owned' }
+  | { readonly kind: 'owner_fk_foreign' }
+  | {
+      readonly kind: 'owner_fk_unproven'
+      readonly unprovenReason: WalkUnprovenReason
+      /** Sorted distinct tables that stopped the proof (module doc; telemetry only, never a verdict input). */
+      readonly blockedTables: readonly string[]
+    }
+
+type Rows = readonly (readonly (string | null)[])[]
+
+/** Declared single-column FKs of `t` to a single-primary-key parent's own key (the walkable outbound edges). */
+const outbound = (graph: DbSchemaGraph, t: DbTableSchema): DbForeignKey[] =>
+  t.foreignKeys.filter(fk => singlePkOf(graph, fk.refTable) === fk.refColumn)
+
+/**
+ * A pure FK link table, read from catalog metadata alone: at least two distinct columns, every column a declared walkable
+ * FK column and no composite FK (so a declared primary key is all FK columns, and a key-less join table holds only FK
+ * columns). Any other column (a surrogate key, a role / flag / status / timestamp) makes the table an entity of its own.
+ */
+function isPureLink(graph: DbSchemaGraph, t: DbTableSchema): boolean {
+  const fkColumns = new Set(outbound(graph, t).map(f => f.column))
+  return (
+    t.compositeForeignKeys === 0 &&
+    fkColumns.size >= 2 &&
+    [...t.columns.keys()].every(c => fkColumns.has(c))
+  )
+}
+
+/** Parent rows named by `fks` in one row's cells (a NULL FK names nothing). */
+const parentsOf = (
+  fks: readonly DbForeignKey[],
+  cell: (column: string) => string | null,
+): DbRowRef[] =>
+  fks.flatMap(fk => {
+    const pk = cell(fk.column)
+    return pk === null ? [] : [{ table: fk.refTable, pk }]
+  })
+
+/** Selects issued as ONE batched read, each feeding its consumers; a refusal or missing outcome is a host breach. */
+async function runSelects(
+  plant: DbPlant,
+  batch: readonly Select[],
+  signal: AbortSignal,
+): Promise<void> {
+  if (batch.length === 0) return
+  const outcomes = await plant.selectRows(
+    batch.map(b => b.req),
+    signal,
+  )
+  for (const [at, { req, sink }] of batch.entries()) {
+    const out = outcomes[at]
+    if (out === undefined || out.kind === 'refused')
+      throw new Error(`seed adoption: ${req.table} ownership walk select refused`)
+    sink(out.rows)
+  }
+}
+
+type Select = { readonly req: DbRowSelect; readonly sink: (rows: Rows) => void }
+
+interface WalkState {
+  readonly visited: Set<string>
+  /** Tables of every reached row (the marker row excluded) and of every non-owner principal row that blocked. */
+  readonly reached: Set<string>
+  readonly blocked: Set<string>
+  own: boolean
+  ownRoot: boolean
+  foreign: boolean
+  unproven: boolean
+}
+
+const OWNED: OwnershipWalkOutcome = { kind: 'owned' }
+const unproven = (
+  unprovenReason: WalkUnprovenReason,
+  tables: ReadonlySet<string>,
+): OwnershipWalkOutcome => ({
+  kind: 'owner_fk_unproven',
+  unprovenReason,
+  blockedTables: [...tables].sort(),
+})
+
+/**
+ * Classifies one pure link table's far rows of one reached row (module doc): a foreign anchor refuses, a non-owner
+ * principal row refuses as unproven while an outsider is unresolved, and only an exclusive owner-tenant-root far side
+ * proves ownership (the far rows are never entered).
+ */
+function linkFar(s: WalkState, anchors: OwnershipAnchors, far: readonly DbRowRef[]): void {
+  const { own, ownRoots, foreign, outsiders } = anchors
+  const keys = far.map(rowKey)
+  for (const r of far) s.reached.add(r.table)
+  const blocking =
+    outsiders.kind === 'unresolved'
+      ? far.filter((r, i) => !own.has(keys[i]!) && outsiders.principalTables.has(r.table))
+      : []
+  if (keys.some(k => foreign.has(k))) s.foreign = true
+  else if (blocking.length > 0) {
+    s.unproven = true
+    for (const r of blocking) s.blocked.add(r.table)
+  } else if (keys.length > 0 && keys.every(k => ownRoots.has(k))) {
+    s.own = true
+    s.ownRoot = true
+  }
+}
+
+/** The selects continuing the walk from one non-anchor reached row: its FK parents, and every pure link's far rows. */
+function continuations(
+  graph: DbSchemaGraph,
+  links: readonly (readonly [string, DbTableSchema])[],
+  ref: DbRowRef,
+  s: WalkState,
+  anchors: OwnershipAnchors,
+  enter: (next: DbRowRef) => void,
+): Select[] {
+  const t = graph.tables.get(ref.table)!
+  const out: Select[] = []
+  const up = outbound(graph, t)
+  const [first, ...rest] = [...new Set(up.map(f => f.column))]
+  if (first !== undefined) {
+    const columns = [first, ...rest] as const
+    out.push({
+      req: { table: ref.table, keyColumn: singlePkOf(graph, ref.table)!, key: ref.pk, columns },
+      // Keyed by its primary key: no row (a dangling FK) names no parent.
+      sink: rows => {
+        for (const r of rows.length === 1 ? rows : [])
+          for (const next of parentsOf(up, c => r[columns.indexOf(c)] ?? null)) enter(next)
+      },
+    })
+  }
+  for (const [via, l] of links)
+    for (const from of outbound(graph, l).filter(f => f.refTable === ref.table)) {
+      const to = outbound(graph, l).filter(f => f !== from)
+      const [head, ...tail] = [...new Set(to.map(f => f.column))]
+      if (head === undefined) continue
+      const columns = [head, ...tail] as const
+      out.push({
+        req: { table: via, keyColumn: from.column, key: ref.pk, columns },
+        sink: rows =>
+          linkFar(
+            s,
+            anchors,
+            rows.flatMap(r => parentsOf(to, c => r[columns.indexOf(c)] ?? null)),
+          ),
+      })
+    }
+  return out
+}
+
+/** One walk's verdict: a foreign anchor, then an unproven principal row, refuses; else the guard's owner anchor owns. */
+function verdict(s: WalkState, guard: OutsiderGuard): OwnershipWalkOutcome {
+  if (s.foreign) return { kind: 'owner_fk_foreign' }
+  if (s.unproven) return unproven('U4', s.blocked)
+  switch (guard.kind) {
+    case 'all_resolved':
+      return s.own ? OWNED : unproven('U6', s.reached)
+    case 'unresolved':
+      return s.ownRoot ? OWNED : unproven('U5', s.reached)
+    default:
+      return assertNever(guard, 'OutsiderGuard')
+  }
+}
+
+/** Every input's multi-hop ownership outcome (aligned with `inputs`; module doc). */
+export async function walkOwnership(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  inputs: readonly OwnershipWalkInput[],
+  signal: AbortSignal,
+): Promise<OwnershipWalkOutcome[]> {
+  const state = inputs.map((i): WalkState => ({
+    visited: new Set([rowKey(i.row)]),
+    reached: new Set<string>(),
+    blocked: new Set<string>(),
+    own: false,
+    ownRoot: false,
+    foreign: false,
+    unproven: false,
+  }))
+  const links = [...graph.tables].filter(([, t]) => isPureLink(graph, t))
+  let frontier: { readonly at: number; readonly ref: DbRowRef }[] = []
+  const membership: Select[] = []
+  for (const [at, { row, start }] of inputs.entries()) {
+    const t = graph.tables.get(row.table)
+    if (t === undefined) throw new Error(`seed adoption: ${row.table} left the catalog`)
+    switch (start.kind) {
+      case 'principal_parent':
+        frontier.push({ at, ref: start.parent })
+        continue
+      case 'marker_row':
+        break
+      default:
+        return assertNever(start, 'WalkStart')
+    }
+    for (const ref of parentsOf(outbound(graph, t), c => start.cells.get(c) ?? null))
+      frontier.push({ at, ref })
+    const pk = singlePkOf(graph, row.table)
+    for (const [via, j] of graph.tables)
+      for (const from of j.foreignKeys.filter(
+        f => f.refTable === row.table && f.refColumn === pk,
+      )) {
+        const jPk = singlePkOf(graph, via)
+        if (jPk !== null) {
+          // The referencing row itself is walked: an anchor (a foreign persona's row) ends the branch, else its parents.
+          membership.push({
+            req: { table: via, keyColumn: from.column, key: row.pk, columns: [jPk] },
+            sink: rows => {
+              for (const [pk] of rows)
+                if (pk != null) frontier.push({ at, ref: { table: via, pk } })
+            },
+          })
+          continue
+        }
+        const to = outbound(graph, j).filter(f => f !== from)
+        const [first, ...rest] = [...new Set(to.map(f => f.column))]
+        if (first === undefined) continue
+        const columns = [first, ...rest] as const
+        membership.push({
+          req: { table: via, keyColumn: from.column, key: row.pk, columns },
+          sink: rows => {
+            for (const r of rows)
+              for (const ref of parentsOf(to, c => r[columns.indexOf(c)] ?? null))
+                frontier.push({ at, ref })
+          },
+        })
+      }
+  }
+  await runSelects(plant, membership, signal)
+  while (frontier.length > 0) {
+    const level = frontier
+    frontier = []
+    const batch: Select[] = []
+    for (const { at, ref } of level) {
+      const s = state[at]!
+      const key = rowKey(ref)
+      if (s.foreign || s.visited.has(key)) continue
+      s.visited.add(key)
+      s.reached.add(ref.table)
+      const anchors = inputs[at]!.anchors
+      const { own, ownRoots, foreign, outsiders } = anchors
+      if (foreign.has(key)) s.foreign = true
+      else if (own.has(key)) {
+        s.own = true
+        s.ownRoot ||= ownRoots.has(key)
+      } else if (outsiders.kind === 'unresolved' && outsiders.principalTables.has(ref.table)) {
+        s.unproven = true
+        s.blocked.add(ref.table)
+      } else
+        batch.push(
+          ...continuations(graph, links, ref, s, anchors, next => frontier.push({ at, ref: next })),
+        )
+    }
+    await runSelects(plant, batch, signal)
+  }
+  return state.map((s, at) => verdict(s, inputs[at]!.anchors.outsiders))
+}

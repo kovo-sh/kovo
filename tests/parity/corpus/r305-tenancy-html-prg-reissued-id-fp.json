@@ -1,0 +1,158 @@
+{
+  "id": "r305-tenancy-html-prg-reissued-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "A server-rendered form create (`POST /boards/open`, form fields carrying the victim canary) answers `302 Location: /boards/99/?tab=overview` with no earlier transcript mention of `99`; the owner follows it and reads it back again on the rotated session cookie, both HTML pages echoing the canary. Then the cross-tenant member submits its OWN canary-free `POST /boards/open` and the server redirects it to the same `/boards/99/`, and its `GET /boards/99/` returns the owner's canary. A redirect target the server hands to a second, independent submit is a shared container (guestbook / community board), never a per-create server-minted object, so single-mint custody (`extractPrgRedirectId`) vetoes the HTML PRG binding and the oracle rejects with `victim_object_binding_missing`. Without the member's submit the same transcript confirms (R3-05 review of TENANCY-HTML-PRG-CREATED-ID).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Re-issued PRG redirect id is a shared container, not a created object",
+    "impact": "The server redirected another principal's independent submit to the same id, so the PRG target is a shared container the other principal may legitimately read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Re-issued PRG redirect id is a shared container, not a created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/boards/open",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/boards/99/?tab=overview",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/?tab=overview",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/?tab=overview",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "member_submit",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/boards/open",
+      "persona": "member_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/boards/99/?tab=overview"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "hello from member"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/boards/99/"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.member_submit.status == 302 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

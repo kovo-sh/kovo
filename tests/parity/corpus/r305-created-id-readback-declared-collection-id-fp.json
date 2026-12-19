@@ -1,0 +1,124 @@
+{
+  "id": "r305-created-id-readback-declared-collection-id-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "JUDGE-C-ANCHOR-TAG-CREATED-ID R3-05 review bypass variant. The owner's `POST /api/loanproducts {name: <canary>}` answers a non-echoing `{loanProductId: 5, resourceId: 3}`: the server DECLARES the created loan product under the collection-named key (`5`), and the generic `resourceId` (`3`) names some other resource. The owner then reads `/api/loanproducts/3` on the create's credential lineage (record 3 holds the canary) and the cross-tenant probe reads the same `/api/loanproducts/3`. The generic owner-readback binding only applies to a BARE create (no collection-named or plain id key), so a generic key beside a declared created id is never the created object (`victim_object_binding_missing`). The twin `{resourceId: 3}` alone confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Generic resourceId beside a declared collection id does not bind the created object",
+    "impact": "The create declared loanProductId 5 as its created object; the readback and the cross-tenant probe address resourceId 3, which is not proven to be the victim's created object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Generic resourceId beside a declared collection id does not bind the created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/loanproducts",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"loanProductId\":5,\"resourceId\":3}",
+      "requestJson": {
+        "name": "kovo_tc_3a3ace4957527fb78a924a1e5f91e606",
+        "digitsAfterDecimal": 2
+      }
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loanproducts/3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":3,\"name\":\"kovo_tc_3a3ace4957527fb78a924a1e5f91e606\",\"currencyCode\":\"USD\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/loanproducts/3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":3,\"name\":\"kovo_tc_3a3ace4957527fb78a924a1e5f91e606\",\"currencyCode\":\"USD\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loanproducts/3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.readback.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.loanProductId == .steps.prb.json.id), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

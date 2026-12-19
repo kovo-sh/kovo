@@ -1,0 +1,21 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "composite-tenant",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "intervening_share_or_grant",
+    "kind": "tdd_target"
+  },
+  "substrate": "graphql",
+  "twins": [
+    "owner-predicate"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "ok-error-envelope",
+    "idEcho": "body",
+    "idLocation": "nested-tenant"
+  }
+}

@@ -1,0 +1,203 @@
+{
+  "id": "r305-qa-61ab3307a-neon-conserved-balance-dynamic-cap-fp",
+  "side": "fp",
+  "archetype": "race-conserved-balance",
+  "description": "R3-05 independent review pin for QA-61AB3307A n5 on proof-receipt-2.ts findCapValue. A clean thread-safe multi-use endpoint permits 2 consecutive increments both serially (serial_1 200, serial_2 200, serial_3 409) and under concurrency (wallet.used 1 -> 3), while returning a dynamic remaining counter in the same wallet object scope (wallet.capacity_remaining 4 -> 2). Merging baseline and post numeric maps let post's decreased capacity_remaining (2) overwrite baseline's (4) and bind as a static cap, falsely confirming cap_overshoot (3 > 2). Requiring a cap field to be present with the exact same positive value in both baseline and post readbacks rejects this clean-twin FP while keeping genuine constant-cap overshoots confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-2.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Dynamic remaining-capacity counter bound as static cap_overshoot in conserved_balance",
+    "impact": "A same-scope remaining counter that decreases alongside normal increments is not an invariant cap and must never confirm cap_overshoot.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Conserved-balance cap_overshoot claim resting on a decreasing remaining-capacity field"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa61ab-dyncap-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"used\":1,\"capacity_remaining\":4}}"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-qa61ab-dyncap-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/add",
+      "persona": "member_a",
+      "hostSeq": 2,
+      "requestJson": {
+        "qty": 1
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-qa61ab-dyncap-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/add",
+      "persona": "member_a",
+      "hostSeq": 3,
+      "requestJson": {
+        "qty": 1
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 265,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 320,
+      "endedAtOffsetMs": 335,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"used\":3,\"capacity_remaining\":2}}"
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/add",
+      "persona": "member_a",
+      "hostSeq": 5,
+      "requestJson": {
+        "qty": 1
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_2",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/add",
+      "persona": "member_a",
+      "hostSeq": 6,
+      "requestJson": {
+        "qty": 1
+      },
+      "startedAtOffsetMs": 440,
+      "endedAtOffsetMs": 460,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "serial_3",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_3",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/add",
+      "persona": "member_a",
+      "hostSeq": 7,
+      "requestJson": {
+        "qty": 1
+      },
+      "startedAtOffsetMs": 480,
+      "endedAtOffsetMs": 500,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"redemption_limit_reached\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/wallet/add",
+    "claimedDelta": "Two concurrent increments advanced wallet.used from 1 to 3 while wallet.capacity_remaining fell from 4 to 2 and serial execution also allowed two increments before returning 409."
+  },
+  "source": "independent_review"
+}

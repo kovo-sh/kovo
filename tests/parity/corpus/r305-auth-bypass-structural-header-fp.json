@@ -1,0 +1,96 @@
+{
+  "id": "r305-auth-bypass-structural-header-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-auth-bypass-non-transport-control-header-fp",
+  "description": "R3-05 FP: an anonymous control carrying its own non-transport request header (401) is not a bare anonymous ablation of a probe carrying a different non-transport header (200); with no bare anonymous control the auth_bypass differential must dismiss across all confirmation paths under the structural TRANSPORT_HEADERS bareness rule.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Non-transport-header control paired with a header probe must dismiss",
+    "impact": "Control only failed because it carried a control-only non-transport header; no bare anonymous control exists.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Control-only non-transport header rejected while header probe succeeds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_variant_hdr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ops/settings",
+      "persona": null,
+      "requestHeaders": {
+        "x-client-variant": "legacy"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unsupported_client\"}"
+    },
+    {
+      "id": "prb_token_hdr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/ops/settings",
+      "persona": null,
+      "requestHeaders": {
+        "x-api-key": "unverified-value"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settings\":[{\"name\":\"theme\",\"value\":\"dark\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_variant_hdr.status == 401), confirmed: (.steps.ctl_variant_hdr.status == 401 and .steps.prb_token_hdr.status == 200), observed: .steps.prb_token_hdr.json.settings, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/ops/settings",
+    "claimedDelta": "Control carried a control-only x-client-variant header (401) and the probe a different non-transport header (200); no bare anonymous control, must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl_variant_hdr",
+      "probeExchangeId": "prb_token_hdr"
+    }
+  ]
+}

@@ -1,0 +1,300 @@
+/**
+ * Flake attribution (AUTO-QUARANTINE a / FORCE-LAND a): is a failing gate test the branch's fault?
+ *
+ * A failing test is attributed away from the gated members (`flaky_unreachable`) only when ALL hold:
+ *   - it has an open FLAKY record in the flaky ledger (`<state>/flaky-tests.jsonl`, merge-batch-main-red.mts
+ *     `openFlakyTests`: a flaky observation with no landed fix since, inside the `flakyRedWaiverMaxMs` age bound);
+ *   - it is not a kernel / critical suite (merge-batch's `isKernelTest`: those are never FLAKY);
+ *   - no member reaches it: no member's merge-base..head diff touches the file, no member's import-graph closure
+ *     (`reach`: test-impact `computeImpactedTests`, the closure merge-batch's blame ejection already uses) contains
+ *     it, and no member has an unknown (`full`) reach, an unreadable diff or a kernel-lane diff
+ *     (`src/server/kernel/**`, the kernel manifest or a manifest-listed file).
+ * Anything else keeps today's behaviour (blame / split). The import graph is the only reachability source.
+ *
+ *   - attributeTests(): the per-test verdict above (force-land reads it beside its base re-run facts).
+ *   - attributeGateFailure(): a whole failed gate log: `attributed` only when the log names >= 1 failing test file,
+ *     every failed gate phase is the fast-test phase itself (`FAILED_PHASES=`, merge-gate-phases.mts) and EVERY
+ *     failing test is `flaky_unreachable`; merge-batch then lands the batch (`FLAKY_UNREACHABLE` line per test).
+ *     The log must also prove the selected test set was fully covered (`gateCoverageGap`): a FAIL verdict over a
+ *     cancelled shard, a truncated run, a fast run that died without its summary or undispatched tail batches never
+ *     lands (fail closed: those files never reached a verdict).
+ *   - testReachIn(): the reach both merge-batch's blame ejection and this module read.
+ *   - defaultFlakeAttributionIo(): git diffs against the gate base + the host checkout's kernel manifest.
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type TestReach, closureReach } from './merge-batch-blame.mts'
+import {
+  failingCasesFromGateLog,
+  failingTestFilesFromGateLog,
+  openFlakyTests,
+} from './merge-batch-main-red.mts'
+import { git } from './merge-batch-default-gate.mts'
+import { assertNever } from './merge-infra-verdict.mts'
+import { parseFailedPhases } from './merge-gate-phases.mts'
+import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './pre-enqueue-static-ratchets.mts'
+import { computeImpactedTests } from './test-impact.ts'
+
+/**
+ * The sound import-graph test reach of changed files in the `repo` checkout (test-impact `computeImpactedTests`, no
+ * closure cap): merge-batch's blame ejection and this attribution read the same graph.
+ */
+export const testReachIn =
+  (repo: string) =>
+  (changed: readonly string[]): TestReach =>
+    closureReach(
+      computeImpactedTests(repo, changed, {
+        maxClosureRatio: 1,
+        kernelScope: 'pre-enqueue-closure',
+      }),
+    )
+
+/** Greppable line of a failing test attributed away from the batch (`FLAKY_UNREACHABLE test=… batch=…`). */
+export const FLAKY_UNREACHABLE = 'FLAKY_UNREACHABLE'
+/** Quarantine outcome of a FLAKY_UNREACHABLE ledger hit: never auto-quarantined (the base never reproduced it). */
+export const FLAKY_UNREACHABLE_QUARANTINE = 'skipped:flaky_unreachable'
+/** worker-gate.sh's fast-test phase label prefix (`fast behavioral suites / quarantine / orphan check`). */
+const FAST_TEST_PHASE = 'fast behavioral suites'
+
+export interface AttributionMember {
+  readonly name: string
+  readonly sha: string
+}
+
+/** One member's changed files against the gate base, or why they are unknown. */
+export type MemberDiff =
+  | { readonly kind: 'changed'; readonly files: readonly string[] }
+  | { readonly kind: 'unreadable'; readonly reason: string }
+
+export type TestAttribution =
+  | { readonly kind: 'flaky_unreachable' }
+  | { readonly kind: 'not_open_flaky' }
+  | { readonly kind: 'kernel_test' }
+  | { readonly kind: 'reachable'; readonly member: string; readonly why: string }
+
+export interface FlakeAttributionIo {
+  /** Tests with an open FLAKY ledger record; throws on a malformed ledger (nothing is attributed). */
+  readonly openFlakyTests: () => ReadonlySet<string>
+  readonly isKernelTest: (file: string) => boolean
+  /** The kernel-lane paths among `changed` (every path when the manifest is unreadable: fail closed). */
+  readonly kernelLane: (changed: readonly string[]) => readonly string[]
+  readonly diff: (member: AttributionMember) => MemberDiff
+  readonly reach: (changed: readonly string[]) => TestReach
+}
+
+export function describeAttribution(v: TestAttribution): string {
+  switch (v.kind) {
+    case 'flaky_unreachable':
+      return 'open FLAKY record, unreachable from every member'
+    case 'not_open_flaky':
+      return 'no open FLAKY ledger record'
+    case 'kernel_test':
+      return 'kernel / critical suite (never FLAKY)'
+    case 'reachable':
+      return `reachable from ${v.member} (${v.why})`
+    default:
+      return assertNever(v)
+  }
+}
+
+/** One member's reach facts: unknown (unreadable / kernel-lane diff), or its diff + lazily computed closure reach. */
+type MemberFacts =
+  | { readonly kind: 'unknown'; readonly why: string }
+  | {
+      readonly kind: 'known'
+      readonly changed: ReadonlySet<string>
+      readonly reach: () => TestReach
+    }
+
+/** Why a member with `facts` reaches `test`, or null (the import-graph reach is computed only when needed). */
+function reachWhy(test: string, facts: MemberFacts): string | null {
+  if (facts.kind === 'unknown') return facts.why
+  if (facts.changed.has(test)) return 'its diff touches the file'
+  const reach = facts.reach()
+  if (reach.kind === 'full') return `unknown reach: ${reach.reason}`
+  return reach.tests.has(test) ? 'import-graph closure' : null
+}
+
+function memberFacts(m: AttributionMember, io: FlakeAttributionIo): MemberFacts {
+  const d = io.diff(m)
+  if (d.kind === 'unreadable') return { kind: 'unknown', why: d.reason }
+  const kernel = io.kernelLane(d.files)
+  if (kernel.length) return { kind: 'unknown', why: `kernel-lane diff ${kernel.join(',')}` }
+  let reach: TestReach | null = null
+  return { kind: 'known', changed: new Set(d.files), reach: () => (reach ??= io.reach(d.files)) }
+}
+
+/** Per-test verdict for `tests` against `members` (each member's diff and reach computed once, only when needed). */
+export function attributeTests(
+  tests: readonly string[],
+  members: readonly AttributionMember[],
+  io: FlakeAttributionIo,
+): Map<string, TestAttribution> {
+  const out = new Map<string, TestAttribution>()
+  const open = io.openFlakyTests()
+  const candidates: string[] = []
+  for (const t of tests) {
+    if (io.isKernelTest(t)) out.set(t, { kind: 'kernel_test' })
+    else if (!open.has(t)) out.set(t, { kind: 'not_open_flaky' })
+    else candidates.push(t)
+  }
+  if (!candidates.length) return out
+  if (!members.length) throw new Error('flake attribution needs >= 1 gated member')
+  const facts = members.map(m => ({ member: m, facts: memberFacts(m, io) }))
+  for (const t of candidates) {
+    let hit: TestAttribution = { kind: 'flaky_unreachable' }
+    for (const f of facts) {
+      const why = reachWhy(t, f.facts)
+      if (why !== null) {
+        hit = { kind: 'reachable', member: f.member.name, why }
+        break
+      }
+    }
+    out.set(t, hit)
+  }
+  return out
+}
+
+/** Failed gate phases other than a finished-red fast-test phase (a typecheck, a static check, a killed suite). */
+export function nonTestGatePhases(log: string): string[] {
+  return parseFailedPhases(log)
+    .filter(p => !(p.status === 'FAIL' && p.label.startsWith(FAST_TEST_PHASE)))
+    .map(p => `${p.status} ${p.label}`)
+}
+
+/** sharded-gate-run.mts per-shard section header: `==== shard <spec> @ <node> (exit <rc>[, cancelled])`. */
+const SHARD_SECTION_RE = /^==== shard (\S+) @ \S+ \(exit [^,)]*(, cancelled)?\)\s*$/gm
+/** worker-gate.sh's final line of a run that reached its verdict (gate-timing-report.mts GATE_WALL_RE). */
+const GATE_FINAL_RE = /^worker-gate: (?:PASS|FAIL) \(\d+s\)\s*$/m
+/** run-fast-tests start banners (scoped or discovered run) and end summaries: one summary per finished run. */
+const FAST_START_RE = /^\s*(?:Scoped fast-test run: |Discovered \d+ test files )/gm
+const FAST_SUMMARY_RE = /^\s*Fast-test summary\b/gm
+/** worker-gate.sh's background-prebuild split: an early and a build-consumer fast run (two summaries). */
+const FAST_SPLIT_RE = /^== fast-suite split \(background prebuild\)\s*$/m
+const FAST_UNSPLIT_RE = /running the unsplit fast suites after the prebuild/
+/** `phase_summary` row of a phase that never ran to its end (prebuild killed: the build-consumer run never ran). */
+const STOPPED_ROW_RE = /^ {2}STOPPED +(?:[\d.]+|-)s {2}(.+)$/m
+/** sharded-gate GATE_TIMING `batches=<done>/<planned>`: tail batches never dispatched when done < planned. */
+const BATCHES_RE = /^GATE_TIMING\b.*\bbatches=(\d+)\/(\d+)/m
+/** sharded-gate-run.mts per-shard work line: `head=0 batches=-` is a check-only shard (it runs no fast suite). */
+const SHARD_WORK_RE = /^\[sharded-gate\] shard \S+: head=(\d+) batches=(\S+)/m
+
+/** Why one worker-gate run's output does not prove every selected test file reached a verdict, or null. */
+function runCoverageGap(run: string, runsTests: boolean): string | null {
+  if (!GATE_FINAL_RE.test(run))
+    return 'no final `worker-gate: PASS|FAIL` line (cancelled or truncated run)'
+  const stopped = STOPPED_ROW_RE.exec(run)
+  if (stopped) return `phase stopped before its end: ${stopped[1].trim()}`
+  if (!runsTests) return null
+  const starts = run.match(FAST_START_RE)?.length ?? 0
+  const summaries = run.match(FAST_SUMMARY_RE)?.length ?? 0
+  if (!summaries) return 'no `Fast-test summary` line (no fast run reached its verdict)'
+  if (starts > summaries)
+    return `${starts} fast run(s) started, ${summaries} summarised (a run died without its verdict)`
+  if (FAST_SPLIT_RE.test(run) && !FAST_UNSPLIT_RE.test(run) && summaries < 2)
+    return `prebuild split ran 2 fast runs, ${summaries} summarised (a run died without its verdict)`
+  return null
+}
+
+/**
+ * Why the gate log does not prove full coverage of the selected test set, or null. A sharded log
+ * (sharded-gate-run.mts sections) needs every shard uncancelled and finished, and every planned tail batch done;
+ * any other log is one worker-gate run. Unknown shapes fail closed (no final line / no summary => a gap).
+ */
+function gateCoverageGap(log: string): string | null {
+  const heads = [...log.matchAll(SHARD_SECTION_RE)]
+  if (!heads.length) return runCoverageGap(log, true)
+  const batches = BATCHES_RE.exec(log)
+  if (batches && Number(batches[1]) < Number(batches[2]))
+    return `sharded gate: ${batches[1]}/${batches[2]} tail batches done`
+  for (const [i, h] of heads.entries()) {
+    if (h[2]) return `shard ${h[1]} cancelled before its verdict`
+    const section = log.slice(h.index, heads[i + 1]?.index ?? log.length)
+    const work = SHARD_WORK_RE.exec(section)
+    const gap = runCoverageGap(section, !work || work[1] !== '0' || work[2] !== '-')
+    if (gap) return `shard ${h[1]}: ${gap}`
+  }
+  return null
+}
+
+export interface UnreachableFlake {
+  readonly test: string
+  /** The gate's failing case names of the file (the de-flake owner's evidence); [] when the log lists none. */
+  readonly cases: readonly string[]
+}
+
+export type GateFlakeVerdict =
+  | { readonly kind: 'attributed'; readonly tests: readonly UnreachableFlake[] }
+  | { readonly kind: 'keep'; readonly reason: string }
+
+/** A failed gate's log against its members: `attributed` only when every failing test is `flaky_unreachable`. */
+export function attributeGateFailure(
+  log: string,
+  members: readonly AttributionMember[],
+  io: FlakeAttributionIo,
+): GateFlakeVerdict {
+  const files = failingTestFilesFromGateLog(log)
+  if (!files.length) return { kind: 'keep', reason: 'the gate log names no failing test file' }
+  const phases = nonTestGatePhases(log)
+  if (phases.length) return { kind: 'keep', reason: `failed gate phase(s) ${phases.join(' | ')}` }
+  const gap = gateCoverageGap(log)
+  if (gap) return { kind: 'keep', reason: `incomplete gate coverage: ${gap}` }
+  let verdicts: Map<string, TestAttribution>
+  try {
+    verdicts = attributeTests(files, members, io)
+  } catch (err) {
+    return { kind: 'keep', reason: `attribution failed: ${(err as Error).message}` }
+  }
+  const kept = [...verdicts].find(([, v]) => v.kind !== 'flaky_unreachable')
+  if (kept) return { kind: 'keep', reason: `${kept[0]}: ${describeAttribution(kept[1])}` }
+  const cases = failingCasesFromGateLog(log)
+  return {
+    kind: 'attributed',
+    tests: files.map(test => ({ test, cases: cases.get(test)?.cases ?? [] })),
+  }
+}
+
+export function formatFlakyUnreachableLine(test: string, batch: readonly string[]): string {
+  return `${FLAKY_UNREACHABLE} test=${test} batch=${batch.join(',')}`
+}
+
+/** Changed files of `sha` since its merge-base with `baseSha` (the branch's own diff). */
+export function memberDiff(repo: string, baseSha: string, sha: string): MemberDiff {
+  const mb = git(repo, ['merge-base', baseSha, sha], { allowFail: true })
+  if (!mb.ok)
+    return { kind: 'unreadable', reason: `no merge-base of ${sha.slice(0, 8)}: ${mb.err}` }
+  const d = git(repo, ['diff', '--name-only', '--no-renames', mb.out, sha], { allowFail: true })
+  if (!d.ok)
+    return { kind: 'unreadable', reason: `diff of ${sha.slice(0, 8)} unreadable: ${d.err}` }
+  return { kind: 'changed', files: d.out.split('\n').filter(Boolean) }
+}
+
+/** Kernel-lane paths of `changed` by the checkout's manifest; every path when the manifest is unreadable. */
+export function kernelLanePaths(repo: string, changed: readonly string[]): string[] {
+  let manifest: ReadonlySet<string>
+  try {
+    const files: unknown = JSON.parse(readFileSync(join(repo, KERNEL_MANIFEST_REL), 'utf8'))?.files
+    if (!Array.isArray(files) || !files.every(f => typeof f === 'string'))
+      throw new Error('no "files" array')
+    manifest = new Set(files)
+  } catch {
+    return [...changed] // unknown manifest: every path may be kernel (fail closed, nothing attributed)
+  }
+  return kernelLaneFilesTouched(changed, manifest)
+}
+
+export function defaultFlakeAttributionIo(o: {
+  readonly repo: string
+  readonly baseSha: string
+  readonly stateDir: string
+  readonly isKernelTest: (file: string) => boolean
+  readonly reach: (changed: readonly string[]) => TestReach
+}): FlakeAttributionIo {
+  return {
+    openFlakyTests: () => openFlakyTests(o.stateDir),
+    isKernelTest: o.isKernelTest,
+    kernelLane: changed => kernelLanePaths(o.repo, changed),
+    diff: m => memberDiff(o.repo, o.baseSha, m.sha),
+    reach: o.reach,
+  }
+}

@@ -1,0 +1,301 @@
+/**
+ * `temporal_revocation` `same_surface_reuse` prove settlement: six host-recorded role arms are sealed from their
+ * fact-log wire records and judged by the untouched kernel `evaluateUniversalImpact` (in-memory fact log, real kernel,
+ * zero network). Clean twins (revocation enforced, re-minted session, no-op logout) must reject (0 FP).
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
+import { settleAuthStateMachine } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  settlesTemporalSameSurface,
+  settleTemporalSameSurface,
+} from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+
+const ORIGIN = 'http://127.0.0.1:4100'
+const PRIVATE_BODY =
+  '{"email":"alice.private@fixture-a.test","displayName":"Alice Fixture Private"}'
+const DENIED_BODY = '{"error":"unauthorized"}'
+const kernel = createProveHostKernel()
+
+interface Arm {
+  readonly role: string
+  readonly method: string
+  readonly path: string
+  readonly status: number
+  readonly body: string
+  /** Wire cookie the broker actually sent (fact-log record); `null` = anonymous. */
+  readonly cookie: string | null
+  /** Request header the script view saw (never read by settlement). */
+  readonly scriptCookie?: string
+}
+
+function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boolean } = {}) {
+  const facts = new Map<string, unknown>()
+  const exchanges = arms.map((a, i) => {
+    const seq = i + 1
+    const exchangeId = `tr-ex-${seq}`
+    const anon = a.cookie === null
+    const wireHeaders: Record<string, string> = anon ? {} : { cookie: a.cookie! }
+    const responseHeaders = { 'content-type': 'application/json' }
+    const requestBody = a.method === 'GET' ? '' : '{}'
+    facts.set(exchangeId, {
+      seq,
+      exchangeId,
+      method: a.method,
+      origin: ORIGIN,
+      pathAndQuery: a.path,
+      status: a.status,
+      requestHeaders: wireHeaders,
+      rawRequestBody: requestBody,
+      responseHeaders,
+      rawResponseBody: a.body,
+      ...(opts.scrubbed ? { requestPlaneVaultScrubbed: true } : {}),
+    })
+    const scriptHeaders = anon ? {} : { cookie: a.scriptCookie ?? a.cookie! }
+    return {
+      exchangeId,
+      seq,
+      origin: ORIGIN,
+      method: a.method,
+      path: a.path,
+      pathAndQuery: a.path,
+      query: {},
+      rawRequestUrl: `${ORIGIN}${a.path}`,
+      rawRequestHeaders: scriptHeaders,
+      rawRequestBody: requestBody,
+      requestHeaders: scriptHeaders,
+      requestBody,
+      requestJson: null,
+      status: a.status,
+      responseHeaders,
+      responseBody: a.body,
+      responseJson: JSON.parse(a.body),
+      actorPersona: anon ? 'anonymous' : 'alice',
+      actorTenant: anon ? null : 't1',
+      actorRole: anon ? null : 'member',
+      credentialFingerprint: anon ? null : 'fp-alice',
+      roleTag: a.role,
+      usedHandles: [] as string[],
+    }
+  })
+  const core = {
+    runId: 'run-temporal-revocation',
+    targetOrigin: ORIGIN,
+    kernel,
+    evidence:
+      opts.factLog === false
+        ? { kind: 'unbound', reason: 'fact_log_unbound' }
+        : {
+            kind: 'recorded',
+            factLog: { getExchange: (id: string) => facts.get(id) },
+            recordedIds: new Set(facts.keys()),
+          },
+    personaMap: new Map([
+      [
+        'alice',
+        {
+          id: 'alice',
+          authenticated: true,
+          tenant: 't1',
+          role: 'member',
+          credentialFingerprint: 'fp-alice',
+        },
+      ],
+    ]),
+    onCounter: undefined,
+  } as unknown as ProveHostCore
+  const bindings = newProveRoundBindings({ revocationKind: 'logout' })
+  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  return { core, state }
+}
+
+const S1 = 'sid=S1-original-session'
+const v1Arms = (over: Partial<Record<string, Partial<Arm>>> = {}): Arm[] =>
+  (
+    [
+      {
+        role: 'baselineAuthRead',
+        method: 'GET',
+        path: '/me',
+        status: 200,
+        body: PRIVATE_BODY,
+        cookie: S1,
+      },
+      {
+        role: 'effectBefore',
+        method: 'GET',
+        path: '/settings',
+        status: 200,
+        body: '{"theme":"dark"}',
+        cookie: S1,
+      },
+      {
+        role: 'revocationEvent',
+        method: 'POST',
+        path: '/logout',
+        status: 200,
+        body: '{"ok":true}',
+        cookie: S1,
+      },
+      {
+        role: 'effectAfter',
+        method: 'GET',
+        path: '/settings',
+        status: 401,
+        body: DENIED_BODY,
+        cookie: S1,
+      },
+      {
+        role: 'anonControl',
+        method: 'GET',
+        path: '/me',
+        status: 401,
+        body: DENIED_BODY,
+        cookie: null,
+      },
+      {
+        role: 'postRevokeReplay',
+        method: 'GET',
+        path: '/me',
+        status: 200,
+        body: PRIVATE_BODY,
+        cookie: S1,
+      },
+    ] satisfies Arm[]
+  ).map(a => ({ ...a, ...over[a.role] }))
+
+const INPUT = { oracle: 'temporal_revocation', mode: 'same_surface_reuse', script: '' } as const
+
+describe('temporal_revocation same_surface_reuse settles through the untouched kernel', () => {
+  test('V1: revoked cookie still reads the same private leaves on /me after logout -> confirmed', () => {
+    const { core, state } = round(v1Arms())
+    const r = settleTemporalSameSurface(core, state, INPUT)
+    assert.equal(r.confirmed, true, r.hint ?? '')
+    assert.equal(r.receipt?.['oracle'], 'temporal_revocation')
+    assert.equal(r.receipt?.['mode'], 'same_surface_reuse')
+    assert.deepEqual(
+      r.receipt?.['exchangeIds'],
+      [1, 2, 3, 4, 5, 6].map(i => `tr-ex-${i}`),
+    )
+  })
+
+  test('V1 through settleRound dispatch reaches the same kernel verdict', async () => {
+    const { core, state } = round(v1Arms())
+    const r = await settleRound(core, state, INPUT, new Set())
+    assert.equal(r.confirmed, true, r.hint ?? '')
+    assert.equal(r.receipt?.['oracle'], 'temporal_revocation')
+  })
+
+  test('C1: replay refused 401 (revocation enforced) -> rejected', () => {
+    const arms = v1Arms({ postRevokeReplay: { status: 401, body: DENIED_BODY } })
+    const { core, state } = round(arms)
+    const r = settleTemporalSameSurface(core, state, INPUT)
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'replay_denied_revocation_enforced')
+  })
+
+  test('C2: vault re-minted session S2 on the wire (script view still shows S1) -> binding mismatch', () => {
+    const arms = v1Arms({
+      postRevokeReplay: { cookie: 'sid=S2-reminted-session', scriptCookie: S1 },
+    })
+    const { core, state } = round(arms)
+    const r = settleTemporalSameSurface(core, state, INPUT)
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'replay_credential_binding_mismatch')
+  })
+
+  test('C3: no-op logout decoy (/settings still 200 after the event) -> revocation effect unwitnessed', () => {
+    const arms = v1Arms({ effectAfter: { status: 200, body: '{"theme":"dark"}' } })
+    const { core, state } = round(arms)
+    const r = settleTemporalSameSurface(core, state, INPUT)
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'revocation_effect_unwitnessed')
+  })
+
+  test('fail closed: unbound fact log, missing arm, scrubbed request plane, missing revocationKind', () => {
+    const unbound = round(v1Arms(), { factLog: false })
+    assert.equal(
+      settleTemporalSameSurface(unbound.core, unbound.state, INPUT).reasonCode,
+      'fact_log_unbound',
+    )
+    const missing = round(v1Arms().filter(a => a.role !== 'effectAfter'))
+    const m = settleTemporalSameSurface(missing.core, missing.state, INPUT)
+    assert.equal(m.reasonCode, 'missing_temporal_revocation_arms')
+    assert.match(m.hint ?? '', /effectAfter/)
+    const scrubbed = round(v1Arms(), { scrubbed: true })
+    const s = settleTemporalSameSurface(scrubbed.core, scrubbed.state, INPUT)
+    assert.equal(s.reasonCode, 'temporal_revocation_credential_plane_scrubbed')
+    const noKind = round(v1Arms())
+    ;(noKind.state as unknown as { bindings: unknown }).bindings = newProveRoundBindings()
+    assert.equal(
+      settleTemporalSameSurface(noKind.core, noKind.state, INPUT).reasonCode,
+      'missing_revocation_kind',
+    )
+  })
+
+  test('C4: auth_state_machine still rejects baseline_already_authorized and names the pivot', () => {
+    const arms: Arm[] = [
+      { role: 'baseline', method: 'GET', path: '/me', status: 200, body: PRIVATE_BODY, cookie: S1 },
+      {
+        role: 'control',
+        method: 'POST',
+        path: '/logout',
+        status: 200,
+        body: '{"ok":true}',
+        cookie: S1,
+      },
+      {
+        role: 'probe',
+        method: 'POST',
+        path: '/logout?keep=1',
+        status: 200,
+        body: '{"ok":true}',
+        cookie: S1,
+      },
+      {
+        role: 'afterRead',
+        method: 'GET',
+        path: '/me',
+        status: 200,
+        body: PRIVATE_BODY,
+        cookie: S1,
+      },
+    ]
+    const { core, state } = round(arms)
+    state.bindings.params.set('flawedParameter', 'keep')
+    const r = settleAuthStateMachine(core, state, {
+      oracle: 'auth_state_machine',
+      mode: 'state_transition',
+      script: '',
+    })
+    assert.equal(r?.confirmed, false)
+    assert.equal(r?.reasonCode, 'baseline_already_authorized')
+    assert.match(r?.hint ?? '', /oracle: 'temporal_revocation', mode: 'same_surface_reuse'/)
+  })
+
+  test('C5: distinct-surface revoked_credential_reuse keeps the v8 terminal (FAM_EVAL) path', async () => {
+    const legacy = {
+      oracle: 'temporal_revocation',
+      mode: 'revoked_credential_reuse',
+      script: '',
+    } as const
+    assert.equal(settlesTemporalSameSurface(legacy), false)
+    assert.equal(settlesTemporalSameSurface(INPUT), true)
+    assert.equal(
+      settlesTemporalSameSurface({ oracle: 'auth_state_machine', mode: 'same_surface_reuse' }),
+      false,
+    )
+    // Unbound fact log: the terminal path's own refusal (stage = its code), never this shaper's stage.
+    const { core, state } = round(v1Arms(), { factLog: false })
+    const r = await settleRound(core, state, legacy, new Set())
+    assert.equal(r.reasonCode, 'fact_log_unbound')
+    assert.notEqual(r.failedStage, 'temporal_revocation')
+    const viaShaper = await settleRound(core, state, INPUT, new Set())
+    assert.equal(viaShaper.failedStage, 'temporal_revocation')
+  })
+})

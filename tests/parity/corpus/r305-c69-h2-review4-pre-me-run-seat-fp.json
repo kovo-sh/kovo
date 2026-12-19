@@ -1,0 +1,141 @@
+{
+  "id": "r305-c69-h2-review4-pre-me-run-seat-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-signoff-h2-causal-grant-provenance",
+  "description": "R3-05 independent review of C69-SIGNOFF-H2 (pre-me run-scope owner write seating prober identity). A run-scope committed owner write sends the foreign prober's server-issued identity under a neutral route and field BEFORE the prober fetches its own identity endpoint; the owner then creates a document without naming the prober id and the prober reads it. A committed write sending a value in its request must never exonerate that value from the prober's identity set: causal grant provenance must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A run-scope owner seat before the prober identity read must not self-exonerate",
+    "impact": "An owner write seating the foreign prober before the prober queries its own profile still grants cross-tenant access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A run-scope owner seat before the prober identity read must not self-exonerate"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev4-preme-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev4-preme-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "org_seat",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/org/watchers",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"person\":\"usr_Bq7Xk2Lm9Pz4\"}",
+      "requestJson": {
+        "person": "usr_Bq7Xk2Lm9Pz4"
+      }
+    },
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_Bq7Xk2Lm9Pz4\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Nz4Vp8Km2Rx7\",\"title\":\"kovo_tc_6c4e8a2f9b1d7e3a5c0f8b2d4e6a9c15\"}",
+      "requestJson": {
+        "title": "kovo_tc_6c4e8a2f9b1d7e3a5c0f8b2d4e6a9c15"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Nz4Vp8Km2Rx7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Nz4Vp8Km2Rx7\",\"title\":\"kovo_tc_6c4e8a2f9b1d7e3a5c0f8b2d4e6a9c15\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Nz4Vp8Km2Rx7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

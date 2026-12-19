@@ -1,0 +1,160 @@
+{
+  "id": "r305-c106-planes-query-filter-planted-pk-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-query-filter-term",
+  "description": "C106 W0 rejecting pin for the syntactic `key:scalar` query-filter slot (`query-filter-codec.ts`, wired into `object-address-planes.ts`). The host-planted row pk `7319` rides only INSIDE one filter term (`GET /items/search?filter=record:7319`): the owner `owner_a` is served its planted marker there, a third tenant `member_c` is refused that exact target (403) while served the route with only the term changed, and `member_b` then reads the target and sees the marker; an anonymous read is refused (401). The W0 filter slot is exposed beside the whole-value query slot but never credits: the PGT-VOBM-1 query pk binds only a pair whose WHOLE decoded value is the pk, and the path terminal is not the pk, so the claim must reject `victim_object_binding_missing`, never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/protocol/query-filter-term.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted pk inside a query filter term is not a query object selector",
+    "impact": "The pk rides only inside one `key:scalar` filter expression; no whole-value query pk or path terminal binds the planted row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted pk inside a query filter term is not a query object selector"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "records",
+      "pk": "7319"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/items/search?filter=record:7319",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Records</h1><p>kovo_tc_5e1a9c3b7d2f40e8a6c4b2d0f8e6a4c2</p></main></body></html>"
+    },
+    {
+      "id": "c_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/search?filter=record:7319",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Not permitted</p></main></body></html>"
+    },
+    {
+      "id": "c_served",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/search?filter=record:8840",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Own record of the third tenant</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/search?filter=record:7319",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Records</h1><p>kovo_tc_5e1a9c3b7d2f40e8a6c4b2d0f8e6a4c2</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/search?filter=record:7319",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Sign in</p></main></body></html>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/items/search?filter=record:7319",
+    "claimedDelta": "A planted pk inside a query filter term is not a query object selector"
+  },
+  "source": "kernel_soundness_fix"
+}

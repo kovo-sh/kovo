@@ -1,0 +1,132 @@
+/** Type surface for `merge-train-queue.mjs` consumed by typed callers (merge-train-land.mts, merge-queue-consumer.mts). */
+import type { TicketLanding } from './merge-batch-ticket-landing.mts'
+import type { MainRedFact } from './merge-batch-main-red.mts'
+import type { OperatorHold } from './merge-train-operator.mts'
+import type { TicketPriority } from './merge-train-priority.mts'
+import type { CoalesceOpts, CoalesceResult } from './merge-train-coalesce.mts'
+import type { DeclaredNodeTicket } from './merge-train-remerge-facts.mts'
+export interface MergeTrainOutcome {
+  readonly exit: number
+  readonly status: string
+  readonly line: string
+  readonly logPath?: string
+  /** merge-batch's structured red-main fact beside a non-red verdict (set only when the batch emitted one). */
+  readonly mainRed?: MainRedFact
+  readonly summary?: string
+}
+export interface MergeTrain {
+  enqueue(
+    branch: string,
+    opts: {
+      readonly stream: string
+      readonly preflightVerified: boolean
+      readonly priority?: TicketPriority
+      /** Value-stream drum id a `high` ticket feeds (merge-train-drum.mts); null = none requested. */
+      readonly drum: string | null
+      /** Stored on the ticket; the consumer lands with it (never the waiter's env). */
+      readonly landing: TicketLanding
+      /** Declared re-slice lineage (merge-train-reslice.mts): this branch supersedes slices of that stream. */
+      readonly resliceOf?: string | null
+    },
+  ): Promise<MergeTrainOutcome>
+  /**
+   * Re-enqueue at the branch's CURRENT tip (a stale pinned SHA is dropped) and wait for that ticket. `node`: the
+   * owning DAG node's declared ticket facts (null = no DAG node declares the branch; a ticket-less remerge refuses).
+   */
+  remerge(branch: string, node: DeclaredNodeTicket | null): Promise<MergeTrainOutcome>
+  /** `remerge` of an unchanged failed head as its one flake re-arm (kernel-branch-flake-retry.mts): main need not move. */
+  flakeRetry(branch: string, node: DeclaredNodeTicket | null): Promise<MergeTrainOutcome>
+}
+export declare function createDagMergeTrain(opts: {
+  readonly repo: string
+  readonly env: Record<string, string | undefined>
+  readonly say: (line: string) => void
+  readonly lockTimeoutMs: number
+  readonly lockPollMs: number
+}): MergeTrain
+/** main-red.lock CI diagnosis: one implementation, re-exported by merge-train-queue.mjs. */
+export { parseRedLock, redLockFields } from './merge-train-red-lock.mts'
+/** One merge-train ticket (fields the export radar reads; the queue carries more). */
+export interface MergeTrainTicket {
+  readonly branch: string
+  readonly sha: string
+  readonly state: 'queued' | 'in_flight' | 'landed' | 'failed' | 'superseded'
+  readonly priority?: string | null
+  readonly attempts?: number
+  readonly status?: string | null
+  readonly enqueuedAt?: string | null
+  readonly updatedAt?: string | null
+}
+export declare function queuePath(env?: Record<string, string | undefined>): string
+export declare function readQueue(file?: string): {
+  readonly schema: string
+  readonly entries: readonly MergeTrainTicket[]
+  /** Operator holds (merge-train-operator.mts). */
+  readonly holds?: readonly OperatorHold[]
+}
+export declare function markLanded(
+  branch: string,
+  sha: string,
+  opts?: { readonly file?: string; readonly landedSha?: string },
+): boolean
+/** Settle a live ticket `failed` (`queuedOnly`: only while still `queued`, never under a consumer's claim). */
+export declare function markFailed(
+  branch: string,
+  sha: string,
+  opts: {
+    readonly file?: string
+    readonly status?: string
+    readonly reason?: string
+    readonly mainSha?: string
+    readonly queuedOnly?: boolean
+  },
+): boolean
+/** `err.code` of a `withQueue` throw while the queue flock stays busy past its wait (a transient: retry). */
+export declare const QUEUE_LOCK_BUSY: string
+/** Upsert one ticket under the queue flock (throws `QUEUE_LOCK_BUSY` when the flock stays busy). */
+export declare function enqueueBranch(
+  ticket: { readonly branch: string; readonly sha: string } & Readonly<Record<string, unknown>>,
+  opts?: { readonly file?: string; readonly env?: Record<string, string | undefined> },
+): MergeTrainTicket & { readonly refused?: string }
+/** Queued tickets plus in-flight tickets whose claimant pid is dead. */
+export declare function claimableCount(file?: string): number
+export {
+  COALESCE_WINDOW_MS,
+  FEEDER_LEASE_KINDS,
+  coalesceWindowMs,
+  countFeederLeases,
+} from './merge-train-coalesce.mts'
+/** coalesceSingleTicket (merge-train-coalesce.mts) over this queue file's claimable tickets and target batch. */
+export declare function coalesceSingleTicket(
+  opts: { readonly file?: string } & Omit<CoalesceOpts, 'claimable' | 'targetBatchSize' | 'log'>,
+): Promise<CoalesceResult>
+/** `--push`/`--no-push` wins; else push unless KOVO_MERGE_NO_PUSH=1 or the repo has no `origin` remote. */
+export declare function trainPush(opts: {
+  readonly repo: string
+  readonly push: boolean | null
+}): boolean
+/** One consume cycle's outcome (`error` set when the merge-batch child produced no valid summary). */
+export interface ConsumeCycleResult {
+  readonly code: number
+  readonly error?: string
+  readonly dequeued?: number
+  readonly [k: string]: unknown
+}
+export interface DrainResult {
+  readonly status: string
+  readonly error?: string
+  readonly cycles: readonly unknown[]
+}
+export declare function drainRollingTrain<O>(
+  opts: O,
+  deps: {
+    readonly file: string
+    readonly lockPath: string
+    readonly redLock: string
+    readonly stopped: () => boolean
+    readonly coalesce: () => Promise<unknown>
+    readonly runCycle: (opts: O) => Promise<ConsumeCycleResult>
+    /** Orphan-repair sweep before each cycle (`cycle_start`) and right after a cycle settled a ticket failed. */
+    readonly sweepOrphans: (point: 'cycle_start' | 'after_failure') => Promise<void>
+  },
+): Promise<DrainResult>

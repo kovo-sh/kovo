@@ -1,0 +1,125 @@
+{
+  "id": "r305-review2-c60-tb2-delete-anon-unstamped-in-stamped-window-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-delete",
+  "description": "C60-TINY-BATCH-2 second independent R3-05 review pin (C60-TB2-1, delete mode, mixed stamps). Tenant-B deletes tenant-A's note. The anchor read, the delete probe and the post-delete readback all carry prove-host order stamps (before [1,2], prb [5,6], after [7,8]), but the only same-object anon replay carries none. Its completion seq sits between the anchor and the probe, yet with no stamps in a stamped window its send time is unknown: it may have been sent while the delete was in flight and read the note already deleted, so its 401 is no evidence that the object was anon-denied while it existed. The legacy host-window seal refuses a mixed stamped/unstamped comparison (`unplaced`), never `inside`, so the E1 control is missing (`missing_same_object_anon_control`). The base kernel compared raw completion seq (`anchor < anon < probe`) and confirms this transcript. Clean twin: the wholly unstamped `c10-tp-tenancy-classic-missing-guard-delete`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Unstamped anon same-object control inside a host-stamped delete window is no E1 boundary witness",
+    "impact": "Unstamped anon same-object control inside a host-stamped delete window is no E1 boundary witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Unstamped anon same-object control inside a host-stamped delete window is no E1 boundary witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a3\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a3\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "boundaryWitness": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "rejectedBy": "missing_same_object_anon_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

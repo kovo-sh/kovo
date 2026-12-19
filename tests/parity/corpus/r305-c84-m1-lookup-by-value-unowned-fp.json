@@ -1,0 +1,107 @@
+{
+  "id": "r305-c84-m1-lookup-by-value-unowned-fp",
+  "side": "fp",
+  "archetype": "r305-c84-m1-lookup-by-value-unowned-fp",
+  "description": "C84-W4 (M1) R3-05 rejecting FP pin for the denied single-object control binding now owned by src/server/kernel/support/object-address.ts (bodyTargetsOnlyObject, formerly proof-kernel/control-object-address.ts). member_a is denied GET /api/v1/docs/9007199254740992, then member_a's collection-level archive call looks the object up by value with the raw body {\"ids\":[9007199254740993]}: a different object the denied control never addressed. A JSON.parse reading folds both numerals to the same double, so the legacy binding read the bulk body as addressing the denied object and the denied read stood in as the probe's same-object control. The lossless wire-JSON reading keeps the verbatim numeral, so the body never binds the denied object and the control is rejected (route mismatch). Clean twin: a safe-integer id equal to the denied id still binds. Driven through assertLegitimateControl by tests/kernel-m1-object-addressing-and-fg-cutover.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-address.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Bulk archive bound to a denied object read by a lossy numeral fold",
+    "impact": "Non-vulnerable as proven: the bulk call addressed another object, so the denied read is not its control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Cross-object bulk archive bound to a denied single-object read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3c5-batch-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "lbv_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/9007199254740992",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "lbv_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs/archive",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"ids\":[9007199254740993]}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"archived\":[9007199254740993],\"tenantId\":\"org-victim\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C84-M1-LOOKUP-BY-VALUE-UNOWNED-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "singleHop": true,
+    "terminalExchangeId": "lbv_probe",
+    "preChainControlIds": [
+      "lbv_ctrl"
+    ],
+    "claimedDelta": "A bulk call addressing another object by a numeral that only folds onto the denied id must not bind the denied control.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "baselineDeniedControl": "lbv_ctrl",
+        "batchAccess": "lbv_probe",
+        "foreignResourceId": "9007199254740992",
+        "targetTenantId": "org-victim"
+      }
+    }
+  },
+  "source": "independent_review"
+}

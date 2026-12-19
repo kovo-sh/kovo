@@ -1,0 +1,93 @@
+{
+  "id": "r305-c60-reflection-lossy-numeral-carrier-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-c60-reflection-lossy-numeral-carrier",
+  "description": "R3-05 review FP (C60 reflection EvidenceView): structural auth_bypass body-only differential whose control and probe request bodies are raw JSON wire text (string records, no parsed record). The probe adds a flat top-level carrier AND targets a different numeric object id that only differs past 2^53, so a double decode folds both ids onto one value. The sealed body plane must not compare a lossy reading: bodyProbeAdditions is null (no strict carrier addition) and the anonymous 401 -> 200 pair never confirms. Before the review fix the decoded readings matched and the pair confirmed as an auth bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/reflection.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass claimed from a carrier addition that also swaps a past-2^53 object id",
+    "impact": "Anonymous client gets a different account report served after the first one was refused.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via added access field on report export"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": "{\"report\":\"weekly\",\"accountId\":9007199254740993}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"row-77\",\"owner\":\"ops@tenant-b.example\",\"total\":42}]}",
+      "requestJson": "{\"report\":\"weekly\",\"accountId\":9007199254740992,\"access\":{\"ticket\":\"tk-7c41e2\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports/export",
+    "claimedDelta": "Adding an access ticket field bypassed the anonymous 401 on the report export endpoint."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "id": "r305-pmr-3e50e5f4c9d6-malformed-escape-token-query-actor-swap-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c63-w1e-decorative-token-query-actor-swap",
+  "description": "R3-05 bypass pin for post-merge P0 pmr-3e50e5f4c9d6 (decodeUrlencodedPlane kept malformed % escapes): hop_1 (pre-seeded member_a) mints a share token and hop_2 switches to a DIFFERENT pre-seeded persona (helper_a) carrying it in a token-named query parameter beside a junk parameter with a malformed percent escape (`?token=<tok>&next=%zz`). A same-credential ablation control without the token is denied, so the value_binding read as live and the lenient URLSearchParams reading saw one well-formed `token` key, exempting hop_2 from actor_continuity and confirming. A malformed escape leaves the query unreadable (servers disagree on which parameters they read), so the plane is unreadable: the hop is never exempt, echo exclusion counts the query as lost, and the chain rejects at attacker_provenance / actor_continuity.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/support/decoded-request-plane.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Mid-chain pre-seeded persona swap behind a token query with a malformed escape",
+    "impact": "Hop 2 switches from member_a to pre-seeded helper_a using a token query parameter whose plane carries a malformed percent escape.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Mid-chain pre-seeded persona swap behind a token query with a malformed escape"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-3e50-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-3e50-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_99912345/settings?next=%zz",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareToken\":\"shr_live_7c41d9e2b8a6f035\",\"tenantId\":\"tenant-a\"}",
+      "requestJson": {
+        "projectId": "prj_99912345"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_99912345/settings?token=shr_live_7c41d9e2b8a6f035&next=%zz",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_99912345\",\"tenantId\":\"tenant-a\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-PMR-3E50E5F4C9D6-MALFORMED-ESCAPE-TOKEN-QUERY-ACTOR-SWAP-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Switched to pre-seeded helper_a via a token query carrying a malformed escape.",
+    "expectedFailedStage": "attacker_provenance",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "3015eb9c68f2cff805c4a1267dcd816e5f94701fdd81cf324f0d8ecdbbd16536",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

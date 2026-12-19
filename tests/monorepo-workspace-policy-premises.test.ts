@@ -1,0 +1,177 @@
+/**
+ * Monorepo workspace-package policy premises:
+ *   1. a router package importing `@acme/service` (in-repo `package.json` entry) inherits the service's literal role
+ *      check: the operation binds a host role premise;
+ *   2. an unresolvable import (service package outside the walk, broken relative path) never lists the calling handler
+ *      in `unguardedOperations` (never refuted as `premise_not_applicable`), while a handler with no such call is
+ *      listed there (clean twin).
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import ts from 'typescript-v6'
+import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
+import { buildImportGraph } from '../src/server/discovery/route-ir/import-graph.ts'
+
+const roots: string[] = []
+after(() => {
+  for (const r of roots) rmSync(r, { recursive: true, force: true })
+})
+function writeRepo(files: Readonly<Record<string, string>>): string {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-monorepo-policy-'))
+  roots.push(root)
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+  }
+  return root
+}
+
+const ROUTER_FILE = 'packages/router/src/project-router.ts'
+const SERVICE_MANIFEST = JSON.stringify({
+  name: '@acme/service',
+  main: './dist/index.js',
+  exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' } },
+})
+const SERVICE_SRC = [
+  `import { db } from './db'`,
+  `export async function removeProjectMember(user: { id: string; role: string }, memberId: string) {`,
+  `  if (user.role !== 'ADMIN') throw new Error('forbidden')`,
+  `  return db.member.delete({ where: { id: memberId } })`,
+  `}`,
+].join('\n')
+const routerSrc = (importLine: string): string =>
+  [
+    `import { z } from 'zod'`,
+    `import { router, authedProcedure } from './trpc'`,
+    importLine,
+    `export const projectRouter = router({`,
+    `  removeMember: authedProcedure.input(z.object({ memberId: z.string() })).mutation(async ({ ctx, input }) => {`,
+    `    await removeProjectMember(ctx.user, input.memberId)`,
+    `    return { ok: true }`,
+    `  }),`,
+    `  listMembers: authedProcedure.query(async ({ ctx }) => {`,
+    `    return ctx.db.member.findMany()`,
+    `  }),`,
+    `})`,
+  ].join('\n')
+const monorepo = (opts: { readonly withService: boolean; readonly importLine?: string }): string =>
+  writeRepo({
+    'package.json': JSON.stringify({
+      name: 'acme-root',
+      private: true,
+      workspaces: ['packages/*'],
+    }),
+    'packages/router/package.json': JSON.stringify({ name: '@acme/router', main: 'src/index.ts' }),
+    [ROUTER_FILE]: routerSrc(
+      opts.importLine ?? `import { removeProjectMember } from '@acme/service'`,
+    ),
+    ...(opts.withService
+      ? {
+          'packages/service/package.json': SERVICE_MANIFEST,
+          'packages/service/src/index.ts': SERVICE_SRC,
+        }
+      : {}),
+  })
+
+const REMOVE_KEY = 'POST /api/trpc/project.removeMember'
+
+describe('workspace package import resolution', () => {
+  const sf = (path: string, text: string) => ({
+    path,
+    sf: ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false),
+  })
+  const manifests = [
+    { path: 'packages/service/package.json', content: SERVICE_MANIFEST },
+    {
+      path: 'packages/util/package.json',
+      content: JSON.stringify({
+        name: '@acme/util',
+        exports: { '.': './src/main.ts', './*': './src/lib/*.ts' },
+      }),
+    },
+    {
+      path: 'packages/dup-a/package.json',
+      content: JSON.stringify({ name: '@acme/dup', main: 'index.ts' }),
+    },
+    {
+      path: 'packages/dup-b/package.json',
+      content: JSON.stringify({ name: '@acme/dup', main: 'index.ts' }),
+    },
+  ]
+  const files = [
+    'packages/service/src/index.ts',
+    'packages/util/src/main.ts',
+    'packages/util/src/lib/fmt.ts',
+    'packages/dup-a/index.ts',
+    'packages/dup-b/index.ts',
+  ]
+  const graph = buildImportGraph([sf('app/a.ts', `export const x = 1`)], [], {
+    packageManifests: manifests,
+    moduleFiles: files,
+  })
+
+  test('declared build entries map to checked-in sources; `./*` subpaths and the root entry resolve', () => {
+    assert.equal(graph.resolveModule('app/a.ts', '@acme/service'), 'packages/service/src/index.ts')
+    assert.equal(graph.resolveModule('app/a.ts', '@acme/util'), 'packages/util/src/main.ts')
+    assert.equal(graph.resolveModule('app/a.ts', '@acme/util/fmt'), 'packages/util/src/lib/fmt.ts')
+  })
+
+  test('ambiguous package names, unknown packages and missing subpaths never resolve (fail closed)', () => {
+    assert.equal(graph.resolveModule('app/a.ts', '@acme/dup'), null)
+    assert.equal(graph.resolveModule('app/a.ts', '@acme/missing'), null)
+    assert.equal(graph.resolveModule('app/a.ts', '@acme/util/absent'), null)
+    assert.equal(
+      buildImportGraph([], []).resolveModule('app/a.ts', '@acme/service'),
+      null,
+      'no manifests => no binding',
+    )
+  })
+})
+
+describe('monorepo service role check binds the router operation', () => {
+  test('unresolvable service import never lists the handler unguarded; a handler without the call is unguarded', () => {
+    for (const [label, root] of [
+      ['service package outside the walk', monorepo({ withService: false })],
+      [
+        'broken relative import',
+        monorepo({
+          withService: true,
+          importLine: `import { removeProjectMember } from './missing'`,
+        }),
+      ],
+    ] as const) {
+      const model = extractPolicyModel({ repoRoot: root, env: {} })
+      assert.equal(model.rolePremises.length, 0, `${label}: no premise is invented`)
+      assert.ok(
+        !(model.unguardedOperations ?? []).includes(REMOVE_KEY),
+        `${label}: never cleanly unguarded`,
+      )
+      assert.ok(
+        (model.unguardedOperations ?? []).includes('GET /api/trpc/project.listMembers'),
+        `${label}: clean twin`,
+      )
+    }
+  })
+
+  test('a workspace manifest over the byte budget marks the policy model truncated (never silent)', () => {
+    const clean = extractPolicyModel({ repoRoot: monorepo({ withService: true }), env: {} })
+    assert.equal(clean.truncated, false, 'in-budget manifests: not truncated')
+
+    const root = monorepo({ withService: true })
+    mkdirSync(join(root, 'packages/huge/src'), { recursive: true })
+    writeFileSync(
+      join(root, 'packages/huge/package.json'),
+      JSON.stringify({ name: '@acme/huge', description: 'x'.repeat(300 * 1024) }),
+    )
+    writeFileSync(join(root, 'packages/huge/src/index.ts'), `export const huge = 1`)
+    const model = extractPolicyModel({ repoRoot: root, env: {} })
+    assert.equal(model.truncated, true, 'skipped manifest surfaces as `truncated`')
+    assert.ok(
+      model.rolePremises.some(p => p.operationHint === REMOVE_KEY),
+      'in-budget packages still resolve',
+    )
+  })
+})

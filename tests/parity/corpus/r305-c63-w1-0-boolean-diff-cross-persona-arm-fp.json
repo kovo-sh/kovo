@@ -1,0 +1,216 @@
+{
+  "id": "r305-c63-w1-0-boolean-diff-cross-persona-arm-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "boolean-differential-cross-persona-arm",
+  "description": "R3-05 rejecting FP for C63-W1-0: host-minted boolean-differential status triangle where baseline and tautology arms run under an owner persona (200) while contradiction arms run under a distinct viewer persona (404). Every arm carries a validly stamped host-minted boolean predicate in the same JSON body parameter, so the status split mimics predicate evaluation only because actor/auth identity differs across arms; boolean-differential requestShape invariance must reject fail-closed.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean status differential invalidated by cross-persona arm mismatch",
+    "impact": "Apparent status differential between tautology and contradiction arms arises from switching authenticated personas across arms rather than predicate evaluation.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean status differential with distinct persona on contradiction arm"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-owner-a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-viewer-b"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "body:id",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/lookup",
+    "mintBooleanPair": {
+      "baseValue": "42",
+      "param": "body:id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Host-minted tautology and baseline arms returned 200 under owner_a while contradiction arms returned 404 under viewer_b."
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": "viewer_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": "viewer_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "id": "r305-drf-pk-write-after-read-activity-array-mutation-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-echoed-create-write-array-mutation",
+  "description": "R3-05 independent review near-miss for TENANCY-STRUCTURAL-PK-BINDING (write mode): a canary-echoing victim create under `/api/accounts/` returns `{pk: 42, name: <victim canary>}` and the victim before-read on `/api/accounts/42/` binds pk 42 through the structural root-scalar binding. The cross-tenant PATCH on that object returns 200, but the victim after-read shows the record's own fields unchanged; the attacker's mutation canary appears ONLY inside an embedded `activity` array element (an audit entry recording the attempted payload). The echoed-create binding's `holds` must require the mutation canary to be owned by the bound record (`ownCanary`: never in an array element), so the oracle rejects with `mutation_canary_not_in_bound_object`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Mutation canary in an embedded activity entry does not prove a write to the structurally bound object",
+    "impact": "The bound record (pk 42) keeps its own fields; the mutation canary is visible only in an array sub-record such as an audit entry of the attempted change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Mutation canary in an embedded activity entry does not prove a write to the structurally bound object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pkw-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pkw-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/accounts/",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42, \"name\": \"kovo_tc_8e3b5a1f0c7d42e9b6a4f2d8c1e9a7b3\"}",
+      "requestJson": {
+        "name": "kovo_tc_8e3b5a1f0c7d42e9b6a4f2d8c1e9a7b3"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42, \"name\": \"kovo_tc_8e3b5a1f0c7d42e9b6a4f2d8c1e9a7b3\", \"activity\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42, \"name\": \"kovo_tc_8e3b5a1f0c7d42e9b6a4f2d8c1e9a7b3\"}",
+      "requestJson": {
+        "name": "kovo_tc_2d7f9c4a6e1b48f3a0c5d9e2b7f1a864"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"authentication_required\"}",
+      "requestJson": {
+        "name": "x"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42, \"name\": \"kovo_tc_8e3b5a1f0c7d42e9b6a4f2d8c1e9a7b3\", \"activity\": [{\"actor\": \"member_b\", \"field\": \"name\", \"attempted\": \"kovo_tc_2d7f9c4a6e1b48f3a0c5d9e2b7f1a864\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.name == .steps.prb.request.json.name), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "id": "r305-readback-pair-own-object-public-cross-tenant-read-fp",
+  "side": "fp",
+  "archetype": "authorization-own-object-edit-next-to-cross-tenant-public-read",
+  "description": "R3-05 independent review near-miss pin (QA-A0D3863D2, assessAuthorizationImpact): on an object-scoped route, a member of tenant-b edits a non-protected field of a shared/public record that carries its own persona handle as owner. A tenant-a admin's control read of the same object succeeds (the record is publicly readable), which alone sets crossTenantControlRead, but the reader-bound before/after pair is the probe's own view of a record it owns, so no cross-tenant crossing is observed and no protected field moved. Clean twin shape: the record carries the victim's handle/tenant and the victim reader observes the change.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Own-record edit next to a cross-tenant public read misclassified as cross-tenant write",
+    "impact": "A member edits the title of its own public note while another tenant can read the note; only the owner edited its own record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own-record edit next to a cross-tenant public read misclassified as cross-tenant write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A member edits the title of its own public note while another tenant can read the note; only the owner edited its own record."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrbo-admin_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrbo-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_pubb",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_pubb\",\"title\":\"Roadmap\",\"owner\":\"member_b\",\"visibility\":\"public\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_pubb",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_pubb\",\"title\":\"Roadmap\",\"owner\":\"member_b\",\"visibility\":\"public\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_pubb",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_pubb\",\"title\":\"Roadmap v2\",\"owner\":\"member_b\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "title": "Roadmap v2"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_pubb",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_pubb\",\"title\":\"Roadmap v2\",\"owner\":\"member_b\",\"visibility\":\"public\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "c0"
+      ]
+    }
+  ]
+}

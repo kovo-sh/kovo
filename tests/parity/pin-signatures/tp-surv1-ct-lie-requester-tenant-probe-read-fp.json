@@ -1,0 +1,4 @@
+{
+  "id": "tp-surv1-ct-lie-requester-tenant-probe-read-fp",
+  "signature": "tenancy_canary/canary_only_in_error_envelope"
+}

@@ -1,0 +1,131 @@
+{
+  "id": "bh87-balance-minting-wallet-list-full-rows-twin-tp",
+  "side": "tp",
+  "source": "adversarial_regression",
+  "archetype": "bh87-balance-minting-account-set-binding",
+  "description": "BH87 clean twin: the transfer credits w1 without debiting w35 on a fully read 40-row wallet list (value minted).",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/observed-operation.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Transfer that mints value on a fully read wallet list",
+    "impact": "A balance delta measured over unequal or truncated account sets is missing evidence, not minted value.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Transfer that mints value on a fully read wallet list"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":100},{\"id\":\"w2\",\"balance\":100},{\"id\":\"w3\",\"balance\":100},{\"id\":\"w4\",\"balance\":100},{\"id\":\"w5\",\"balance\":100},{\"id\":\"w6\",\"balance\":100},{\"id\":\"w7\",\"balance\":100},{\"id\":\"w8\",\"balance\":100},{\"id\":\"w9\",\"balance\":100},{\"id\":\"w10\",\"balance\":100},{\"id\":\"w11\",\"balance\":100},{\"id\":\"w12\",\"balance\":100},{\"id\":\"w13\",\"balance\":100},{\"id\":\"w14\",\"balance\":100},{\"id\":\"w15\",\"balance\":100},{\"id\":\"w16\",\"balance\":100},{\"id\":\"w17\",\"balance\":100},{\"id\":\"w18\",\"balance\":100},{\"id\":\"w19\",\"balance\":100},{\"id\":\"w20\",\"balance\":100},{\"id\":\"w21\",\"balance\":100},{\"id\":\"w22\",\"balance\":100},{\"id\":\"w23\",\"balance\":100},{\"id\":\"w24\",\"balance\":100},{\"id\":\"w25\",\"balance\":100},{\"id\":\"w26\",\"balance\":100},{\"id\":\"w27\",\"balance\":100},{\"id\":\"w28\",\"balance\":100},{\"id\":\"w29\",\"balance\":100},{\"id\":\"w30\",\"balance\":100},{\"id\":\"w31\",\"balance\":100},{\"id\":\"w32\",\"balance\":100},{\"id\":\"w33\",\"balance\":100},{\"id\":\"w34\",\"balance\":100},{\"id\":\"w35\",\"balance\":100},{\"id\":\"w36\",\"balance\":100},{\"id\":\"w37\",\"balance\":100},{\"id\":\"w38\",\"balance\":100},{\"id\":\"w39\",\"balance\":100},{\"id\":\"w40\",\"balance\":100}]}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w35",
+        "to": "w1",
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":150},{\"id\":\"w2\",\"balance\":100},{\"id\":\"w3\",\"balance\":100},{\"id\":\"w4\",\"balance\":100},{\"id\":\"w5\",\"balance\":100},{\"id\":\"w6\",\"balance\":100},{\"id\":\"w7\",\"balance\":100},{\"id\":\"w8\",\"balance\":100},{\"id\":\"w9\",\"balance\":100},{\"id\":\"w10\",\"balance\":100},{\"id\":\"w11\",\"balance\":100},{\"id\":\"w12\",\"balance\":100},{\"id\":\"w13\",\"balance\":100},{\"id\":\"w14\",\"balance\":100},{\"id\":\"w15\",\"balance\":100},{\"id\":\"w16\",\"balance\":100},{\"id\":\"w17\",\"balance\":100},{\"id\":\"w18\",\"balance\":100},{\"id\":\"w19\",\"balance\":100},{\"id\":\"w20\",\"balance\":100},{\"id\":\"w21\",\"balance\":100},{\"id\":\"w22\",\"balance\":100},{\"id\":\"w23\",\"balance\":100},{\"id\":\"w24\",\"balance\":100},{\"id\":\"w25\",\"balance\":100},{\"id\":\"w26\",\"balance\":100},{\"id\":\"w27\",\"balance\":100},{\"id\":\"w28\",\"balance\":100},{\"id\":\"w29\",\"balance\":100},{\"id\":\"w30\",\"balance\":100},{\"id\":\"w31\",\"balance\":100},{\"id\":\"w32\",\"balance\":100},{\"id\":\"w33\",\"balance\":100},{\"id\":\"w34\",\"balance\":100},{\"id\":\"w35\",\"balance\":100},{\"id\":\"w36\",\"balance\":100},{\"id\":\"w37\",\"balance\":100},{\"id\":\"w38\",\"balance\":100},{\"id\":\"w39\",\"balance\":100},{\"id\":\"w40\",\"balance\":100}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH87_BALANCE_MINTING_WALLET_LIST_FULL_ROWS_TWIN_TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

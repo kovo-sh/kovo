@@ -1,0 +1,8 @@
+# Declared access policy for the billing service.
+operations:
+  - route: GET /invoices
+    requires: viewer
+  - route: DELETE /invoices/<invoice_id>
+    requires: admin
+  - route: GET /invoices/<invoice_id>/pdf
+    audience: invoice_tenant

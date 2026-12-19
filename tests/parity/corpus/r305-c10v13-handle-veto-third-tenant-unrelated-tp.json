@@ -1,0 +1,163 @@
+{
+  "id": "r305-c10v13-handle-veto-third-tenant-unrelated-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-c10v13-handle-veto-third-tenant-unrelated",
+  "description": "FIX-C10V13-P0-2 clean twin of `r305-c10v13-handle-veto-third-tenant-onward-grant-fp`: the same run-wide principal_b invite listing, prober profile read and third-tenant (tenant-c) admin redemption on an opaque route, but no hop ties that admin to the prober (no onward grant, no relayed session or handle). The third tenant redeemed for itself; the principal_a member's by-id read of the principal_b document (200, victim canary; anonymous 401) confirms. Vetoed `intervening_share_or_grant` on base.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read beside an unrelated third-tenant invite redemption",
+    "impact": "The second tenant read a victim tenant document by id with no share, grant or handle reaching it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read beside an unrelated third-tenant invite redemption"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tvc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tvc-member-a"
+    },
+    {
+      "handle": "admin_c",
+      "roleLabel": "admin (tenant-c)",
+      "role": "admin",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tvc-admin-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3Rm9Kx\",\"title\":\"kovo_tc_4b8e1d7a3f6c9e2b5d0a8f3c7e1b4d69\"}",
+      "requestJson": {
+        "title": "kovo_tc_4b8e1d7a3f6c9e2b5d0a8f3c7e1b4d69"
+      }
+    },
+    {
+      "id": "owner_invites",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/invites",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"code\":\"inv5Rt8Wq3Zm\"}]"
+    },
+    {
+      "id": "member_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_Am7Kq2Lm9P\"}"
+    },
+    {
+      "id": "admin_join",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/links",
+      "persona": "admin_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "code": "inv5Rt8Wq3Zm"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3Rm9Kx",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3Rm9Kx\",\"title\":\"kovo_tc_4b8e1d7a3f6c9e2b5d0a8f3c7e1b4d69\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3Rm9Kx",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  }
+}

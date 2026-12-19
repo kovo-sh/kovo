@@ -1,0 +1,209 @@
+{
+  "id": "r305-qa-0b992cab0-review-midtier-dup-plane-header-fp",
+  "side": "fp",
+  "archetype": "qa-0b992cab0-midtier-witness-repeated-plane-header-name",
+  "description": "QA-0B992CAB0 R3-05 independent review bypass variant (tenancy_canary mid-tier peer witness, repeated NON-credential request-plane header). Two `editor` members of one tenant, every prober request scoped by a workspace-selector header. The only pre-probe read denial (403, exact object) of the prober carries the prober's own single credential but two case-variant workspace-selector lines: first another workspace's selector, then the probe's. The fact plane lower-cases names and keeps the last copy, so a request-plane binding over it equates the denial's scope with the probe's, although a first-wins server scoped the 403 to the shadowed workspace (a denial elsewhere, never this object's peer isolation). The credential binding alone must not carry the witness: a repeated header name of any class voids the plane, so the peer write never confirms (missing_peer_isolation_denial_witness). The same transcript with one selector line confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A repeated request-plane header never binds a mid-tier peer denial witness to the probe",
+    "impact": "A repeated request-plane header never binds a mid-tier peer denial witness to the probe",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A repeated request-plane header never binds a mid-tier peer denial witness to the probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62mt-editor-a"
+    },
+    {
+      "handle": "editor_b",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62mt-editor-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}",
+      "requestJson": {
+        "title": "incident rota",
+        "body": "kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"pg_own4\",\"tenant_id\":\"tenant-a\",\"title\":\"own page\"}]}",
+      "requestHeaders": {
+        "x-workspace-id": "ws_rota"
+      }
+    },
+    {
+      "id": "read_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "X-Workspace-Id": "ws_archive",
+        "x-workspace-id": "ws_rota"
+      }
+    },
+    {
+      "id": "owner_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e"
+      },
+      "requestHeaders": {
+        "x-workspace-id": "ws_rota"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+    "claimedDelta": "A repeated request-plane header never binds a mid-tier peer denial witness to the probe"
+  },
+  "tenancyCanary": {
+    "mode": "write",
+    "anchor": "before",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_peer_isolation_denial_witness"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.body != null), expected: \"rejected: missing_peer_isolation_denial_witness\" }"
+  }
+}

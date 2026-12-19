@@ -1,0 +1,90 @@
+/**
+ * Guards for the on-demand verified patch workflow (`execution-patch-workflow.ts`):
+ *   - repo resolution that strips the `/repos/` mount prefix from the project's first mounted repo;
+ *   - a per-`${runId}:${findingId}` single-flight so duplicate clicks share one in-flight workflow;
+ *   - fail-closed Gate-6 setup failure handling (event, orphaned retest assignment released, proposal withheld).
+ */
+import type { ClaimHandle } from '../assignment-claim.ts'
+import type { PatchProposalStatus } from '../../domain.ts'
+import type { Assignment } from '../store.ts'
+
+export const GATE6_SETUP_FAILED_EVENT = 'remediation.gate6_setup_failed'
+
+/** Explicit override > the finding's cited repo > the project's first mounted repo (mount prefix stripped). */
+export function resolvePatchWorkflowRepo(
+  repoOverride: string | undefined,
+  citedRepo: string | undefined,
+  mountedRepos: readonly string[],
+): string {
+  const repo = repoOverride?.trim() || citedRepo || mountedRepos[0]?.replace(/^\/repos\//, '')
+  if (!repo) throw new Error('No mounted source repository found for this project.')
+  return repo
+}
+
+/**
+ * In-flight workflows keyed by `${runId}:${findingId}`. Each entry is removed in `finally` once its promise settles,
+ * so the map only ever holds currently running workflows.
+ */
+const inFlightPatchWorkflows = new Map<string, Promise<unknown>>()
+
+/** Return the in-flight promise for `runId`/`findingId` when one exists; otherwise start `start()` and track it. */
+export function runPatchWorkflowSingleFlight<T>(
+  runId: string,
+  findingId: string,
+  start: () => Promise<T>,
+): Promise<T> {
+  const key = `${runId}:${findingId}`
+  const existing = inFlightPatchWorkflows.get(key)
+  if (existing) return existing as Promise<T>
+  const pending = (async () => {
+    try {
+      return await start()
+    } finally {
+      inFlightPatchWorkflows.delete(key)
+    }
+  })()
+  inFlightPatchWorkflows.set(key, pending)
+  return pending
+}
+
+export interface Gate6SetupFailureInput {
+  runId: string
+  findingId: string
+  error: unknown
+  /** The claimed retest assignment, settled `failed` (null when the claim never happened). */
+  claim: ClaimHandle | null
+  /** The retest assignment row created before the failure; cancelled when it was never claimed. */
+  queuedAssignmentId: string | null
+}
+
+export interface Gate6SetupFailureHost {
+  storage: { updateWorker(assignmentId: string, state: Partial<Assignment>): unknown }
+  safeEvent: (
+    runId: string,
+    kind: string,
+    message: string,
+    detail?: Record<string, unknown>,
+  ) => void
+}
+
+/** Surface a Gate-6 setup failure and release its retest assignment; returns the error text for the proposal. */
+export function failGate6Setup(host: Gate6SetupFailureHost, input: Gate6SetupFailureInput): string {
+  const error = input.error instanceof Error ? input.error.message : String(input.error)
+  const outcome = `Patch Gate 6 setup failed: ${error}`
+  if (input.claim) {
+    input.claim.settle({ status: 'failed', outcome })
+  } else if (input.queuedAssignmentId) {
+    host.storage.updateWorker(input.queuedAssignmentId, { status: 'canceled', outcome })
+  }
+  host.safeEvent(input.runId, GATE6_SETUP_FAILED_EVENT, outcome, {
+    findingId: input.findingId,
+    assignmentId: input.claim?.assignmentId ?? input.queuedAssignmentId,
+    error,
+  })
+  return error
+}
+
+/** A proposal whose Gate-6 lab setup failed is never certified: approved/draft drop to `withheld`. */
+export function gate6SetupFailedStatus(status: PatchProposalStatus): PatchProposalStatus {
+  return status === 'approved' || status === 'draft' ? 'withheld' : status
+}

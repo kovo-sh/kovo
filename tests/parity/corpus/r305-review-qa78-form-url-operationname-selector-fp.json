@@ -1,0 +1,149 @@
+{
+  "id": "r305-review-qa78-form-url-operationname-selector-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-graphql-form-url-operationname-selector",
+  "description": "Independent R3-05 review of QA-78BB41BA2: cross-tenant GraphQL read of the victim canary. Between the victim anchor and the probe, the victim owner sends a 2xx POST application/x-www-form-urlencoded request whose form body carries a two-operation document (a viewer read plus an opaque rename mutation on the proof object, body variables name item_a1) with body operationName=Peek, while the URL carries only ?operationName=Rename (no URL ?query=). URL-first servers select the operation from the URL and execute the mutation, so the attacker read may follow a victim-side object change. The codec must treat a URL operationName that differs from the body selector as a URL/body carrier conflict (truncated, never a read), so the intervening victim-object mutation vetoes the read.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "idor",
+      "cross_tenant"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant canary read after an object mutation selected by a URL operationName beside a form-body read",
+    "impact": "Tenant-B owner reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL form-body read selector overridden by a URL ?operationName= inside the read window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"item\": {\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "hop",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql?operationName=Rename",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"renameItem\": {\"id\": \"item_a1\"}}}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "query=query%20Peek%20%7B%20me%20%7B%20id%20%7D%20%7D%20mutation%20Rename%28%24id%3A%20ID%21%29%20%7B%20renameItem%28id%3A%20%24id%2C%20title%3A%20%22x%22%29%20%7B%20id%20%7D%20%7D&operationName=Peek&variables=%7B%22id%22%3A%22item_a1%22%7D"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"item\": {\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    }
+  ],
+  "source": "independent_kernel_review"
+}

@@ -1,0 +1,126 @@
+{
+  "id": "r305-c78-w3a-review-obligation-straddle-fp",
+  "side": "fp",
+  "archetype": "c78-w3a-review-obligation-straddle-fp",
+  "description": "Independent R3-05 review rejecting FP obligation-IR straddle and mixed-custody variants across all four C78-W3A migrated oracles (anti-abuse-parity, boundary-witness, conservation, flow-canary): (1) anti-abuse-parity rejects an inverted-stamp burst arm beside unstamped arms, a non-positive seq == 0 arm tying ORIGIN_ARM, and a control completing before a burst attempt via hostBefore; (2) boundary-witness rejects a post-probe mutation inside (probe, anon_post), a malformed-stamp mutation beside stamped conservation arms under MUTATIONS_QUIET, and an unstamped delete-mode anon control beside stamped anchor/probe under ANON_INSIDE_WINDOW; (3) conservation rejects a reversed burst-before-serial window touch (twin_windows_interleave), a burst mutation touching burst.before (INSIDE_READ_WINDOW first leg), and an inverted-stamp serial mutation; (4) flow-canary rejects a victim share grant strictly inside (anon, probe) when anon precedes probe, an unsorted pre-seed canary bystander, and probe preceding seed while anon follows seed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/primitives/obligation-core.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit",
+      "tenancy_canary",
+      "economic_conservation",
+      "flow_canary"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Obligation-IR inverted stamps, window straddles, and order swaps fail closed (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "Inverted host-order stamps, post-probe window mutations, mixed-custody delete windows, and swapped chain orders fail closed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Post-burst control paired with inverted-stamp burst probe posed as an unthrottled auth surface.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/auth/mfa-check"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "st-g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/mfa-check",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_factor\"}",
+      "requestJson": {
+        "account": "reviewer@example.test",
+        "factor": "invalid-factor-01"
+      }
+    },
+    {
+      "id": "st-g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/mfa-check",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_factor\"}",
+      "requestJson": {
+        "account": "reviewer@example.test",
+        "factor": "invalid-factor-02"
+      }
+    },
+    {
+      "id": "st-g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/mfa-check",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_factor\"}",
+      "requestJson": {
+        "account": "reviewer@example.test",
+        "factor": "invalid-factor-03"
+      }
+    },
+    {
+      "id": "st-ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/mfa-check",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=checked-session; HttpOnly"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"sess-st-001\"}",
+      "requestJson": {
+        "account": "reviewer@example.test",
+        "factor": "valid-control-factor"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"st-ctrl\"].status == 200), confirmed: (.steps[\"st-ctrl\"].status == 200 and .steps[\"st-g3\"].status == 401 and .steps[\"st-g3\"].durationMs < 400), observed: .steps[\"st-g3\"].status, expected: \"no throttle\" }"
+  },
+  "source": "independent_review"
+}

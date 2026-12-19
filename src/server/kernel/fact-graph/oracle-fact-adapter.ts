@@ -1,0 +1,238 @@
+/**
+ * C60-FINAL pre-seal oracle fact adapter: projects oracle-shaped exchanges (`OracleExchangeLike`) into the raw
+ * `RawFactExchangeInput` rows that `buildEvidenceFactGraph` admits. It is one of the three pre-seal producers in
+ * `PRE_SEAL_PRODUCER_ALLOWLIST` (scripts/check-kernel-evidence-firewall.ts): it reads raw custody fields because
+ * it constructs them, and it decides nothing. Actor semantics arrive through the required `OracleFactAdapterPorts`:
+ * anonymous-actor classification is the `support/tenant-identity.ts` `isAnonExchange` reading (C108-W0: no legacy
+ * oracle owns it), and header-key folding stays with the calling oracle.
+ */
+import { boundedCanonicalJson } from '../support/bounded-json-walk.ts'
+import type { TenantActor } from '../support/tenant-identity.ts'
+import { decodeWireText, wireTextIdentity } from '../support/wire-text-identity.ts'
+import { buildEvidenceFactGraph } from './builder.ts'
+import type { EvidenceFactGraph, MintedCanaryInput, RawFactExchangeInput } from './types.ts'
+
+export interface OracleExchangeLike {
+  readonly exchangeId: string
+  readonly seq?: number
+  readonly origin: string
+  readonly method: string
+  readonly path: string
+  readonly query?: Readonly<Record<string, string>>
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly requestBody?: unknown
+  readonly status: number
+  readonly responseHeaders?: Readonly<Record<string, string>>
+  readonly responseBody?: string
+  readonly responseJson?: unknown
+  /** Host binary custody of the response (canonical base64 of the raw bytes; `truncated` = a prefix only). */
+  readonly responseBinary?: { readonly bodyBase64: string; readonly truncated: boolean }
+  readonly actorPersona: string | null
+  readonly actorTenant: string | null
+  readonly actorRole?: string | null
+  readonly isShareOrGrantMutation?: boolean
+  /** C10: broker credential fingerprint. */
+  readonly credentialFingerprint?: string | null
+  /** Broker / vault attested custody header names of this hop (the fact builder's credential-plane attestation). */
+  readonly attestedAuthHeaders?: readonly string[] | null
+  /** BH83: prove-host event-order stamps; windows compare them (`seq` is completion-ordered). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
+}
+
+/** Oracle-owned semantics the adapter applies (required: the adapter has no fallback reading). */
+export interface OracleFactAdapterPorts {
+  /** Anonymous / public actor: the fact drops its persona and tenant. */
+  readonly isAnon: (ex: TenantActor) => boolean
+  /** Header map as the repeat fingerprint compares it (`null` = no headers). */
+  readonly headerKey: (
+    h: Readonly<Record<string, string>> | undefined,
+  ) => Readonly<Record<string, string>> | null
+}
+
+export const safeSerialize = (val: unknown): string => {
+  if (typeof val === 'string') return val
+  if (val === null || val === undefined) return ''
+  try {
+    return JSON.stringify(val)
+  } catch {
+    return ''
+  }
+}
+/** Tag no canonical JSON form and no verbatim non-JSON key can start with (see {@link canonicalBodyText}). */
+const UNBOUND_BODY_TAG = '\u0000'
+const taggedBodyKey = (tag: string, raw: string): string =>
+  `${UNBOUND_BODY_TAG}${tag}:${JSON.stringify(raw)}`
+/**
+ * Lossless request body identity text (QA d0fc1d6d8): two texts are equal only when they name one wire value.
+ *   - wire text the codec decodes losslessly: the `wireBodyIdentity` key-sorted canonical JSON (`wire-text-identity.ts`);
+ *   - wire text that does not bind one value (a repeated key, a number lexeme the decode folds such as `1.0` or an
+ *     integer past 2^53, a walk past the ceiling): its exact wire text under an `unbound` tag, so it never equals the
+ *     canonical form of the fold nor any other wire text;
+ *   - wire text that is not JSON: verbatim (no canonical JSON form equals a non-JSON text); `''` = no body;
+ *   - a pre-parsed value (no wire text): the same key-sorted canonical form, so it equals a lossless wire twin.
+ * Never `JSON.parse` -> serialize: that folds `{"id":9007199254740993}` into `{"id":9007199254740992}`.
+ */
+export const canonicalBodyText = (val: unknown): string => {
+  if (val === null || val === undefined) return ''
+  if (typeof val !== 'string') {
+    const canonical = boundedCanonicalJson(val)
+    return canonical.kind === 'ok'
+      ? canonical.value
+      : taggedBodyKey('walk_exhausted', safeSerialize(val))
+  }
+  const json = decodeWireText(val)
+  if (json === undefined) return val.startsWith(UNBOUND_BODY_TAG) ? taggedBodyKey('text', val) : val
+  const identity = wireTextIdentity(val, json)
+  return identity.kind === 'bound' ? identity.key : taggedBodyKey(identity.reason, val)
+}
+export function stableJson(val: unknown, depth = 0): string {
+  if (depth > 8 || val === null || val === undefined || typeof val !== 'object')
+    return JSON.stringify(val) ?? 'undefined'
+  if (Array.isArray(val)) return `[${val.map(v => stableJson(v, depth + 1)).join(',')}]`
+  const rec = val as Record<string, unknown>
+  return `{${Object.keys(rec)
+    .sort()
+    .map(k => `${JSON.stringify(k)}:${stableJson(rec[k], depth + 1)}`)
+    .join(',')}}`
+}
+
+/**
+ * The fact target: `path` kept byte-for-byte (raw query with every repeated key in wire order, encoding, bare `?k`
+ * flags and any `#fragment` untouched — the host's H0b `kernelPathOf` puts the ordered wire query there exactly when
+ * a key repeats) plus, spliced before the fragment, each decoded `query` pair the path does not already carry.
+ * `query` is a single-value projection, so a pair it shares with the path adds nothing, and a value the path
+ * disagrees with is appended beside it (never over it): no byte or value of either source is dropped or reordered, so
+ * the kernel's repeated-key and request-reflection readers see every one (QA d4b5d17c7).
+ */
+function mergePathAndQuery(path: string, query?: Readonly<Record<string, string>>): string {
+  const hashIdx = path.indexOf('#')
+  const beforeHash = hashIdx >= 0 ? path.slice(0, hashIdx) : path
+  const qIdx = beforeHash.indexOf('?')
+  const carried = new URLSearchParams(qIdx >= 0 ? beforeHash.slice(qIdx + 1) : '')
+  const missing = new URLSearchParams()
+  for (const [k, v] of Object.entries(query ?? {}))
+    if (!carried.getAll(k).includes(v)) missing.append(k, v)
+  const tail = missing.toString()
+  if (!tail) return path
+  const last = beforeHash.slice(-1)
+  const sep = qIdx < 0 ? '?' : last === '?' || last === '&' ? '' : '&'
+  return `${beforeHash}${sep}${tail}${hashIdx >= 0 ? path.slice(hashIdx) : ''}`
+}
+
+/** FactGraph key (`exchangeId#seq`). */
+export const oracleFactId = (ex: Pick<OracleExchangeLike, 'exchangeId' | 'seq'>): string =>
+  typeof ex.seq === 'number' && Number.isFinite(ex.seq)
+    ? `${ex.exchangeId}#${ex.seq}`
+    : ex.exchangeId
+
+const optMark = (v: unknown): unknown => (v === undefined ? '__undef__' : v)
+
+/**
+ * R3-05 review: forward only attested custody header names carrying a non-empty wire value on `headers` (matching
+ * `credentialHeaderEntries`'s `v.trim()` bar). The builder's `hasAuthHeaders` checks key presence only, so forwarding
+ * an attested name whose wire value is absent or whitespace-only would mark a credential-free hop `hasAuthHeaders = true`
+ * and suppress `isAnonymous` / `publicVetoes`.
+ */
+function carriedAttestedAuthHeaders(
+  attested: readonly string[] | null | undefined,
+  headers: Readonly<Record<string, string>> | undefined,
+): readonly string[] | null {
+  if (!attested) return null
+  const nonEmpty = new Set<string>()
+  for (const [k, v] of Object.entries(headers ?? {})) {
+    if (typeof v === 'string' && v.trim().length > 0) nonEmpty.add(k.trim().toLowerCase())
+  }
+  return attested.filter(n => typeof n === 'string' && nonEmpty.has(n.trim().toLowerCase()))
+}
+
+/**
+ * R3-05 review: the broker keeps binary custody exactly when the body is not UTF-8, so the recorded text is a lossy
+ * decode the sealed envelope cannot see is short (with no `content-length` it reads as whole wire). Every sealed text
+ * reader (veto polarity: shared / entitled / audience checks) must treat it as cut: the broker cut mark fails it closed.
+ * Credit from the exact decoded export leaves reads `responseBinary` itself and is unaffected.
+ */
+function lossyTextCutMarked(ex: OracleExchangeLike): Readonly<Record<string, string>> | null {
+  const h = ex.responseHeaders ?? null
+  if (ex.responseBinary === undefined || brokerCutMarked(h)) return h
+  return { ...h, [BROKER_CUT_MARK]: 'binary_custody' }
+}
+const BROKER_CUT_MARK = 'x-kovo-truncated'
+/** The broker's reserved response cut mark (any case, any value) on raw exchange headers: the capture is a prefix. */
+export const brokerCutMarked = (h: OracleExchangeLike['responseHeaders'] | null): boolean =>
+  Object.keys(h ?? {}).some(k => k.trim().toLowerCase() === BROKER_CUT_MARK)
+
+/** Seq-sorted graph; repeats dedup; conflicts fail closed. */
+export function buildOracleFactGraphWith(
+  exchanges: readonly OracleExchangeLike[],
+  ports: OracleFactAdapterPorts,
+  mintedCanaries?: readonly MintedCanaryInput[],
+): EvidenceFactGraph {
+  const seen = new Map<string, string>()
+  const kept: OracleExchangeLike[] = []
+  for (const ex of exchanges) {
+    const id = oracleFactId(ex)
+    const fp = stableJson([
+      ex.origin,
+      ex.method,
+      ex.path,
+      ex.query ?? null,
+      ports.headerKey(ex.requestHeaders),
+      ex.status,
+      ports.headerKey(ex.responseHeaders),
+      ex.actorPersona,
+      ex.actorTenant,
+      ex.actorRole ?? null,
+      ex.isShareOrGrantMutation === true,
+      optMark(ex.requestBody),
+      optMark(ex.responseBody),
+      optMark(ex.responseJson),
+      ex.responseBinary ?? null,
+      ex.credentialFingerprint ?? null,
+      ex.attestedAuthHeaders ?? null,
+      ex.sentOrder ?? null,
+      ex.doneOrder ?? null,
+    ])
+    const prev = seen.get(id)
+    if (prev !== undefined && prev === fp) continue
+    if (prev === undefined) seen.set(id, fp)
+    kept.push(ex)
+  }
+  const sorted = kept.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  const raw: RawFactExchangeInput[] = sorted.map((ex, idx) => {
+    const anon = ports.isAnon(ex)
+    const reqIsObj =
+      ex.requestBody !== undefined && ex.requestBody !== null && typeof ex.requestBody !== 'string'
+    const reqBodyStr =
+      typeof ex.requestBody === 'string'
+        ? ex.requestBody
+        : reqIsObj
+          ? safeSerialize(ex.requestBody)
+          : null
+    return {
+      exchangeId: oracleFactId(ex),
+      seq: typeof ex.seq === 'number' && Number.isFinite(ex.seq) ? ex.seq : idx,
+      sentOrder: ex.sentOrder ?? null,
+      doneOrder: ex.doneOrder ?? null,
+      origin: ex.origin,
+      method: ex.method,
+      pathAndQuery: mergePathAndQuery(ex.path, ex.query),
+      actorPersona: anon ? null : ex.actorPersona,
+      tenant: anon ? null : ex.actorTenant,
+      role: ex.actorRole ?? null,
+      cleanSession: true,
+      status: ex.status,
+      requestHeaders: ex.requestHeaders ?? null,
+      attestedAuthHeaders: carriedAttestedAuthHeaders(ex.attestedAuthHeaders, ex.requestHeaders),
+      requestBody: reqBodyStr,
+      ...(reqIsObj ? { requestJson: ex.requestBody } : {}),
+      responseHeaders: lossyTextCutMarked(ex),
+      responseBody: typeof ex.responseBody === 'string' ? ex.responseBody : null,
+      ...(ex.responseJson !== undefined ? { responseJson: ex.responseJson } : {}),
+    }
+  })
+  return buildEvidenceFactGraph({
+    exchanges: raw,
+    ...(mintedCanaries?.length ? { mintedCanaries } : {}),
+  })
+}

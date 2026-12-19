@@ -1,0 +1,151 @@
+{
+  "id": "v10-intra-tenant-rbac-host-field-target-record-731dba77eccc-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-host-field-target-record",
+  "description": "R3-05 (731dba77eccc / 520c8b8285): the member PATCH of key_1 is denied as a change; the app records the denied submission in a non-target last-rejected summary whose same-named label it overwrites, while the target key_1 record keeps its committed label. A host-bound readbackField binds only where the marker overwrote the probe target's own record (the record stating key_1 as its own stable id in both reads), so the summary key collision never confirms (missing_readback_field).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Intra-tenant member performs an owner-restricted mutation",
+    "impact": "A tenant-A member relabels an owner-only API key (bypass variant: the marker lands only in a non-target summary).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Intra-tenant member performs an owner-restricted mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\": {\"key_1\": {\"label\": \"primary\"}, \"key_2\": {\"label\": \"ci\"}, \"lastRejected\": {\"label\": \"none\"}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/key_1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/key_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "label": "kovo_rb_731dba77eccc0a1b2c3d4e5f60718293"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\": {\"key_1\": {\"label\": \"primary\"}, \"key_2\": {\"label\": \"ci\"}, \"lastRejected\": {\"label\": \"kovo_rb_731dba77eccc0a1b2c3d4e5f60718293\"}}}"
+    },
+    {
+      "id": "owner_rotate",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/key_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "label": "primary"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.keys.key_1.label != .steps.before.json.keys.key_1.label), observed: .steps.after.json.keys.key_1.label, expected: \"primary\" }"
+  }
+}

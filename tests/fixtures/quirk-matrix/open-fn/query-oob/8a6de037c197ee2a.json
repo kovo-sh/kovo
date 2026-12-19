@@ -1,0 +1,10 @@
+{
+  "defect": "sqli-boolean",
+  "shard": "query-oob",
+  "status": {
+    "bucket": "false_arm_unstable",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:false_arm_unstable",
+  "wire": "Q13=compound-fk-shadow,Q14=br,Q19=429-retry-after"
+}

@@ -1,0 +1,125 @@
+{
+  "id": "r305-pmr-e9ae-attacker-header-served-scope-fk-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "PMR-E9AED9593BE3 (R2) custody gate, header channel: after the victim create mints `workspace_id` server-side, the prober's own 2xx session read returns that value only in a response header (`set-cookie`), i.e. the server bound the container to the prober's session. The custody gate must treat the whole response (headers included) as returned to a non-victim, so the FK never binds. Pre-fix kernel rejected via key vocabulary; must reject `probe_target_object_mismatch`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A nested FK served to the prober in a response header never binds the victim object",
+    "impact": "Reading a container the server bound to the prober's own session is no cross-tenant object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A nested FK served to the prober in a response header never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"workspace_id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f\"}",
+      "requestJson": {
+        "media_type": "movie",
+        "notes": "kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f"
+      }
+    },
+    {
+      "id": "att_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/session",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "ws=mx7f3a2c; Path=/; HttpOnly"
+      },
+      "body": "{\"name\": \"b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace_id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

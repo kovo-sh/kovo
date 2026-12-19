@@ -1,0 +1,10 @@
+{
+  "defect": "strict-read",
+  "shard": "idiom",
+  "status": {
+    "bucket": "probe_target_object_mismatch",
+    "kind": "tdd_target"
+  },
+  "ticket": "IDIOM-FRONTIER:Q23=slug-suffix",
+  "wire": "Q23=slug-suffix"
+}

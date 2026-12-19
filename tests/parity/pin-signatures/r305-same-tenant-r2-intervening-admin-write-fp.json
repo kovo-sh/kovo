@@ -1,0 +1,4 @@
+{
+  "id": "r305-same-tenant-r2-intervening-admin-write-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

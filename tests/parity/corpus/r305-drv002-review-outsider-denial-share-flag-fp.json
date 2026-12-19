@@ -1,0 +1,164 @@
+{
+  "id": "r305-drv002-review-outsider-denial-share-flag-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-drv002-outsider-wire-refute",
+  "description": "R3-05 independent-review rejecting FP pin (DRV002-TENANCY-VISIBILITY-WIRE-REFUTE). Cross-tenant read: the tenant-A owner creates a folder and the server reports a share-stem boolean the owner never sent (`is_shared: true`: the folder is shared with a recipient set the record does not list). Before the probe, an anonymous read of the folder gets 401, and a THIRD-tenant member replays the probe's exact read and gets 403, then reads its own folders with 2xx (live session). The tenant-B member then reads the folder and gets it. The DRV002 outsider witness refuted every unsent anchor boolean, so the share flag was stripped and the lexical shared-anchor veto dropped. A third-party denial only shows the folder is not open to every signed-in user; it cannot rule out that tenant B is one of the unlisted share recipients (I3, pmr-6a621b81fdb4). Share, guest, invite, grant, collab and link-stem flags, and peer (same-tenant) rounds, therefore stay under the lexical veto, and this rejects with `victim_anchor_public_or_shared`. Clean twin: a server-defaulted recipient-free `is_restricted: false` under the same controls confirms (tests/kernel-tenancy-visibility-outsider-refute.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third-tenant denial does not refute a server-reported share flag",
+    "impact": "The folder is shared with recipients the record does not list, so the prober's read may be authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third-tenant denial does not refute a server-reported share flag"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002r-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002r-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002r-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q7w2\",\"title\":\"kovo_tc_9d3f1b7a2e6c8d4f0a5b3e1c7d9f2a6b\",\"is_shared\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_9d3f1b7a2e6c8d4f0a5b3e1c7d9f2a6b"
+      }
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    },
+    {
+      "id": "pre_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}"
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"fd_z8m4\",\"title\":\"own folder\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q7w2\",\"title\":\"kovo_tc_9d3f1b7a2e6c8d4f0a5b3e1c7d9f2a6b\",\"is_shared\":true}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.is_shared == true), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

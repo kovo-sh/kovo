@@ -1,0 +1,235 @@
+/**
+ * Exclusive tenant roots of the lab-startup DB plant (`layer: runtime`, `lab-db-plant-identity.ts` sibling): the
+ * single-tenant ancestor rows a persona's identity row belongs to, proven from the declared FK graph and the personas'
+ * own declared tenants only (never a table or column name):
+ *   - a candidate root table `T` is any single-PK table reached from the identity table by declared hops: hop 1 is an
+ *     outbound FK of the identity row, or a table `J` holding an FK to the identity table and one to `T` (membership);
+ *     hop n+1 is an outbound FK of a row reached at hop n (breadth-first: a persona reaches each table at ONE depth, the
+ *     first, so a self-referencing or cyclic FK graph never re-enters a table and the walk ends with the rows);
+ *   - `T` is a proven tenant-root table only when the personas holding exactly one `T` row span >= 2 declared tenants,
+ *     every same-tenant pair holds the same row and every cross-tenant pair a disjoint one (a lookup row two tenants
+ *     share, or a split tenant, disproves the whole table: nothing is ever planted under it);
+ *   - a hop-1 root row is promoted for each of its holders; a multi-hop root row only for a persona with a same-tenant
+ *     agreement witness: >= 2 personas of its declared tenant holding that same row (a tenant's lone persona, or a
+ *     tenant-less one, stays at hop 1);
+ *   - a persona holding >= 2 rows of a proven root table is refused `shared` (its identity spans tenants);
+ *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
+ */
+import type {
+  DbForeignKey,
+  DbPlant,
+  DbRowRef,
+  DbRowSelect,
+  DbRowSelectOutcome,
+  DbSchemaGraph,
+  DbTableSchema,
+} from './db-plant.ts'
+import type { LabPlantPersona } from './lab-db-plant-startup.ts'
+
+/** One persona whose identity row resolved. */
+export interface TenantRootWalkInput {
+  readonly persona: LabPlantPersona
+  readonly row: DbRowRef
+}
+
+/** A persona's proven exclusive tenant-root rows (possibly none), or its identity spanning several root rows. */
+export type TenantRootOutcome =
+  | { readonly kind: 'roots'; readonly roots: readonly DbRowRef[] }
+  | { readonly kind: 'shared' }
+
+/** One declared hop from an identity table to a candidate root table. */
+type RootPath =
+  | { readonly kind: 'outbound'; readonly fk: DbForeignKey }
+  | {
+      readonly kind: 'membership'
+      readonly via: string
+      readonly from: DbForeignKey
+      readonly to: readonly DbForeignKey[]
+    }
+
+const singlePk = (t: DbTableSchema | undefined): string | null =>
+  t !== undefined && t.primaryKey.length === 1 ? t.primaryKey[0]! : null
+
+/** Every one-hop path from `identityTable` to a single-PK table other than itself (catalog order is sorted). */
+function rootPaths(graph: DbSchemaGraph, identityTable: string): RootPath[] {
+  const isRoot = (table: string, via: string | null): boolean =>
+    table !== identityTable && table !== via && singlePk(graph.tables.get(table)) !== null
+  const paths: RootPath[] = []
+  for (const fk of graph.tables.get(identityTable)?.foreignKeys ?? [])
+    if (isRoot(fk.refTable, null)) paths.push({ kind: 'outbound', fk })
+  for (const [via, t] of [...graph.tables].sort(([a], [b]) => a.localeCompare(b))) {
+    if (via === identityTable) continue
+    const to = t.foreignKeys.filter(f => isRoot(f.refTable, via))
+    if (to.length === 0) continue
+    for (const from of t.foreignKeys.filter(f => f.refTable === identityTable))
+      paths.push({ kind: 'membership', via, from, to })
+  }
+  return paths
+}
+
+/** Collects selects with their consumers and runs them as ONE batched `selectRows` call. */
+class SelectBatch {
+  private readonly reqs: DbRowSelect[] = []
+  private readonly sinks: ((rows: readonly (readonly (string | null)[])[]) => void)[] = []
+
+  add(req: DbRowSelect, sink: (rows: readonly (readonly (string | null)[])[]) => void): void {
+    this.reqs.push(req)
+    this.sinks.push(sink)
+  }
+
+  async run(plant: DbPlant, signal: AbortSignal): Promise<void> {
+    if (this.reqs.length === 0) return
+    const outcomes = await plant.selectRows(this.reqs, signal)
+    for (const [at, req] of this.reqs.entries()) this.sinks[at]!(rowsOf(outcomes[at], req))
+  }
+}
+
+/** Selected rows of a catalog-derived request; a refusal or a missing outcome is a host breach. */
+function rowsOf(
+  outcome: DbRowSelectOutcome | undefined,
+  req: DbRowSelect,
+): readonly (readonly (string | null)[])[] {
+  if (outcome === undefined) throw new Error(`lab db plant: ${req.table} root walk has no outcome`)
+  if (outcome.kind === 'refused')
+    throw new Error(`lab db plant: ${req.table} root walk refused (${outcome.reason})`)
+  return outcome.rows
+}
+
+/** The tenant equivalence key: a declared tenant, or the persona alone when it declares none. */
+const tenantKey = (p: LabPlantPersona): string =>
+  p.tenant === null ? JSON.stringify(['persona', p.handle]) : JSON.stringify(['tenant', p.tenant])
+
+/** A persona's reach into one candidate root table: the hop depth it first reached it at, and the keys reached there. */
+interface Reach {
+  readonly depth: number
+  readonly pks: Set<string>
+}
+
+/** One pending parent read: persona `at` following `fk` with `value` to a row at hop `depth`. */
+interface ParentHop {
+  readonly at: number
+  readonly fk: DbForeignKey
+  readonly value: string | null
+  readonly depth: number
+}
+
+/** Every resolved persona's exclusive tenant roots (aligned with `resolved`): one batched read per walk level. */
+export async function resolveTenantRoots(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  resolved: readonly TenantRootWalkInput[],
+  signal: AbortSignal,
+): Promise<TenantRootOutcome[]> {
+  const reached = resolved.map(() => new Map<string, Reach>())
+  /** Records `pk` of `table` at `depth`; true only when it is new at the table's (first) depth. */
+  const reach = (at: number, table: string, pk: string | null, depth: number): boolean => {
+    if (pk === null) return false
+    const known = reached[at]!.get(table)
+    if (known === undefined) {
+      reached[at]!.set(table, { depth, pks: new Set([pk]) })
+      return true
+    }
+    if (known.depth !== depth || known.pks.has(pk)) return false
+    known.pks.add(pk)
+    return true
+  }
+  /** Outbound FKs a reached row of `table` continues through: single-PK parents other than the identity table. */
+  const onward = (at: number, table: string): DbForeignKey[] =>
+    (graph.tables.get(table)?.foreignKeys ?? []).filter(
+      f =>
+        f.refTable !== resolved[at]!.row.table && singlePk(graph.tables.get(f.refTable)) !== null,
+    )
+  let pending: ParentHop[] = []
+  const pathsOf = new Map<string, RootPath[]>()
+  const hops = new SelectBatch()
+  const cells = new SelectBatch()
+  for (const [at, { row }] of resolved.entries()) {
+    const pk = singlePk(graph.tables.get(row.table))
+    const paths = pathsOf.get(row.table) ?? rootPaths(graph, row.table)
+    pathsOf.set(row.table, paths)
+    const [first, ...rest] = [
+      ...new Set(paths.map(p => (p.kind === 'outbound' ? p.fk.column : p.from.refColumn))),
+    ]
+    if (pk === null || first === undefined) continue
+    const req = { table: row.table, keyColumn: pk, key: row.pk, columns: [first, ...rest] } as const
+    cells.add(req, rows => {
+      // The identity row was resolved by primary key a moment ago: any other count fails the walk closed (no roots).
+      if (rows.length !== 1) return
+      const cell = (column: string): string | null => rows[0]![req.columns.indexOf(column)] ?? null
+      for (const path of paths) {
+        if (path.kind === 'outbound') {
+          pending.push({ at, fk: path.fk, value: cell(path.fk.column), depth: 1 })
+          continue
+        }
+        const value = cell(path.from.refColumn)
+        if (value === null) continue
+        const [to0, ...toRest] = path.to
+        const columns = [to0!.column, ...toRest.map(f => f.column)] as const
+        hops.add({ table: path.via, keyColumn: path.from.column, key: value, columns }, found => {
+          for (const hop of found)
+            for (const [i, fk] of path.to.entries())
+              pending.push({ at, fk, value: hop[i] ?? null, depth: 1 })
+        })
+      }
+    })
+  }
+  await cells.run(plant, signal)
+  await hops.run(plant, signal)
+  while (pending.length > 0) {
+    const level = pending
+    pending = []
+    const parents = new SelectBatch()
+    for (const { at, fk, value, depth } of level) {
+      const pk = singlePk(graph.tables.get(fk.refTable))
+      if (value === null || pk === null) continue
+      const next = onward(at, fk.refTable)
+      const columns = [pk, ...new Set(next.map(f => f.column))] as const
+      const req = { table: fk.refTable, keyColumn: fk.refColumn, key: value, columns } as const
+      parents.add(req, rows => {
+        for (const parent of rows) {
+          if (!reach(at, fk.refTable, parent[0] ?? null, depth)) continue
+          for (const up of next) {
+            const cell = parent[columns.indexOf(up.column)] ?? null
+            pending.push({ at, fk: up, value: cell, depth: depth + 1 })
+          }
+        }
+      })
+    }
+    await parents.run(plant, signal)
+  }
+  return classify(resolved, reached)
+}
+
+/** Proven root tables (see the module header), then each persona's anchors or its `shared` refusal. */
+function classify(
+  resolved: readonly TenantRootWalkInput[],
+  reached: readonly ReadonlyMap<string, Reach>[],
+): TenantRootOutcome[] {
+  const tables = [...new Set(reached.flatMap(m => [...m.keys()]))].sort()
+  const roots = resolved.map((): DbRowRef[] => [])
+  const shared = new Set<number>()
+  for (const table of tables) {
+    const single: { at: number; tenant: string; pk: string; depth: number }[] = []
+    for (const [at, { persona }] of resolved.entries()) {
+      const r = reached[at]!.get(table)
+      const [pk, ...more] = r?.pks ?? []
+      if (r !== undefined && pk !== undefined && more.length === 0)
+        single.push({ at, tenant: tenantKey(persona), pk, depth: r.depth })
+    }
+    if (new Set(single.map(s => s.tenant)).size < 2) continue
+    const exclusive = single.every(p =>
+      single.every(q => (p.tenant === q.tenant) === (p.pk === q.pk)),
+    )
+    if (!exclusive) continue
+    for (const { at, pk, depth } of single) {
+      const witnesses = single.filter(q => q.pk === pk && resolved[q.at]!.persona.tenant !== null)
+      if (depth === 1 || (resolved[at]!.persona.tenant !== null && witnesses.length >= 2))
+        roots[at]!.push({ table, pk })
+    }
+    for (const [at] of resolved.entries())
+      if ((reached[at]!.get(table)?.pks.size ?? 0) > 1) shared.add(at)
+  }
+  return resolved.map((_, at): TenantRootOutcome =>
+    shared.has(at) ? { kind: 'shared' } : { kind: 'roots', roots: roots[at]! },
+  )
+}

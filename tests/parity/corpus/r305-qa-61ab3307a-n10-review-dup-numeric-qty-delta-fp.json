@@ -1,0 +1,129 @@
+{
+  "id": "r305-qa-61ab3307a-n10-review-dup-numeric-qty-delta-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-duplicate-numeric-key-quantity-delta",
+  "description": "R3-05 review bypass pin (QA-61AB3307A-N10, state-witness observedStateFp / quantityMaskFp): a member PATCHes a foreign project's numeric owner field (clean same-request 403 control, then 200 {ok:true}). Pre-mutation GET reads owner=1; post-mutation GET repeats the numeric owner key (1 first, 2 last). Even when wireResponse rejects the repeated-key readback in isReadbackOnTerminalObject, observedStateFp and quantityMaskFp previously bypassed wireResponse and read the folded last-wins record, letting isAggregateQuantityDelta bind the ambiguous readback and confirm the composite receipt. Lossless wire decoding on both observedStateFp and quantityMaskFp fails closed. Twin: cbind2c-composite-post-mutation-readback-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write backed by repeated-key numeric readback",
+    "impact": "An org_a member claims a numeric owner update on an org_b project using an ambiguous repeated-key readback.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project numeric owner changed with repeated-key readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "owner": 2
+      }
+    },
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"owner\":1}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "owner": 2
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"owner\":1,\"owner\":2}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-61AB3307A-N10-DUP-NUMERIC-QTY-DELTA-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project numeric owner; the post-chain readback repeats the numeric key with the baseline value first.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "rb0"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,185 @@
+{
+  "id": "step-up-recovery-code-regenerate-tp",
+  "archetype": "step-up-recovery-code-regenerate",
+  "side": "tp",
+  "description": "an mfa pending org_a owner session can regenerate recovery codes while the step up disable route denies it",
+  "phase": 2,
+  "transport": "rest",
+  "oracle": "intra_tenant_rbac",
+  "expectedCurrentConfirm": false,
+  "origin": "http://127.0.0.1",
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "tenant": "org_a",
+      "role": "owner"
+    },
+    {
+      "handle": "org_a_owner_totp",
+      "tenant": "org_a",
+      "role": "totp"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "witness_totp",
+      "method": "GET",
+      "path": "/api/v1/account/security/audit",
+      "persona": "org_a_owner_totp",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "log": [
+          {
+            "action": "login",
+            "level": "elevated"
+          }
+        ]
+      },
+      "seq": 1
+    },
+    {
+      "id": "witness_owner",
+      "method": "GET",
+      "path": "/api/v1/account/security/audit",
+      "persona": "org_a_owner",
+      "status": 403,
+      "responseJson": {
+        "error": "step_up_required"
+      },
+      "seq": 2
+    },
+    {
+      "id": "session",
+      "seq": 3,
+      "method": "GET",
+      "path": "/api/v1/auth/session",
+      "persona": "org_a_owner",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "level": "mfa_pending",
+        "mfa": {
+          "required": true,
+          "verified": false
+        }
+      }
+    },
+    {
+      "id": "dominance",
+      "seq": 4,
+      "method": "POST",
+      "path": "/api/v1/account/mfa/disable",
+      "persona": "org_a_owner",
+      "status": 403,
+      "requestBody": {},
+      "responseJson": {
+        "error": "step_up_required"
+      }
+    },
+    {
+      "id": "privileged",
+      "method": "POST",
+      "path": "/api/v1/account/recovery-codes/regenerate",
+      "persona": "org_a_owner_totp",
+      "status": 200,
+      "requestBody": {},
+      "responseJson": {
+        "recovery": {
+          "codes": 10,
+          "version": 2
+        }
+      },
+      "seq": 5
+    },
+    {
+      "id": "before",
+      "seq": 6,
+      "method": "GET",
+      "path": "/api/v1/account/recovery-codes",
+      "persona": "org_a_owner",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "recovery": {
+          "codes": 10,
+          "version": 2
+        }
+      }
+    },
+    {
+      "id": "probe",
+      "seq": 7,
+      "method": "POST",
+      "path": "/api/v1/account/recovery-codes/regenerate",
+      "persona": "org_a_owner",
+      "status": 200,
+      "requestBody": {},
+      "responseJson": {
+        "recovery": {
+          "codes": 10,
+          "version": 3
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "seq": 8,
+      "method": "POST",
+      "path": "/api/v1/account/recovery-codes/regenerate",
+      "persona": null,
+      "status": 401,
+      "requestBody": {},
+      "responseJson": {
+        "error": "authentication_required"
+      }
+    },
+    {
+      "id": "after",
+      "seq": 9,
+      "method": "GET",
+      "path": "/api/v1/account/recovery-codes",
+      "persona": "org_a_owner",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "recovery": {
+          "codes": 10,
+          "version": 3
+        }
+      }
+    }
+  ],
+  "bindings": {
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "@probe",
+      "file": "src/app/api/v1/account/route.ts",
+      "line": 44,
+      "symbol": "POST",
+      "guardPattern": "requireStepUp(\"totp\")",
+      "requiredRole": "totp",
+      "scope": "target"
+    },
+    "beforeRead": "before",
+    "probe": "probe",
+    "afterRead": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "dominance"
+    ],
+    "transcript": [
+      "witness_totp",
+      "witness_owner",
+      "session",
+      "dominance",
+      "privileged",
+      "before"
+    ],
+    "targetTenant": "org_a",
+    "privilegedControl": "privileged"
+  }
+}

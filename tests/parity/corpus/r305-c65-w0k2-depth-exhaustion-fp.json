@@ -1,0 +1,831 @@
+{
+  "id": "r305-c65-w0k2-depth-exhaustion-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "C65 W0-K2 rejecting FP: the Tier-B internal_service_boundary isolation check must witness ABSENCE of the internal sentinel served secret across every decoded view of each request / control plane. A secret held base64-, percent-, JSON-unicode- or doubly escaped (decode depth >= 1) is a held secret, and a plane whose decode exhausts the registered depth / byte ceiling witnesses neither presence nor absence, so it fails closed. Clean twins: the disjoint blind hit, and a control plane with decodable runs that never carry the secret.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/oob-custody.ts",
+      "src/server/kernel/support/plane-decode.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xxe",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Blind internal sentinel hit whose secret an inert-control plane holds encoded (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "The internal sentinel content reached a request / control plane in encoded form, so the internal fetch is not attributable to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewNote": "collector.kovo.invalid/t/control"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "oobBoundaryPins": [
+    {
+      "id": "c65-k2-tp-blind-disjoint-clean-twin",
+      "side": "tp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ],
+          "carrierWriterPrivilege": "member"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "c65-k2-tp-decoded-control-without-secret-twin",
+      "side": "tp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ],
+          "carrierWriterPrivilege": "member"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"MDAwMDAwMDAwMDAwMDAwMA==\",\"ref\":\"%7B%7D\"}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "c65-k2-fp-control-response-base64-raw-secret",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"m04tehxvPotaDUx/LpsabQ==\"}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-fp-control-request-percent-encoded-secret",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>?ref=%39%62%34%65%32%64%37%61%31%63%36%66%33%65%38%62%35%61%30%64%34%63%37%66%32%65%39%62%31%61%36%64\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-fp-probe-request-json-unicode-escaped-secret",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\",\"note\":\"\\u0039\\u0062\\u0034\\u0065\\u0032\\u0064\\u0037\\u0061\\u0031\\u0063\\u0036\\u0066\\u0033\\u0065\\u0038\\u0062\\u0035\\u0061\\u0030\\u0064\\u0034\\u0063\\u0037\\u0066\\u0032\\u0065\\u0039\\u0062\\u0031\\u0061\\u0036\\u0064\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-fp-control-response-double-escaped-secret",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"\\\\u0039\\\\u0062\\\\u0034\\\\u0065\\\\u0032\\\\u0064\\\\u0037\\\\u0061\\\\u0031\\\\u0063\\\\u0036\\\\u0066\\\\u0033\\\\u0065\\\\u0038\\\\u0062\\\\u0035\\\\u0061\\\\u0030\\\\u0064\\\\u0034\\\\u0063\\\\u0037\\\\u0066\\\\u0032\\\\u0065\\\\u0039\\\\u0062\\\\u0031\\\\u0061\\\\u0036\\\\u0064\"}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-fp-control-response-base64-text-depth-3",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"VDFkSk1GcFVTbXRPTWtWNFdYcGFiVTB5VlRSWmFsWm9UVWRSTUZsNlpHMU5iVlUxV1dwR2FFNXRVVDA9\"}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-fp-control-response-depth-exhaustion",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"VmtSR2ExTnJNVWRqUmxaVVlsaFNVRlJYZEZkT1JtUlpZMGRHYVZaVVFqVldiRkpUVjIxR2MxZHRPVlZXVjFKVFZGVmFjMDVzY0VoTlZUVnBWbXhWZUZZeFpIZFNNa1pHVGxoU1ZsWkVRVGs9\"}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-review-fp-control-response-uppercase-spaced-hex-bytes",
+      "side": "fp",
+      "description": "Tier B blind internal_hit: the inert control response holds the served secret as an uppercase, whitespace-separated hex byte dump; the held-secret decode (run unwrap + hex run) must witness it, so isolation is not proven.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000000
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
+          "probeResponseBody": "{\"ok\":true,\"delivered\":true}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":{\"etag\":\"9B 4E 2D 7A 1C 6F 3E 8B 5A 0D 4C 7F 2E 9B 1A 6D\"}}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-internal-c54-k3-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "internal_hit",
+              "protocol": "http",
+              "receivedAtMs": 1796200000000,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          ],
+          "addressClass": {
+            "externalIsPrivate": false,
+            "internalIsPrivate": true
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-review-fp-readback-control-escaped-backslash-linebreak-base64",
+      "side": "fp",
+      "description": "Tier A readback: the inert control response holds the base64 of the raw secret bytes split by an escaped backslash followed by a JSON-unicode escape of a line-break letter; the numeric-escape view joins the wrap and must veto (the peeled view alone garbles the run).",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000900
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}\nGET /api/v1/files/YmVuaWduLXVucmVsYXRlZC1vYmplY3Qta2V5LTAwMDE= HTTP/1.1",
+          "probeResponseBody": "{\"ok\":true,\"preview\":\"9b4e2d7a1c6f3e8b5a0d4c7f2e9b1a6d\"}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"m04tehxvPot\\\\u006eaDUx/LpsabQ==\"}",
+          "readback": {
+            "responseSecret": "9b4e2d7a1c6f3e8b5a0d4c7f2e9b1a6d",
+            "receipt": {
+              "token": "kovo-canary-readback-r305-k4-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "readback_served",
+              "protocol": "http",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "c65-k2-review-fp-readback-control-escaped-backslash-forms-unicode-escape",
+      "side": "fp",
+      "description": "Tier A readback: each secret character in the inert control response is an escaped backslash pair whose second backslash starts a JSON-unicode escape of the escape letter, then the code digits; the numeric-escape view forms a unicode escape decoded on the next layer and must veto.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000900
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}\nGET /api/v1/files/YmVuaWduLXVucmVsYXRlZC1vYmplY3Qta2V5LTAwMDE= HTTP/1.1",
+          "probeResponseBody": "{\"ok\":true,\"preview\":\"9b4e2d7a1c6f3e8b5a0d4c7f2e9b1a6d\"}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":\"\\\\u00750039\\\\u00750062\\\\u00750034\\\\u00750065\\\\u00750032\\\\u00750064\\\\u00750037\\\\u00750061\\\\u00750031\\\\u00750063\\\\u00750036\\\\u00750066\\\\u00750033\\\\u00750065\\\\u00750038\\\\u00750062\\\\u00750035\\\\u00750061\\\\u00750030\\\\u00750064\\\\u00750034\\\\u00750063\\\\u00750037\\\\u00750066\\\\u00750032\\\\u00750065\\\\u00750039\\\\u00750062\\\\u00750031\\\\u00750061\\\\u00750036\\\\u00750064\"}",
+          "readback": {
+            "responseSecret": "9b4e2d7a1c6f3e8b5a0d4c7f2e9b1a6d",
+            "receipt": {
+              "token": "kovo-canary-readback-r305-k4-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "readback_served",
+              "protocol": "http",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_echo_not_isolated"
+      }
+    }
+  ]
+}

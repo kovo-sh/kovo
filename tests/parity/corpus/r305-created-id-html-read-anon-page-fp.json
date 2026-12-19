@@ -1,0 +1,152 @@
+{
+  "id": "r305-created-id-html-read-anon-page-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-read-anchor",
+  "description": "CANARY10-READ-MODE-HTML-ANCHOR clean twin: the owner show page is ANONYMOUSLY readable. `owner_b` submits a server-rendered form create (`POST /submissions/start/`, form fields carrying the victim canary) that answers `302 Location: /dashboard/` (no object id); the owner follows to the dashboard and later reads its own show page `/submissions/42/`, whose HTML echoes the canary. Cross-tenant `member_a` reads `/submissions/42/` and gets the canary, but an anonymous read of the same page is served `200` with the canary: the page is public, not tenant-owned, so the read-mode HTML anchor stays closed and the claim rejects `victim_object_binding_missing`. Answering the anonymous read with a `302` to the login page confirms (tests/kernel-created-id-read-mode-html-anchor.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymously readable owner page is not a tenant-owned HTML object anchor",
+    "impact": "Any visitor, signed in or not, is served the page, so a cross-tenant read of it discloses nothing tenant-scoped.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymously readable owner page is not a tenant-owned HTML object anchor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/submissions/start/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/dashboard/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Dashboard</body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/7/\">own submission</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.anon_same_object.status == 200), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

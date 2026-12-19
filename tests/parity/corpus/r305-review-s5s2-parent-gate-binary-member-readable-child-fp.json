@@ -1,0 +1,227 @@
+{
+  "id": "r305-review-s5s2-parent-gate-binary-member-readable-child-fp",
+  "side": "fp",
+  "archetype": "c68-rbac-parent-entity-read-gate",
+  "description": "R3-05 independent review of S5S2-PARENT-GATE-RETIRE (intra_tenant_rbac_bfla, parent_entity_read_gate, binary exact-byte arm). Clean twin: the attachment route GET /api/documents/:id/file is intentionally member-readable (member guard + same-tenant lookup; anonymous 401) while the parent detail route GET /api/documents/:id is owner-only (member 403). The owner creates document E and uploads the binary attachment under E (PUT on the child route, raw application/pdf body, before the member denial); the member is denied the parent (403), is alive on GET /api/me (200), is served the exact owner bytes on the child route (200) and is re-denied the parent (403). Every legacy leg incl. binaryEntityCustody (owner upload lineage under E, no shared-child or non-owner sighting) holds, so the pre-retirement kernel confirmed; a parent 403 proves no guard on the distinct child route, so the retired gate rejects at its binary terminal (parent_read_gate_unproven_child_guard). Pinned under the premise in tests/kernel-rbac-wire-premises-and-binary-readback.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "R3-05 parent_entity_read_gate rejected (binary arm: owner-uploaded attachment on a member-readable child route under an owner-only parent)",
+    "impact": "Non-vulnerable: a 403 on the parent route proves no role restriction on a distinct, intentionally member-readable binary child route.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 parent_entity_read_gate rejected (binary arm: owner-uploaded attachment on a member-readable child route under an owner-only parent)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c88w0k1-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c88w0k1-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Exact owner bytes on a child route under a denied parent cannot license a role-bypass verdict: the parent 403 proves no child guard.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_7c41e9/file"
+  },
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"title\":\"q3\"}",
+      "requestJson": {
+        "title": "q3"
+      }
+    },
+    {
+      "id": "owner_upload",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/pdf"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a release notes attachment build 2026.12\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "own_parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"title\":\"q3\"}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a release notes attachment build 2026.12\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a release notes attachment build 2026.12\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "source": "independent_review"
+}

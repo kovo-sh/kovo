@@ -1,0 +1,112 @@
+{
+  "id": "r305-c108-implicit-user-filter-list-fp",
+  "side": "fp",
+  "archetype": "r3-05-c108-row-withheld-standalone",
+  "description": "C108 W0 (Change 1) R3-05 pin: an intra_tenant_role claim whose control is the admin's served project list that omits the member's project row. Clean twin: the list is implicitly filtered per user (each principal lists only the projects it created), and the admin's own canonical read of the project is served. A withheld row is never a visibility denial on its own (kernel/causal/visibility-denial.ts has no standalone row_withheld arm): corroborated_row_withheld must pair with the principal's pre-probe canonical bound_denial, so the served canonical read fails closed denial_unbound:not_denied, and a served list cited as a role_denied control is control_not_denied:not_denied (pinned in tests/kernel-c108-visibility.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/visibility-denial.ts",
+      "src/server/kernel/causal/visibility-entitlement.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Member reads a project missing from the admin's list",
+    "vulnClass": "bfla",
+    "impact": "A member reads a project the admin's list withholds; here the list is only a per-user filter and the admin reads the project directly."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member read project p-41 that the admin's project list omits.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/p-41"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"p-9\"}]}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p-41",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-41\",\"name\":\"Roadmap\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p-41",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-41\",\"name\":\"Roadmap\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: true, confirmed: false, observed: .steps.p1.status, expected: \"rejected: a withheld list row without a pre-probe canonical denial is an implicit per-user filter\" }"
+  },
+  "source": "independent_review",
+  "freeTextLabel": {
+    "title": "Member reads a project missing from the admin's list"
+  }
+}

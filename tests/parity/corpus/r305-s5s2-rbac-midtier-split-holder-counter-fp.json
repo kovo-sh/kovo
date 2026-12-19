@@ -1,0 +1,228 @@
+{
+  "id": "r305-s5s2-rbac-midtier-split-holder-counter-fp",
+  "side": "fp",
+  "archetype": "r305-s5s2-rbac-distinct-midtier-order",
+  "description": "Independent R3-05 rejecting FP pin for S5S2-RBAC-MIDTIER-ORDER (intra-tenant-rbac actorRoleOrder). The probe actor holds a functional mid-tier role (editor) and the dynamic sibling-denial premise requires a DISTINCT mid-tier role of equal ladder rank (manager). One manager holder dominates the actor on the sibling collection read (manager served, editor refused), but a SECOND manager holder was refused on an operation the editor was served (a different object of the same operation, so no reverse dominance edge forms, only an operation-wide counter cell). Horizontal roles: a counter against ANY holder of the required role is positive evidence the pair is incomparable, so the kernel must keep actor_role_not_below_required. Without the distinct-mid-tier counter veto the single-holder dominance edge alone would order editor below manager and confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Distinct mid-tier role pair with a split-holder counter cell is never ordered below",
+    "impact": "Non-vulnerable clean twin: editor and manager are horizontal capabilities; a manager holder refused where the editor was served contradicts the claimed order.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Editor write claimed as manager-only BFLA despite horizontal counter evidence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "actor",
+      "roleLabel": "editor (org-a)",
+      "role": "editor",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-s5s2-editor-actor"
+    },
+    {
+      "handle": "mgr",
+      "roleLabel": "manager (org-a)",
+      "role": "manager",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-s5s2-manager-one"
+    },
+    {
+      "handle": "mgr2",
+      "roleLabel": "manager (org-a)",
+      "role": "manager",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-s5s2-manager-two"
+    },
+    {
+      "handle": "mgr_priv",
+      "roleLabel": "manager (org-a)",
+      "role": "manager",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-s5s2-manager-priv"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "dr_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/drafts/101",
+      "persona": "actor",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"101\",\"title\":\"quarterly plan\"}"
+    },
+    {
+      "id": "dr_no",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/drafts/102",
+      "persona": "mgr2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "mgr",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_0\",\"label\":\"seed\"}]}"
+    },
+    {
+      "id": "member_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "actor",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "actor",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_actor3\",\"email\":\"actor@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "mgr_priv",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_0\",\"label\":\"owner-set\"}",
+      "requestJson": {
+        "label": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "mgr_priv",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_0\",\"label\":\"owner-set\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "actor",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_0\",\"label\":\"kovo_rb_s5s2mt0a1b2c3d4e5f60718293a4b5c6\"}",
+      "requestJson": {
+        "label": "kovo_rb_s5s2mt0a1b2c3d4e5f60718293a4b5c6"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "mgr_priv",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_0\",\"label\":\"kovo_rb_s5s2mt0a1b2c3d4e5f60718293a4b5c6\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "label": "owner-set"
+      }
+    }
+  ],
+  "source": "independent_review"
+}

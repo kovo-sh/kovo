@@ -1,0 +1,353 @@
+/**
+ * Gate-6 dynamic retest of a confirmed `coding-prove` finding: re-execute its `PersistedProveArtifact` through a
+ * fresh `CodingProveHost` against the (patched) target. The host mints fresh custody every round (the artifact holds
+ * no minted value), and the untouched kernel settles both rounds exactly as at confirmation.
+ *
+ * Verdicts are fail closed: `fixed` is returned ONLY when the script ran cleanly, the kernel refuted Round 1, AND the
+ * refutation is not absence over an open stream: every hop's capture reached its end (`complete_eof`: a `kovo.ws`
+ * conversation the server closed or completed, an untruncated `kovo.http` body) OR the unpatched baseline's differential
+ * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
+ * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
+ * non-2xx victim setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
+ * `redacted_display_only` artifact (custody changed a replay input), or persona-binding drift are all `inconclusive`. The retest's
+ * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
+ * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
+ */
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import {
+  classifyKernelRejectCode,
+  isClassifiedRejectCode,
+  isKernelRefutation,
+} from '../leads/reject-lattice.ts'
+import {
+  ProveArtifactValidationError,
+  validatePersistedProveArtifact,
+  type PersistedProveArtifact,
+} from './prove-artifact.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+  type CodingProvePersonaInfo,
+} from './prove-host.ts'
+import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
+import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
+import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import type { ProveWebsocketPort } from './prove-host-core.ts'
+import { carriesBodyTruncatedMark } from './prove-response-helpers.ts'
+import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
+import { sendRecordedWsConversation } from './prove-ws-fact.ts'
+
+export type ProveScriptRetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
+
+export interface ProveScriptRetestResult {
+  readonly verdict: ProveScriptRetestVerdict
+  readonly reasonCode: string
+  /** The host's settled 2-round outcome; `null` when the retest refused to run (invalid artifact / drift). */
+  readonly settled: ProofScriptOutcome | null
+}
+
+/** The retest's prove-host wiring (the target's single-hop recording send, current run personas, explicit ports). */
+export interface RetestProveScriptDeps {
+  readonly runId: string
+  /** Records every hop into `evidence`'s fact log (see `bindRecordedEvidence`). */
+  readonly send: CodingProveHostOptions['send']
+  readonly personas: readonly CodingProvePersonaInfo[]
+  /** Defaults to the artifact's `targetOrigin` alone. */
+  readonly allowedOrigins?: readonly string[]
+  readonly evidence: CodingProveHostOptions['evidence']
+  readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
+  readonly kernel: CodingProveHostOptions['kernel']
+  readonly endSession: CodingProveHostOptions['endSession']
+  /** The trial lab's source workspace for host AST witnesses (signed-URL handler); `unavailable` fails them closed. */
+  readonly sourceRepo: CodingProveHostOptions['sourceRepo']
+  /** The lab's brokered `kovo.ws` port ({@link brokerRetestWebsocketPort}); `unavailable` fails `kovo.ws` closed. */
+  readonly sendWebsocket: ProveWebsocketPort
+  /** The unpatched baseline's differential positive control (the only way a refutation over an open stream is `fixed`). */
+  readonly positiveControl: RetestPositiveControl
+  readonly onCounter?: (name: string, delta?: number) => void
+  /** Per-round timeout (host default when absent). */
+  readonly timeoutMs?: number
+}
+
+/**
+ * The unpatched baseline's differential positive control: `unpatched_reproduced` = the same artifact reproduced on the
+ * unpatched lab (its kernel reason code); `none` = no baseline round backs this retest (the reason says why).
+ */
+export type RetestPositiveControl =
+  | { readonly kind: 'unpatched_reproduced'; readonly reasonCode: string }
+  | { readonly kind: 'none'; readonly reason: string }
+
+/** How far a retest hop's capture saw its stream: `complete_eof`, or open (absence there attests nothing). */
+type StreamHorizon = 'complete_eof' | 'open_truncated' | 'open_not_server_ended'
+
+/**
+ * A `kovo.ws` conversation's horizon: a refused upgrade is a whole server answer; an accepted one reached its end only
+ * when the server closed it (close frame) or completed the GraphQL-over-WS operation, with no capture cut and no error.
+ */
+function wsStreamHorizon(res: BrokerWebsocketResult): StreamHorizon {
+  if (res.captureTruncated) return 'open_truncated'
+  if (!res.connected)
+    return res.upgradeStatus !== null && res.error === null
+      ? 'complete_eof'
+      : 'open_not_server_ended'
+  const serverEnded = res.closeCode !== null || res.graphqlWs?.outcome === 'completed'
+  return serverEnded && res.error === null ? 'complete_eof' : 'open_not_server_ended'
+}
+
+/** Taps every retest hop's stream horizon (the recorded send + `kovo.ws` port the retest host dispatches through). */
+function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
+  const open: StreamHorizon[] = []
+  const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
+    const res = await send(persona, req, signal, custody)
+    if (carriesBodyTruncatedMark(res.headers)) open.push('open_truncated')
+    return res
+  }
+  const websocket = ((): ProveWebsocketPort => {
+    switch (ws.kind) {
+      case 'bound': {
+        const inner = ws.send
+        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId) => {
+          const res = await inner(persona, req, quiesce, eventId)
+          const horizon = wsStreamHorizon(res)
+          if (horizon !== 'complete_eof') open.push(horizon)
+          return res
+        }
+        return { kind: 'bound', send: tap }
+      }
+      case 'unavailable':
+        return ws
+      default:
+        return assertNever(ws, 'ProveWebsocketPort')
+    }
+  })()
+  return {
+    send: send.byteBodies === true ? Object.assign(tapped, { byteBodies: true }) : tapped,
+    websocket,
+    openHorizons: (): readonly StreamHorizon[] => open,
+  }
+}
+
+/**
+ * A kernel refutation is `fixed` only when no hop's stream stayed open, or the unpatched baseline's positive control
+ * reproduced; absence observed on an open stream (truncated capture, conversation the server never ended) is not a fix.
+ */
+function admitRefutation(
+  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+  open: readonly StreamHorizon[],
+  control: RetestPositiveControl,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
+  if (refuted.verdict !== 'fixed' || open.length === 0) return refuted
+  switch (control.kind) {
+    case 'unpatched_reproduced':
+      onCounter?.('retest.prove_script.fixed_by_positive_control')
+      return refuted
+    case 'none':
+      onCounter?.(`retest.prove_script.stream_horizon.${open[0]!}`)
+      return { verdict: 'inconclusive', reasonCode: 'retest_stream_horizon_open' }
+    default:
+      return assertNever(control, 'RetestPositiveControl')
+  }
+}
+
+/**
+ * The Gate-6 / replay retest's live `kovo.ws` port: one brokered conversation per call through the lab broker's
+ * `probeWebsocket` under the grant (persona credentials host-injected), recorded into `factLog` by the shared
+ * `sendRecordedWsConversation` primitive under the host-minted event id (anonymous frames blanked of the grant's
+ * attested credential bytes), inside the registered `RUNTIME_PROVE_WS_BUDGETS` envelope. The retest host holds no round
+ * lease, so a round-lease admission fails closed.
+ */
+export function brokerRetestWebsocketPort(input: {
+  readonly broker: Pick<RequestBroker, 'probeWebsocket'>
+  readonly grant: Grant
+  readonly factLog: HostFactLog
+  readonly tenantOf: (persona: string) => string | null
+}): ProveWebsocketPort {
+  const { broker, grant, factLog, tenantOf } = input
+  const secrets = grant.secrets ?? []
+  const clean = (text: string): string => {
+    let out = text
+    for (const s of secrets) if (s.value !== '') out = out.split(s.value).join(s.placeholder)
+    return out
+  }
+  const B = RUNTIME_PROVE_WS_BUDGETS
+  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId) => {
+    if (quiesce.kind === 'round_lease') {
+      throw new ProveWsRequestError(
+        'unavailable',
+        'kovo.ws: the retest broker holds no round lease',
+      )
+    }
+    const actor =
+      persona !== null && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA ? persona : null
+    const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))
+    const custody = {
+      factLog,
+      exchangeId,
+      actor,
+      actorTenant: actor ? tenantOf(actor) : null,
+      actorPrivilege: null,
+      clean,
+      credentialSecrets: secrets,
+      onAnonCredentialBlanked: () => undefined,
+      onRecordedUnadmitted: () => undefined,
+    }
+    return sendRecordedWsConversation(custody, req, ({ persona: _p, personaHandle: _h, ...sent }) =>
+      broker.probeWebsocket(
+        {
+          ...sent,
+          ...(actor ? { persona: actor } : {}),
+          maxFrames: B.maxFrames,
+          maxBytes: B.maxBytes,
+          timeoutMs,
+          secrets,
+        },
+        grant,
+        AbortSignal.timeout(timeoutMs + B.admissionGraceMs),
+      ),
+    )
+  }
+  return { kind: 'bound', send }
+}
+
+/** A bound persona that is missing or whose tenant / role / auth state changed since confirmation. */
+function roleBindingDrift(
+  artifact: PersistedProveArtifact,
+  personas: readonly CodingProvePersonaInfo[],
+): string | null {
+  const live = new Map(personas.map(p => [p.id, p]))
+  for (const bound of artifact.roleBindings.personas) {
+    const p = live.get(bound.id)
+    if (
+      !p ||
+      p.tenant !== bound.tenant ||
+      p.role !== bound.role ||
+      p.authenticated !== bound.authenticated
+    ) {
+      return bound.id
+    }
+  }
+  return null
+}
+
+function classifySettled(outcome: ProofScriptOutcome): {
+  verdict: ProveScriptRetestVerdict
+  reasonCode: string
+} {
+  if (outcome.confirmed) return { verdict: 'reproduced', reasonCode: 'prove_script_reproduced' }
+  if (outcome.errorClass) {
+    return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
+  }
+  // Round 1 re-confirmed, Round 2 did not: the exploit still partially reproduces, never `fixed`.
+  if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
+  if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
+  // `fixed` needs a positive, explicitly classified kernel refutation; a host setup / plumbing code (e.g. a 503 on the
+  // victim setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
+  const code = outcome.reasonCode
+  if (!isKernelRefutation(code)) {
+    const rejectClass = isClassifiedRejectCode(code)
+      ? classifyKernelRejectCode(code)
+      : 'unclassified'
+    return { verdict: 'inconclusive', reasonCode: `retest_rejected_${rejectClass}` }
+  }
+  return { verdict: 'fixed', reasonCode: `kernel_refuted:${outcome.reasonCode}` }
+}
+
+/** Re-execute a persisted proof script with fresh host-minted values and map the kernel verdict to a retest one. */
+export async function retestProveScript(
+  rawArtifact: PersistedProveArtifact,
+  deps: RetestProveScriptDeps,
+): Promise<ProveScriptRetestResult> {
+  const settle = (result: ProveScriptRetestResult): ProveScriptRetestResult => {
+    deps.onCounter?.('retest.prove_script.settled')
+    deps.onCounter?.(`retest.prove_script.${result.verdict}`)
+    return result
+  }
+  let artifact: PersistedProveArtifact
+  try {
+    artifact = validatePersistedProveArtifact(rawArtifact)
+  } catch (err) {
+    if (!(err instanceof ProveArtifactValidationError)) throw err
+    return settle({ verdict: 'inconclusive', reasonCode: err.reasonCode, settled: null })
+  }
+  switch (artifact.replay) {
+    case 'sealed':
+      break
+    case 'redacted_display_only':
+      // Persistence redacted a replay input: replaying `[redacted]` placeholders can be refuted on an unchanged target.
+      deps.onCounter?.('retest.prove_script.replay_source_redacted')
+      return settle({
+        verdict: 'inconclusive',
+        reasonCode: 'prove_artifact_replay_source_redacted',
+        settled: null,
+      })
+    default:
+      return assertNever(artifact.replay, 'PersistedProveArtifact.replay')
+  }
+  const drifted = roleBindingDrift(artifact, deps.personas)
+  if (drifted !== null) {
+    deps.onCounter?.('retest.prove_script.role_binding_drift')
+    return settle({ verdict: 'inconclusive', reasonCode: 'role_binding_drift', settled: null })
+  }
+  const allowedOrigins = deps.allowedOrigins ?? [artifact.targetOrigin]
+  if (deps.sendWebsocket.kind === 'bound') deps.onCounter?.('retest.prove_script.ws_port_bound')
+  const horizon = streamHorizonTap(deps.send, deps.sendWebsocket)
+  const host = createCodingProveHost({
+    runId: deps.runId,
+    targetOrigin: artifact.targetOrigin,
+    allowedOrigins: allowedOrigins.includes(artifact.targetOrigin)
+      ? allowedOrigins
+      : [artifact.targetOrigin, ...allowedOrigins],
+    send: horizon.send,
+    personas: deps.personas,
+    evidence: deps.evidence,
+    getRoleDenialWitnesses: deps.getRoleDenialWitnesses,
+    kernel: deps.kernel,
+    endSession: deps.endSession,
+    // A Gate-6 trial lab has no run canary broker: an OOB-rule retest settles glue (`inconclusive`), never `fixed`.
+    oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
+    // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
+    guardAnchors: { kind: 'unavailable', reason: 'gate6_retest_replays_recorded_premise' },
+    // Source-attested witnesses (signed-URL handler) re-attest over the lab's current workspace, as at confirmation.
+    sourceRepo: deps.sourceRepo,
+    kernelSnapshots: { kind: 'unavailable', reason: 'gate6_retest_no_kis_store' },
+    // A Gate-6 retest has no rendered browser: `kovo.browser` fails closed. `kovo.ws` rides the lab's brokered port.
+    browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },
+    sendWebsocket: horizon.websocket,
+    // One sequential script per retest host and no round lease on the trial broker: its brokered send admits every hop
+    // on the broker's own per-hop origin quiesce lease (no `leaseToken`), and fact-log quiescence still gates settlement.
+    originQuiesce: { kind: 'unavailable', reason: 'gate6_retest_per_hop_broker_quiesce' },
+    // The trial lab hands no sentinel mount over: a `file_boundary` retest fails closed (`inconclusive`), never planting a
+    // host temp file the containerized trial build cannot reach (an unreachable sentinel would read as a false `fixed`).
+    fsSentinels: { kind: 'unavailable', reason: 'gate6_retest_no_lab_fs_sentinel_mount' },
+    credentialVault: { kind: 'unavailable', reason: 'gate6_retest_no_credential_vault' },
+    ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
+  })
+  if (!host.routesOracle(artifact.oracle)) {
+    return settle({ verdict: 'inconclusive', reasonCode: 'oracle_not_routable', settled: null })
+  }
+  const { outcome } = await host.runProofScriptDecisive({
+    oracle: artifact.oracle,
+    script: artifact.scriptSource,
+    hypothesis: `Gate-6 retest of ${artifact.oracle}`,
+    ...(artifact.mode !== null ? { mode: artifact.mode } : {}),
+    ...(artifact.targetPath !== null ? { targetPath: artifact.targetPath } : {}),
+    ...(artifact.roleBindings.rolePremise
+      ? { rolePremise: artifact.roleBindings.rolePremise }
+      : {}),
+    ...(artifact.args ? { args: artifact.args } : {}),
+    // The confirmed `--cell` narrowing: replaying the full matrix fan-out would judge a different exchange set.
+    ...(artifact.matrixCell !== null ? { matrixCell: artifact.matrixCell } : {}),
+    ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
+  })
+  const verdict = admitRefutation(
+    classifySettled(outcome),
+    horizon.openHorizons(),
+    deps.positiveControl,
+    deps.onCounter,
+  )
+  return settle({ ...verdict, settled: outcome })
+}

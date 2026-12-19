@@ -1,0 +1,571 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createPersona, runCommand } from '../src/domain.ts'
+import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { Execution } from '../src/server/execution.ts'
+import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
+import {
+  buildPersonaHeader,
+  createProjectPersona,
+  personaSecrets,
+  resolveRunPersonas,
+  writePersonaSessionFile,
+} from '../src/server/boundary/custody/vault.ts'
+import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
+import { Store } from '../src/server/store.ts'
+
+/** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
+function logoutWorkerClones(execution: Execution, assignmentId: string): number {
+  type TrackedClone = { clone: { isLoggedOut(): boolean; logout(): void } }
+  const tracked = (execution as unknown as { workerSessionClones: Map<string, TrackedClone[]> }).workerSessionClones
+  let loggedOut = 0
+  for (const { clone } of tracked.get(assignmentId) ?? []) {
+    if (clone.isLoggedOut()) continue
+    clone.logout()
+    loggedOut += 1
+  }
+  return loggedOut
+}
+
+const APP_ORIGIN = 'https://app.example.test'
+const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
+
+function makeStorage(t: { after(fn: () => void): void }): Store {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-a123-'))
+  const storage = new Store(dir)
+  t.after(() => {
+    try { storage.close() } catch { /* already closed */ }
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return storage
+}
+
+function makeStubBroker(calls: Array<{ method: string; url: string; headers: Record<string, string> }>): RequestBroker {
+  return new RequestBroker({
+    resolve: async () => [PUBLIC_ADDRESS],
+    transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { method?: string; headers?: Record<string, string> }) => {
+      calls.push({ method: options?.method ?? 'GET', url: url.href, headers: { ...(options?.headers ?? {}) } })
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
+    },
+  })
+}
+
+function createProjectAndRun(
+  storage: Store,
+  opts: {
+    origin?: string
+    environment?: 'public' | 'local-lab'
+    tier?: 0 | 1 | 2 | 3
+    approvalPolicy?: 'auto_review' | 'yolo' | 'strict'
+    budgetRequests?: number
+    workerConcurrency?: number
+    maxRpsPerOrigin?: number
+    sandboxWriteAllowlist?: Array<{ origin: string; method: string; pathPattern: string }>
+    approvedPersonaIds?: string[]
+  } = {},
+) {
+  const origin = opts.origin ?? APP_ORIGIN
+  const project = storage.createProject({
+    requestId: randomUUID(),
+    name: `UX A123 ${randomUUID().slice(0, 6)}`,
+    seeds: [origin],
+    environment: opts.environment ?? 'public',
+    ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(),
+    projectId: project.id,
+    goal: 'Verify A1/A2/A3 & Grant propagation',
+    sourceMode: 'public',
+    capabilityTier: opts.tier ?? 2,
+    ...(opts.approvalPolicy ? { approvalPolicy: opts.approvalPolicy } : {}),
+    ...(opts.budgetRequests !== undefined ? { budgetRequests: opts.budgetRequests } : {}),
+    ...(opts.workerConcurrency !== undefined ? { workerConcurrency: opts.workerConcurrency } : {}),
+    ...(opts.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: opts.maxRpsPerOrigin } : {}),
+  } as Parameters<Store['createRun']>[0])
+  return { projectId: project.id, runId, origin }
+}
+
+function approveScopeForRun(
+  storage: Store,
+  runId: string,
+  overrides: { approvedPersonaIds?: string[]; capabilityTier?: 0 | 1 | 2 | 3 } = {},
+) {
+  storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
+  const discovered = storage.run(runId)
+  storage.command(runCommand.parse({
+    requestId: randomUUID(),
+    runId,
+    action: 'scope',
+    assetIds: discovered.candidates.map(c => c.id),
+    expectedScopeRevision: discovered.scopeRevision,
+    consent: true,
+    ...overrides,
+  }))
+  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  return storage.run(runId)
+}
+
+function buildExecutionGrant(
+  execution: Execution,
+  storage: Store,
+  runId: string,
+  origin = APP_ORIGIN,
+): { grant: Grant; assignmentId: string; currentSecrets: () => Array<{ placeholder: string; value: string }> } {
+  const run = storage.run(runId)
+  const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'A123 worker', 'Verify runtime contract', {
+    sourceOrigins: [origin],
+  })
+  const assignment = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
+  const priv = execution as unknown as Record<string, any>
+  const built = priv.buildGrant(job, run, new Set([origin])) as {
+    grant: Grant
+    currentSecrets: () => Array<{ placeholder: string; value: string }>
+  }
+  return { grant: built.grant, assignmentId: assignment.id, currentSecrets: built.currentSecrets }
+}
+
+// ---------------------------------------------------------------------------
+// 1. A1a: Live worker session refresh via sessionPool.rotate()
+// ---------------------------------------------------------------------------
+
+test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker persona on the next request', async t => {
+  // Part 1: Standalone 3-arg cloneWorkerPersona (without currentSession getter) across flat cookie, bearer, and header sessions
+  const pool = new PersonaSessionPool()
+
+  const initialCookieSession: MintedPersonaSession = {
+    headerType: 'cookie',
+    value: 'sid=imported_cookie_v1_aaaaaaaaaaaaaaaa; uat=1700000001',
+    adapterUsed: 'imported',
+  }
+  pool.register('cookie_user', { session: initialCookieSession, allowlist: [APP_ORIGIN] })
+  const baseCookiePersona: ResolvedPersona = {
+    id: 'p-cookie',
+    handle: 'cookie_user',
+    roleLabel: 'Member',
+    originAllowlist: [APP_ORIGIN],
+    authKind: 'login',
+    headerName: null,
+    secret: 'imported-cookie-secret',
+    canaryMarkers: [],
+    session: initialCookieSession,
+  }
+  const clonedCookie = cloneWorkerPersona(baseCookiePersona, 'w-cookie-1', (h, wid) => pool.clone(h, wid))
+  assert.ok(clonedCookie)
+  assert.equal(
+    buildPersonaHeader(clonedCookie.persona, APP_ORIGIN)?.Cookie,
+    'sid=imported_cookie_v1_aaaaaaaaaaaaaaaa; uat=1700000001',
+  )
+
+  // Rotate a short-lived imported session cookie (flat cookie, no v2 bundle)
+  pool.rotate('cookie_user', {
+    headerType: 'cookie',
+    value: 'sid=imported_cookie_v2_bbbbbbbbbbbbbbbb; uat=1700000036',
+    adapterUsed: 'imported',
+  })
+  assert.equal(
+    buildPersonaHeader(clonedCookie.persona, APP_ORIGIN)?.Cookie,
+    'sid=imported_cookie_v2_bbbbbbbbbbbbbbbb; uat=1700000036',
+    'already-cloned flat cookie persona must immediately reflect the rotated session cookie',
+  )
+
+  // Flat bearer (JSON login) rotation on 3-arg cloneWorkerPersona
+  const initialBearer: MintedPersonaSession = {
+    headerType: 'bearer',
+    value: 'json_access_token_v1_aaaa',
+    adapterUsed: 'json',
+  }
+  pool.register('bearer_user', { session: initialBearer, allowlist: [APP_ORIGIN] })
+  const clonedBearer = cloneWorkerPersona({
+    ...baseCookiePersona,
+    id: 'p-bearer',
+    handle: 'bearer_user',
+    session: initialBearer,
+  }, 'w-bearer-1', (h, wid) => pool.clone(h, wid))
+  assert.ok(clonedBearer)
+  assert.deepEqual(buildPersonaHeader(clonedBearer.persona, APP_ORIGIN), {
+    Authorization: 'Bearer json_access_token_v1_aaaa',
+  })
+  pool.rotate('bearer_user', {
+    headerType: 'bearer',
+    value: 'json_access_token_v2_bbbb',
+    adapterUsed: 'json',
+  })
+  assert.deepEqual(buildPersonaHeader(clonedBearer.persona, APP_ORIGIN), {
+    Authorization: 'Bearer json_access_token_v2_bbbb',
+  })
+
+  // Part 2: End-to-end through Execution.buildGrant() + RequestBroker + sibling logout isolation
+  const storage = makeStorage(t)
+  const { projectId, runId } = createProjectAndRun(storage, { tier: 2 })
+  const createdPersona = createProjectPersona(storage, createPersona.parse({
+    requestId: randomUUID(),
+    projectId,
+    handle: 'imported_live',
+    roleLabel: 'Imported User',
+    originAllowlist: [APP_ORIGIN],
+    authKind: 'login',
+    secret: 'sid=imported_secret_cookie_value_1234',
+    loginConfig: { adapter: 'imported' },
+  }))
+  approveScopeForRun(storage, runId, { approvedPersonaIds: [createdPersona.id] })
+  const resolved = resolveRunPersonas(storage, projectId, [createdPersona.id]).get('imported_live')!
+  const v1: MintedPersonaSession = {
+    headerType: 'cookie',
+    value: 'sid=live_imported_cookie_v1_1111111111111111; uat=100',
+    adapterUsed: 'imported',
+  }
+  writePersonaSessionFile(resolved.sessionPath!, v1)
+
+  const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
+  const execution = new Execution(storage, { broker: makeStubBroker(calls) })
+  t.after(() => execution.stop())
+  // Run-scoped pool entry (production registers per run; worker clones never attach to unscoped entries).
+  execution.personaAuth.registerSession('imported_live', { session: v1, allowlist: [APP_ORIGIN] }, runId)
+
+  const workerA = buildExecutionGrant(execution, storage, runId)
+  const workerB = buildExecutionGrant(execution, storage, runId)
+
+  await execution.broker.executeHttp({
+    origin: APP_ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/api/me',
+    persona: 'imported_live',
+  }, workerA.grant, AbortSignal.timeout(5_000))
+  assert.equal(calls[0]!.headers.Cookie, 'sid=live_imported_cookie_v1_1111111111111111; uat=100')
+
+  // Simulate 35s background refresher rotating sessionPool without rebuilding grants
+  const v2: MintedPersonaSession = {
+    headerType: 'cookie',
+    value: 'sid=live_imported_cookie_v2_2222222222222222; uat=135',
+    adapterUsed: 'imported',
+  }
+  execution.personaAuth.sessions.rotate('imported_live', v2, runId)
+
+  // Next request from ALREADY-CLONED workerA sends v2 immediately!
+  await execution.broker.executeHttp({
+    origin: APP_ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/api/me',
+    persona: 'imported_live',
+  }, workerA.grant, AbortSignal.timeout(5_000))
+  assert.equal(calls[1]!.headers.Cookie, 'sid=live_imported_cookie_v2_2222222222222222; uat=135')
+
+  // Newly rotated token is also visible to personaSecrets() / currentSecrets() for redaction
+  const secrets = workerA.currentSecrets()
+  assert.ok(
+    secrets.some(s => s.value.includes('live_imported_cookie_v2_2222222222222222')),
+    'currentSecrets() must include the rotated session token',
+  )
+
+  // Logging out workerB still isolates workerB while workerA keeps receiving v2
+  assert.equal(logoutWorkerClones(execution, workerB.assignmentId), 1)
+  assert.equal(buildPersonaHeader(workerB.grant.personas!.get('imported_live')!, APP_ORIGIN), null)
+  assert.equal(
+    buildPersonaHeader(workerA.grant.personas!.get('imported_live')!, APP_ORIGIN)?.Cookie,
+    'sid=live_imported_cookie_v2_2222222222222222; uat=135',
+  )
+})
+
+// ---------------------------------------------------------------------------
+// 2. A1b: Broker 401 triggers Execution-wired reauth & retries cleanly
+// ---------------------------------------------------------------------------
+
+test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshes once and retries cleanly', async t => {
+  const prevLocalLab = process.env.KOVO_ALLOW_LOCAL_LAB
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  t.after(() => {
+    if (prevLocalLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+    else process.env.KOVO_ALLOW_LOCAL_LAB = prevLocalLab
+  })
+
+  const observedCookies: string[] = []
+  const server = createServer((req, res) => {
+    const cookie = req.headers.cookie ?? ''
+    observedCookies.push(cookie)
+    if (cookie.includes('refreshed_jwt_token_999999999999')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      // Echo the token back to verify broker redacts the newly refreshed credential too
+      res.end(JSON.stringify({ ok: true, echoed: 'refreshed_jwt_token_999999999999' }))
+      return
+    }
+    res.writeHead(401, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: 'token_expired' }))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+  const labOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  t.after(async () => {
+    server.closeAllConnections?.()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  })
+
+  const storage = makeStorage(t)
+  const { projectId, runId } = createProjectAndRun(storage, {
+    origin: labOrigin,
+    environment: 'local-lab',
+    tier: 2,
+  })
+  const createdPersona = createProjectPersona(storage, createPersona.parse({
+    requestId: randomUUID(),
+    projectId,
+    handle: 'auto_reauth_user',
+    roleLabel: 'Member',
+    originAllowlist: [labOrigin],
+    authKind: 'login',
+    secret: 'sid=imported_reauth_secret_123456',
+    loginConfig: { adapter: 'imported' },
+  }))
+  approveScopeForRun(storage, runId, { approvedPersonaIds: [createdPersona.id] })
+  const resolved = resolveRunPersonas(storage, projectId, [createdPersona.id]).get('auto_reauth_user')!
+  const staleSession: MintedPersonaSession = {
+    headerType: 'cookie',
+    value: 'sid=stale_jwt_token_000000000000',
+    adapterUsed: 'imported',
+  }
+  const freshSession: MintedPersonaSession = {
+    headerType: 'cookie',
+    value: 'sid=refreshed_jwt_token_999999999999',
+    adapterUsed: 'imported',
+  }
+  writePersonaSessionFile(resolved.sessionPath!, staleSession)
+
+  // Construct Execution WITHOUT options.broker so createBroker() wires reauth automatically!
+  const execution = new Execution(storage)
+  t.after(() => execution.stop())
+
+  let refreshCount = 0
+  execution.personaAuth.registerSession('auto_reauth_user', {
+    session: staleSession,
+    allowlist: [labOrigin],
+    refresh: async () => {
+      refreshCount += 1
+      writePersonaSessionFile(resolved.sessionPath!, freshSession)
+      return freshSession
+    },
+  })
+
+  const { grant } = buildExecutionGrant(execution, storage, runId, labOrigin)
+  const res = await execution.broker.executeHttp({
+    origin: labOrigin,
+    method: 'GET',
+    pathAndQuery: '/api/protected',
+    persona: 'auto_reauth_user',
+  }, grant, AbortSignal.timeout(5_000))
+
+  assert.equal(res.status, 200, '401 must trigger reauth and retry cleanly to 200')
+  assert.equal(refreshCount, 1, 'reauth callback must run exactly once')
+  assert.equal(observedCookies.length, 2, 'wire must see initial 401 attempt + refreshed retry')
+  assert.ok(observedCookies[0]!.includes('stale_jwt_token_000000000000'))
+  assert.ok(observedCookies[1]!.includes('refreshed_jwt_token_999999999999'))
+  assert.ok(
+    !res.body.includes('refreshed_jwt_token_999999999999'),
+    'broker must redact the newly refreshed credential in the retried response body',
+  )
+})
+
+// ---------------------------------------------------------------------------
+// 3. A2: Per-run latestScopeRevision isolation
+// ---------------------------------------------------------------------------
+
+test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B at scopeRevision 1', async () => {
+  let setCookieForNext = ''
+  const observedCookies: Array<{ path: string; cookie: string | undefined }> = []
+  const broker = new RequestBroker({
+    resolve: async () => [PUBLIC_ADDRESS],
+    transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { headers?: Record<string, string> }) => {
+      observedCookies.push({ path: url.pathname, cookie: options?.headers?.Cookie })
+      const headers: Record<string, string> = { 'content-type': 'application/json' }
+      if (setCookieForNext) {
+        headers['set-cookie'] = setCookieForNext
+        setCookieForNext = ''
+      }
+      return { status: 200, headers, body: '{"ok":true}' }
+    },
+  })
+
+  const makeGrant = (runId: string, scopeRevision: number): Grant => ({
+    tier: 1,
+    scopeRevision,
+    scopePolicy: {
+      runId,
+      mode: 'prod_readonly',
+      targetOrigins: [APP_ORIGIN],
+      authOrigins: [],
+      assetOrigins: [],
+      routeDenylist: [],
+    },
+    canRead: origin => origin === APP_ORIGIN,
+    audit: () => undefined,
+  })
+
+  // Seed jars for both Run A (rev 1) and Run B (rev 1)
+  setCookieForNext = 'sid=run_a_rev1_cookie; Path=/'
+  await broker.executeHttp({
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-login',
+    runId: 'run-a', assignmentId: 'w-a', session: 'jar', scopeRevision: 1,
+  }, makeGrant('run-a', 1), AbortSignal.timeout(5_000))
+
+  setCookieForNext = 'sid=run_b_rev1_cookie; Path=/'
+  await broker.executeHttp({
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b-login',
+    runId: 'run-b', assignmentId: 'w-b', session: 'jar', scopeRevision: 1,
+  }, makeGrant('run-b', 1), AbortSignal.timeout(5_000))
+
+  // Bump Run A to scopeRevision 3 (both via executeHttp and explicit revokeScope(runId, rev))
+  const runARev3 = await broker.executeHttp({
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-rev3',
+    runId: 'run-a', assignmentId: 'w-a', session: 'jar', scopeRevision: 3,
+  }, makeGrant('run-a', 3), AbortSignal.timeout(5_000))
+  assert.equal(runARev3.status, 200)
+  // Run A's stale rev-1 jar cookie must have been evicted
+  assert.equal(observedCookies.at(-1)?.cookie, undefined, 'Run A rev-1 jar must be evicted on advance to rev 3')
+
+  // Run A at stale rev 1 MUST still be rejected with BrokerDenied
+  await assert.rejects(
+    broker.executeHttp({
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-stale',
+      runId: 'run-a', assignmentId: 'w-a', scopeRevision: 1,
+    }, makeGrant('run-a', 1), AbortSignal.timeout(5_000)),
+    (err: unknown) => err instanceof BrokerDenied && /stale/i.test(err.message),
+  )
+
+  // Run B at rev 1 MUST succeed cleanly (both with req.runId and with only grant.scopePolicy.runId)
+  // AND its jar cookie must remain intact!
+  const runBRes = await broker.executeHttp({
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b-rev1',
+    runId: 'run-b', assignmentId: 'w-b', session: 'jar', scopeRevision: 1,
+  }, makeGrant('run-b', 1), AbortSignal.timeout(5_000))
+  assert.equal(runBRes.status, 200)
+  assert.equal(observedCookies.at(-1)?.cookie, 'sid=run_b_rev1_cookie', 'Run B jar must not be evicted by Run A scope bump')
+
+  const runBFromPolicyRes = await broker.executeHttp({
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b-rev1-policy-id',
+  }, makeGrant('run-b', 1), AbortSignal.timeout(5_000))
+  assert.equal(runBFromPolicyRes.status, 200)
+
+  // revokeScope('default', 5) raises only the default run floor: a new Run C at rev 1 is not locked out
+  broker.revokeScope('default', 5)
+  const runCRes = await broker.executeHttp({
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/c-rev1',
+    runId: 'run-c', scopeRevision: 1,
+  }, makeGrant('run-c', 1), AbortSignal.timeout(5_000))
+  assert.equal(runCRes.status, 200)
+
+  await assert.rejects(
+    broker.executeHttp({
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/default-stale',
+      scopeRevision: 1,
+    }, {
+      tier: 1,
+      scopeRevision: 1,
+      canRead: origin => origin === APP_ORIGIN,
+      audit: () => undefined,
+    }, AbortSignal.timeout(5_000)),
+    (err: unknown) => err instanceof BrokerDenied && /stale/i.test(err.message),
+  )
+})
+
+// ---------------------------------------------------------------------------
+// 5. Bug 4: project.sandboxWriteAllowlist & run.approvalPolicy propagate onto Grant
+// ---------------------------------------------------------------------------
+
+test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy propagate cleanly from Execution.buildGrant()', async t => {
+  const storage = makeStorage(t)
+  const allowlist = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/sandbox/*' }]
+
+  // Case A: Non-empty sandboxWriteAllowlist on a Tier-2 public run propagates onto Grant and authorizes matching POSTs
+  const withAllowlist = createProjectAndRun(storage, {
+    tier: 2,
+    approvalPolicy: 'strict',
+    sandboxWriteAllowlist: allowlist,
+  })
+  approveScopeForRun(storage, withAllowlist.runId)
+
+  const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
+  const execution = new Execution(storage, { broker: makeStubBroker(calls) })
+  t.after(() => execution.stop())
+
+  const { grant: grantWithRules } = buildExecutionGrant(execution, storage, withAllowlist.runId)
+  assert.deepEqual(grantWithRules.sandboxWriteAllowlist, allowlist)
+  assert.equal(grantWithRules.approvalPolicy, 'strict')
+
+  // Matching non-multipart POST on Tier-2 public run succeeds via sandboxWriteAllowlist
+  const allowedPost = await execution.broker.executeHttp({
+    origin: APP_ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/api/sandbox/create',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"ok":true}',
+  }, grantWithRules, AbortSignal.timeout(5_000))
+  assert.equal(allowedPost.status, 200)
+  assert.equal(calls.length, 1)
+
+  // Non-matching POST on the same Tier-2 public run is still denied
+  await assert.rejects(
+    execution.broker.executeHttp({
+      origin: APP_ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/other/create',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"ok":true}',
+    }, grantWithRules, AbortSignal.timeout(5_000)),
+    BrokerDenied,
+  )
+  assert.equal(calls.length, 1)
+
+  // Case B: Empty sandboxWriteAllowlist is omitted from Grant so local-lab fallback is preserved
+  const prevLocalLab = process.env.KOVO_ALLOW_LOCAL_LAB
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  t.after(() => {
+    if (prevLocalLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+    else process.env.KOVO_ALLOW_LOCAL_LAB = prevLocalLab
+  })
+  const emptyAllowlist = createProjectAndRun(storage, {
+    origin: 'http://127.0.0.1:41234',
+    environment: 'local-lab',
+    tier: 2,
+    approvalPolicy: 'auto_review',
+  })
+  approveScopeForRun(storage, emptyAllowlist.runId)
+  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, 'http://127.0.0.1:41234')
+  assert.equal(
+    labGrant.sandboxWriteAllowlist,
+    undefined,
+    'empty project.sandboxWriteAllowlist must be omitted so local-lab fallback stays intact',
+  )
+  assert.equal(labGrant.approvalPolicy, 'auto_review')
+
+  // Case C: Live approvalPolicy switch mid-run still takes precedence on an existing Grant
+  const t3 = createProjectAndRun(storage, { tier: 3, approvalPolicy: 'yolo' })
+  approveScopeForRun(storage, t3.runId)
+  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId)
+  assert.equal(t3Grant.approvalPolicy, 'yolo')
+
+  // Switch live run to strict -> existing grant must now escalate writes with BrokerApprovalRequired!
+  storage.command(runCommand.parse({
+    requestId: randomUUID(),
+    runId: t3.runId,
+    action: 'set_approval_policy',
+    approvalPolicy: 'strict',
+  }))
+  await assert.rejects(
+    execution.broker.executeHttp({
+      origin: APP_ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"name":"x"}',
+    }, t3Grant, AbortSignal.timeout(5_000)),
+    BrokerApprovalRequired,
+    'mid-run set_approval_policy(strict) must take live effect even on an already-built Grant',
+  )
+})

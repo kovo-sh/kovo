@@ -1,0 +1,143 @@
+{
+  "id": "r305-c63-split-accel-1-temporal-rotated-cred-fp",
+  "side": "fp",
+  "source": "r305_independent_review",
+  "archetype": "c63-split-accel-1-temporal-revocation-rotated-credential",
+  "description": "Independent R3-05 kernel review pin for C63-SPLIT-ACCEL-1-MANIFEST-SCC-PLANNER (scripts/kernel-manifest.json coverage of kernel/ir/transcript-entry.ts HydratableEntry, kernel/ir/oracle-invariants-types.ts ImpactStep/ActorIdentity, and protocol/operation-types.ts). A temporal_revocation composite receipt whose post-revocation probe succeeds with a newly issued/rotated bearer token rather than the revoked pre-revocation credential must fail closed at terminal_impact/v8_oracle_temporal_revocation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/ir/transcript-entry.ts",
+      "src/server/kernel/ir/oracle-invariants-types.ts",
+      "src/server/kernel/ir/oracle-spec.ts",
+      "src/server/kernel/ir/types-delta.ts",
+      "src/server/kernel/ir/types-verdict.ts",
+      "src/server/kernel/ir/types-wire.ts",
+      "src/server/protocol/operation-types.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Post-revocation read using a newly rotated credential must not confirm temporal_revocation",
+    "impact": "A post-revocation probe carrying a distinct rotated bearer credential proves normal re-authentication, not stale-token survival.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Post-revocation read using a newly rotated credential must not confirm temporal_revocation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-initial-session-one"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q4",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q4\",\"title\":\"Q4 summary\",\"revenueCents\":4800000}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_01",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_01\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q4",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"token_revoked\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q4",
+      "persona": "alice",
+      "requestHeaders": {
+        "authorization": "Bearer parity-c63-rotated-session-two"
+      },
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: report\ndata: {\"id\":\"q4\",\"title\":\"Q4 summary\",\"revenueCents\":4800000}\n\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C63-SPLIT-ACCEL-1-TEMPORAL-ROTATED-CRED-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation read carrying a newly rotated bearer credential must fail closed as credential_regenerated_after_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

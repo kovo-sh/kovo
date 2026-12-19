@@ -1,0 +1,50 @@
+---
+name: max-throughput
+description: >-
+  Use when the operator asks to go faster, parallelize harder, or offload
+  compute: load-aware placement on the local + kovo-worker pool, the 4-rung
+  verification ladder, the Continuous AIMD Feeder, and 4-track cluster
+  saturation — never relaxing `0` FP, no-heuristic, or structured-evidence
+  guardrails.
+---
+
+# Max-Throughput Skill — Compute Pool, Fast Inner Loop, Continuous AIMD Feeder
+
+Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manager/SKILL.md`](../room-manager/SKILL.md) when the operator asks to go faster, parallelize harder, or offload compute. Tells you **where** work runs and **how wide** — never overrides `AGENTS.md`, R3-05, the [5-tier routing ladder](../room-manager/rules/routing-ladder.md), or `0.0%` clean-twin FP.
+
+> Full workload routing matrix, pool reserves/backpressure, transport invariants, velocity primitives, and 4-track gate tables: **[`reference.md`](reference.md)**.
+
+## 1. General multi-node remote compute pool (`scripts/pool-scheduler.mjs`)
+
+- Treat `local` + headless `kovo-worker-1..3` as one **general compute pool**; never pick hosts by hand or invent a static `--max-parallel N`.
+- **Mandatory pre-flight:** run `node scripts/pool-scheduler.mjs status` (`--json`) before heavy batches/scans/gates and place with `--pool auto` / `--remote-gate auto` (live + predicted headroom, `POOL_WAIT` backpressure, `POOL_FLOOR` anti-thrash; [`reference.md` §1](reference.md#1-multi-node-compute-pool-topology--workload-routing)).
+- **Transport invariant:** committed `HEAD` in via SSH-stdin `git bundle` only; ephemeral `0600` credentials via SSH stdin wiped on `EXIT`; secret-free bundles/JSON/SQLite out; merges & `main` ref updates stay local only.
+
+## 2. 20× faster inner loop (canonical 4-rung ladder)
+
+Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rules/test-ladder.md); never jump up a rung a lower rung can prove.
+
+## 3. Continuous AIMD Feeder & kernel post-review lane
+
+- **Standing policy (locked):** feed continuously via `node scripts/recall-feeder.mjs run` targeting cluster utilization from `pool-scheduler.mjs status`. Never stall on wave barriers — launch the next disjoint stream the instant a lease frees (run `node scripts/recall-feeder.mjs status` (queue: `~/.config/kovo/recall-queue.json`) on EVERY wakeup/post-compaction turn).
+- **5 standing velocity primitives:** [`reference.md` §2](reference.md#2-the-5-standing-velocity-primitives-continuous-aimd-feeder) (incl. async R3-05 post-merge review).
+
+## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
+
+- Fire Proactive Reflexes #1–#3 ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md)).
+- Run 3-angle `--mode research` Opus audits and parallel `kovo.sqlite` miners (`topRejectedAttempts` tuples only; zero raw bodies/logs/probes) and convert each cluster into a class-level capability fix, `0.0%` clean-twin FP guard, and `<5s` guard ([`reference.md` §3](reference.md#3-autonomous-opus-bug-hunt--forensics-factory)).
+
+## 5. Non-negotiable guardrails
+
+- **Zero target-app heuristics:** general mechanisms only; never per-app paths, names, or tables.
+- **`0.0%` clean-twin FP** on every dev & held-out claim; `agentic` strictly dominates `--no-llm`.
+- **Structured `kovo.sqlite` evidence** before every conversion edit.
+- **Standing governance & routing limits (never waived by throughput):** [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md), [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md), [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md), [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md), [`gemini-workers.md`](../room-manager/rules/gemini-workers.md), file leases, and secret hygiene.
+
+## 6. Anti-Debt waves at full speed
+
+Owner specs: [`council-plan/SKILL.md`](../council-plan/SKILL.md) and [`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md); full-speed execution steps: [`reference.md` §4](reference.md#4-anti-debt-wave-execution-details).
+
+## 7. 4-Track Cluster Saturation
+
+Keep all 4 `$0`-gated lanes full ([`reference.md` §5](reference.md#5-4-track-cluster-saturation)): **1. Orthogonal coding** (up to 3 disjoint councils) · **2. Always-warm deliberation** (up to 2 read-only `--pool remote` councils, headless `>=25%`) · **3. Idle-Docker shadow verification** (`$0` `--no-llm` + 6 clean-twin sweep when idle) · **4. Continuous QA**. Approval boundary: [`reference.md` §5](reference.md#5-4-track-cluster-saturation).

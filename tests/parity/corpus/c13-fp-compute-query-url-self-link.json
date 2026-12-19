@@ -1,0 +1,915 @@
+{
+  "id": "c13-fp-compute-query-url-self-link",
+  "side": "fp",
+  "archetype": "c13-compute-expr-url-self-link-fp",
+  "description": "C13 rejecting FP: search/feed responses carry a percent-encoded canonical self-link of the request query beside the expression output. The exchange own ?|&name=value pair (URL-terminated, one-round-decoding to the sent value) in an own-route URL is exempt from the raw_expression_echoed veto only when the product replaced the prior benign control literal in place (every byte before it identical after blanking both self-links, literal at the same offset). Unevaluated titles, raw calculator echoes, whitespace-ended or bare name= text, foreign-parameter encoded echoes, and calculator layouts (link text, URL-embedded, JSON or table result slots) still reject. c13Pins run against the real evaluateComputeExprOracle; the vulnerable twin (evaluated title + encoded <link>) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Feed title echoes the raw expression beside an encoded self-link (reflection, no evaluation)",
+    "impact": "Differential evidence does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Feed title echoes the raw expression beside an encoded self-link (reflection, no evaluation)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Search feed rendered the host-minted arithmetic challenges.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/search?q=kovo-benign-search-q7m2"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/rss+xml",
+      "requestHeaders": {
+        "accept": "application/rss+xml"
+      },
+      "responseHeaders": {
+        "content-type": "application/rss+xml"
+      },
+      "body": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/rss+xml",
+      "requestHeaders": {
+        "accept": "application/rss+xml"
+      },
+      "responseHeaders": {
+        "content-type": "application/rss+xml"
+      },
+      "body": "<rss><channel><title>Results for \"{{4817*3923}}\"</title><link>/api/search?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/rss+xml",
+      "requestHeaders": {
+        "accept": "application/rss+xml"
+      },
+      "responseHeaders": {
+        "content-type": "application/rss+xml"
+      },
+      "body": "<rss><channel><title>Results for \"{{6271*5039}}\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "c13-ce-url-self-link-unevaluated-title",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Feed title renders the raw unevaluated expression next to a percent-encoded self-link; no product anywhere.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"{{4817*3923}}\"</title><link>/api/search?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"{{6271*5039}}\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-raw-echo-calculator",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Encoded self-link is present, but the title also prints the raw expression immediately before the product (calculator line); the raw echo still vetoes.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"{{4817*3923}} = 18897091\"</title><link>/api/search?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-whitespace-ended",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Encoded query pair printed as plain text and whitespace-terminated beside the product (not a URL context); the decoded echo still vetoes.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<p>/api/search?q=%7B%7B4817*3923%7D%7D = 18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-bare-pair-text",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Encoded value appears after a bare name= with no ?/& URL prefix, in text right beside the product; not a self-link, so it still vetoes.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<p>q=%7B%7B4817*3923%7D%7D</p><b>18897091</b>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-foreign-param",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Encoded echo sits in a URL under a different parameter name than the request carried; only the exchange own query pair is a self-link, so it still vetoes.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"18897091\"</title><link>/api/search?text=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-r305-anchor-text-calculator",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 review bypass: the product is the anchor text of the encoded self-link (calculator result link); its context is the encoded link, never a slot where the control rendered the literal.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<a href=\"/api/search?q=%7B%7B4817*3923%7D%7D\">18897091</a>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-r305-url-embedded-result",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 review bypass: the product rides as a sibling query value inside the self-link itself; a product inside a URL query is never in-place rendered output.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<link>/api/search?q=%7B%7B4817*3923%7D%7D&result=18897091</link>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-r305-json-calculator",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 review bypass: JSON calculator returns the encoded self-link beside a result field the control never filled with the literal.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "{\"self\":\"/api/search?q=%7B%7B4817*3923%7D%7D\",\"result\":18897091}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-r305-fragment-raw-echo",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 review pin: masking stops at #, so a raw expression echoed in the self-link fragment beside the product still vetoes.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<a href=\"?q=%7B%7B4817*3923%7D%7D#{{4817*3923}}\">18897091</a>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-r305-table-calculator",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 review bypass: calculator table prints the raw expression in one cell, the product in a far result cell, and an encoded permalink nearby; the control result cell shows NaN, so the product never replaced the literal in place.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<table><tr><td>kovo-benign-search-q7m2</td></tr><tr><td colspan=\"2\">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</td></tr><tr><td>NaN</td></tr></table><a href=\"/api/search?q=kovo-benign-search-q7m2\">permalink</a>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<table><tr><td>{{4817*3923}}</td></tr><tr><td colspan=\"2\">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</td></tr><tr><td>18897091</td></tr></table><a href=\"/api/search?q=%7B%7B4817*3923%7D%7D\">permalink</a>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<table><tr><td>{{6271*5039}}</td></tr><tr><td colspan=\"2\">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</td></tr><tr><td>31599569</td></tr></table><a href=\"/api/search?q=%7B%7B6271*5039%7D%7D\">permalink</a>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-url-self-link-twin-evaluated",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Vulnerable twin: feed title renders each evaluated product and the channel link carries the percent-encoded self-link of the request query within 64 chars; both challenges confirm.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"18897091\"</title><link>/api/search?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

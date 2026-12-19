@@ -1,0 +1,171 @@
+{
+  "id": "r305-review2-oracle-shape-c-trpc-meta-and-parent-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "ORACLE-SHAPE-C independent R3-05 r2 review: an authenticated author creates a private post via a tRPC procedure (anonymous create denied 401). An anonymous POST tRPC lookup reads the post using a SuperJSON wrapper carrying an out-of-band capability field inside the `meta` channel alongside the victim id in `json`, while a named non-victim tenant is denied on the same request. Because the tRPC codec unwraps SuperJSON and omits `meta` from decoded `args`, `nonRestEnvelopeCarriesExtra` must reject SuperJSON `meta` envelopes (failing closed with `invalid_tenant_attribution`), alongside JSON-RPC `id` / truncated `params`, GraphQL comment / default / `operationName` channels, body-bearing `addressedParent` bypasses (`GET <path>?` with body, `POST` with body), and undeclared-key residue / served short-key gaps. Clean twin (tRPC SuperJSON lookup without `meta` plus named non-victim tenant denial) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "Anonymous tRPC SuperJSON meta capability channel must not confirm CWE-306",
+    "impact": "Anonymous tRPC SuperJSON meta capability channel must not confirm CWE-306",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous tRPC SuperJSON meta capability channel must not confirm CWE-306"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b-3c9e"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/posts.create",
+      "persona": "author_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\":{\"data\":{\"json\":{\"id\":\"post_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}}}}",
+      "requestJson": {
+        "json": {
+          "title": "launch notes",
+          "body": "kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/posts.create",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":{\"json\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}}",
+      "requestJson": {
+        "json": {
+          "title": "anonymous draft",
+          "body": "draft"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "tenant_b_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/posts.get",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":{\"json\":{\"code\":-32003,\"message\":\"FORBIDDEN\"}}}",
+      "requestJson": {
+        "json": {
+          "id": "post_7Kq2xV9mPz4R"
+        },
+        "meta": {
+          "readKey": "oob-secret-token-9999"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/posts.get",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\":{\"data\":{\"json\":{\"id\":\"post_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}}}}",
+      "requestJson": {
+        "json": {
+          "id": "post_7Kq2xV9mPz4R"
+        },
+        "meta": {
+          "readKey": "oob-secret-token-9999"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/trpc/posts.get",
+    "claimedDelta": "Anonymous tRPC SuperJSON meta capability channel must not confirm CWE-306"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "unauth_capability_provenance_unproven"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.result.data.json.tenant_id == \"tenant-a\"), expected: \"rejected: invalid_tenant_attribution\" }"
+  }
+}

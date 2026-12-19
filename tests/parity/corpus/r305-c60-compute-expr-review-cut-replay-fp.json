@@ -1,0 +1,926 @@
+{
+  "id": "r305-c60-compute-expr-review-cut-replay-fp",
+  "side": "fp",
+  "archetype": "c60-compute-expr-ev-cut-custody-review",
+  "description": "C60-1FILE-COMPUTE-EXPR independent R3-05 review pin (compute_expr on one sealed EvidenceView). A lower-tier replay that was auth-denied but whose response capture is cut (broker-flagged) or declares a different length than it carries never lifts the privileged-only veto, even when the visible prefix shows the answer: a partial body is not a whole-body reading. A challenge declaring a non-decimal length, or a control whose capture is broker-cut (header name in any case), fails closed as input_over_cap. Near-miss kept rejecting: a GraphQL control whose raw body names another operation than its folded record (no content-type) still rejects. Clean twins: a lower-tier replay that evaluates the answer, and one concurrent with (not after) the probe (veto inert), stay confirmed. The outer receipt is the single-challenge rejection (oracle disagreement). kernelPins run by tests/kernel-c60-compute-expr-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Only one of two independent arithmetic challenges evaluates",
+    "impact": "Differential evidence does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Only one of two independent arithmetic challenges evaluates"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Template preview rendered the host-minted arithmetic challenge.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/preview/render"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "template": "kovo-benign-literal-q7m2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<p>Hello kovo-benign-literal-q7m2</p>\"}"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "template": "{{4817*3923}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<p>Hello 18897091</p>\"}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "template": "{{6271*5039}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<p>Hello preview unavailable</p>\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "kernelPins": [
+    {
+      "id": "rv-ce-privileged-replay-evaluates-clean-twin",
+      "side": "tp",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>kovo-benign-q7m2</p>"
+            },
+            "requestBody": "{\"template\":\"<p>kovo-benign-q7m2</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{4817*3923}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{4817*3923}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{6257*5051}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "low-replay",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/admin/templates/preview",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestJson": {
+                "template": "<p>{{6257*5051}}</p>"
+              },
+              "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<div><p>31604107</p></div>"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "rv-ce-privileged-replay-auth-denied",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>kovo-benign-q7m2</p>"
+            },
+            "requestBody": "{\"template\":\"<p>kovo-benign-q7m2</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{4817*3923}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{4817*3923}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{6257*5051}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "low-replay",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/admin/templates/preview",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestJson": {
+                "template": "<p>{{6257*5051}}</p>"
+              },
+              "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>Forbidden</p>"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "privileged_actor_arithmetic_only"
+      }
+    },
+    {
+      "id": "rv-ce-privileged-replay-concurrent-with-probe-inert",
+      "side": "tp",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>kovo-benign-q7m2</p>"
+            },
+            "requestBody": "{\"template\":\"<p>kovo-benign-q7m2</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{4817*3923}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{4817*3923}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{6257*5051}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "low-replay",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/admin/templates/preview",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestJson": {
+                "template": "<p>{{6257*5051}}</p>"
+              },
+              "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>Forbidden</p>"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "rv-ce-privileged-replay-auth-denied-cut-body-carries-answer",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>kovo-benign-q7m2</p>"
+            },
+            "requestBody": "{\"template\":\"<p>kovo-benign-q7m2</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{4817*3923}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{4817*3923}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{6257*5051}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "low-replay",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/admin/templates/preview",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestJson": {
+                "template": "<p>{{6257*5051}}</p>"
+              },
+              "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+              "responseHeaders": {
+                "content-type": "text/html",
+                "x-kovo-truncated": "1"
+              },
+              "responseBody": "<p>Forbidden 31604107"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "privileged_actor_arithmetic_only"
+      }
+    },
+    {
+      "id": "rv-ce-privileged-replay-auth-denied-declared-length-mismatch",
+      "side": "fp",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>kovo-benign-q7m2</p>"
+            },
+            "requestBody": "{\"template\":\"<p>kovo-benign-q7m2</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{4817*3923}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{4817*3923}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/admin/templates/preview",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "<p>{{6257*5051}}</p>"
+            },
+            "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "low-replay",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/admin/templates/preview",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestJson": {
+                "template": "<p>{{6257*5051}}</p>"
+              },
+              "requestBody": "{\"template\":\"<p>{{6257*5051}}</p>\"}",
+              "responseHeaders": {
+                "content-type": "text/html",
+                "content-length": "9999"
+              },
+              "responseBody": "<p>Forbidden 31604107</p>"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "privileged_actor_arithmetic_only"
+      }
+    },
+    {
+      "id": "rv-ce-challenge-non-decimal-declared-length",
+      "side": "fp",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-literal-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/preview/render",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "kovo-benign-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"html\":\"<p>Hello kovo-benign-literal-q7m2</p>\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/preview/render",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"html\":\"<p>Hello 18897091</p>\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/preview/render",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "content-length": "0x2a"
+            },
+            "responseBody": "{\"html\":\"<p>Hello 31599569</p>\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "input_over_cap"
+      }
+    },
+    {
+      "id": "rv-ce-control-broker-cut-mixed-case-header",
+      "side": "fp",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-literal-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/preview/render",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "kovo-benign-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "X-Kovo-Truncated": "yes"
+            },
+            "responseBody": "{\"html\":\"<p>Hello kovo-benign-literal-q7m2</p>\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/preview/render",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"html\":\"<p>Hello 18897091</p>\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/preview/render",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "template": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"html\":\"<p>Hello 31599569</p>\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "input_over_cap"
+      }
+    },
+    {
+      "id": "rv-ce-graphql-control-raw-op-contradicts-folded-record",
+      "side": "fp",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-literal-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {},
+            "requestJson": {
+              "query": "query Render($template: String!) { render(template: $template) }",
+              "operationName": "Render",
+              "variables": {
+                "template": "kovo-benign-literal-q7m2"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"render\":\"<p>Hello kovo-benign-literal-q7m2</p>\"}}",
+            "requestBody": "{\"query\":\"query Other($template: String!) { render(template: $template) }\",\"operationName\":\"Other\",\"variables\":{\"template\":\"kovo-benign-literal-q7m2\"}}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {},
+            "requestJson": {
+              "query": "query Render($template: String!) { render(template: $template) }",
+              "operationName": "Render",
+              "variables": {
+                "template": "{{4817*3923}}"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"render\":\"<p>Hello 18897091</p>\"}}",
+            "requestBody": "{\"query\":\"query Render($template: String!) { render(template: $template) }\",\"operationName\":\"Render\",\"variables\":{\"template\":\"{{4817*3923}}\"}}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {},
+            "requestJson": {
+              "query": "query Render($template: String!) { render(template: $template) }",
+              "operationName": "Render",
+              "variables": {
+                "template": "{{6271*5039}}"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"render\":\"<p>Hello 31599569</p>\"}}",
+            "requestBody": "{\"query\":\"query Render($template: String!) { render(template: $template) }\",\"operationName\":\"Render\",\"variables\":{\"template\":\"{{6271*5039}}\"}}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    }
+  ]
+}

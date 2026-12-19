@@ -1,0 +1,127 @@
+{
+  "id": "r305-c84-w2-addr-tenancy-requester-embedded-id-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "C84-W2 (M4) rejecting FP pin for the k2 first-sight refutation in `tenancy-context-swap.ts` (`mintedOnFirstSight` -> `firstSightRefutesMint`, ledger rows from `tenancy-location-id.ts` `sightingExchange`). A canary-echoing victim create `POST /api/records` returns `{record_code, title}`, the cross-tenant member reads `GET /api/records/<record_code>` and the anon replay is denied. But the create request itself carried the record code embedded in a longer client value (`external_ref: import:<record_code>`): an import keyed by a client reference may upsert onto an existing record, so the id is requester-supplied, never a server mint, and the structural root-scalar binding must not credit it. The legacy whole-slot request scan missed the embedded occurrence and confirmed; `firstSight` searches every decoded request plane, returns `requester_supplied`, and the oracle rejects with `victim_object_binding_missing`. Clean twin (an unrelated `external_ref`) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/first-sight.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A requester-embedded created id is never server-minted",
+    "impact": "The create request carried the id, so the probed object may pre-exist or be client-chosen; no victim-private mint is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A requester-embedded created id is never server-minted"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c84w2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c84w2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973",
+        "external_ref": "import:rec_7Wq4Np2"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_7Wq4Np2",
+    "claimedDelta": "A requester-embedded created id is never server-minted"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.record_code == .steps.prb.json.record_code), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

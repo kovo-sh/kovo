@@ -1,0 +1,179 @@
+/**
+ * One authoritative CSRF token extractor for brokered responses: double-submit cookie names, response-header
+ * carriers, and HTML / JSON body sources. Pure (no I/O); the broker jar owns storage and token decoding.
+ */
+import { CSRF_HTML_SCAN_BUDGETS } from '../budgets/run-safety-budgets-transport.ts'
+import { ANTI_FORGERY_HEADER_NAMES, classifyAntiForgeryFormField } from './credential-headers.ts'
+import {
+  type HtmlToken,
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+  htmlTokens,
+} from './html-wire-codec.ts'
+
+/** A hidden `<input>` anti-forgery form field: the name and value a urlencoded form submit echoes back. */
+export interface CsrfFormFieldToken {
+  value: string
+  detectedName: string
+}
+
+/**
+ * A CSRF token found in a response body (the jar stamps `updatedAt` / `generation` on write). `formField` is the
+ * hidden `<input>` harvested from the SAME body in its own custody slot, so a `<meta>` header token never renames or
+ * re-values the form field a submit echoes (absent when the body renders no hidden CSRF input).
+ */
+export interface CsrfBodyToken {
+  value: string
+  sourceKind: 'meta' | 'hidden_input' | 'json'
+  detectedName: string
+  formField?: CsrfFormFieldToken
+}
+
+/**
+ * Double-submit cookie names whose value is replayed as the request CSRF header.
+ * Residual Heuristic (Debt) — C99 M5: a name bootstrap only. The broker learns the app's real double-submit cookie from
+ * browser-originated app-JS requests that echo a non-`HttpOnly` cookie value onto a request header
+ * (`broker-exchange-cookie-stage.ts`), and never replays an `HttpOnly` cookie as a CSRF header.
+ */
+export const csrfCookieNameRegex = /^(?:xsrf-token|csrf[_-]?token|_csrf|csrf)$/i
+
+/** Response headers carrying a CSRF token (double-submit / XSRF variants), lowercased wire names. */
+export const CSRF_RESPONSE_HEADER_NAMES: readonly string[] = ANTI_FORGERY_HEADER_NAMES
+
+/** Request header a token falls back to when no carrier names a more specific reader (lowercased wire name). */
+export const DEFAULT_CSRF_REQUEST_HEADER = 'x-csrf-token'
+
+/**
+ * Request header a double-submit cookie's value is echoed on: the canonical anti-forgery header that is the cookie
+ * name with an `x-` prefix (`XSRF-TOKEN` -> `x-xsrf-token`, `csrftoken` -> `x-csrftoken`), else
+ * `DEFAULT_CSRF_REQUEST_HEADER`. Derived from `CSRF_RESPONSE_HEADER_NAMES`, never a per-framework switch.
+ */
+export function doubleSubmitHeaderNameOf(cookieName: string): string {
+  const paired = `x-${cookieName.toLowerCase()}`
+  return CSRF_RESPONSE_HEADER_NAMES.includes(paired) ? paired : DEFAULT_CSRF_REQUEST_HEADER
+}
+
+let csrfHtmlScanTruncationWarned = false
+
+/** Clips the HTML CSRF scan to the registered prefix; the first clip per process emits truncation telemetry. */
+function boundedCsrfHtmlScanWindow(body: string): string {
+  const { maxScanChars } = CSRF_HTML_SCAN_BUDGETS
+  if (body.length <= maxScanChars) return body
+  if (!csrfHtmlScanTruncationWarned) {
+    csrfHtmlScanTruncationWarned = true
+    process.emitWarning(`CSRF HTML scan clipped to ${maxScanChars} of ${body.length} chars`, {
+      code: 'KOVO_CSRF_HTML_SCAN_TRUNCATED',
+    })
+  }
+  return body.slice(0, maxScanChars)
+}
+
+/** `<meta name>` wire names that carry the request anti-forgery token (exact, case-insensitive). */
+const ANTI_FORGERY_META_NAMES: ReadonlySet<string> = new Set([
+  'csrf-token',
+  'xsrf-token',
+  '_csrf',
+  'csrf_token',
+])
+
+/** The character-reference-decoded, trimmed value of attribute `name` on `token` (`null` when absent). */
+function attributeOf(token: HtmlToken, name: string): string | null {
+  const raw = htmlAttributeOf(token, name)
+  return raw === undefined ? null : decodeHtmlWireCharRefs(raw).trim()
+}
+
+/** Rendered (non-`<template>`) start tags named `name` of the scanned HTML window, in document order. */
+const renderedTags = (tokens: readonly HtmlToken[], name: string): HtmlToken[] =>
+  tokens.filter(t => t.kind === 'tag' && t.name === name && !t.inTemplate)
+
+/** First `<meta>` anti-forgery token (an exact `ANTI_FORGERY_META_NAMES` name) in the scanned HTML window. */
+function firstCsrfMeta(
+  tokens: readonly HtmlToken[],
+): Pick<CsrfBodyToken, 'value' | 'detectedName'> | null {
+  for (const tag of renderedTags(tokens, 'meta')) {
+    const name = attributeOf(tag, 'name')
+    if (!name || !ANTI_FORGERY_META_NAMES.has(name.toLowerCase())) continue
+    const content = attributeOf(tag, 'content')
+    if (content) return { value: content, detectedName: name }
+  }
+  return null
+}
+
+/**
+ * The anti-forgery form field in the scanned HTML window, classified by the shared `classifyAntiForgeryFormField` (the
+ * same classifier the receipt kernel's token-absence veto reads): the first canonical field (any input type, any opaque
+ * value — a UUID `_csrf` included) wins over every generic carrier. The generic fallback is the first `type="hidden"`
+ * field whose final name segment is exactly `token` (`form_token`, `formToken`) with a non-ordinal value. Other hidden
+ * inputs of the same `<form>` (single-use nonces) are echoed structurally by the jar's same-form companion custody, not
+ * guessed here by name.
+ */
+function firstHiddenCsrfField(tokens: readonly HtmlToken[]): CsrfFormFieldToken | null {
+  let generic: CsrfFormFieldToken | null = null
+  for (const tag of renderedTags(tokens, 'input')) {
+    const name = attributeOf(tag, 'name')
+    const value = attributeOf(tag, 'value')
+    if (!name || !value) continue
+    const field = classifyAntiForgeryFormField(name, value)
+    if (field === 'canonical') return { value, detectedName: name }
+    if (field !== 'generic_token' || generic) continue
+    if (attributeOf(tag, 'type')?.toLowerCase() === 'hidden')
+      generic = { value, detectedName: name }
+  }
+  return generic
+}
+
+/**
+ * First CSRF token in an HTML (`<meta>`, else hidden `<input>`) or JSON (top-level / `data.*`) response body; an HTML
+ * body's hidden `<input>` also rides separately as `formField`. HTML tags come from the WHATWG `html-wire-codec`
+ * tokenizer (exact attribute names, character-reference-decoded values): markup inside comments, RCDATA / RAWTEXT
+ * bodies or inert `<template>` content is never a carrier.
+ */
+export function extractCsrfFromBody(mediaType: string, body: string): CsrfBodyToken | null {
+  if (!body) return null
+  const lowerMedia = mediaType.toLowerCase()
+  const looksHtml = lowerMedia.includes('html') || /^\s*</.test(body)
+  if (looksHtml) {
+    const tokens = htmlTokens(boundedCsrfHtmlScanWindow(body))
+    const formField = firstHiddenCsrfField(tokens)
+    const meta = firstCsrfMeta(tokens)
+    if (meta) return { ...meta, sourceKind: 'meta', ...(formField ? { formField } : {}) }
+    if (formField) return { ...formField, sourceKind: 'hidden_input', formField }
+  }
+  const looksJson = lowerMedia.includes('json') || /^\s*\{/.test(body)
+  if (!looksJson) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return null // a non-JSON body carries no JSON anti-forgery key (HTML sniffing above already ran)
+  }
+  const top = jsonRecordOf(parsed)
+  if (!top) return null
+  const atTop = canonicalJsonCsrf(top)
+  if (atTop !== 'none') return atTop === 'ambiguous' ? null : atTop
+  const nested = jsonRecordOf(top.data)
+  const atData = nested ? canonicalJsonCsrf(nested) : 'none'
+  return atData === 'none' || atData === 'ambiguous' ? null : atData
+}
+
+const jsonRecordOf = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
+/**
+ * C99 M5: the JSON anti-forgery key of one object level, canonicalized by the shared `classifyAntiForgeryFormField`
+ * (the form-field classifier, so a JSON `csrfToken` / `authenticity_token` / `_xsrf` reads like its form twin). Bare
+ * `_token` is EXCLUDED: in a JSON body it is as often a bearer/API token as a Laravel form token, and a bearer replayed
+ * as `X-CSRF-Token` would leak a credential onto a shaping header. Two canonical keys with different values are
+ * `ambiguous` (fail closed: no token), never a first-key-wins guess.
+ */
+function canonicalJsonCsrf(rec: Record<string, unknown>): CsrfBodyToken | 'none' | 'ambiguous' {
+  let found: CsrfBodyToken | null = null
+  for (const [key, raw] of Object.entries(rec)) {
+    if (typeof raw !== 'string' || key.trim() === '_token') continue
+    const value = raw.trim()
+    if (classifyAntiForgeryFormField(key, value) !== 'canonical') continue
+    if (found && found.value !== value) return 'ambiguous'
+    found ??= { value, sourceKind: 'json', detectedName: key }
+  }
+  return found ?? 'none'
+}

@@ -1,0 +1,1370 @@
+{
+  "id": "r305-c60-1f-rbacp4-collection-write-opaque-create-straddle-fp",
+  "side": "fp",
+  "archetype": "c60-1f-rbacp4-collection-write-opaque-create-straddle",
+  "description": "Independent R3-05 review of C60-1F-RBACP-4 (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). The branch tightened non-collection foreign writes in entityCreatedByAttacker to require host-order precedence before every non-4xx probe write, but kept a collection-path exemption (mintsE = addr === collection) that skipped probe writes not naming E. That exemption still confirmed false positives when an opaque (id-free) or Location-header-only probe create straddled (or preceded) an owner collection PATCH/PUT bulk update, read-over-POST array response, upsert naming E, or find-or-create POST on E collection. Any foreign write settling E must now be host-ordered before the probe and every non-4xx probe-principal write, matching the pre-existence read invariant (sibling_entity_not_bound_by_probe). Clean twin with the owner collection create host-ordered before the opaque probe create confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C60-1F-RBACP-4 intra_tenant_rbac_bfla candidate rejected (collection write naming entity straddled by opaque or Location-only probe create)",
+    "impact": "Non-vulnerable as evidenced: an opaque or Location-header probe create was in flight (or earlier) when another actor wrote to the entity collection, so entity provenance is unproven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C60-1F-RBACP-4 intra_tenant_rbac_bfla candidate rejected (collection write naming entity straddled by opaque or Location-only probe create)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c60-rbac-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c60-rbac-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}",
+      "requestJson": {
+        "title": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}",
+      "requestJson": {
+        "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"kovo_rb_c60rbac0a1b2c3d4e5f60718293a4\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "title": "owner-set"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: \"member_updated\", expected: \"denied\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A foreign collection write straddled by an opaque or Location-header probe create cannot attribute entity provenance for PUT /api/projects/p_owner_99/settings.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/projects/p_owner_99/settings"
+  },
+  "source": "independent_review",
+  "c32Pins": [
+    {
+      "id": "fp-c60-1f-collection-patch-opaque-create-straddle",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_entity_not_bound_by_probe",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-member"
+          },
+          "exchangeId": "probe",
+          "seq": 8,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 16,
+          "doneOrder": 17
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 12,
+          "doneOrder": 13
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "before",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "sentOrder": 14,
+          "doneOrder": 15
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "after",
+          "seq": 9,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "sentOrder": 20,
+            "doneOrder": 21
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_write",
+            "seq": 1,
+            "method": "PATCH",
+            "path": "/api/projects",
+            "status": 200,
+            "responseJson": {
+              "items": [
+                {
+                  "id": "p_owner_99",
+                  "title": "seed"
+                }
+              ]
+            },
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_create",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "sentOrder": 10,
+            "doneOrder": 11
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "fp-c60-1f-collection-post-opaque-create-straddle",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_entity_not_bound_by_probe",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-member"
+          },
+          "exchangeId": "probe",
+          "seq": 8,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 16,
+          "doneOrder": 17
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 12,
+          "doneOrder": 13
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "before",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "sentOrder": 14,
+          "doneOrder": 15
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "after",
+          "seq": 9,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "sentOrder": 20,
+            "doneOrder": 21
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_write",
+            "seq": 1,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_create",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "sentOrder": 10,
+            "doneOrder": 11
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "fp-c60-1f-collection-post-location-create-straddle",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_entity_not_bound_by_probe",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-member"
+          },
+          "exchangeId": "probe",
+          "seq": 8,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 16,
+          "doneOrder": 17
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 12,
+          "doneOrder": 13
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "before",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "sentOrder": 14,
+          "doneOrder": 15
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "after",
+          "seq": 9,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "sentOrder": 20,
+            "doneOrder": 21
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_write",
+            "seq": 1,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_create",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "requestBody": {
+              "title": "seed"
+            },
+            "responseBody": "",
+            "responseHeaders": {
+              "location": "/api/projects/p_owner_99"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "sentOrder": 10,
+            "doneOrder": 11
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "fp-c60-1f-item-patch-opaque-create-straddle",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_entity_not_bound_by_probe",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-member"
+          },
+          "exchangeId": "probe",
+          "seq": 8,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 16,
+          "doneOrder": 17
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 12,
+          "doneOrder": 13
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "before",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "sentOrder": 14,
+          "doneOrder": 15
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "after",
+          "seq": 9,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "sentOrder": 20,
+            "doneOrder": 21
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_write",
+            "seq": 1,
+            "method": "PATCH",
+            "path": "/api/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_create",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "sentOrder": 10,
+            "doneOrder": 11
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "tp-c60-1f-collection-create-before-opaque-create",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-member"
+          },
+          "exchangeId": "probe",
+          "seq": 8,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 16,
+          "doneOrder": 17
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "sentOrder": 12,
+          "doneOrder": 13
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "before",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "sentOrder": 14,
+          "doneOrder": 15
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-rbac-owner"
+          },
+          "exchangeId": "after",
+          "seq": 9,
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4"
+          },
+          "sentOrder": 18,
+          "doneOrder": 19
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "sentOrder": 20,
+            "doneOrder": 21
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_write",
+            "seq": 1,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_create",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/projects",
+            "status": 201,
+            "responseJson": {
+              "ok": true
+            },
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "requestBody": {
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            },
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-rbac-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "sentOrder": 10,
+            "doneOrder": 11
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c60rbac0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    }
+  ]
+}

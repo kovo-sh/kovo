@@ -1,0 +1,238 @@
+/**
+ * `setInputFiles` session step over the bound scoped-browser grant: a `RuntimeBrowserStep` of kind `setInputFiles`
+ * rides the one `runSession` path into the screened in-memory `set_input_files` action. The hermetic port fake runs
+ * the REAL pre-flight `validateVisitActions` and the REAL interactive runner against a recording page, so the tests
+ * pin in-memory payload custody (exact bytes, no path form), media-type / basename / byte-budget rejections, the
+ * destructive-content screen, and that every session — accepted or rejected — closes its browser lease.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
+import type { BrowserScope } from '../src/server/boundary/browser/port.ts'
+import { SetInputFilesRejectedError } from '../src/server/boundary/browser/scoped-browser-file-inputs.ts'
+import type { SetInputFilesRejectReason } from '../src/server/boundary/browser/scoped-browser-file-inputs.ts'
+import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
+import { runInteractiveActions } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
+import type {
+  BrowserVisitRequest,
+  BrowserVisitResult,
+  PlaywrightFilePayload,
+  PlaywrightPage,
+} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
+import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { MAX_JSON_PARSE_CHARS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
+import type {
+  RuntimeBrowserInputFile,
+  RuntimeBrowserStep,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+
+const ORIGIN = 'http://127.0.0.1:13191'
+const MARKER = 'kovo-canary-input-fakes-91c0'
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg"><text>${MARKER}</text></svg>`
+
+interface UploadCall {
+  readonly selector: string
+  readonly files: readonly PlaywrightFilePayload[]
+  readonly options: { strict: true; timeout: number }
+}
+
+interface Harness {
+  readonly uploads: UploadCall[]
+  readonly denied: string[]
+  readonly leases: { opened: number; closed: number }
+  run(
+    steps: readonly RuntimeBrowserStep[],
+  ): ReturnType<ReturnType<typeof bindScopedBrowserGrant>['runSession']>
+}
+
+function recordingPage(uploads: UploadCall[]): PlaywrightPage {
+  const page = {
+    url: () => `${ORIGIN}/upload`,
+    setInputFiles: async (
+      selector: string,
+      files: PlaywrightFilePayload[],
+      options: { strict: true; timeout: number },
+    ) => {
+      uploads.push({ selector, files, options })
+    },
+  }
+  return page as unknown as PlaywrightPage
+}
+
+function visitResult(actionResults: BrowserVisitResult['actionResults']): BrowserVisitResult {
+  const result = {
+    origin: ORIGIN,
+    finalUrl: `${ORIGIN}/upload`,
+    title: 'upload',
+    status: 200,
+    domSnippet: '<form></form>',
+    xhrRequests: [],
+    consoleMessages: [],
+    actionResults,
+  }
+  return result as unknown as BrowserVisitResult
+}
+
+function harness(hasDestructiveInput: (text: string) => boolean = () => false): Harness {
+  const uploads: UploadCall[] = []
+  const denied: string[] = []
+  const leases = { opened: 0, closed: 0 }
+  const port = createBrowserPort({
+    openBrowser: async (_scope: BrowserScope) => {
+      leases.opened += 1
+      return {
+        browser: {
+          openLivePage: unexpectedHandleLivePage,
+          visitPage: async (req: BrowserVisitRequest, grant: Grant) => {
+            const actions = req.actions ?? []
+            validateVisitActions(
+              actions,
+              `${req.origin}${req.pathAndQuery}`,
+              grant,
+              hasDestructiveInput,
+            )
+            const { actionResults } = await runInteractiveActions(recordingPage(uploads), actions, {
+              deadline: AbortSignal.timeout(4_000),
+              budgetMs: 4_000,
+              startedAt: Date.now(),
+              xhrRequests: [],
+              xhrWaiters: [],
+              secrets: [],
+              canaryToken: null,
+            })
+            return visitResult(actionResults)
+          },
+        },
+        close: async () => {
+          leases.closed += 1
+        },
+      }
+    },
+  })
+  const grant = {
+    tier: 2,
+    canRead: (o: string) => o === ORIGIN,
+    audit: (kind: string, origin: string) => {
+      if (kind === 'denied') denied.push(origin)
+    },
+  } as unknown as Grant
+  const runtime = bindScopedBrowserGrant({
+    port,
+    grant,
+    allowedOrigins: [ORIGIN],
+    maxConcurrent: 1,
+  })
+  return {
+    uploads,
+    denied,
+    leases,
+    run: steps =>
+      runtime.runSession('anonymous', `${ORIGIN}/upload`, steps, {
+        requestGuard: UNGUARDED_REQUESTS,
+      }),
+  }
+}
+
+function svgFile(encoding: RuntimeBrowserInputFile['encoding']): RuntimeBrowserInputFile {
+  const content = encoding === 'utf8' ? SVG : Buffer.from(SVG, 'utf8').toString('base64')
+  return { name: 'canary.svg', mimeType: 'image/svg+xml', content, encoding }
+}
+
+function uploadStep(files: readonly RuntimeBrowserInputFile[]): RuntimeBrowserStep {
+  return { kind: 'setInputFiles', selector: '#upload', files }
+}
+
+async function assertSessionRejected(
+  h: Harness,
+  files: readonly RuntimeBrowserInputFile[],
+  reason: SetInputFilesRejectReason,
+): Promise<void> {
+  await assert.rejects(
+    h.run([uploadStep(files)]),
+    (err: unknown) => err instanceof SetInputFilesRejectedError && err.reason === reason,
+  )
+  assert.equal(h.uploads.length, 0, `${reason}: no payload ever reaches the page`)
+  assert.deepEqual(h.denied.at(-1), ORIGIN, `${reason}: the denial is audited`)
+  assert.equal(h.leases.closed, h.leases.opened, `${reason}: the lease is torn down`)
+}
+
+describe('setInputFiles session step uploads in-memory screened payloads', () => {
+  test('utf8 and base64 files reach the page as exact in-memory buffers under a strict selector', async () => {
+    const h = harness()
+    const result = await h.run([uploadStep([svgFile('utf8'), svgFile('base64')])])
+    assert.deepEqual(
+      result.steps.map(s => [s.kind, s.ok]),
+      [['setInputFiles', true]],
+    )
+    assert.equal(h.uploads.length, 1)
+    const call = h.uploads[0]
+    assert.ok(call)
+    assert.equal(call.selector, '#upload')
+    assert.equal(call.options.strict, true)
+    assert.ok(call.options.timeout > 0 && call.options.timeout <= 5_000)
+    for (const file of call.files) {
+      assert.deepEqual(Object.keys(file).sort(), ['buffer', 'mimeType', 'name'], 'no path form')
+      assert.equal(file.name, 'canary.svg')
+      assert.equal(file.mimeType, 'image/svg+xml')
+      assert.equal(file.buffer.toString('utf8'), SVG)
+    }
+    assert.deepEqual(h.leases, { opened: 1, closed: 1 })
+  })
+})
+
+describe('setInputFiles session step fails closed before any upload', () => {
+  test('non-RFC 6838 media types are rejected', async () => {
+    const h = harness()
+    for (const mimeType of ['svg', 'image/', 'image/svg+xml; charset=utf-8', '']) {
+      await assertSessionRejected(h, [{ ...svgFile('utf8'), mimeType }], 'invalid_mime_type')
+    }
+  })
+
+  test('path-bearing names and non-canonical base64 are rejected', async () => {
+    const h = harness()
+    for (const name of ['../canary.svg', 'dir/canary.svg', 'c:\\canary.svg', '..', ' canary.svg']) {
+      await assertSessionRejected(h, [{ ...svgFile('utf8'), name }], 'invalid_file_name')
+    }
+    await assertSessionRejected(
+      h,
+      [{ ...svgFile('base64'), content: 'not base64!' }],
+      'invalid_encoding',
+    )
+    await assertSessionRejected(h, [], 'empty_files')
+  })
+
+  test('a decoded total above the registered codec window is rejected, never truncated', async () => {
+    const h = harness()
+    const half = Math.floor(MAX_JSON_PARSE_CHARS / 2) + 1
+    const big = (name: string): RuntimeBrowserInputFile => ({
+      name,
+      mimeType: 'text/plain',
+      content: 'a'.repeat(half),
+      encoding: 'utf8',
+    })
+    await assertSessionRejected(h, [big('a.txt'), big('b.txt')], 'byte_budget_exceeded')
+  })
+
+  test('destructive or webshell content is screened on name and decoded bytes', async () => {
+    const h = harness(text => text.includes(MARKER))
+    await assertSessionRejected(h, [svgFile('base64')], 'blocked_content')
+    await assertSessionRejected(
+      h,
+      [{ name: `${MARKER}.txt`, mimeType: 'text/plain', content: 'ok', encoding: 'utf8' }],
+      'blocked_content',
+    )
+  })
+
+  test('a rejected session leaves the lease pool reusable for the next session', async () => {
+    const h = harness()
+    await assertSessionRejected(h, [{ ...svgFile('utf8'), mimeType: 'nope' }], 'invalid_mime_type')
+    const result = await h.run([uploadStep([svgFile('utf8')])])
+    assert.equal(result.steps[0]?.ok, true)
+    assert.equal(h.uploads.length, 1)
+    assert.deepEqual(h.leases, { opened: 2, closed: 2 })
+  })
+})

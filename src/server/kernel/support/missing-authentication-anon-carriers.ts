@@ -1,0 +1,448 @@
+/**
+ * Anonymous-session carriers for the `missing_authentication` (`CWE-306`) auth-state differential (EXP-S2 D4).
+ *
+ * A server-rendered app hands every anonymous browser a session cookie and renders a form synchronizer (CSRF) field
+ * into each form, so a real anonymous form submit carries a `Cookie` header and a token-named body field. Neither is
+ * a principal credential, but a header-name or key-name test cannot tell them from one, and freshly minted to an
+ * anonymous caller is NOT proof a session is anonymous (a magic-link / invite / SSO `GET` signs the caller in). This
+ * module decides it from host-recorded VALUE provenance only (never cookie / field / route vocabulary), fail closed:
+ *   1. a bare-anonymous exchange: an anonymous actor handle, no query or URL userinfo, only well-formed transport
+ *      headers plus `Cookie`, and the shared credentialless predicate holds once `Cookie` is set aside;
+ *   2. an ISSUER is a bare-anonymous, body-less `GET` / `HEAD` of exactly the probe's own origin and path served a 2xx:
+ *      it carries nothing that could authenticate it beyond anonymous cookies (rule 3) and the probe's own path;
+ *   3. walking host order, a bare-anonymous exchange is an anonymous-session exchange iff every `Cookie` pair it sends
+ *      was served by `Set-Cookie` to an EARLIER anonymous-session issuer on the same origin while that value had never
+ *      appeared in any earlier request, no exchange before the probe other than issuers sent that value (a sign-in the
+ *      lifecycle rule cannot name may elevate a session in place; later use is rule 8's), and it is no credential-lifecycle exchange once
+ *      its form synchronizers are set aside;
+ *   4. a body field is a form synchronizer iff every recorded value of that key equals a `type="hidden"` `<input>` of
+ *      the same `name` that an earlier anonymous-session issuer on the same origin was served;
+ *   5. taint: an exchange whose cookie or synchronizer values appear anywhere in the request plane or `Set-Cookie` of a
+ *      NON-anonymous-session exchange is excluded, and the walk repeats until no exclusion changes it;
+ *   6. a `Set-Cookie` line that folds several cookies (a comma outside an IMF-fixdate `Expires`) or a malformed
+ *      `Cookie` pair never mints and never counts as anonymous;
+ *   7. (subtracted: a cookie name the anonymous response mints is no veto of its own; it joins rule 8's session):
+ *      a fresh pair `Set-Cookie` serves to an anonymous-session PROBE counts as minted for LATER exchanges (rule 3), so
+ *      its rule-8 witness continues the anonymous session instead of tainting it (rule 5);
+ *   8. post-probe witness (`sessionStaysAnonymous`), required of every probe that sends or is served a cookie (a
+ *      sign-in or pending-signup the lifecycle rule cannot name may elevate the session, rotated, in place or by a
+ *      freshly minted cookie name): the post-probe session is every pair the probe sent, overwritten or extended by
+ *      every non-empty pair its response sets (an empty / deleting or unparseable `Set-Cookie` fails closed); the FIRST later exchange
+ *      carrying any of the session's values is a bare-anonymous replay of the sibling guard's request carrying
+ *      EXACTLY the post-probe session pairs, served a typed `unauthenticated` outcome, while a wire-authenticated
+ *      replay of that same request with the same cookie names is served a non-denied 2xx, authenticated by its `Cookie`
+ *      alone (R3-05 review: a replay that also carries a bearer / API-key header, on the request or the wire, proves a
+ *      route that may never read the session cookie, so its 401 for the session proves nothing), and every exchange
+ *      strictly between the probe and that replay provably did not commit, or is a safe-method read repeating a request
+ *      its actor sent before the first anonymous-session issuer (R3-05 review: a side-channel sign-in such as a
+ *      device-pairing code elevates the session without its cookie value, and a revocation committed before the replay,
+ *      even by a method-safe GET link, would make its 401 describe another session state); the window from the first
+ *      anonymous-session issuer to the probe is quiet the same way, bar issuers and the probe's own operation (R3-05
+ *      review: a one-shot side-channel sign-in that the probe itself consumes leaves no post-probe trace); that first
+ *      issuer precedes the probe (R3-05 review: a session the probe mints itself has no pre-session read anchor).
+ * Request bodies are read only from one sealed `EvidenceView` (the injected `sealedBodies`: raw wire text wins over a
+ * pre-parsed record; a body the seal cannot observe is an unobserved request plane that may carry ANY value, so it
+ * taints, blocks minting and never proves a body-less issuer or an equal request).
+ * Pure and synchronous: no I/O, clocks, randomness or module-level mutable state.
+ */
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
+
+/** Body field `[key, value]`; `value` is null when the wire value could not be isolated (never matches). */
+export type BodyField = readonly [string, string | null]
+/**
+ * The receipt transcript entry fields this module reads (structurally a `ReceiptTranscriptEntry`: kernel.k2 support
+ * never imports the receipt modules upward).
+ */
+export interface AnonCarrierEntry {
+  readonly exchangeId: string
+  readonly origin?: string
+  readonly step: ImpactStep
+  readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance>
+}
+type Entry = AnonCarrierEntry
+/** A request body read from sealed wire custody: its raw text, none sent, or unobserved (fail closed). */
+export type SealedBody =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unobserved' }
+/** Rule-8 typed-outcome class: refused as unauthenticated, provably not committed (another denial), or neither. */
+export type AnonWitnessOutcome = 'unauthenticated' | 'uncommitted' | 'other'
+
+export interface AnonCarrierRules {
+  /** Empty or anonymous actor handle. */
+  readonly anonymousHandle: (handle: string | null | undefined) => boolean
+  /** A well-formed transport request header (never a credential carrier). */
+  readonly transportHeader: (h: [string, string]) => boolean
+  /** Credential-lifecycle request or minted-credential response, treating `exempt` keys as synchronizers. */
+  readonly lifecycle: (step: ImpactStep, exempt: ReadonlySet<string>) => boolean
+  /** Every request body field the caller's lifecycle rule reads. */
+  readonly bodyFields: (step: ImpactStep) => readonly BodyField[]
+  /**
+   * Shared kernel primitives, injected so this leaf imports no confirmation-kernel module (it stays out of the kernel
+   * file SCC): the credentialless predicate (`isCredentiallessEntry`), a 2xx wire status, the request-identity
+   * selections bound through `bindEvidence` (`sameTarget`, `issuesForProbe`), the typed-outcome fold and every
+   * entry's request body from ONE sealed `EvidenceView` (index-aligned with `entries`).
+   */
+  readonly credentialless: (e: Entry) => boolean
+  readonly wire2xx: (status: number | null | undefined) => boolean
+  /** Same origin, method, exact target and decoded operation (request bodies are compared here, from the seal). */
+  readonly sameTarget: (a: Entry, b: Entry) => boolean
+  /** Rule 2: `issuer` addresses exactly the probe's origin and path, and is still the probe's decoded operation. */
+  readonly issuesForProbe: (issuer: Entry, probe: Entry) => boolean
+  readonly witnessOutcome: (e: Entry) => AnonWitnessOutcome
+  readonly sealedBodies: (entries: readonly Entry[]) => readonly SealedBody[]
+}
+
+export interface AnonymousCarriers {
+  /** Rules 1-5: `e` is an anonymous-session exchange. */
+  readonly isAnonSession: (e: Entry) => boolean
+  /** Rule 2: `e` is an anonymous-session issuer (the only exchanges whose `Set-Cookie` mints anonymous sessions). */
+  readonly isIssuer: (e: Entry) => boolean
+  /** Rule 4: body keys of the anonymous-session `e` that are form synchronizers. */
+  readonly synchronizerKeys: (e: Entry) => ReadonlySet<string>
+  /** Rule 8 against the sibling `guard`; `authenticated2xx` = a wire-authenticated, non-soft-denied 2xx exchange. */
+  readonly sessionStaysAnonymous: (
+    e: Entry,
+    guard: Entry,
+    authenticated2xx: (a: Entry) => boolean,
+  ) => boolean
+}
+
+const NONE: ReadonlySet<string> = new Set()
+/** RFC 9110 safe, body-less read methods (the issuer shape and the rule-8 repeated read). */
+const isSafeMethod = (e: Entry): boolean => {
+  const m = e.step.method.toUpperCase()
+  return m === 'GET' || m === 'HEAD'
+}
+const isCookie = (h: [string, string]): boolean => h[0].trim().toLowerCase() === 'cookie'
+/** RFC 6265 `Expires` IMF-fixdate attribute: its comma never folds a `Set-Cookie` line. */
+const IMF_EXPIRES_RE = // @syntactic-regex: IMF-fixdate grammar
+  /;\s*expires\s*=\s*[A-Za-z]{3},\s*\d{1,2}[ -][A-Za-z]{3}[ -]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s*GMT/gi
+
+/** Origin key of an exchange (trailing slashes and case aside). */
+export const originKeyOf = (e: Entry): string =>
+  // @syntactic-regex: trailing URL path slashes
+  (e.origin ?? e.step.origin ?? '').trim().replace(/\/+$/, '').toLowerCase()
+const pairKey = (name: string, value: string): string => `${name}\u0000${value}`
+
+const headerValues = (h: Record<string, string> | null | undefined, name: string): string[] =>
+  Object.entries(h ?? {}).flatMap(([k, v]) => (k.trim().toLowerCase() === name ? [String(v)] : []))
+
+const splitPair = (raw: string): [string, string] | null => {
+  const eq = raw.indexOf('='),
+    name = raw.slice(0, Math.max(eq, 0)).trim()
+  return eq > 0 && name ? [name, raw.slice(eq + 1).trim()] : null
+}
+
+/** Every `Cookie` pair of the request; null when any pair is malformed or empty-valued. */
+export function requestCookiePairs(step: ImpactStep): Array<[string, string]> | null {
+  const out: Array<[string, string]> = []
+  for (const raw of headerValues(step.requestHeaders, 'cookie'))
+    for (const part of raw.split(';')) {
+      const p = splitPair(part)
+      if (!p || !p[1]) return null
+      out.push(p)
+    }
+  return out
+}
+
+/** One cookie per `Set-Cookie` line (`name=value` before the first `;`); null on a folded or malformed line. */
+function setCookiePairs(step: ImpactStep): Array<[string, string]> | null {
+  const out: Array<[string, string]> = []
+  for (const line of headerValues(step.responseHeaders, 'set-cookie').flatMap(v => v.split('\n'))) {
+    if (!line.trim()) continue
+    const p = splitPair(line.split(';', 1)[0]!)
+    // @syntactic-regex: RFC 6265 folded Set-Cookie comma outside an IMF-fixdate
+    if (!p || line.replace(IMF_EXPIRES_RE, '').includes(',')) return null
+    out.push(p)
+  }
+  return out
+}
+
+/** `type="hidden"` `<input>` `[name, value]` pairs of an HTML body (first attribute occurrence wins, as in HTML). */
+function hiddenInputs(body: string): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  // @syntactic-regex: HTML `<input>` start tag
+  for (const [tag] of body.matchAll(/<input\b[^>]*>/gi)) {
+    const attrs = new Map<string, string>()
+    for (const m of tag.matchAll(
+      // @syntactic-regex: HTML attribute name / quoted or unquoted value grammar
+      /([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g,
+    )) {
+      const k = m[1]!.toLowerCase()
+      if (!attrs.has(k)) attrs.set(k, m[2] ?? m[3] ?? m[4] ?? '')
+    }
+    const name = attrs.get('name'),
+      value = attrs.get('value')
+    if (attrs.get('type')?.toLowerCase() === 'hidden' && name && value) out.push([name, value])
+  }
+  return out
+}
+
+/**
+ * `k=v&...` form fields, or multipart parts (any `Content-Disposition` line: quoted, unquoted or RFC 5987 `name*=`;
+ * value null unless its single-line body is isolated). Over-parsing only adds keys (fail closed).
+ */
+export function formBodyFields(body: string): BodyField[] {
+  const t = body.trim()
+  // @syntactic-regex: RFC 7578 multipart part header
+  if (!/content-disposition\s*:/i.test(body))
+    // @syntactic-regex: a JSON object / array body opener
+    return !/^[{[]/.test(t) && t.includes('=') ? [...new URLSearchParams(t)] : []
+  // @syntactic-regex: RFC 7578 / RFC 5987 Content-Disposition `name` parameter
+  return [...body.matchAll(/\bname\*?=(?:"([^"]*)"|([^;\s"]+))/gi)].map((m): BodyField => {
+    const rest = body.slice(m.index + m[0].length)
+    // @syntactic-regex: RFC 7578 part headers, blank line, single-line body, boundary
+    const v = /^[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)\r?\n--/.exec(rest)
+    return [m[1] ?? m[2]!, v ? v[1]! : null]
+  })
+}
+
+const UNOBSERVED_BODY: SealedBody = Object.freeze({ kind: 'unobserved' })
+const isBodyless = (b: SealedBody): boolean =>
+  b.kind === 'none' || (b.kind === 'text' && b.text === '')
+/** Both bodies observed and equal (none sent on both sides, or the same raw text). */
+const sameBody = (a: SealedBody, b: SealedBody): boolean =>
+  a.kind !== 'unobserved' &&
+  b.kind !== 'unobserved' &&
+  isBodyless(a) === isBodyless(b) &&
+  (a.kind === 'none' || b.kind === 'none' || a.text === b.text)
+
+/**
+ * Every escaped JSON string literal of `text`, decoded (repeated keys kept). R3-05 review: raw wire text alone misses
+ * a value the request sent JSON-escaped (a `\u` escape, `\/`), which a decoding server reads as that very value.
+ */
+function decodedJsonStrings(text: string): string[] {
+  const out: string[] = []
+  for (let i = text.indexOf('"'); i >= 0; i = text.indexOf('"', i + 1)) {
+    let j = i + 1
+    while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1
+    if (j >= text.length) break
+    const literal = text.slice(i, j + 1)
+    if (literal.includes('\\')) {
+      try {
+        const v: unknown = JSON.parse(literal)
+        if (typeof v === 'string') out.push(v)
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err
+      }
+    }
+    i = j
+  }
+  return out
+}
+
+/** Target, header values and body text; `null` = the body is unobserved, so the plane may carry any value. */
+const requestPlane = (s: ImpactStep, body: SealedBody): string | null =>
+  body.kind === 'unobserved'
+    ? null
+    : [
+        s.pathAndQuery ?? s.route ?? '',
+        ...Object.values(s.requestHeaders ?? {}).map(String),
+        ...(body.kind === 'text' ? [body.text, ...decodedJsonStrings(body.text)] : ['']),
+      ].join('\n')
+/** `v` may appear in the (joined) planes: any unobserved plane may carry it. */
+const planesCarry = (planes: readonly (string | null)[], v: string): boolean =>
+  planes.includes(null) || planes.join('\n').includes(v)
+
+interface Walk {
+  readonly anon: ReadonlySet<Entry>
+  readonly sync: ReadonlyMap<Entry, ReadonlySet<string>>
+}
+interface Ctx {
+  readonly entries: readonly Entry[]
+  readonly rules: AnonCarrierRules
+  readonly planes: readonly (string | null)[]
+  /** Static rule-2 issuer shape (the walk still requires each issuer to be an anonymous-session exchange). */
+  readonly issuer: readonly boolean[]
+  readonly probeAt: number
+}
+
+/** Rules 3-4: one host-order walk over the candidate `pool`. */
+function walk(c: Ctx, pool: ReadonlySet<Entry>): Walk {
+  const minted = new Set<string>(),
+    served = new Set<string>(),
+    anon = new Set<Entry>(),
+    sync = new Map<Entry, ReadonlySet<string>>()
+  const sentElsewhere = (v: string): boolean =>
+    c.planes.some((p, j) => j < c.probeAt && !c.issuer[j] && planesCarry([p], v))
+  c.entries.forEach((e, i) => {
+    const o = originKeyOf(e),
+      cookies = requestCookiePairs(e.step)
+    const anonCookie = ([n, v]: [string, string]): boolean =>
+      minted.has(pairKey(o, pairKey(n, v))) && !sentElsewhere(v)
+    if (!pool.has(e) || !o || !cookies?.every(anonCookie)) return
+    const fields = c.rules.bodyFields(e.step)
+    const hidden = ([k, v]: BodyField): boolean =>
+      v !== null && served.has(pairKey(o, pairKey(k, v)))
+    const exempt = new Set(
+      fields
+        .filter(hidden)
+        .flatMap(([k]) => (fields.every(f => f[0] !== k || hidden(f)) ? [k] : [])),
+    )
+    if (c.rules.lifecycle(e.step, exempt)) return
+    anon.add(e)
+    sync.set(e, exempt)
+    const issues = c.issuer[i] === true
+    if (!issues && i !== c.probeAt) return
+    // Rule 8 judges what the anonymous-session probe itself mints: later carriers continue its session (never a taint).
+    const earlier = c.planes.slice(0, issues ? i : i + 1)
+    for (const [n, v] of setCookiePairs(e.step) ?? [])
+      if (v && !planesCarry(earlier, v)) minted.add(pairKey(o, pairKey(n, v)))
+    if (!issues) return
+    for (const [n, v] of hiddenInputs(e.step.body ?? '')) served.add(pairKey(o, pairKey(n, v)))
+  })
+  return { anon, sync }
+}
+
+/**
+ * Rule 8 quiet window: a request that provably did not commit, or a safe-method read repeating a request the same actor
+ * sent in `prior` (R3-05 review: a state-changing GET such as a revoke link by code is method-safe yet commits).
+ */
+const settledRead = (x: Entry, prior: readonly Entry[], c: Same): boolean =>
+  c.rules.witnessOutcome(x) !== 'other' ||
+  (isSafeMethod(x) &&
+    prior.some(p => p.step.actor.handle === x.step.actor.handle && sameRequest(p, x, c)))
+const cookieNames = (e: Entry): string =>
+  JSON.stringify([...new Set((requestCookiePairs(e.step) ?? []).map(([n]) => n))].sort())
+/** Rule 8: `a` can authenticate only through its `Cookie` (no other credential header on the request or the wire). */
+const cookieOnlyCarrier = (a: Entry, rules: AnonCarrierRules): boolean => {
+  const wire = a.wireCredentialProvenance
+  return (
+    !!wire &&
+    [...wire.headerNames, ...wire.vaultHeaderNames, ...wire.callerAuthHeaderNames].every(
+      n => n.trim().toLowerCase() === 'cookie',
+    ) &&
+    Object.entries(a.step.requestHeaders ?? {}).every(h => isCookie(h) || rules.transportHeader(h))
+  )
+}
+/** What `sameRequest` reads: the rules' bound target selection and each entry's sealed request body. */
+interface Same {
+  readonly rules: AnonCarrierRules
+  readonly bodyOf: (e: Entry) => SealedBody
+}
+/** Same origin, method, exact target and decoded operation (`sameTarget`), and the same sealed request body. */
+const sameRequest = (a: Entry, b: Entry, c: Same): boolean =>
+  sameBody(c.bodyOf(a), c.bodyOf(b)) && c.rules.sameTarget(a, b)
+
+/** Rules 1-8 over every host-recorded exchange of the attempt (host order), relative to the anonymous `probe`. */
+export function anonymousCarriers(
+  entries: readonly Entry[],
+  probe: Entry,
+  rules: AnonCarrierRules,
+): AnonymousCarriers {
+  const bare = (e: Entry): boolean => {
+    const headers = Object.entries(e.step.requestHeaders ?? {}),
+      actor = e.step.actor
+    // The fact log labels an actor-less exchange `cookie` from its Cookie header alone: set both aside together.
+    const auth = actor.auth === 'cookie' && headers.some(isCookie) ? 'unknown' : actor.auth
+    const requestHeaders = Object.fromEntries(headers.filter(h => !isCookie(h)))
+    return (
+      rules.anonymousHandle(actor.handle) &&
+      !(e.step.pathAndQuery ?? e.step.route ?? '').includes('?') &&
+      !(e.origin ?? e.step.origin ?? '').includes('@') &&
+      headers.every(h => isCookie(h) || rules.transportHeader(h)) &&
+      rules.credentialless({
+        ...e,
+        step: { ...e.step, requestHeaders, actor: { ...actor, auth } },
+      })
+    )
+  }
+  const bodies = rules.sealedBodies(entries)
+  const bodyByEntry = new Map(entries.map((e, i) => [e, bodies[i] ?? UNOBSERVED_BODY]))
+  const same: Same = { rules, bodyOf: e => bodyByEntry.get(e) ?? UNOBSERVED_BODY }
+  const c: Ctx = {
+    entries,
+    rules,
+    planes: entries.map((e, i) => requestPlane(e.step, bodies[i] ?? UNOBSERVED_BODY)),
+    issuer: entries.map(
+      (e, i) =>
+        e !== probe &&
+        isSafeMethod(e) &&
+        rules.wire2xx(e.step.status) &&
+        isBodyless(bodies[i] ?? UNOBSERVED_BODY) &&
+        bare(e) &&
+        rules.issuesForProbe(e, probe),
+    ),
+    probeAt: entries.indexOf(probe),
+  }
+  let w = walk(c, new Set(entries.filter(bare)))
+  for (;;) {
+    const taint = entries.flatMap((e, i) =>
+      w.anon.has(e) ? [] : [c.planes[i]!, ...headerValues(e.step.responseHeaders, 'set-cookie')],
+    )
+    const carried = (e: Entry): string[] => {
+      const keys = w.sync.get(e) ?? NONE
+      return [
+        ...(requestCookiePairs(e.step) ?? []).map(([, v]) => v),
+        ...rules.bodyFields(e.step).flatMap(([k, v]) => (v !== null && keys.has(k) ? [v] : [])),
+      ]
+    }
+    const kept = new Set([...w.anon].filter(e => !carried(e).some(v => planesCarry(taint, v))))
+    if (kept.size === w.anon.size) break
+    w = walk(c, kept)
+  }
+  const final = w
+  return {
+    isAnonSession: e => final.anon.has(e),
+    isIssuer: e => final.anon.has(e) && c.issuer[entries.indexOf(e)] === true,
+    synchronizerKeys: e => final.sync.get(e) ?? NONE,
+    sessionStaysAnonymous: (e, guard, authenticated2xx) => {
+      const sent = requestCookiePairs(e.step),
+        set = setCookiePairs(e.step),
+        at = entries.indexOf(e)
+      const session = new Map(sent ?? [])
+      if (!final.anon.has(e) || at < 0 || !sent || !set || session.size !== sent.length)
+        return false
+      // A freshly minted name joins the session: the witness must then carry it, and its 401 judge it too.
+      for (const [n, v] of set) {
+        if (!v) return false
+        session.set(n, v)
+      }
+      const values = [...sent.map(([, v]) => v), ...session.values()]
+      const wAt = entries.findIndex(
+        (_, j) => j > at && values.some(v => planesCarry([c.planes[j]!], v)),
+      )
+      const w = wAt < 0 ? undefined : entries[wAt]
+      const pairs = w ? requestCookiePairs(w.step) : null
+      // A quiet-window read repeats one sent before any anonymous session existed (never a fresh side-channel GET).
+      // R3-05 review: the session is born by an issuer strictly before the probe (none: -1, rejected); a probe that
+      // mints its own session (first issuer later) would anchor `prior` past the window, where each read repeats itself.
+      const born = entries
+        .slice(0, at)
+        .findIndex((x, i) => final.anon.has(x) && c.issuer[i] === true)
+      const prior = born < 0 ? [] : entries.slice(0, born)
+      // R3-05 review: a one-shot side-channel sign-in the probe consumes leaves no post-probe trace, so the window
+      // from the first issuer to the probe is quiet too, bar anonymous-session issuers and the probe's own operation.
+      const bornQuiet = entries
+        .slice(born + 1, at)
+        .every(
+          (x, k) =>
+            settledRead(x, prior, same) ||
+            (c.issuer[born + 1 + k] === true && final.anon.has(x)) ||
+            rules.sameTarget(x, e),
+        )
+      return (
+        !!w &&
+        !!pairs &&
+        born >= 0 &&
+        bornQuiet &&
+        entries.slice(at + 1, wAt).every(x => settledRead(x, prior, same)) &&
+        pairs.length === session.size &&
+        pairs.every(([n, v]) => session.get(n) === v) &&
+        bare(w) &&
+        rules.witnessOutcome(w) === 'unauthenticated' &&
+        sameRequest(w, guard, same) &&
+        entries.some(
+          a =>
+            a !== w &&
+            sameRequest(a, w, same) &&
+            cookieNames(a) === cookieNames(w) &&
+            cookieOnlyCarrier(a, rules) &&
+            authenticated2xx(a),
+        )
+      )
+    },
+  }
+}

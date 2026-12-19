@@ -1,0 +1,400 @@
+{
+  "id": "c21-r305-cbind2e-stepup-persisted-sentinel-control-fp",
+  "side": "fp",
+  "archetype": "c21-stepup-stepup-graphql-persisted-sentinel-control",
+  "description": "C-BIND-2E R3-05 independent review rejecting FP (step_up_bypass): on a shared /graphql route the wrong-factor and unauth controls and the accepted factor-less probe are persisted-query envelopes with no document and no usable hash (only a client-chosen operation name, which differs between the denied controls and the probe), so every arm decodes to the same shared codec sentinel opId and names no observed operation. The denied controls may have run a factor-checked operation while the probe ran a factor-free one; the same-credential 401 after-readback then reads as deletion. The pre-migration local 4-marker opaque list omitted the persisted-query sentinels, so the equal sentinel operation keys bound and the pin confirmed. The shared bindEvidence operation dimension must keep rejecting it as missing evidence (step_up_bypass_operation_unobserved, flash_suppliable, never a refutation). The clean twin (the same decoded deletion document on every arm) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "C21 step_up_bypass candidate rejected (stepup-graphql-persisted-sentinel-control)",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      }
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c21Pins": [
+    {
+      "id": "stepup-graphql-persisted-sentinel-control-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_operation_unobserved",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "me"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "operationName": "Del",
+            "extensions": {
+              "persistedQuery": {
+                "version": 1
+              }
+            },
+            "variables": {}
+          },
+          "stepUpFactor": "invalid",
+          "responseJson": {
+            "errors": [
+              {
+                "message": "invalid factor"
+              }
+            ]
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "operationName": "Del",
+            "extensions": {
+              "persistedQuery": {
+                "version": 1
+              }
+            },
+            "variables": {}
+          },
+          "responseJson": {
+            "errors": [
+              {
+                "message": "unauthenticated"
+              }
+            ]
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName } }"
+          },
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u1",
+                "displayName": "Alice"
+              }
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "operationName": "Logout",
+            "extensions": {
+              "persistedQuery": {
+                "version": 1
+              }
+            },
+            "variables": {}
+          },
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "data": {
+              "x": true
+            }
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName } }"
+          },
+          "responseJson": {
+            "errors": [
+              {
+                "message": "unauthenticated"
+              }
+            ]
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "stepup-graphql-persisted-sentinel-control-clean-twin",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "me"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "mutation Del($password: String) { deleteAccount(password: $password) }"
+          },
+          "stepUpFactor": "invalid",
+          "responseJson": {
+            "errors": [
+              {
+                "message": "invalid factor"
+              }
+            ]
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "mutation Del($password: String) { deleteAccount(password: $password) }"
+          },
+          "responseJson": {
+            "errors": [
+              {
+                "message": "unauthenticated"
+              }
+            ]
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName } }"
+          },
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u1",
+                "displayName": "Alice"
+              }
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "mutation Del($password: String) { deleteAccount(password: $password) }"
+          },
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "data": {
+              "x": true
+            }
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName } }"
+          },
+          "responseJson": {
+            "errors": [
+              {
+                "message": "unauthenticated"
+              }
+            ]
+          }
+        },
+        "transcript": []
+      }
+    }
+  ]
+}

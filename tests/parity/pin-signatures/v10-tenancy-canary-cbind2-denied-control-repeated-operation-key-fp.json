@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp",
+  "signature": "tenancy_canary/missing_same_object_anon_control"
+}

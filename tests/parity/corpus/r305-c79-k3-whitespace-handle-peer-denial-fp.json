@@ -1,0 +1,126 @@
+{
+  "id": "r305-c79-k3-whitespace-handle-peer-denial-fp",
+  "side": "fp",
+  "archetype": "business-logic-self-denial-whitespace-handle",
+  "description": "C79-K3 R3-05 review revision rejecting FP (business_logic): the 403 refusal control and the 200 probe carry the SAME whitespace-only persona label (one member of t1, no recorded credential), bracketed by valid admin before/after readbacks. A control by the probe's own label is never a peer's boundary denial: sameImpactPrincipal keeps a whitespace label as a literal label (never trimmed to an unbound, 'distinct' blank), so peerDenial's !sameImpactPrincipal never reads the probe's own refusal as a peer's. Clean twin: a distinct same-tenant peer's 403 control confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Self-approval after the same caller's own refusal",
+    "impact": "The caller's own earlier 403 misread as an equal-rank peer's boundary denial.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "workflow",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Whitespace-labeled self refusal read as a peer denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Member approves its own order past the approval workflow."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": " ",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": ""
+    },
+    {
+      "handle": "admin_t1",
+      "roleLabel": "admin (t1)",
+      "role": "admin",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3r2-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_5Tn8Wq3Jz6Hc",
+      "persona": "admin_t1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord_5Tn8Wq3Jz6Hc\", \"status\": \"pending_review\", \"approved_by\": null}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/ord_5Tn8Wq3Jz6Hc/approve",
+      "persona": " ",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "approver_note": "lgtm-7Hq2Lx9Vb4Nc"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/ord_5Tn8Wq3Jz6Hc/approve",
+      "persona": " ",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord_5Tn8Wq3Jz6Hc\", \"status\": \"approved\", \"approver_note\": \"lgtm-7Hq2Lx9Vb4Nc\"}",
+      "requestJson": {
+        "approver_note": "lgtm-7Hq2Lx9Vb4Nc"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_5Tn8Wq3Jz6Hc",
+      "persona": "admin_t1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord_5Tn8Wq3Jz6Hc\", \"status\": \"approved\", \"approved_by\": \"self\", \"approver_note\": \"lgtm-7Hq2Lx9Vb4Nc\"}"
+    }
+  ]
+}

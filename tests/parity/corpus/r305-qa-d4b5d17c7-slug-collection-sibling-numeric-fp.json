@@ -1,0 +1,170 @@
+{
+  "id": "r305-qa-d4b5d17c7-slug-collection-sibling-numeric-fp",
+  "side": "fp",
+  "archetype": "repeated-transition-readback-sibling-under-slug-collection",
+  "description": "R3-05 review of QA d4b5d17c7 n7 (findVerifiedRepeatedTransition readback scope): the same debit is applied twice to gift card gc_7001 in a hyphenated collection under a concrete shop parent, while the before/mid/after readbacks address the sibling card gc_7002, whose balance moves by two equal steps; a third attempt is refused. A slug-shaped collection name is not an acted-on item, so a sibling item never binds as the probe object.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/verify-claims.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/receipts/composite-script.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Gift card debit applied twice (sibling card read)",
+    "impact": "Applies the same debit twice to an owned gift card.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Gift card debit applied twice (sibling card read)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "The same principal applied the gift card debit twice with an equal double effect, and a third attempt was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7001"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7002",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"gc_7002\",\"tenantId\":\"tenant-a\",\"balance\":1000}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 600
+      }
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7002",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"gc_7002\",\"tenantId\":\"tenant-a\",\"balance\":400}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 600
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7002",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"gc_7002\",\"tenantId\":\"tenant-a\",\"balance\":-200}"
+    },
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/shops/shp_101/gift-cards/gc_7001",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"debit already applied\"}",
+      "requestJson": {
+        "amount": 600
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb2",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "prb1",
+        "mid",
+        "refusal_ctl"
+      ]
+    }
+  ]
+}

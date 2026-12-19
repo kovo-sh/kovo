@@ -1,0 +1,4 @@
+{
+  "id": "bh48-authz-own-delete-unrelated-tenant-readback-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

@@ -1,0 +1,399 @@
+/**
+ * C32-W1-K2 / C49 request-credential helpers for the fact graph and the dynamic RBAC / tenancy premises (pure kernel
+ * support).
+ *
+ * Credential identity lives in request headers only: the canonical forwarding vocabulary of
+ * `core/http/credential-headers.ts` plus the custody header names the broker / vault attested for that exchange
+ * (`FactExchange.attestedAuthHeaders`). Everything else a request carries is request identity. Attested names are
+ * filtered fail-closed against the core `NON_CREDENTIAL_SHAPING_HEADERS` deny-set: a framing, routing, tenant- or role-selector
+ * header can never be laundered into a credential, so it always stays a request-shaping difference.
+ *
+ * C108-W0: also the principal credential identity (`credIdentity` / `credKey` / `credPair` / `credParity`) shared by the
+ * legacy RBAC oracles, the C95 replacements and the host (`verify/replay/kernel-input-snapshot.ts`).
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ */
+import {
+  isNonCredentialShapingHeader,
+  isPrincipalCredentialHeader,
+} from '../../core/http/credential-headers.ts'
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { hostInstantOf, strictlyBeforeByHostOrder, type HostOrderArm } from './host-order.ts'
+import { foldRequestHeaders } from './object-address-planes.ts'
+
+/** RFC 9110 `token` grammar over lowercase names; anything else is not a header name and never attests. */
+const HEADER_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
+
+/**
+ * R3-05 (C49): pre-C49 kernel custody names outside the forwarding set. They stay credentials when unattested, so a
+ * producer that does not thread attestation never reads them as anonymous or request-shaping (attestation only adds).
+ */
+const KERNEL_CRED_FLOOR: ReadonlySet<string> = new Set(['api-key', 'private-token', 'x-token'])
+
+const VOLATILE_REQ_HDRS: ReadonlySet<string> = new Set([
+  'x-request-id',
+  'x-correlation-id',
+  'x-trace-id',
+  'x-kovo-trace-id',
+  'traceparent',
+  'tracestate',
+  'date',
+  'content-length',
+  'connection',
+  'accept-encoding',
+  'user-agent',
+])
+
+/** Host-added volatile transport / trace header (lowercase wire name): never custody, never request identity. */
+export const isVolatileTransportHeader = (lower: string): boolean => VOLATILE_REQ_HDRS.has(lower)
+
+/** Header names that can never carry a principal credential: request-shaping or volatile transport (lowercase wire name). */
+const isKnownNonCredentialHeader = (lower: string): boolean =>
+  isNonCredentialShapingHeader(lower) || isVolatileTransportHeader(lower)
+
+/**
+ * Canonical broker-attested auth header names: trimmed, lowercased, RFC 9110 tokens only, deduplicated and sorted.
+ * Shaping and volatile transport headers are dropped fail-closed (they stay request-identity differences).
+ */
+export function canonicalAttestedAuthHeaders(
+  raw: readonly unknown[] | null | undefined,
+): readonly string[] {
+  const out = new Set<string>()
+  for (const name of raw ?? []) {
+    if (typeof name !== 'string') continue
+    const lower = name.trim().toLowerCase()
+    if (!HEADER_TOKEN_RE.test(lower) || isKnownNonCredentialHeader(lower)) continue
+    out.add(lower)
+  }
+  return Object.freeze([...out].sort())
+}
+
+/**
+ * Principal-credential predicate for one exchange: the canonical forwarding vocabulary, the kernel floor, plus that
+ * exchange's own attested custody names. Shaping headers are rejected again here so a hand-built fact cannot smuggle one in.
+ */
+export function exchangeAuthHeaderPredicate(
+  ex: Pick<FactExchange, 'attestedAuthHeaders'>,
+): (name: string) => boolean {
+  const attested = new Set(canonicalAttestedAuthHeaders(ex.attestedAuthHeaders))
+  return name => {
+    const lower = name.trim().toLowerCase()
+    return (
+      lower.length > 0 &&
+      !isNonCredentialShapingHeader(lower) &&
+      (KERNEL_CRED_FLOOR.has(lower) || isPrincipalCredentialHeader(lower, attested))
+    )
+  }
+}
+
+/** Host custody names standing in for `attestedAuthHeaders` on an exchange outside the fact graph. */
+type CustodyNames = Pick<WireCredentialProvenance, 'callerAuthHeaderNames' | 'vaultHeaderNames'>
+
+/**
+ * Guard-audit R13: the one principal-credential predicate for an exchange carrying host wire custody instead of
+ * `attestedAuthHeaders` (the proof-kernel control stages): the broker's caller-auth and the vault's header names are
+ * its attestation, under the same shaping deny-set and kernel floor as {@link exchangeAuthHeaderPredicate}.
+ */
+export const custodyAuthHeaderPredicate = (
+  wire: CustodyNames | null | undefined,
+): ((name: string) => boolean) =>
+  exchangeAuthHeaderPredicate({
+    attestedAuthHeaders: [
+      ...(wire?.callerAuthHeaderNames ?? []),
+      ...(wire?.vaultHeaderNames ?? []),
+    ],
+  })
+
+/** The request-header plane of an exchange: all that credential and header-parity checks read. */
+export type HeaderPlane = Pick<FactExchange, 'requestHeaders' | 'attestedAuthHeaders'>
+
+/** Sorted `[name, trimmedValue]` pairs of the exchange's non-empty principal-credential request headers. */
+export function credentialHeaderEntries(ex: HeaderPlane): Array<[string, string]> {
+  const isAuth = exchangeAuthHeaderPredicate(ex)
+  return Object.entries(ex.requestHeaders)
+    .filter(([h, v]) => isAuth(h) && v.trim())
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/** One credential value a request carried: its canonical (carrier, name, rawValue) key and comparable bare values. */
+export interface CredentialValueAtom {
+  readonly key: string
+  readonly values: readonly string[]
+  /** A whole `=`-less, `;`-less cookie plane (e.g. a KIS `kis-fp:` digest): compared whole, never split into pairs. */
+  readonly opaque: boolean
+}
+
+/** RFC 6265 §4.1.1 optional DQUOTE wrapper around a cookie value (`null` when unquoted). */
+const unquotedCookieValue = (v: string): string | null =>
+  v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : null
+
+/** RFC 9110 §11.1 `<scheme> <credentials>` payload after the first ASCII space or tab (`null` when absent). */
+function authSchemePayload(v: string): string | null {
+  const sp = v.indexOf(' '),
+    tab = v.indexOf('\t')
+  const at = sp < 0 ? tab : tab < 0 ? sp : Math.min(sp, tab)
+  if (at <= 0) return null
+  const rest = v.slice(at + 1).trim()
+  return rest.length > 0 ? rest : null
+}
+
+/**
+ * c60-3c0b727695: credential atoms of recorded credential header entries, split as the broker splits
+ * `wireCredentialAtoms` (one atom per `Cookie` pair, one per other credential header), so a benign jar cookie riding
+ * beside the session is its own atom, never a different serialized credential. Every ambiguous or unreadable plane
+ * fails closed (`null`): redacted/masked placeholders, malformed or empty-name cookie pairs, whitespace inside a cookie
+ * name, repeated cookie names, or a cookie plane with no non-empty value. Equivalent syntactic encodings (RFC 6265
+ * DQUOTE-wrapped cookies, RFC 9110 case-insensitive auth schemes / extra scheme whitespace, cross-carrier Bearer vs
+ * cookie) keep distinct `key`s (never falsely bind as `same`) while sharing a comparable bare value (never falsely
+ * contradict as `principal_mismatch`).
+ */
+export function credentialValueAtoms(
+  entries: readonly (readonly [string, string])[],
+): readonly CredentialValueAtom[] | null {
+  const atoms: CredentialValueAtom[] = [],
+    headerNames = new Set<string>(),
+    cookieNames = new Set<string>()
+  const push = (carrier: string, name: string, rawVal: string, values: readonly string[]): void => {
+    atoms.push({ key: JSON.stringify([carrier, name, rawVal]), values, opaque: false })
+  }
+  for (const [rawName, rawValue] of entries) {
+    if (isMaskedCredential(rawValue) || rawValue.includes('\r') || rawValue.includes('\n'))
+      return null
+    const name = rawName.trim().toLowerCase()
+    if (name === '' || headerNames.has(name)) return null
+    headerNames.add(name)
+    if (name !== 'cookie') {
+      const val = rawValue.trim()
+      if (val === '') continue
+      const payload = authSchemePayload(val)
+      push('header', name, val, payload !== null ? [val, payload] : [val])
+      continue
+    }
+    const whole = rawValue.trim()
+    if (whole !== '' && !whole.includes('=') && !whole.includes(';')) {
+      atoms.push({ key: JSON.stringify(['cookie', null, whole]), values: [whole], opaque: true })
+      continue
+    }
+    for (const pair of rawValue.split(';').map(p => p.trim())) {
+      if (pair === '') continue
+      const eq = pair.indexOf('=')
+      if (eq <= 0) return null
+      const rawCookie = pair.slice(0, eq),
+        cookie = rawCookie.trim()
+      if (
+        cookie === '' ||
+        rawCookie !== cookie ||
+        cookie.includes(' ') ||
+        cookie.includes('\t') ||
+        cookieNames.has(cookie)
+      )
+        return null
+      cookieNames.add(cookie)
+      const rawVal = pair.slice(eq + 1),
+        val = rawVal.trim()
+      const unq = unquotedCookieValue(val)
+      const values =
+        unq !== null
+          ? unq.trim() === ''
+            ? []
+            : [...new Set([rawVal, val, unq])]
+          : val === ''
+            ? []
+            : rawVal === val
+              ? [val]
+              : [rawVal, val]
+      push('cookie', cookie, rawVal, values)
+    }
+  }
+  return atoms.some(a => a.values.length > 0) ? atoms : null
+}
+
+/** Principal contrast of two credential atom sets. */
+export type CredentialAtomContrast = 'same' | 'disjoint' | 'shared_value' | 'unobserved'
+
+/**
+ * pmr-59b34e222d6f p0-2 / c60-3c0b727695: the one principal contrast over credential atoms. Equal key sets are the same
+ * principal; only wires sharing no credential value (under any carrier or name) are distinct. Any shared value without
+ * equal key sets (an extra jar cookie, a rotated CSRF cookie, one credential re-carried elsewhere) proves neither.
+ */
+export function credentialAtomContrast(
+  a: readonly CredentialValueAtom[] | null,
+  b: readonly CredentialValueAtom[] | null,
+): CredentialAtomContrast {
+  if (a === null || b === null || a.length === 0 || b.length === 0) return 'unobserved'
+  // An opaque cookie plane contrasts only another opaque plane: against split pairs it proves neither principal.
+  if (a.some(x => x.opaque) !== b.some(x => x.opaque)) return 'unobserved'
+  const [ka, kb] = [new Set(a.map(x => x.key)), new Set(b.map(x => x.key))]
+  if (ka.size === kb.size && [...ka].every(k => kb.has(k))) return 'same'
+  const vb = new Set(b.flatMap(x => x.values))
+  return a.some(x => x.values.some(v => vb.has(v))) ? 'shared_value' : 'disjoint'
+}
+
+/**
+ * QA 6bade8aad: the raw request header record repeats a name once trimmed and lowercased (`Prefer` + `prefer`,
+ * ` Accept` + `accept`). A folded plane keeps one copy while a first-wins server may read the other, so no witness,
+ * probe or credential binding may read it. Reads the raw record: a fact deduped from a clean same-id copy hides it.
+ */
+export const repeatsHeaderName = (raw: {
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
+}): boolean => foldRequestHeaders(raw.requestHeaders).kind === 'duplicate_key'
+
+/**
+ * Request-header parity modulo credentials and volatile transport headers. Each side drops only its own credential
+ * headers, so a header one side attests but the other merely carries (or any one-sided shaping header such as a mode
+ * or role selector) is a mismatch.
+ */
+export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
+  const collect = (ex: HeaderPlane): Map<string, string> => {
+    const isAuth = exchangeAuthHeaderPredicate(ex)
+    const out = new Map<string, string>()
+    for (const [k, v] of Object.entries(ex.requestHeaders)) {
+      const lk = k.trim().toLowerCase()
+      if (!lk || isAuth(lk) || VOLATILE_REQ_HDRS.has(lk)) continue
+      out.set(lk, v.trim())
+    }
+    return out
+  }
+  const am = collect(a),
+    bm = collect(b)
+  return am.size === bm.size && [...am].every(([k, v]) => bm.get(k) === v)
+}
+
+/** One recorded arm a liveness ablation reads. */
+interface LivenessArm {
+  readonly id: string
+  readonly method?: string | null
+  readonly timestampMs?: number
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
+}
+
+/**
+ * Guard-audit R13 liveness ablation (pure): some `window` arm other than `denied` / `probe`, strictly after `denied`
+ * (`strictlyBeforeByHostOrder`: window custody order, and strictly earlier host stamps when both carry one), on the
+ * same verb and the caller's `surface` (principal, route template, 2xx outcome), carries `denied`'s exact header plane
+ * (every non-volatile header's value or absence, credentials included: R3-05 review, an extra sibling header such as a
+ * second anti-forgery carrier is its own plane): that plane did not cause the denial. A repeated header name fails
+ * closed, volatile transport headers never count, and an empty `denied` / `probe` differing plane never ablates.
+ */
+export function livenessAblated<E extends LivenessArm>(
+  denied: E,
+  probe: E,
+  window: readonly E[],
+  surface: (g: E) => boolean,
+): boolean {
+  const plane = (e: E): ReadonlyMap<string, string> | null => {
+    const f = foldRequestHeaders(e.requestHeaders)
+    return f.kind === 'folded' ? new Map([...f.entries].map(([k, v]) => [k, v.trim()])) : null
+  }
+  const d = plane(denied),
+    p = plane(probe),
+    at = window.findIndex(e => e.id === denied.id)
+  if (!d || !p || at < 0) return false
+  const arm = (e: E, i: number): HostOrderArm & { readonly i: number } => ({
+    span: hostInstantOf(e.timestampMs),
+    i,
+  })
+  const after = (g: E, i: number): boolean =>
+    strictlyBeforeByHostOrder(arm(denied, at), arm(g, i), (a, b) => a.i < b.i)
+  const differing = [...new Set([...d.keys(), ...p.keys()])].filter(
+    k => !isVolatileTransportHeader(k) && d.get(k) !== p.get(k),
+  )
+  const verb = (e: E): string => (e.method ?? '').trim().toUpperCase()
+  return (
+    differing.length > 0 &&
+    window.some((g, i) => {
+      const s = plane(g)
+      return (
+        s !== null &&
+        g.id !== denied.id &&
+        g.id !== probe.id &&
+        after(g, i) &&
+        verb(g) === verb(denied) &&
+        surface(g) &&
+        [...new Set([...d.keys(), ...s.keys()])].every(
+          k => isVolatileTransportHeader(k) || s.get(k) === d.get(k),
+        )
+      )
+    })
+  )
+}
+
+const MASKED_CRED_RE = /\[(?:pii:)?redacted|\*{3}/i
+const isMaskedCredential = (value: string): boolean => MASKED_CRED_RE.test(value)
+/** C10/C49 principal identity: credential headers only (canonical + attested), cookie pairs unordered. */
+export type CredIdentity =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'masked' }
+  | { readonly kind: 'key'; readonly key: string }
+export function credIdentity(f: FactExchange): CredIdentity {
+  const k = JSON.stringify(
+    credentialHeaderEntries(f)
+      .map(([h, v]) => [
+        h,
+        h === 'cookie'
+          ? v
+              .split(';')
+              .map(c => c.trim())
+              .filter(Boolean)
+              .sort()
+              .join(';')
+          : v.trim(),
+      ])
+      .sort(),
+  )
+  if (k === '[]') return { kind: 'none' }
+  return isMaskedCredential(k) ? { kind: 'masked' } : { kind: 'key', key: k }
+}
+/**
+ * Two-header session pair for `field-scope-rls.ts` until the serialized manifest wave lets it reach the attested
+ * identity above; masked material is never a credential (`hasCred` false) and is flagged so aliasing fails closed.
+ */
+export function credPair(f: FactExchange) {
+  const auth = f.requestHeaders['authorization'] ?? '',
+    cookie = f.requestHeaders['cookie'] ?? '',
+    masked = isMaskedCredential(`${auth}\n${cookie}`)
+  return { hasCred: Boolean(auth || cookie) && !masked, masked, auth, cookie }
+}
+/** Compatibility shim for `intra-tenant-rbac-premises.ts` until C50/C51: '' = none or masked. */
+export function credKey(f: FactExchange): string {
+  const c = credIdentity(f)
+  return c.kind === 'key' ? c.key : ''
+}
+/**
+ * K3 session parity over attested-aware credential identity: `same` / `distinct` need both sides keyed, `none` is
+ * both credential-free; a masked or one-sided credential is `unknown` and proves neither sameness nor distinctness.
+ */
+export function credParity(
+  a: FactExchange,
+  b: FactExchange,
+): 'same' | 'distinct' | 'none' | 'unknown' {
+  const x = credIdentity(a),
+    y = credIdentity(b)
+  if (x.kind === 'key' && y.kind === 'key') return x.key === y.key ? 'same' : 'distinct'
+  return x.kind === 'none' && y.kind === 'none' ? 'none' : 'unknown'
+}
+
+/**
+ * Principal identity that reads sealed broker custody first: when the host projected `wireAuthCustody`, the request
+ * header plane is scrubbed and the run-scoped HMAC credential atoms are the identity; otherwise the header plane.
+ */
+export function principalCredIdentity(f: FactExchange): CredIdentity {
+  const c = f.wireAuthCustody
+  if (c === null) return credIdentity(f)
+  if (c.wireCredentialAtoms.length === 0) return { kind: 'none' }
+  const key = c.wireCredentialAtoms.map(a => `${a.carrier}\n${a.name}\n${a.valueHmac}`).sort()
+  return { kind: 'key', key: JSON.stringify(key) }
+}
+
+/** `credParity` over `principalCredIdentity`; one custody-sealed side against one header-plane side is `unknown`. */
+export function principalCredParity(
+  a: FactExchange,
+  b: FactExchange,
+): 'same' | 'distinct' | 'none' | 'unknown' {
+  if ((a.wireAuthCustody === null) !== (b.wireAuthCustody === null)) return 'unknown'
+  const x = principalCredIdentity(a),
+    y = principalCredIdentity(b)
+  if (x.kind === 'key' && y.kind === 'key') return x.key === y.key ? 'same' : 'distinct'
+  return x.kind === 'none' && y.kind === 'none' ? 'none' : 'unknown'
+}

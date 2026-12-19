@@ -1,0 +1,165 @@
+/**
+ * Phase-0 origin liveness probe (`discovery/providers/phase0/root-probe.ts`): one raw `GET /` per origin plus
+ * calibration GETs on fresh nonce paths when the root does not answer 2xx on its own origin.
+ *
+ * `maxBodyBytes`: response bytes the broker retains per probe (the broker's `bodySha256` digests exactly this window;
+ * a clipped body is reported as a `phase0.truncation` record, never silently). `defaultTimeoutMs` / `minTimeoutMs` /
+ * `maxTimeoutMs` clamp the per-request wire deadline (`KOVO_PHASE0_REQUEST_TIMEOUT_MS`). `samplePaths` is the number of
+ * distinct paths (root + nonce calibration paths) whose responses must agree before the dead-host or neutral edge-wall
+ * fact is emitted.
+ */
+// kovo-cap: physical:PHASE0_ROOT_PROBE_BUDGETS (per-probe body window + wire deadline; clipped bodies reported)
+export const PHASE0_ROOT_PROBE_BUDGETS = Object.freeze({
+  maxBodyBytes: 256 * 1024,
+  defaultTimeoutMs: 8_000,
+  minTimeoutMs: 250,
+  maxTimeoutMs: 30_000,
+  samplePaths: 3,
+} as const)
+
+/**
+ * Scan-runtime `kovo.ws` conversation envelope (`engine/live-egress.ts`), passed to
+ * `RequestBroker.probeWebsocket` (which clamps it again to its own hard limits).
+ * `maxFrames` bounds received frames per conversation; `maxBytes` bounds total frame bytes;
+ * `defaultTimeoutMs` / `maxTimeoutMs` clamp the caller's wire deadline; `admissionGraceMs` is the extra
+ * caller-signal headroom for broker admission (rate-limit lease) before the wire clock starts.
+ * Never silent: a conversation that reaches `maxFrames` received frames (or GraphQL-over-WS
+ * `frame_budget_exhausted`) bumps `broker.ws_frame_budget_reached`; reaching `maxBytes` (or
+ * `byte_budget_exhausted`) bumps `broker.ws_byte_budget_reached`.
+ */
+// kovo-cap: physical:RUNTIME_PROVE_WS_BUDGETS (per-conversation wire bounds; frame + byte budget hits counted)
+export const RUNTIME_PROVE_WS_BUDGETS = Object.freeze({
+  maxFrames: 10,
+  maxBytes: 64 * 1024,
+  defaultTimeoutMs: 10_000,
+  maxTimeoutMs: 20_000,
+  admissionGraceMs: 2_000,
+} as const)
+
+/**
+ * H-8 ephemeral caller-channel response scan (`boundary/transport/broker-ephemeral-tokens.ts`, retained run-scoped in
+ * `broker.ts`): every scalar leaf of an in-scope response (each response header value, each JSON string leaf, each
+ * compact JWS of a linear text scan) is a candidate — no key-name or header-name list. `maxJsonParseBytes` /
+ * `maxTextScanBytes` bound one body parse / linear scan, `maxJsonDepth` / `maxJsonNodes` one JSON walk,
+ * `maxCandidatesPerResponse` the digests one response contributes, and `maxRuns` / `maxTokensPerRun` the broker's
+ * LRU digest retention. Never silent: a scan any bound clipped reports `truncated` and the broker emits
+ * `broker.ephemeral_tokens.truncated`. The `minLeafChars` / `maxLeafChars` + RFC 7235 token68 leaf syntax bounds are
+ * Residual Heuristic (Debt): delete once scan-time H-8 migrates to sealed `kovo.adopt` handles.
+ */
+// kovo-cap: physical:EPHEMERAL_TOKEN_SCAN_BUDGETS (per-response scan + per-run digest retention; clips reported)
+export const EPHEMERAL_TOKEN_SCAN_BUDGETS = Object.freeze({
+  maxJsonParseBytes: 256 * 1024,
+  maxTextScanBytes: 64 * 1024,
+  maxJsonDepth: 6,
+  maxJsonNodes: 4_096,
+  minLeafChars: 16,
+  maxLeafChars: 8_192,
+  maxCandidatesPerResponse: 128,
+  maxRuns: 64,
+  maxTokensPerRun: 2_048,
+} as const)
+
+/**
+ * Scoped-browser `message` listener capture (`boundary/browser/scoped-browser-launch-guards.ts`): chars of raw handler
+ * source kept per listener preview. Never silent: a clipped preview sets `previewTruncated` and keeps the full
+ * `sourceChars`, so the advisory evidence always reports that it was cut.
+ */
+// kovo-cap: physical:BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS (per-listener preview; clip flagged + full length kept)
+export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
+  maxSourceChars: 512,
+} as const)
+
+/**
+ * Single GraphQL lexer + executable-document parser bounds. Defined beside the parser (`core/graphql/lexer.ts` is
+ * kernel-reachable and may not value-import this registry); re-exported here so the run-safety registry lists it.
+ */
+export { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../graphql/lexer.ts'
+
+/**
+ * 64 KiB scope-policy body windows, defined beside their kernel-reachable classifiers and re-exported here so the
+ * run-safety registry lists them. Both fail closed above the window (never truncate): method-override bodies past
+ * `MAX_OVERRIDE_BODY_SCAN_CHARS` classify as override-risk; GraphQL bodies past `MAX_GRAPHQL_READONLY_BODY_CHARS`
+ * are never treated as read-only.
+ */
+export { MAX_OVERRIDE_BODY_SCAN_CHARS } from '../scope/policy-method-override.ts'
+export { MAX_GRAPHQL_READONLY_BODY_CHARS } from '../scope/policy-graphql.ts'
+
+/**
+ * Shared wire-codec JSON / multipart parse window, defined in the kernel-reachable REST codec (`protocol/codecs/rest.ts`,
+ * surfaced through `protocol/operation-ir.ts`) and re-exported here so the run-safety registry lists it. Imported from the
+ * codec leaf itself, never the `operation-ir.ts` facade (which would pull every protocol codec behind the registry). Fails
+ * closed above the window (never truncates): an oversized JSON-looking body decodes as `error` (never `ok`) and an
+ * oversized multipart body has no field set.
+ */
+export { MAX_JSON_PARSE_CHARS } from '../../protocol/codecs/rest.ts'
+
+/**
+ * Broker CSRF harvest from HTML responses (`boundary/transport/broker-exchange-stages.ts`): `<meta>` / `<input>` tags
+ * are scanned only inside the first `maxScanChars` of the body, and the tag regexes bound each interior to
+ * 1,024 chars (`[^<>]{0,1024}`), so a hostile body (`'<meta '.repeat(170_000)`) stays linear. Never silent: a clipped scan emits one process warning
+ * (`KOVO_CSRF_HTML_SCAN_TRUNCATED`) carrying the full body length.
+ */
+// kovo-cap: physical:CSRF_HTML_SCAN_BUDGETS (bounded HTML prefix + tag interior; clipped scans warn with full length)
+export const CSRF_HTML_SCAN_BUDGETS = Object.freeze({
+  maxScanChars: 64 * 1024,
+} as const)
+
+/**
+ * Canary-broker HTTP callback capture (`boundary/transport/canary-broker-egress-capture.ts`). `maxWireBytes`: request
+ * body bytes retained per callback (later bytes are drained and counted, never buffered); `maxDecodedBytes`: output
+ * ceiling of EACH `Content-Encoding` layer (zlib `maxOutputLength`, so a decompression bomb is rejected before it can
+ * allocate); `maxBodyPreviewChars` / `maxPathChars` / `maxQueryChars` / `maxUserAgentChars`: redacted display windows
+ * kept on the stored hit. The served-secret echo scan runs pre-redaction over every retained byte, never only the
+ * display windows. Never silent: every clipped wire body, clipped display field and rejected / failed decode is listed
+ * on the hit's `capture` record and reported as a `canary.callback_capture_bounded` run event.
+ */
+// kovo-cap: physical:CANARY_CALLBACK_CAPTURE_BUDGETS (per-callback wire + decode + preview bounds; clips reported)
+export const CANARY_CALLBACK_CAPTURE_BUDGETS = Object.freeze({
+  maxWireBytes: 1024 * 1024,
+  maxDecodedBytes: 1024 * 1024,
+  maxBodyPreviewChars: 4 * 1024,
+  maxPathChars: 512,
+  maxQueryChars: 512,
+  maxUserAgentChars: 200,
+} as const)
+
+/**
+ * Broker WebSocket capture ceilings (`boundary/transport/broker-ws.ts`, `transport-websocket.ts` `FrameLog`), the hard
+ * clamp every caller envelope (e.g. `RUNTIME_PROVE_WS_BUDGETS`) is clamped to again. `defaultMaxFrames` / `maxFrames`:
+ * received frames read per conversation (the frame log holds up to twice that, sent + received); `defaultMaxBytes` /
+ * `minBytes`: total recorded frame payload bytes (also the session's buffered-byte ceiling); `defaultTimeoutMs` /
+ * `minTimeoutMs` / `maxTimeoutMs` clamp the wire deadline and `deadlineGraceMs` is the extra abort headroom past it;
+ * `replyQuietMs` is the idle server-silence window that settles a raw probe once every sent frame drew a reply;
+ * `closeReasonPreviewChars` bounds the recorded close-frame reason; `readTimeoutMs` is the `WebSocketSession` per-read
+ * wait (`nextFrame` / `nextMessage` / `nextJson`) when a caller passes none. Never silent: a frame the log refuses (or a planned
+ * frame past the frame budget, never sent) is counted in `truncatedFrames` / `truncatedBytes` and sets
+ * `captureTruncated`, as does a clipped close reason; the run fact then carries the reserved `x-kovo-truncated` mark.
+ */
+// kovo-cap: physical:STREAM_CAPTURE_BUDGETS (per-conversation WS + SSE frame/event/byte/idle ceilings; cuts flagged)
+export const STREAM_CAPTURE_BUDGETS = Object.freeze({
+  ws: Object.freeze({
+    defaultMaxFrames: 10,
+    maxFrames: 25,
+    defaultMaxBytes: 64 * 1024,
+    minBytes: 1024,
+    defaultTimeoutMs: 10_000,
+    minTimeoutMs: 500,
+    maxTimeoutMs: 20_000,
+    deadlineGraceMs: 2_000,
+    replyQuietMs: 800,
+    closeReasonPreviewChars: 256,
+    readTimeoutMs: 5_000,
+  } as const),
+  /**
+   * Bounded `text/event-stream` capture (`boundary/egress/gateway-sse.ts`, every Layer-1 H1/H2 reader): `maxEvents`
+   * dispatched events, `maxBytes` decoded stream bytes (further clamped to the exchange body cap), `idleWindowMs` of
+   * wire silence, and `durationWindowMs` from the first body read. A stream the server ends settles horizon
+   * `complete_eof`; any budget cut settles a `linksTruncated` horizon and the exchange `bodyTruncated`.
+   */
+  sse: Object.freeze({
+    maxEvents: 64,
+    maxBytes: 256 * 1024,
+    idleWindowMs: 1_000,
+    durationWindowMs: 8_000,
+  } as const),
+} as const)

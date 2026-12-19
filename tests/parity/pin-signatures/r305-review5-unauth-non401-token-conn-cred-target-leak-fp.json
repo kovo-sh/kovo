@@ -1,0 +1,4 @@
+{
+  "id": "r305-review5-unauth-non401-token-conn-cred-target-leak-fp",
+  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+}

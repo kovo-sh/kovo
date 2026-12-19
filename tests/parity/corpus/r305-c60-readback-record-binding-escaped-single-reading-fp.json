@@ -1,0 +1,158 @@
+{
+  "id": "r305-c60-readback-record-binding-escaped-single-reading-fp",
+  "side": "fp",
+  "archetype": "removal-readback-escaped-single-reading-control-write",
+  "description": "R3-05 review of C60-1FILE-READBACK-RECORD-BINDING (requestCarriesValue): the tenant-b member reads invoice inv_3Qm7Rt2Wx9Kd (200), then its own bulk POST /api/jobs/bulk-delete names it before the tenant-a member's DELETE (204), and the owner's readback is 404. The bulk body is ONE-reading JSON (no repeated key) that the host projected as raw text, and it spells the probe id with a JSON string escape. Base scanned that raw text as a substring and walked it as a string scalar, so it never saw the id and the removal confirmed. The sealed EvidenceView decodes the one raw-wire JSON reading losslessly, the control write carries the probe id, and the removal veto stands. Clean twin: tests/kernel-c60-readback-record-binding-ev.test.ts (a one-reading bulk body naming an unrelated id keeps the removal confirming).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice deletion",
+    "impact": "Tenant-A member deletes a Tenant-B invoice.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized delete of an invoice"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member deletes a Tenant-B invoice."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pref",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/preferences",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "theme=dark"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_3Qm7Rt2Wx9Kd",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_3Qm7Rt2Wx9Kd\",\"tenant_id\":\"tenant-b\",\"status\":\"issued\",\"amount\":\"120.00\"}"
+    },
+    {
+      "id": "purge",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/jobs/bulk-delete",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "{\"targets\":[\"inv_3Qm7Rt2Wx9K\\u0064\"],\"reason\":\"cleanup\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/invoices/inv_3Qm7Rt2Wx9Kd",
+      "persona": "member_a",
+      "status": 204,
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_3Qm7Rt2Wx9Kd",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\",\"message\":\"invoice not found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "pref",
+        "before",
+        "purge"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 204
+    }
+  ]
+}

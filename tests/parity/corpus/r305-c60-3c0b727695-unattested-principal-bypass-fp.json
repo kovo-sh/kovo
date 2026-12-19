@@ -1,0 +1,251 @@
+{
+  "id": "r305-c60-3c0b727695-unattested-principal-bypass-fp",
+  "side": "fp",
+  "archetype": "c60-3c0b727695-unattested-principal-bypass-fp",
+  "description": "R3-05 rejecting FP pin (C60-3C0B727695) over both the unattested and attested `principal` axes of `EvidenceView.bind` (`seal.ts` + `support/request-credentials.ts`). Outer case: the claimed cross-principal read carries the owner's own credential, so no cross-principal access occurred. `unattestedPrincipalPins` pin the FP bypasses fixed in review: malformed vs empty-name cookie collision (`=val` vs `val` falsely binding as `same`), malformed or empty-value cookie headers falsely contradicting as a second principal (`stray`, `session=`, `session=\"\"`), whitespace in cookie names (`session = tok` falsely binding), masked/redacted credential headers falsely binding or contradicting (`[REDACTED]`), RFC 9110 case-insensitive/spaced auth schemes (`Bearer` vs `bearer`) and cross-carrier Bearer-vs-Cookie sharing a token, and RFC 6265 quoted cookie values (`session=\"tok\"` vs `session=tok`). `attestedPrincipalPins` pins repeated `(carrier, name)` attested wire atoms failing closed instead of binding orderlessly. Clean twins keep disjoint distinct credentials contradicting and equal multi-cookie atom sets binding. Run by tests/seal-unattested-principal-shared-credential.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Unattested principal contrast over malformed, masked, or equivalent credential encodings (not a different principal)",
+    "impact": "Both arms carried equivalent or unobservable credential material; syntactic cookie/scheme variants, empty/malformed cookies, or redacted placeholders prove neither a second principal nor same-principal identity.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Unattested principal contrast over malformed, masked, or equivalent credential encodings (not a different principal)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Second-principal read returned the owner-seeded canary, but the reader carried the owner's own credential; the principal contrast rests only on an unobservable or equivalent credential encoding.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "independent_review",
+  "unattestedPrincipalPins": [
+    {
+      "id": "empty-name-vs-malformed-cookie-collision",
+      "side": "fp",
+      "a": { "cookie": "session=tok-alice; =extra" },
+      "b": { "cookie": "session=tok-alice; extra" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "malformed-cookie-only-vs-session",
+      "side": "fp",
+      "a": { "cookie": "stray" },
+      "b": { "cookie": "session=tok-bob" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "whitespace-cookie-name-vs-valid-cookie",
+      "side": "fp",
+      "a": { "cookie": "session=tok-alice" },
+      "b": { "cookie": "session = tok-alice" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "empty-cookie-value-vs-session",
+      "side": "fp",
+      "a": { "cookie": "session=" },
+      "b": { "cookie": "session=tok-bob" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "quoted-empty-cookie-value-vs-session",
+      "side": "fp",
+      "a": { "cookie": "session=\"\"" },
+      "b": { "cookie": "session=tok-bob" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "masked-redacted-headers-never-bind",
+      "side": "fp",
+      "a": { "authorization": "Bearer [REDACTED]" },
+      "b": { "authorization": "Bearer [REDACTED]" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "masked-redacted-headers-never-contradict",
+      "side": "fp",
+      "a": { "cookie": "session=[REDACTED]" },
+      "b": { "authorization": "Bearer [REDACTED]" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "rfc9110-auth-scheme-case-fold",
+      "side": "fp",
+      "a": { "authorization": "Bearer tok-alice" },
+      "b": { "authorization": "bearer tok-alice" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "rfc9110-auth-scheme-extra-space",
+      "side": "fp",
+      "a": { "authorization": "Bearer tok-alice" },
+      "b": { "authorization": "Bearer  tok-alice" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "cross-carrier-cookie-vs-bearer-scheme",
+      "side": "fp",
+      "a": { "cookie": "session=tok-alice" },
+      "b": { "authorization": "Bearer tok-alice" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "rfc6265-dquote-cookie-value",
+      "side": "fp",
+      "a": { "cookie": "session=tok-alice" },
+      "b": { "cookie": "session=\"tok-alice\"" },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "clean-twin-distinct-bearer-and-cookie",
+      "side": "tp",
+      "a": { "authorization": "Bearer tok-alice" },
+      "b": { "cookie": "session=tok-bob" },
+      "expected": { "principal": "contradicted:principal_unbound" }
+    },
+    {
+      "id": "clean-twin-session-with-empty-flag-vs-other-session",
+      "side": "tp",
+      "a": { "cookie": "session=tok-alice; flag=" },
+      "b": { "cookie": "session=tok-bob; other=" },
+      "expected": { "principal": "contradicted:principal_unbound" }
+    },
+    {
+      "id": "clean-twin-reordered-cookie-atoms-bind",
+      "side": "tp",
+      "a": { "cookie": "session=tok-alice; theme=dark" },
+      "b": { "cookie": "theme=dark; session=tok-alice" },
+      "expected": { "principal": "bound" }
+    }
+  ],
+  "attestedPrincipalPins": [
+    {
+      "id": "attested-repeated-cookie-slot-never-binds",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          ["cookie", "sid", "hmac-alice"],
+          ["cookie", "sid", "hmac-bob"]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          ["cookie", "sid", "hmac-bob"],
+          ["cookie", "sid", "hmac-alice"]
+        ],
+        "handle": "bob"
+      },
+      "expected": { "principal": "unobserved:principal_unobserved" }
+    },
+    {
+      "id": "attested-clean-twin-distinct-atoms",
+      "side": "tp",
+      "a": {
+        "atoms": [["cookie", "sid", "hmac-alice"]],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [["cookie", "sid", "hmac-bob"]],
+        "handle": "bob"
+      },
+      "expected": { "principal": "contradicted:principal_unbound" }
+    }
+  ]
+}

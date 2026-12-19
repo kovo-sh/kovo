@@ -1,0 +1,499 @@
+{
+  "id": "r305-c60-s6h-review-cut-witness-fp",
+  "side": "fp",
+  "archetype": "r305-c60-s6h-review-cut-witness",
+  "description": "C60-S6h R3-05 independent review (file_boundary out_of_root_read on EvidenceView): the witness response body is read only through the sealed round view, which shows complete envelopes only. A witness whose declared Content-Length disagrees with the recorded body (cut / spliced capture) carried the sentinel text and main credited it; it must never confirm, sync or async. kernelPins run by tests/kernel-file-boundary-cut-witness-review.test.ts: two rejecting near-misses plus two clean TP twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary-async.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/signed-url-upload-policy.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "R3-05 C60-S6h review: file_boundary candidate rejected (witness envelope length disagrees with recorded body)",
+    "impact": "Non-vulnerable attribution: the recorded witness body is not the complete response the server sent (declared length mismatch), so the sentinel text cannot be attributed to the variant read.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 C60-S6h review: file_boundary candidate rejected (witness envelope length disagrees with recorded body)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Variant returned a sentinel whose value is embedded in its planted path.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/download?name=kovo-probe-variant-slot"
+  },
+  "personas": [
+    {
+      "handle": "reader",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-fb-reader-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=report-2026.txt",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "quarterly report body"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-benign-missing-4d2.txt",
+      "persona": "reader",
+      "status": 404,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-probe-variant-slot",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "b7e40c95d1a36f28e9c04b7d5a1f63e82c9d07b4a6e15f3c80d2b9a47e61c5f0\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 404), confirmed: false, observed: .steps.variant.status, expected: \"sentinel must not be derivable from its planted path\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "kernelPins": [
+    {
+      "id": "s6h-review-read-witness-length-consistent-tp",
+      "side": "tp",
+      "oracle": "file_boundary",
+      "description": "Clean twin: the variant response declares a Content-Length equal to the recorded raw-wire body, so the sealed round view shows it whole and the sentinel credits.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e",
+          "runId": "run-s6h-review-5c2",
+          "path": "/var/lib/kovo-sentinel/r-5c2/secret.txt",
+          "webRoot": "/srv/app/files",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "s6hr-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/files/download?name=report-2026.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "s6hr-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/files/download?name=kovo-benign-missing-5c2.txt",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "s6hr-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/files/download?name=kovo-probe-variant-slot",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain",
+            "content-length": "65"
+          },
+          "responseBody": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e\n"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "s6h-review-read-witness-length-spliced-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "Near-miss: the variant response declares a Content-Length that disagrees with the recorded body text (a cut or spliced capture). main read the raw custody string and credited the sentinel; the sealed view shows only complete envelopes, so a cut witness never credits.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e",
+          "runId": "run-s6h-review-5c2",
+          "path": "/var/lib/kovo-sentinel/r-5c2/secret.txt",
+          "webRoot": "/srv/app/files",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "s6hr-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/files/download?name=report-2026.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "s6hr-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/files/download?name=kovo-benign-missing-5c2.txt",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "s6hr-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/files/download?name=kovo-probe-variant-slot",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain",
+            "content-length": "12"
+          },
+          "responseBody": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e\n"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "s6h-review-async-witness-length-spliced-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "Near-miss: the settled async variant readback declares a Content-Length that disagrees with its recorded body. The id binding and chronology hold, but a cut witness never credits the sentinel (main credited the raw custody string).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e",
+          "runId": "run-s6h-review-5c2",
+          "path": "/var/lib/kovo-sentinel/r-5c2/secret.txt",
+          "webRoot": "/srv/app/files",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "s6ha-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 300, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "s6ha-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 301, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-5c2.txt\"}"
+        },
+        "variant": {
+          "witness": "s6ha-variant",
+          "seq": 5,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 302, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "s6ha-c-read-0",
+              "seq": 4,
+              "origin": "http://files.app.test",
+              "method": "GET",
+              "path": "/api/exports/301/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-07",
+              "requestHeaders": {
+                "cookie": "sid=parity-fb-review-reader"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "s6ha-v-read-0",
+              "seq": 6,
+              "origin": "http://files.app.test",
+              "method": "GET",
+              "path": "/api/exports/302/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-07",
+              "requestHeaders": {
+                "cookie": "sid=parity-fb-review-reader"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain",
+                "content-length": "12"
+              },
+              "responseBody": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "s6h-review-async-witness-length-consistent-tp",
+      "side": "tp",
+      "oracle": "file_boundary",
+      "description": "Clean twin of the async near-miss: the settled variant readback is a complete envelope and confirms.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e",
+          "runId": "run-s6h-review-5c2",
+          "path": "/var/lib/kovo-sentinel/r-5c2/secret.txt",
+          "webRoot": "/srv/app/files",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "s6ha-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 300, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "s6ha-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 301, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-5c2.txt\"}"
+        },
+        "variant": {
+          "witness": "s6ha-variant",
+          "seq": 5,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-07",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-review-reader",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 302, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "s6ha-c-read-0",
+              "seq": 4,
+              "origin": "http://files.app.test",
+              "method": "GET",
+              "path": "/api/exports/301/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-07",
+              "requestHeaders": {
+                "cookie": "sid=parity-fb-review-reader"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "s6ha-v-read-0",
+              "seq": 6,
+              "origin": "http://files.app.test",
+              "method": "GET",
+              "path": "/api/exports/302/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-07",
+              "requestHeaders": {
+                "cookie": "sid=parity-fb-review-reader"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain",
+                "content-length": "65"
+              },
+              "responseBody": "3d81f0a6c2b94e7d58a1c06f2e9b7d43a5c8e1f60b2d97a4c3e85f1d06b9a27e\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "id": "r305-auth-bypass-forged-token-clean-twin-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "auth-bypass-shared-control-cookie-differential",
+  "description": "Clean twin (bypass variant of the per-cookie differential): the denied 403 control and the 200 probe share the baseline sid cookie, and the probe changes only the role cookie. The probe's role value is not forged: a prior 302 login exchange issued it via Set-Cookie (a redirect status the 2xx-only issuance scan never saw). Replaying a target-issued credential is authentication, not a forged-credential bypass, so verifyReceipt must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-565",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via unsigned role cookie accepted without integrity check",
+    "impact": "A client tampers with an unsigned role cookie and reaches protected admin settings.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Unsigned role cookie tamper bypasses the admin settings authentication gate"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login-member",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/",
+        "set-cookie": "sid=baseline-session-fixture; Path=/, role=user; Path=/"
+      },
+      "body": ""
+    },
+    {
+      "id": "login-admin",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/",
+        "set-cookie": "role=admin; Path=/"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "requestHeaders": {
+        "cookie": "sid=baseline-session-fixture; role=user"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "requestHeaders": {
+        "cookie": "sid=baseline-session-fixture; role=admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settings\":{\"retentionDays\":30,\"ownerEmail\":\"ops@tenant-a.example\",\"ssoEnforced\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/settings",
+    "claimedDelta": "Tampered unsigned role cookie bypassed the admin settings authentication gate."
+  }
+}

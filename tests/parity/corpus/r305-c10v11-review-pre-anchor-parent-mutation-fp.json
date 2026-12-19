@@ -1,0 +1,140 @@
+{
+  "id": "r305-c10v11-review-pre-anchor-parent-mutation-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-parent-fk-anchor-binding",
+  "description": "Independent R3-05 review bypass variant for C10V11-P1-PARENT-FK-ANCHOR-BINDING: the victim creates parent container `P` privately, then an intervening mutation targeting `P` executes strictly between the parent mint and the child-create anchor (an activation/enrollment write that alters `P`'s visibility or audience before the anchor). Because the `(parent_mint, anchor)` interval lies outside the post-anchor `hostWindowOf` window, `roundParentMinted` must refuse to bind `P` when a committed-or-uncertain mutation targeted `P` between the parent mint and the anchor; the innermost child id stays bound and the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A round-minted parent mutated between its mint and the child-create anchor never binds",
+    "impact": "An intervening mutation on the parent container before the canary anchor can change visibility or audience without appearing in the post-anchor window.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A round-minted parent mutated between its mint and the child-create anchor never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists",
+      "persona": "owner_a",
+      "requestJson": {
+        "name": "Weekend"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"name\": \"Weekend\"}"
+    },
+    {
+      "id": "activate",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13/activate",
+      "persona": "owner_a",
+      "requestJson": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"name\": \"Weekend\", \"isPublic\": true, \"visibility\": \"public\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13/items",
+      "persona": "owner_a",
+      "requestJson": {
+        "notes": "kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

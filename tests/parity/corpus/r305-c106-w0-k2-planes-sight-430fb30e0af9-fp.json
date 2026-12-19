@@ -1,0 +1,142 @@
+{
+  "id": "r305-c106-w0-k2-planes-sight-430fb30e0af9-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c106-prober-create-location-sighting",
+  "description": "R3-05 independent review rejecting pin for C106 W0 (`first-sight.ts` header-aware first sight, `object-address-planes.ts` `responseUriLocal` / `responseUriSlot`). Bypass variant of the prior-Location pin: the earlier sighting is held by the PROBER, not the owner, and rides the strongest new mint shape: the prober's own non-safe `POST /api/records/import` answered `303` with an empty body and a protocol-relative `Location` (`//127.0.0.1:8080/api/records/rec%5F6Wn3Kd8/`) whose terminal path segment only spells the record code after percent-decoding. The authority must be dropped without dropping the path, the escaped terminal must still fold to the code, and the create rule makes that Location an exact slot minted to the prober, so the owner's later `POST /api/records` echo of `{record_code}` is a second principal's sighting (multi_principal), never a fresh victim mint: the cross-tenant read claim must reject `victim_object_binding_missing`. Clean twin (no earlier prober redirect) confirms in tests/kernel-c106-planes-sight.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/object-address-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An id the prober's own earlier redirect named is never a victim mint",
+    "impact": "The record code was already on the prober's wire in an escaped, protocol-relative redirect target, so no victim-private mint is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An id the prober's own earlier redirect named is never a victim mint"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-member-b"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.earlier.status == 303 and .steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "exchanges": [
+    {
+      "id": "earlier",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/import",
+      "persona": "member_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "//127.0.0.1:8080/api/records/rec%5F6Wn3Kd8/"
+      },
+      "body": "",
+      "requestJson": {
+        "source": "kovo-review-import"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_6Wn3Kd8\", \"title\": \"kovo_tc_4e1b7c9a2d5f40b6a8c3e5d7f9b1a3c5\"}",
+      "requestJson": {
+        "title": "kovo_tc_4e1b7c9a2d5f40b6a8c3e5d7f9b1a3c5"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_6Wn3Kd8",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_6Wn3Kd8\", \"title\": \"kovo_tc_4e1b7c9a2d5f40b6a8c3e5d7f9b1a3c5\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_6Wn3Kd8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_6Wn3Kd8",
+    "claimedDelta": "An id the prober's own earlier redirect named is never a victim mint"
+  },
+  "source": "kernel_soundness_fix"
+}

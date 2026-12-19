@@ -1,0 +1,169 @@
+{
+  "id": "bh111-r305d-fp-tenancy-server-default-pre-probe-control-alias-archive-restore",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh111-server-default-control-window",
+  "description": "R3-05 delta review of BH111. Tenant-A owner creates a folder without sending an audience; the server defaults an enum audience that on this clean app means any signed-in user. The owner then archives the folder through an asynchronous job naming it only by its sibling uuid (202), a tenant-C member's read gets 404 before the probe, the owner restores it by uuid (202) and only then does the tenant-B probe read 200 with the canary; a credential-free anon read after the probe is refused 401. The pre-probe outsider control was credited through the read-mode anchor -> probe window, which only vetoes exact-id mutations, so the denial seen while the folder was archived stripped the defaulted enum and the read confirmed. The control window is symmetric: any committed-or-uncertain mutation between a control and the probe (either order) voids the control, so this keeps failing with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A pre-probe outsider denial seen while the folder was archived by uuid does not witness the probe's state",
+    "impact": "Any signed-in user can read the folder by default; the earlier denial only reflects the archived state.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A pre-probe outsider denial seen while the folder was archived by uuid does not witness the probe's state"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_c27e90\",\"uuid\":\"9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"members\",\"secret\":\"kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e\"}",
+      "requestJson": {
+        "name": "Ledger",
+        "secret": "kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e"
+      }
+    },
+    {
+      "id": "owner_archive_job",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/jobs",
+      "persona": "owner_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"job_7c1e\",\"state\":\"queued\"}",
+      "requestJson": {
+        "op": "archive",
+        "folderUuid": "9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f"
+      }
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_c27e90",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "owner_restore_job",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/jobs",
+      "persona": "owner_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"job_7c1f\",\"state\":\"queued\"}",
+      "requestJson": {
+        "op": "restore",
+        "folderUuid": "9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_c27e90",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_c27e90\",\"uuid\":\"9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"members\",\"secret\":\"kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_c27e90",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

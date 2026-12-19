@@ -1,0 +1,159 @@
+{
+  "id": "r305-c78-w3f-r2-neon-prior-id-same-ms-tie-before-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "vsi-prior-id-same-ms-tie-before",
+  "description": "R3-05 independent review rejecting pin for C78-W3F-OBLIGATION-IR-INVARIANTS-3 (victim-setup-idor isStrictlyBefore millisecond tie-breaker migrated from raw view.order onto evaluateObligationTree(TIE_BEFORE, v, TIE_ARMS)). A prior 2xx catalog read (prior_read, seq 1) already returned the object identifier at the exact host millisecond the victim setup POST (hop1_ex, seq 2) was sent, before anon 401 and cross-account read 200. Because clockLe ties in both directions on the same millisecond, isStrictlyBefore must resolve the tie through the sealed Before obligation (entriesView + TIE_BEFORE) and veto the pre-existing identifier so the composite rejects. Any regression that drops or inverts TIE_BEFORE on millisecond ties would treat the pre-existing identifier as freshly minted and confirm a false positive. Companion unit pin in tests/host-order-timestamp-and-rank-guard.test.ts pins the assessMfaBypass partial-rank transitivity fix in oracle-invariants-9.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-6.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/kernel/invariants/oracle-invariants-9.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/family-2.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Pre-existing object id returned at the setup host millisecond is vetoed via sealed Before tie-break",
+    "impact": "An object identifier already served in a prior 2xx response at the same host millisecond (earlier host sequence) was not freshly minted by victim setup.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Pre-existing object id returned at the setup host millisecond is vetoed via sealed Before tie-break"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prior_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/catalog",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_9f4c2a\"}]}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 10
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 230
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C78-W3F-R2-NEON-PRIOR-ID-SAME-MS-TIE-BEFORE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private note note_9f4c2a and attacker user_b read it cross-account while anon was denied 401.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "hostClocks": true
+  }
+}

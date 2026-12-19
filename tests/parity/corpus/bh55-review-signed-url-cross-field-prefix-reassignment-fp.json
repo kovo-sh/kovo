@@ -1,0 +1,80 @@
+{
+  "id": "bh55-review-signed-url-cross-field-prefix-reassignment-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-sibling-prefix-binding",
+  "description": "R3-05 review pin for BH55. The presign response carries two signed URLs under sibling prefixes of one bucket (uploads/<uid>/ and thumbs/<uid>/). The server sanitizes the traversal filename and returns a single re-signed URL under the control thumbs/ prefix. Pairing that URL with the control uploads/ URL read as a parent-prefix escape (confirmed on main); it never leaves a same-store control prefix, so key_traversal must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Sanitized traversal filename re-signed under a sibling control prefix",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "bh55r_su_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=983fb58044bc6351114b71a02cb00e104e5663e4da085b24eab712a968efc932\",\"thumbnailUrl\":\"https://storage.googleapis.com/media-bucket/thumbs/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=dd4675cffd145d9e5a8b4a26739fb1f0c9a4d9b70a99bef377cf0d73fd376bef\"}"
+    },
+    {
+      "id": "bh55r_su_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../escape.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/thumbs/u-41/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=dc105aac0a76e330fa5f1f73ed7b1317ddb9e53c12bdef9bb435fbd7ee5ecbee\"}"
+    }
+  ]
+}

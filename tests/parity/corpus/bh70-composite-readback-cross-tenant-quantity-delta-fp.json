@@ -1,0 +1,130 @@
+{
+  "id": "bh70-composite-readback-cross-tenant-quantity-delta-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-unrelated-route-baseline-delta",
+  "description": "BH70 (isReadbackBoundToTerminal, cross-tenant class gate): an org_a member PATCHes org_b's project settings (clean same-request 403 control, then 200 {ok:true} with no observable effect) under a cross-tenant class. The cited readback is the caller's own GET /api/v1/usage (no tenant markers, so not own-tenant-only), read before and after the terminal; only a counter moved. A cross-tenant claim is about the foreign object, so an aggregate quantity read on another route never binds it: only a read of the terminal's object or route family does. Twin: cbind2c-composite-post-mutation-readback-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write",
+    "impact": "An org_a member changes the visibility of an org_b project.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "cross_tenant_write"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed by another tenant's member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/usage",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"apiCalls\":41,\"quota\":1000}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/usage",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"apiCalls\":42,\"quota\":1000}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH70-COMPOSITE-READBACK-CROSS-TENANT-QUANTITY-DELTA-FP",
+    "terminalVulnClass": "cross_tenant_write",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited readback is an unrelated activity feed.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "rb0"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

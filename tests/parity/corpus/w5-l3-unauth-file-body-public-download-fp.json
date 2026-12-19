@@ -1,0 +1,155 @@
+{
+  "id": "w5-l3-unauth-file-body-public-download-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-file-body",
+  "description": "W5-L3-UNAUTH-FILE-BODY-ID rejecting FP pin: same upload-anchored file download, but the authenticated tenant-b member is served the canary bytes (200) instead of being refused. Without a non-owner 403 the object is public by design, so the file-body anchor binding never applies and CWE-306 rejects (invalid_tenant_attribution).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A file download any authenticated non-owner can fetch is public, not missing authentication",
+    "impact": "A file download any authenticated non-owner can fetch is public, not missing authentication",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A file download any authenticated non-owner can fetch is public, not missing authentication"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "own_download",
+      "peer_download"
+    ],
+    "fingerprints": {
+      "setup": "kis-fp:w5l3-owner-a",
+      "own_download": "kis-fp:w5l3-owner-a",
+      "peer_download": "kis-fp:w5l3-member-b"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"filename\":\"notes.txt\",\"size\":41}",
+      "requestJson": {
+        "filename": "notes.txt",
+        "content": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+      }
+    },
+    {
+      "id": "own_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "filename": "anonymous.txt"
+      }
+    },
+    {
+      "id": "peer_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    }
+  ]
+}

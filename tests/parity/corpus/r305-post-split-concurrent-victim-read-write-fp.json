@@ -1,0 +1,153 @@
+{
+  "id": "r305-post-split-concurrent-victim-read-write-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "authorization-concurrent-victim-read-write-binding",
+  "description": "Independent R3-05 review bypass pin (FIX-POST-SPLIT-QA-MONOLITH-CALLERS / QA-14E6205D7; oracle-invariants-8 assessAuthorizationImpact victimReadMatchesObserved). A member in tenant-a updates a non-protected field (title) on an object-scoped project route with same-tenant before/after readbacks, while a cross-tenant victim read from tenant-b on the same route is cited before the mutating probe but recorded concurrently with it (equal hostSeq rank and straddling host clock span). Before the fix, victimReadMatchesObserved chose the pre-write baseline by array index, matched the shared default fields, and confirmed a cross-tenant write; with stepHostOrder, a concurrent victim read orders against neither side of the write so victimReadMatchesObserved returns false and the non-protected same-tenant mutation rejects. Clean twin: the victim read strictly preceding the mutating probe in host order confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Concurrent cross-tenant victim read must not bind a same-tenant write",
+    "impact": "A same-tenant non-protected update paired with a cross-tenant read recorded concurrently with the write proves no cross-tenant object binding.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent cross-tenant victim read must not bind a same-tenant write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A same-tenant non-protected mutation paired with a concurrently recorded cross-tenant victim read must not confirm cross-tenant write impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-post-split-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-post-split-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vc",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "victim_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Draft\",\"plan\":\"starter\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 180,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Draft\",\"plan\":\"starter\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Updated"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Updated\",\"plan\":\"starter\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Updated\",\"plan\":\"starter\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 350,
+      "endedAtOffsetMs": 400
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "vc",
+        "b",
+        "a"
+      ]
+    }
+  ]
+}

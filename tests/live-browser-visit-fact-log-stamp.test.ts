@@ -1,0 +1,115 @@
+/**
+ * Live seam rendered-visit sink contract: every brokered `kovo.browser` hop lands in the run's ONE host fact log, so
+ * the attested browser ledger feed receives a real host `factLogSeq` on the same timeline as broker probes. A hop
+ * whose request-body projection is absent or clipped is never a host fact and is dropped (counted) from the ledger.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
+
+const ORIGIN = 'http://app.local'
+const persona = (handle: string): ResolvedPersona =>
+  ({ id: handle, handle, roleLabel: handle, tenantRef: 'main', privilege: null }) as ResolvedPersona
+const grant: Pick<Grant, 'personas'> = {
+  personas: new Map([
+    ['owner', persona('owner')],
+    ['viewer', persona('viewer')],
+  ]),
+}
+
+const visit = (
+  handle: string,
+  status: number,
+  over: Partial<BrokerExchangeResult> = {},
+): BrokerExchangeResult =>
+  ({
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/settings',
+    personaHandle: handle,
+    status,
+    reqHeaders: { accept: 'application/json', authorization: '[redacted]' },
+    reqBody: null,
+    respHeaders: { 'content-type': 'application/json' },
+    body: status === 200 ? JSON.stringify({ data: [{ id: 1, title: 'q3' }] }) : '{}',
+    durationMs: 3,
+    credentialFingerprint: `fp-${handle}`,
+    wireCredentialProvenance: {
+      authenticated: true,
+      source: 'persona_vault',
+      sources: ['persona_vault'],
+      personaHandle: handle,
+      session: null,
+      headerNames: ['authorization'],
+      cookieNames: [],
+      vaultCookieNames: [],
+      jarCookieNames: [],
+      vaultHeaderNames: ['authorization'],
+      callerAuthHeaderNames: [],
+      authMutated: false,
+    },
+    ...over,
+  }) as BrokerExchangeResult
+
+test('rendered visits are host fact-log stamped and reach the role-denial ledger', () => {
+  const factLog = new HostFactLog()
+  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  let n = 0
+  const recorder = createBrowserVisitRecorder({
+    grant,
+    count: () => undefined,
+    factLog,
+    persist: () => `ex_${(n += 1)}`,
+    recordLedger: ex => ledger.recordExchange(ex),
+    pageExclusive: () => false,
+  })
+  // A broker probe already holds seq 1 of the run's ONE timeline.
+  factLog.recordExchange({
+    exchangeId: 'ex_broker',
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/api/me',
+    status: 200,
+    requestHeaders: {},
+    responseHeaders: {},
+  })
+  const ownerId = recorder.record(visit('owner', 200))
+  const viewerId = recorder.record(visit('viewer', 403))
+  assert.equal(factLog.getExchange(ownerId)?.seq, 2)
+  assert.equal(factLog.getExchange(viewerId)?.seq, 3)
+  assert.equal(factLog.getExchange(viewerId)?.actor, 'viewer')
+  assert.equal(recorder.dropped, 0)
+  assert.equal(ledger.pairsRecorded, 1)
+})
+
+test('a hop with an absent or clipped request-body projection is never a host fact (dropped, counted)', () => {
+  const factLog = new HostFactLog()
+  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  let n = 0
+  const recorder = createBrowserVisitRecorder({
+    grant,
+    count: () => undefined,
+    factLog,
+    persist: () => `ex_${(n += 1)}`,
+    recordLedger: ex => ledger.recordExchange(ex),
+    pageExclusive: () => false,
+  })
+  const absent = recorder.record(visit('viewer', 403, { reqBody: undefined }))
+  const clipped = recorder.record(
+    visit('viewer', 403, { method: 'POST', reqBody: { text: 'a', wireBytes: 9, truncated: true } }),
+  )
+  assert.equal(factLog.getExchange(absent), undefined)
+  assert.equal(factLog.getExchange(clipped), undefined)
+  assert.equal(recorder.dropped, 2)
+  // Anonymous visits are recorded as host facts but never ledger evidence (neither fed nor counted).
+  const anon = recorder.record(
+    visit('anon', 200, { personaHandle: null, wireCredentialProvenance: undefined }),
+  )
+  assert.equal(factLog.getExchange(anon)?.actor, null)
+  assert.equal(recorder.dropped, 2)
+})

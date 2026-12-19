@@ -1,0 +1,203 @@
+{
+  "id": "r305-strict-hydrate-registry-missing-field-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-strict-hydrate-registry-missing-field",
+  "description": "R3-05 rejecting pin (STRICT-SCOPE-KERNEL-HYDRATE-REGISTRY). Clone of r305-qa-03aad72e4-order-straddle-fp in which every mutation exchange (the control consume, the control restock, and the probe restock) recorded no response body. With exactOptionalPropertyTypes, hydrate-2 toOracleRecord now leaves an unrecorded route, pathAndQuery or body absent instead of setting it to undefined, and hydrate-5 forwards absent baseline/final readbacks and cited or pre-chain control ids the same way. A hydrated action record with no body key must not widen the economic window or calibration: the straddling consume still blocks the control calibration and the quantity_conservation claim is denied.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/hydrate-6.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "quantity_conservation",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Restock raised quantity beyond the admitted serial control calibration",
+    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Restock raised quantity beyond the admitted serial control calibration"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh77-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-STRICT-HYDRATE-REGISTRY-MISSING-FIELD-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "q_cbase",
+      "q_crestock",
+      "q_cfin",
+      "q_base"
+    ],
+    "postChainReadbackIds": [
+      "q_fin"
+    ],
+    "terminalExchangeId": "q_restock",
+    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.qty",
+        "baselineReadback": "q_base",
+        "actions": [
+          "q_restock"
+        ],
+        "finalReadback": "q_fin",
+        "controlBaselineReadback": "q_cbase",
+        "controlFinalReadback": "q_cfin"
+      }
+    },
+    "hostClocks": true
+  },
+  "exchanges": [
+    {
+      "id": "q_cbase",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":9}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140
+    },
+    {
+      "id": "q_cconsume",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/consume",
+      "persona": "member_a",
+      "status": 200,
+      "responseHeaders": {},
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 2
+      },
+      "startedAtOffsetMs": 60,
+      "endedAtOffsetMs": 180
+    },
+    {
+      "id": "q_crestock",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "responseHeaders": {},
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 240
+    },
+    {
+      "id": "q_cfin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "q_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    },
+    {
+      "id": "q_restock",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "responseHeaders": {},
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 540
+    },
+    {
+      "id": "q_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":13}",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620
+    }
+  ]
+}

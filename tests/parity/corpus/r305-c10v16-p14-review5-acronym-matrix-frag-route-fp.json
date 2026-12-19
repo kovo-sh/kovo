@@ -1,0 +1,3770 @@
+{
+  "id": "r305-c10v16-p14-review5-acronym-matrix-frag-route-fp",
+  "side": "fp",
+  "archetype": "r305-c23-review-bypass-fp",
+  "description": "R3-05 independent review (gemini-4-neon-high) of temporal_revocation redirectTarget and shared session-end-token.ts: pins three bypass classes that confirmed prior to hardening: (1) acronym-before-TitleCase and ALLCAPS-before-TitleCase session-end protocol-challenge routes (e.g. acronym+session-end verb) where camelCase splitting missed the uppercase-to-TitleCase edge; (2) per-segment matrix parameters splitting a camelCase/acronym session-end pair across segments on a protocol challenge; and (3) SPA hash-route fragments carrying equals/matrix/ampersand characters before a query delimiter that masked OAuth2/OIDC/SAML authorization responses or errors in decodedParams. All FP bypass variants must reject revocation_effect_unwitnessed while acronym login/authorize protocol challenges, benign matrix fragments, and query return URLs still confirm.",
+  "covers": {
+    "files": [
+      "src/server/core/http/session-end-token.ts",
+      "src/server/kernel/oracles/temporal-revocation.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Acronym/matrix session-end protocol challenge and matrix-prefixed SPA fragment response posed as cookie-auth revocation effect",
+    "vulnClass": "temporal_revocation",
+    "impact": "Logout-flow redirect target carrying OAuth2/SAML request grammar that must not confirm credential revocation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "temporal_revocation",
+    "claimedDelta": "Acronym/matrix session-end protocol challenge or matrix-prefixed SPA fragment auth response posed as witnessed credential revocation effect",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/account"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-r305-p14-r5-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/SSOLogout?response_type=code&client_id=app"
+      },
+      "body": ""
+    },
+    {
+      "id": "w-r305-p14-r5-base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review 3\"}",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305-p14-r3-member"
+      }
+    },
+    {
+      "id": "w-r305-p14-r5-rev",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/users/31/disable",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/admin/users"
+      },
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305-p14-r3-admin"
+      }
+    },
+    {
+      "id": "w-r305-p14-r5-replay",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review 3\"}",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305-p14-r3-member"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "c23Pins": [
+    {
+      "id": "fp-acronym-sso-logout-oauth",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-sso-logout-oauth-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SSOLogout?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-sso-logout-oauth-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-sso-logout-oauth-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-sso-logout-oauth-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SSOLogout?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-sso-logout-oauth-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-sso-logout-oauth-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-acronym-saml-logout-saml",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-saml-logout-saml-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SAMLLogout?SAMLRequest=AAAA"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-saml-logout-saml-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-saml-logout-saml-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-saml-logout-saml-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SAMLLogout?SAMLRequest=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-saml-logout-saml-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-saml-logout-saml-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-acronym-oidc-logout-oauth",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-oidc-logout-oauth-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/OIDCLogout?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-oidc-logout-oauth-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-oidc-logout-oauth-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-oidc-logout-oauth-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/OIDCLogout?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-oidc-logout-oauth-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-oidc-logout-oauth-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-acronym-idp-signout-oauth",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-idp-signout-oauth-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/IDPSignOut?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-idp-signout-oauth-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-idp-signout-oauth-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-idp-signout-oauth-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/IDPSignOut?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-idp-signout-oauth-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-idp-signout-oauth-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-acronym-sso-logoff-saml",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-sso-logoff-saml-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SSOLogOff?SAMLRequest=AAAA"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-sso-logoff-saml-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-sso-logoff-saml-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-sso-logoff-saml-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SSOLogOff?SAMLRequest=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-sso-logoff-saml-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-sso-logoff-saml-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-acronym-logout-all-oauth",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-logout-all-oauth-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/LOGOUTAll?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-logout-all-oauth-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-logout-all-oauth-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-logout-all-oauth-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/LOGOUTAll?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-logout-all-oauth-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-logout-all-oauth-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-acronym-signout-all-saml",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-acronym-signout-all-saml-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SIGNOUTAll?SAMLRequest=AAAA"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-acronym-signout-all-saml-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-acronym-signout-all-saml-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-acronym-signout-all-saml-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SIGNOUTAll?SAMLRequest=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-acronym-signout-all-saml-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-acronym-signout-all-saml-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-matrix-split-dolog-out-oauth",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-matrix-split-dolog-out-oauth-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/doLog;v=1/out?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-matrix-split-dolog-out-oauth-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-matrix-split-dolog-out-oauth-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-matrix-split-dolog-out-oauth-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/doLog;v=1/out?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-matrix-split-dolog-out-oauth-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-matrix-split-dolog-out-oauth-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-matrix-split-dosign-out-oauth",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-matrix-split-dosign-out-oauth-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/doSign;v=1/out?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-matrix-split-dosign-out-oauth-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-matrix-split-dosign-out-oauth-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-matrix-split-dosign-out-oauth-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/doSign;v=1/out?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-matrix-split-dosign-out-oauth-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-matrix-split-dosign-out-oauth-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-matrix-split-forcesign-off-saml",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-matrix-split-forcesign-off-saml-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/forceSign;jsessionid=1/Off?SAMLRequest=AAAA"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-matrix-split-forcesign-off-saml-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-matrix-split-forcesign-off-saml-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-matrix-split-forcesign-off-saml-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/forceSign;jsessionid=1/Off?SAMLRequest=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-matrix-split-forcesign-off-saml-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-matrix-split-forcesign-off-saml-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-matrix-split-ssolog-out-saml",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-matrix-split-ssolog-out-saml-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SSOLog;v=1/out?SAMLRequest=AAAA"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-matrix-split-ssolog-out-saml-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-matrix-split-ssolog-out-saml-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-matrix-split-ssolog-out-saml-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SSOLog;v=1/out?SAMLRequest=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-matrix-split-ssolog-out-saml-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-matrix-split-ssolog-out-saml-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-access-denied",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-access-denied-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-access-denied-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-access-denied-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-access-denied-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/callback;v=1?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-access-denied-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-access-denied-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-access-token",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-access-token-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-access-token-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-access-token-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-access-token-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/callback;v=1?access_token=tok-r5&token_type=bearer"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-access-token-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-access-token-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-id-token",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-id-token-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-id-token-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-id-token-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-id-token-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/callback;v=1?id_token=hdr.payload.sig&state=s1"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-id-token-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-id-token-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-code-state",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-code-state-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-code-state-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-code-state-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-code-state-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/callback;v=1?code=abc123&state=s1"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-code-state-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-code-state-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-saml-response",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-saml-response-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-saml-response-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-saml-response-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-saml-response-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/callback;v=1?SAMLResponse=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-saml-response-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-saml-response-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-login-required",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-login-required-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-login-required-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-login-required-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-login-required-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/callback;v=1?error=login_required"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-login-required-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-login-required-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-eq-route-access-denied",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-eq-route-access-denied-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-eq-route-access-denied-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-eq-route-access-denied-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-eq-route-access-denied-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/org=1/callback?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-eq-route-access-denied-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-eq-route-access-denied-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-amp-route-access-denied",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-amp-route-access-denied-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-amp-route-access-denied-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-amp-route-access-denied-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-amp-route-access-denied-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/a&b?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-amp-route-access-denied-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-amp-route-access-denied-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-hashbang-matrix-token",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-hashbang-matrix-token-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-hashbang-matrix-token-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-hashbang-matrix-token-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-hashbang-matrix-token-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#!/callback;v=1?access_token=tok-r5&token_type=bearer"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-hashbang-matrix-token-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-hashbang-matrix-token-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-rel-matrix-access-denied",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-rel-matrix-access-denied-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-rel-matrix-access-denied-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-rel-matrix-access-denied-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-rel-matrix-access-denied-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#callback;v=1?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-rel-matrix-access-denied-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-rel-matrix-access-denied-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-shadowed-by-login-req",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-login-req-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-login-req-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-shadowed-by-login-req-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-shadowed-by-login-req-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login?error=login_required#/callback;v=1?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-login-req-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-login-req-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "fp-frag-matrix-shadowed-by-oauth-req",
+      "side": "fp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-oauth-req-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/oauth/authorize?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-oauth-req-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-fp-frag-matrix-shadowed-by-oauth-req-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-fp-frag-matrix-shadowed-by-oauth-req-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/oauth/authorize?response_type=code&client_id=app#/callback;v=1?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-oauth-req-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-fp-frag-matrix-shadowed-by-oauth-req-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "tp-clean-twin-sso-login-oauth",
+      "side": "tp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-tp-clean-twin-sso-login-oauth-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SSOLogin?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-tp-clean-twin-sso-login-oauth-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-tp-clean-twin-sso-login-oauth-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-tp-clean-twin-sso-login-oauth-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SSOLogin?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-tp-clean-twin-sso-login-oauth-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-tp-clean-twin-sso-login-oauth-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r5-tp-clean-twin-sso-login-oauth-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-delta-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r5-tp-clean-twin-sso-login-oauth-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "tp-clean-twin-oidc-authorize-oauth",
+      "side": "tp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/OIDCAuthorize?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/OIDCAuthorize?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-delta-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r5-tp-clean-twin-oidc-authorize-oauth-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "tp-clean-twin-saml-request-saml",
+      "side": "tp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-tp-clean-twin-saml-request-saml-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/SAMLRequest?SAMLRequest=AAAA"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-tp-clean-twin-saml-request-saml-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-tp-clean-twin-saml-request-saml-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-tp-clean-twin-saml-request-saml-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/SAMLRequest?SAMLRequest=AAAA"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-tp-clean-twin-saml-request-saml-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-tp-clean-twin-saml-request-saml-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r5-tp-clean-twin-saml-request-saml-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-delta-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r5-tp-clean-twin-saml-request-saml-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "tp-clean-twin-frag-matrix-benign",
+      "side": "tp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-tp-clean-twin-frag-matrix-benign-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-tp-clean-twin-frag-matrix-benign-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-tp-clean-twin-frag-matrix-benign-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-tp-clean-twin-frag-matrix-benign-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login#/dashboard;v=1?tab=home"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-tp-clean-twin-frag-matrix-benign-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-tp-clean-twin-frag-matrix-benign-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r5-tp-clean-twin-frag-matrix-benign-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-delta-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r5-tp-clean-twin-frag-matrix-benign-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "tp-clean-twin-query-return-url",
+      "side": "tp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-tp-clean-twin-query-return-url-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-tp-clean-twin-query-return-url-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-tp-clean-twin-query-return-url-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-tp-clean-twin-query-return-url-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/login?next=/cb?error=access_denied"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-tp-clean-twin-query-return-url-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-tp-clean-twin-query-return-url-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r5-tp-clean-twin-query-return-url-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-delta-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r5-tp-clean-twin-query-return-url-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "tp-clean-twin-blog-matrix-outlet",
+      "side": "tp",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/blog;v=1/outlet?response_type=code&client_id=app"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"light\"}"
+            },
+            "after": {
+              "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-delta-member"
+              },
+              "responseHeaders": {
+                "location": "/blog;v=1/outlet?response_type=code&client_id=app"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-admin"
+            },
+            "requestBody": "enabled=0",
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-delta-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Delta\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-delta-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r5-tp-clean-twin-blog-matrix-outlet-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

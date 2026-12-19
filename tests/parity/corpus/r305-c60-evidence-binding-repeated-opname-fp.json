@@ -1,0 +1,88 @@
+{
+  "id": "r305-c60-evidence-binding-repeated-opname-fp",
+  "side": "fp",
+  "archetype": "evidence-binding-repeated-query-key-operation",
+  "description": "C60 evidence-binding (BH88) independent R3-05 review pin: both arms send one GraphQL GET document holding a public status operation and a protected audit operation. The 401 control selects the audit operation by operationName; the anonymous probe repeats operationName, the public operation first and the audit operation last. The codec folds the selector last-wins, so the probe decodes to the gated audit operation, while a first-wins server ran the public one: the 200 is no bypass. Unlike the sibling pin the operation carrier (query) is not repeated, only the selector, and on main this confirmed. entryOperationRequirement now reads the target as EvidenceView.decodedOperation does (repeated decoded query key = unobserved), so the operation never binds and nothing confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass on GraphQL audit query",
+    "impact": "Unauthenticated client reads the protected audit log query.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass on GraphQL audit query"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=query%20PublicStatus%20%7B%20status%20%7D%20query%20AuditLog%20%7B%20auditLog%20%7B%20id%20action%20%7D%20%7D&operationName=AuditLog",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication_required\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=query%20PublicStatus%20%7B%20status%20%7D%20query%20AuditLog%20%7B%20auditLog%20%7B%20id%20action%20%7D%20%7D&operationName=PublicStatus&operationName=AuditLog",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"auditLog\":[{\"id\":\"aud-901\",\"action\":\"key_rotated\"}]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.data.auditLog | length) > 0), observed: .steps.prb.json.data.auditLog[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the 401 gate on the audit log query without host credentials."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

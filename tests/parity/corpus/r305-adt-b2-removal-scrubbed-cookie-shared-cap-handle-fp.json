@@ -1,0 +1,147 @@
+{
+  "id": "r305-adt-b2-removal-scrubbed-cookie-shared-cap-handle-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "adt-b2-removal-temporal-revocation-scrubbed-cookie-shared-cap-handle",
+  "description": "ADT-B-PART2-FP-REMOVAL R3-05 independent review bypass variant (v8 temporal_revocation, v8-family-evidence credHeaderPairs / sameBaselineCred, hydrate-2 toOracleRecord, family-1 HostSignedRecord). alice reads report q3 on REST (200), revokes her credential (DELETE 200), is denied on REST (401), and succeeds on the SSE stream (200). All four exchanges share an identical host-hydrated capabilityHandle (via consumedCapabilities) alongside a session cookie whose wire value was scrubbed to a redaction placeholder. Without a scrubbed wire credential, the shared capabilityHandle binds baseline to secondary; with a scrubbed cookie on the wire, credHeaderPairs must return null and sameBaselineCred must fail closed before the capability-handle fallback rather than letting a shared handle or removed fingerprint channel lift an unreadable credential plane.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Scrubbed session cookie beside a shared capability handle must not bind temporal_revocation",
+    "impact": "A post-revocation success whose wire credential header was scrubbed to a redaction placeholder cannot prove credential continuity even when all exchanges share a capability handle.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Scrubbed session cookie beside a shared capability handle must not bind temporal_revocation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=[redacted]"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "consumedCapabilities": [
+        "cap:pat_alice_gen1"
+      ],
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "consumedCapabilities": [
+        "cap:pat_alice_gen1"
+      ],
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_1\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "consumedCapabilities": [
+        "cap:pat_alice_gen1"
+      ],
+      "body": "{\"error\":\"token_revoked\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "consumedCapabilities": [
+        "cap:pat_alice_gen1"
+      ],
+      "body": "event: report\ndata: {\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}\n\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-ADT-B2-REMOVAL-SCRUBBED-COOKIE-SHARED-CAP-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation SSE 200 carrying a scrubbed session cookie beside an identical capabilityHandle must not confirm temporal_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "session",
+        "credentialHandle": "cap:pat_alice_gen1",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

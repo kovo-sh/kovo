@@ -1,0 +1,172 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-60c1301648-2b234d54920e-fp",
+  "side": "fp",
+  "archetype": "c106-graph-json-literal-deep-listed-control-fp",
+  "description": "Independent R3-05 review bypass variant for C106-W0-JSON-LITERAL-SLOTS: an equal-tier outsider PATCH is refused while the prober PATCH of the same card lands, but the two bodies differ only in literal terminals nested three objects deep inside a multi-element list (a boolean flipped under a listed object, and an empty array / empty object pair swapped in list order). decodeAddressPlanes tags every nested boolean and empty container as a json_literal slot at its listed index path, so exactList / sameWriteBody never treat the refused body as the probe's own operation; the denial is explained by the varied literals and the outer verdict must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-address-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Deep listed literal-varied write refused to an outsider (not a cross-tenant write)",
+    "impact": "A denial of a write whose nested listed literals differ never shows the writer of the other literals lacks access to the card.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Deep listed literal-varied write refused to an outsider (not a cross-tenant write)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member PATCH of the card with one nested listed literal set landed while a peer PATCH with flipped and reordered nested literals was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-jlt-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-jlt-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3n7k5x\",\"text\":\"kovo_c106_jlt_1cbb91b660a14c2f\",\"rank\":3}",
+      "requestJson": {
+        "text": "kovo_c106_jlt_1cbb91b660a14c2f",
+        "rank": 3
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "text": "mut_c106_jlt_c52e08",
+        "a": {
+          "b": {
+            "c": [
+              {
+                "d": false
+              },
+              [],
+              {}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":1}",
+      "requestJson": {
+        "text": "mut_c106_jlt_7d41a9",
+        "a": {
+          "b": {
+            "c": [
+              {
+                "d": true
+              },
+              {},
+              []
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200), observed: .steps.ctl.status, expected: \"nested listed literals varied refused\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "carol",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_jlt_1cbb91b660a14c2f",
+  "source": "independent_review"
+}

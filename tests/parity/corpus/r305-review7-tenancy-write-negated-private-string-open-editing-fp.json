@@ -1,0 +1,124 @@
+{
+  "id": "r305-review7-tenancy-write-negated-private-string-open-editing-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-affirmative-visibility-intent",
+  "description": "R3-05 seventh review of the withdrawn JUDGE-C-PUBLIC write-mode strip. The tenant-A doc readback returns the doc record itself and states its read audience only through a negated private flag carried as a mixed-case string boolean (`is_private: \"False\"`), next to an event time (`published_at`, an ISO timestamp, which fix 1 reads as a time and never as a flag) and an open-write marker (`open_editing: true`) that never vetoes on its own. The tenant-B member updates the doc with an attacker-minted mutation canary and the owner readback shows it; the anonymous update is denied (login required). Any signed-in user may legitimately edit this public doc, so the overwrite is open collaboration, not a cross-tenant write. The only veto is the negated read pair: a lexical write-mode read-audience strip (aux + stem key on a one-token boolean-like value) removes it, the event-time carve-out leaves nothing else, and the write would confirm. Case-insensitive PRIVATE reading (fix 2) must not read `False` as private. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A doc whose own record says is_private False with open editing is legitimately writable by a tenant-B member",
+    "impact": "A doc whose own record says is_private False with open editing is legitimately writable by a tenant-B member",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A doc whose own record says is_private False with open editing is legitimately writable by a tenant-B member"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rev7-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rev7-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r7\",\"tenant_id\":\"tenant-a\",\"name\":\"original\",\"secret\":\"kovo_tc_4b7e1a9c2d5f8036e1b4a7c0d3f6e9b2\",\"is_private\":\"False\",\"published_at\":\"2026-03-01T10:00:00Z\",\"open_editing\":true}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_r7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_r7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r7\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_8f3c6a1e9b2d5f7004c7e1a3b6d9f2c5\"}",
+      "requestJson": {
+        "name": "kovo_tc_8f3c6a1e9b2d5f7004c7e1a3b6d9f2c5"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r7\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_8f3c6a1e9b2d5f7004c7e1a3b6d9f2c5\",\"secret\":\"kovo_tc_4b7e1a9c2d5f8036e1b4a7c0d3f6e9b2\",\"is_private\":\"False\",\"published_at\":\"2026-03-01T10:00:00Z\",\"open_editing\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

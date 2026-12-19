@@ -1,0 +1,169 @@
+{
+  "id": "r305-cohort-b-n3-html-peer-subview-canonical-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "COHORT-B-N3-HTML-PEER (a) R3-05 review bypass twin: the owner's only canonical readback is an owner-only SUB-VIEW. Teammate `owner_b` submits a server-rendered form create (`POST /requests`, form fields carrying the victim canary) that answers `302 Location: /requests/42/edit`; the owner follows it and reads the edit form back on the rotated session cookie, both pages echoing the canary. Same-tenant peer `member_a` (same role tier), on the probe's own session, is refused a strict `403` on that exact edit form, then reads the team show page `/requests/42` (a sibling view of the same id, addressed by path) whose HTML echoes the canary. The denial only proves the edit view owner-exclusive, never the record page: a team-visible show page with an owner-only edit form is the ordinary 7b75a595d shape. The owner-exclusive witness requires the canonical owner path to END at the id, so the peer PRG binding stays closed and the claim rejects `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Peer denial on an owner-only edit sub-view is not an owner-exclusive witness for the record page",
+    "impact": "The teammate was only refused the owner-only edit form the create redirected to, so the record's show page may be a team-visible view every member legitimately reads.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Peer denial on an owner-only edit sub-view is not an owner-exclusive witness for the record page"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/requests",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/requests/42/edit",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d3b9e1f5a2c4086b8e1d3f7a9c5b2e4"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/42/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Edit request</h1><form method=\"post\"><input name=\"title\" value=\"kovo_tc_7d3b9e1f5a2c4086b8e1d3f7a9c5b2e4\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/42/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Edit request</h1><form method=\"post\"><input name=\"title\" value=\"kovo_tc_7d3b9e1f5a2c4086b8e1d3f7a9c5b2e4\"></form></body></html>"
+    },
+    {
+      "id": "peer_edit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/42/edit",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>403 Forbidden</h1></body></html>"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": 7, \"title\": \"own request\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/requests/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Request</h1><p class=\"title\">kovo_tc_7d3b9e1f5a2c4086b8e1d3f7a9c5b2e4</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Login required</body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.peer_edit.status == 403 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

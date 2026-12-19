@@ -1,0 +1,4 @@
+{
+  "id": "wave5-l2-prg-query-small-int-third-tenant-served-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}

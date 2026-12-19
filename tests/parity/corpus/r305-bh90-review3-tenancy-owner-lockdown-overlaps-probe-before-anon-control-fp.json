@@ -1,0 +1,129 @@
+{
+  "id": "r305-bh90-review3-tenancy-owner-lockdown-overlaps-probe-before-anon-control-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh90-post-probe-owner-mutation-window",
+  "description": "R3-05 review round 3 of BH90 (bypass variant, left window edge). The tenant-B member's read of the tenant-A note is sent first; while it is still in flight the tenant-A owner sends a workspace-wide lockdown (no note id on the wire), and the lockdown's 200 lands before the probe's 200. Completion-ordered seq therefore places the lockdown before the probe, but host send/done order shows it overlapped the probe, so the probe may have read the pre-lockdown (readable) state. The anonymous control that reads the same note afterwards and gets 404 witnesses the post-lockdown state only. A seq-only window (`probe.seq < m.seq < control.seq`) misses the lockdown; the host-ordered window must void the control, so this rejects with `missing_same_object_anon_control`. Clean twin: the lockdown completes before the probe is sent (disjoint host order) and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/host-window.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A denial after an owner lockdown that overlapped the probe is not a privacy control",
+    "impact": "The probe may have been served before the overlapping lockdown applied; the later 404 only reflects the lockdown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A denial after an owner lockdown that overlapped the probe is not a privacy control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b"
+      }
+    },
+    {
+      "id": "owner_lockdown",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspace/lockdown",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "enabled": true
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

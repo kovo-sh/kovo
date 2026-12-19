@@ -1,0 +1,226 @@
+{
+  "id": "r305-qa-6bade8aad-header-fold-read-framing-fp",
+  "side": "fp",
+  "archetype": "qa-6bade8aad-rbac-read-framing-header-fold",
+  "description": "QA 6bade8aad n8 rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). The member was denied GET /api/reports/42 under a privileged-representation selector (prefer: include=drafts). The probe repeats the selector name in another case: a first copy Prefer: return=minimal, then prefer: include=drafts. The fact plane folds request header names last-wins, so before the fix the probe looked like a strict extension of the denied framing and confirmed. A first-wins server read return=minimal, which drops the denied selector, so the probe may be the member's own entitled read. A repeated case-folded header name never binds a header plane: read_framing_target_mismatch. Clean twin (the first, shadowed copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "QA 6bade8aad intra_tenant_rbac_bfla candidate rejected (case-folded duplicate framing header)",
+    "impact": "Non-vulnerable: a first-wins server never saw the denied framing on the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "QA 6bade8aad intra_tenant_rbac_bfla candidate rejected (case-folded duplicate framing header)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=qa6b-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=qa6b-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "prefer": "include=drafts"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "prefer": "include=drafts"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "prefer": "include=drafts"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "prefer": "include=drafts",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "Prefer": "return=minimal",
+        "prefer": "include=drafts",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "prefer": "include=drafts"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "prefer": "include=drafts",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A probe whose framing header repeats under another case never extends the denied framing.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42"
+  },
+  "headerFoldPin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "transcript_integrity_failed",
+    "cleanTwin": {
+      "exchange": "prb",
+      "dropHeader": "Prefer"
+    },
+    "rbac": {
+      "premise": {
+        "kind": "same_handler_read_framing",
+        "hostVerified": true,
+        "operationKey": "GET /api/reports/:id",
+        "requiredRole": "owner",
+        "ownerReadId": "own_w",
+        "memberDeniedId": "member_w",
+        "specificityControlId": "member_spec",
+        "reDeniedId": "member_redeny",
+        "sibEffectRank": 0
+      },
+      "privilegedControl": "priv",
+      "anon": [
+        "anon"
+      ],
+      "targetTenant": "org-a"
+    }
+  }
+}

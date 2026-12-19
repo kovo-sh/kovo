@@ -1,0 +1,147 @@
+{
+  "id": "r305-c10v14-review-urlencoded-raw-token-handle-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v14-review-urlencoded-non-kv-issuer",
+  "description": "FIX-C10V14-P0-1 R3-05 independent review rejecting bypass pin. An undecoded `application/x-www-form-urlencoded` owner write strips form keys ONLY when every non-empty `&`-segment is a `key=value` pair. Here the tenant-A owner sends a `POST /api/items` declaring `application/x-www-form-urlencoded` whose body carries a non-`key=value` segment containing an invite handle (`a=1&inv_9Kq4mX7p2w`), so `URLSearchParams` would parse the handle as a field key with an empty value and erase it from the issuer plane. The tenant-B member redeems that handle on `POST /api/search` and then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A non-pair urlencoded owner write still issues its carried handle",
+    "impact": "No tenant guard was bypassed; the prober presented a handle carried by the victim's non-pair urlencoded write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A non-pair urlencoded owner write still issues its carried handle"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v14-rev-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v14-rev-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Km4vP2x\",\"title\":\"kovo_tc_9d4b2f6a1c8e3a7d5b0f9c2e4a6d8b15\"}",
+      "requestJson": {
+        "title": "kovo_tc_9d4b2f6a1c8e3a7d5b0f9c2e4a6d8b15"
+      }
+    },
+    {
+      "id": "owner_form",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "a=1&inv_9Kq4mX7p2w",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "member_redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/search",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "q": "inv_9Kq4mX7p2w"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Km4vP2x",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Km4vP2x\",\"title\":\"kovo_tc_9d4b2f6a1c8e3a7d5b0f9c2e4a6d8b15\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Km4vP2x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

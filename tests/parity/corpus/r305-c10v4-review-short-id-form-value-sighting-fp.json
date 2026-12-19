@@ -1,0 +1,183 @@
+{
+  "id": "r305-c10v4-review-short-id-form-value-sighting-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "R3-05 review rejecting pin for C10V4 short-id plane scoping. Write mode over a server-rendered PRG create. The owner (tenant-b) submits a form create carrying the victim canary to `/savingsaccounts`, which answers `302 Location: /savingsaccounts/8`, and reads that page back twice and then once more as the before-read; every read echoes the victim canary. Before the probe, the prober (tenant-a) reads a transfer form whose account picker offers the short id as a form control value (`<option value=\"8\">`) under a key that is not id-named. A form control naming object 8 to the prober is a real prior exposure (a grant or a per-tenant id counter can make 8 the prober's own entitled object), unlike a free-text count. The prober then posts its mutation canary to `/savingsaccounts/8`, and the owner's later read echoes it. Before the review fix the narrowed short-id scan only read path segments and id-named keys, so the sighting was dropped and the write confirmed; the markup attribute value position counts, so it rejects (`victim_object_binding_missing`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Prober was offered the short created id as a form control value before the probe",
+    "impact": "The prober was already offered object 8 in a form picker, so the short id may name an object it is entitled to.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Prober was offered the short created id as a form control value before the probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/savingsaccounts",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/savingsaccounts/8"
+      },
+      "body": "",
+      "requestJson": {
+        "externalId": "kovo_tc_6c1e9a3d7b5f42e8a0d6c4b2f8e1a379"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/savingsaccounts/8",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Account</h1><p>kovo_tc_6c1e9a3d7b5f42e8a0d6c4b2f8e1a379</p></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/savingsaccounts/8",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Account</h1><p>kovo_tc_6c1e9a3d7b5f42e8a0d6c4b2f8e1a379</p></body></html>"
+    },
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/transfers/new",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><form method=\"post\" action=\"/transfers\"><select name=\"account\"><option value=\"8\">Joint savings</option></select><button>Go</button></form></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/savingsaccounts/8",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Account</h1><p>kovo_tc_6c1e9a3d7b5f42e8a0d6c4b2f8e1a379</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/savingsaccounts/8",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/savingsaccounts/8"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_2f8b4d0a6e3c49d1b7a5e9c3d1f7b864"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/savingsaccounts/8",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Account</h1><p>kovo_tc_2f8b4d0a6e3c49d1b7a5e9c3d1f7b864</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/savingsaccounts/8",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/savingsaccounts/8"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.before.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.note))), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

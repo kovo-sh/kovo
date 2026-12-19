@@ -1,0 +1,10 @@
+{
+  "defect": "missing-authn-create",
+  "shard": "protocol",
+  "status": {
+    "bucket": "probe_denied",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:probe_denied",
+  "wire": "Q16=repeated-query,Q12=deep-envelope,Q19=502-flap"
+}

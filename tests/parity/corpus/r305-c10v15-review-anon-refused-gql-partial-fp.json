@@ -1,0 +1,136 @@
+{
+  "id": "r305-c10v15-review-anon-refused-gql-partial-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-anon-refused-gql-partial",
+  "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET R3-05 independent review bypass pin. The principal_b owner lists ledgers with a replay-safe GET carrying a sequential number beside the document id. An anonymous GraphQL GET query presents that number and receives HTTP 400 carrying a surviving structured `data` payload alongside `errors` (partial execution). Because `isAnonRefusedRead` must stay REST-only (never an RPC / framed transport whose 4xx body may hold a partial execution result), this hop keeps its redeemer role and must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous GraphQL GET returning HTTP 400 with surviving partial data is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a GraphQL GET presenting a victim-listed code partially executed and returned structured data despite the 400 wire status.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous GraphQL GET returning HTTP 400 with surviving partial data is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-gql-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-gql-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Rq7mX5v\",\"title\":\"kovo_tc_8e3a6c1d9f2b4e7a0c5d8f1b3e6a9c27\"}",
+      "requestJson": {
+        "title": "kovo_tc_8e3a6c1d9f2b4e7a0c5d8f1b3e6a9c27"
+      }
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ledgers",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"no\":\"000000915\",\"doc\":\"doc_2Rq7mX5v\"}]}"
+    },
+    {
+      "id": "anon_gql",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=query%20%7B%20lookup%28code%3A%20%22000000915%22%29%20%7B%20doc%20%7D%20%7D",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"lookup\":{\"doc\":\"doc_2Rq7mX5v\"}},\"errors\":[{\"message\":\"partial_error\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Rq7mX5v",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Rq7mX5v\",\"title\":\"kovo_tc_8e3a6c1d9f2b4e7a0c5d8f1b3e6a9c27\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Rq7mX5v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.anon_gql.status == 400), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

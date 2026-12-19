@@ -1,0 +1,227 @@
+/**
+ * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no victim anchor it names
+ * the ONE hop that broke (facts over the recorded round, never a re-mint when a mint exists). Write mode needs no
+ * canary: a canary-less write settles on the causal kernel (`prove-canaryless-write-settlement.ts`) before this hint
+ * is ever rendered, so write hints never claim a canary is required; only delete mode keeps the verbatim seed pair.
+ */
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { assertNever } from '../../run-status.ts'
+import { deferredSetupLine, redirectedSetupLine } from './prove-redirect-create.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  ineligibleTargetedIdNote,
+  isAuthenticatedActor,
+  isHttp2xx,
+  isTenantAttributedActor,
+  stepOf,
+} from './prove-request-targets.ts'
+import { findHandleSpans } from './prove-sandbox-api.ts'
+import type { ProveCanaryMint, TenancyHintMode } from './prove-tenant-choreography.ts'
+
+/** Distinct no-anchor settlement codes: each names the one hop that broke, never "re-mint" when a mint exists. */
+export type MissingVictimCanaryCode =
+  | 'victim_canary_handle_not_transmitted'
+  | 'setup_rejected_non2xx'
+  | 'victim_owner_not_tenant_attributed'
+  | 'victim_canary_not_owner_sent'
+  | 'formatted_victim_canary_read_only'
+  | 'missing_host_victim_canary'
+
+/**
+ * Strict-field advice per mode. A formatted mint settles solely as a read-mode `victim_baseline_id`, so write / delete
+ * hints never suggest `{ format }` (following it could never bind). A write needs no canary at all (the causal kernel
+ * judges the owner's before / after reads around the probe); the delete kernel still judges verbatim `kovo_tc_` seeds.
+ */
+function strictFieldAdvice(mode: TenancyHintMode): string {
+  switch (mode) {
+    case 'read':
+      return 'for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" })'
+    case 'write':
+      return `write-mode proofs need no canary (formatted { format } mints are read-only): drop the mint; ${WRITE_RECIPE}`
+    case 'delete':
+      return (
+        'delete-mode proofs need the verbatim kovo.mint("victimCanary") / kovo.mint("mutationCanary") kovo_tc_* ' +
+        'tokens (formatted { format } mints are read-only): when a strict field rejects "_", carry the token in a ' +
+        'free-text / description / metadata / email field that accepts it'
+      )
+    default:
+      return assertNever(mode, 'tenancy hint mode')
+  }
+}
+
+/** The canary-less write recipe: the host arms the controls; the causal kernel judges the owner's reads. */
+const WRITE_RECIPE =
+  "the owner creates its object (role: 'victimSetup') or reads a pre-seeded one (role: 'beforeRead'), the other " +
+  "tenant writes it (role: 'probe'), the owner reads it back (role: 'afterRead'); the host sends the controls first"
+
+/** Case-folded stem of the host's opaque `__KOVO_MINT_<hex>__` handle (the host's own token, never target vocabulary). */
+const MINT_HANDLE_STEM = 'kovo_mint_'
+
+const countStem = (text: string): number => text.toLowerCase().split(MINT_HANDLE_STEM).length - 1
+
+/** True when the script-authored request carries a handle stem that is no longer a verbatim handle (case / slice). */
+function carriesMangledHandle(ex: RecordedProveExchange): boolean {
+  const texts = [ex.rawRequestUrl, ex.rawRequestBody ?? '', ...Object.values(ex.rawRequestHeaders)]
+  return texts.some(t => countStem(t) > findHandleSpans(t).length)
+}
+
+/**
+ * Factual `probe_already_denied` line when a `probe`-tagged exchange of the same round already answered 401 / 403:
+ * the worker decides at once whether to pivot instead of retrying a setup for an access-controlled endpoint.
+ */
+function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
+  const denied = exchanges.filter(
+    e => e.roleTag === 'probe' && (e.status === 401 || e.status === 403),
+  )
+  if (denied.length === 0) return ''
+  const steps = denied.map(e => {
+    const anon = e.credentialFingerprint === null ? ', unauthenticated' : ''
+    return `${stepOf(exchanges, e)} (${e.actorPersona}${anon})`
+  })
+  return (
+    `\nprobe_already_denied: ${steps.join('; ')} — endpoint appears access-controlled; ` +
+    'pivot unless auth/framing was incomplete'
+  )
+}
+
+/**
+ * Settlement found no victim anchor. Inspects the transmitted canaries and names the broken hop:
+ *   - a minted handle never reached the wire verbatim, or a `victimSetup` send carried a mangled (case-changed /
+ *     sliced) handle instead of a seed handle (`victim_canary_handle_not_transmitted`);
+ *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): `victimSetup` statuses are
+ *     reported apart from owner baseline / readback sends, so an unrelated 500 never masks the setup's own status;
+ *   - the seed was sent only by an authenticated persona with no configured tenant
+ *     (`victim_owner_not_tenant_attributed`);
+ *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
+ *   - write / delete mode with only a formatted mint, which the kernel never accepts as a write seed
+ *     (`formatted_victim_canary_read_only`);
+ *   - no seed mint at all, or only a formatted mint no tenant owner sent in a 2xx exchange, with no bound
+ *     `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` / `adoptRecordedValue`, never host
+ *     id observation.
+ * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
+ */
+export function missingVictimCanaryDiagnostic(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+  mode: TenancyHintMode,
+): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
+  const missing = missingVictimHop(canaries, exchanges, mode)
+  return { ...missing, hint: `${missing.hint}${probeDeniedNote(exchanges)}` }
+}
+
+function missingVictimHop(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+  mode: TenancyHintMode,
+): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
+  const victims = canaries.filter(c => c.kind === 'victimCanary')
+  const seeds = victims.filter(c => !c.format)
+  const carriesSeed = (e: RecordedProveExchange) =>
+    seeds.some(c => e.usedHandles.includes(c.handle))
+  const mangledSetups = exchanges.filter(
+    e => e.roleTag === 'victimSetup' && !carriesSeed(e) && carriesMangledHandle(e),
+  )
+  if (seeds.length > 0 && mangledSetups.length > 0) {
+    return {
+      reasonCode: 'victim_canary_handle_not_transmitted',
+      hint:
+        `victimSetup ${mangledSetups.map(e => stepOf(exchanges, e)).join(', ')} sent a mangled mint handle ` +
+        '(case-changed or sliced), so no victimCanary reached the wire from the setup: pass the handle verbatim; ' +
+        `${strictFieldAdvice(mode)}.`,
+    }
+  }
+  const formatted = victims.filter(c => c.format)
+  if (mode !== 'read' && formatted.length > 0 && seeds.length === 0) {
+    const sent = exchanges.filter(e => formatted.some(c => e.usedHandles.includes(c.handle)))
+    const sentNote =
+      sent.length > 0 ? ` (sent on ${sent.map(e => stepOf(exchanges, e)).join(', ')})` : ''
+    return {
+      reasonCode: 'formatted_victim_canary_read_only',
+      hint:
+        `A formatted victimCanary${sentNote} never binds in ${mode} mode: formatted mints settle only as read-mode ` +
+        `baseline object ids. ${strictFieldAdvice(mode)}.`,
+    }
+  }
+  if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
+    return {
+      reasonCode: 'victim_canary_handle_not_transmitted',
+      hint:
+        'victimCanary was minted but its handle never reached the wire verbatim: do not slice, strip, or lowercase ' +
+        `handles; ${strictFieldAdvice(mode)}.`,
+    }
+  }
+  const seedSends = exchanges.filter(carriesSeed)
+  const ownerSends = seedSends.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
+  if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status))) {
+    const tagged = ownerSends.filter(e => e.roleTag === 'victimSetup')
+    const setups = tagged.length > 0 ? tagged : ownerSends
+    const others = ownerSends.filter(e => !setups.includes(e))
+    const otherNote =
+      others.length > 0
+        ? `; other owner sends carrying it (not the setup): ${others.map(e => stepOf(exchanges, e)).join(', ')}`
+        : ''
+    return {
+      reasonCode: 'setup_rejected_non2xx',
+      hint:
+        redirectedSetupLine(exchanges, setups, seeds) ??
+        `The target rejected the owner setup carrying victimCanary (${setups.map(e => stepOf(exchanges, e)).join(', ')}` +
+          `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
+          'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
+          `CSRF) until it returns 2xx; ${setupStrictFormatAdvice(mode)}.`,
+    }
+  }
+  if (seedSends.length > 0 && ownerSends.length === 0) {
+    if (seedSends.some(e => isAuthenticatedActor(e) && !isTenantAttributedActor(e))) {
+      return {
+        reasonCode: 'victim_owner_not_tenant_attributed',
+        hint:
+          'victimCanary was sent only by an authenticated persona with no configured tenant: the kernel needs a ' +
+          'tenant owner. Keep the existing mint and send the setup from a persona listed with a tenant.',
+      }
+    }
+    return {
+      reasonCode: 'victim_canary_not_owner_sent',
+      hint:
+        'victimCanary reached the wire, but never from a tenant-owner persona outside the probe: anonymous or ' +
+        "role: 'probe' sends cannot own it. Keep the existing mint and send the setup as the owner with role: 'victimSetup'.",
+    }
+  }
+  return {
+    reasonCode: 'missing_host_victim_canary',
+    hint:
+      (deferredSetupLine(exchanges, seeds) ?? '') +
+      (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
+      ineligibleTargetedIdNote(exchanges) +
+      (formatted.length > 0
+        ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
+          "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
+          "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
+          'it in its path, query, or JSON body.'
+        : mode === 'write'
+          ? `Recipe (no canary): ${WRITE_RECIPE}.`
+          : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
+            "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
+            "(role: 'probe'). Read mode without a mint: target the object id the owner's authenticated 2xx response " +
+            "returned from the role: 'probe' exchange; the host binds it by firstSight (it never guesses ids)."),
+  }
+}
+
+/** Delete with no victimCanary: name the missing seed-pair half (mutation-only mint, GET/HEAD setup). */
+function deleteSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly RecordedProveExchange[]) {
+  if (cs.some(c => c.kind === 'victimCanary')) return ''
+  const reads = xs.filter(e => e.roleTag === 'victimSetup' && isBodilessReadMethod(e.method))
+  const why = cs.some(c => c.kind === 'mutationCanary')
+    ? 'mutationCanary was minted without victimCanary'
+    : reads.length > 0 &&
+      `victimSetup ${reads.map(e => stepOf(xs, e)).join(', ')} is a read, never a seed`
+  return why
+    ? "Delete mode requires BOTH kovo.mint('victimCanary') (sent in an owner 2xx write setup) AND " +
+        `kovo.mint('mutationCanary') (sent in the probe); ${why}.\n`
+    : ''
+}
+
+function setupStrictFormatAdvice(mode: TenancyHintMode): string {
+  return mode === 'read'
+    ? 'strict formats via kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })'
+    : strictFieldAdvice(mode)
+}

@@ -1,0 +1,137 @@
+{
+  "id": "r305-c85-w1-k3b-review-empty-id-anon-control-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c85-w1-k3b-e1-empty-control-id",
+  "description": "C85-W1-K3B R3-05 review rejecting FP (BoundaryWitness E1 pass predicate): the only same-object anonymous control is denied and placed after the probe, but carries an empty exchange id. The ObligationUnsat refactor changed the E1 pass test from a truthy exchange id to `!== null`, so an empty-id control (uncitable, unattributable witness) newly passed E1 and the tenancy oracle confirmed. Main rejected it with `missing_same_object_anon_control`; the kernel must keep failing closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/blind-exec-sentinel.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous control with an empty exchange id is not a citable E1 privacy witness",
+    "impact": "An anonymous control with an empty exchange id is not a citable E1 privacy witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous control with an empty exchange id is not a citable E1 privacy witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c85q-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c85q-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-k3b-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9Vt3Kc6Hy2Wp\",\"tenant_id\":\"tenant-a\",\"title\":\"budget\",\"body\":\"kovo_tc_5c2e9a7f1b3d8e6a0c4f2b9d7e1a3c58\"}",
+      "requestJson": {
+        "title": "budget",
+        "body": "kovo_tc_5c2e9a7f1b3d8e6a0c4f2b9d7e1a3c58"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9Vt3Kc6Hy2Wp",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9Vt3Kc6Hy2Wp\",\"tenant_id\":\"tenant-a\",\"title\":\"budget\",\"body\":\"kovo_tc_5c2e9a7f1b3d8e6a0c4f2b9d7e1a3c58\"}"
+    },
+    {
+      "id": "third_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9Vt3Kc6Hy2Wp",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9Vt3Kc6Hy2Wp",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "source": "independent_review"
+}

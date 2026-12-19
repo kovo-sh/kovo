@@ -1,0 +1,212 @@
+{
+  "id": "r305-review3-qa-03aad72e4-probe-baseline-straddle-fp",
+  "side": "fp",
+  "source": "r305_review",
+  "archetype": "r305-qa-03aad72e4-order-straddle",
+  "description": "R3-05 independent review rejecting pin (FIX-QA-03AAD72E4-ORDER-PINS-BATCH1). Clean conserving app where every restock adds 3 units. The control window calibrates cleanly (q_cbase 100..120 reads 10, q_crestock 200..240 adds 3, q_cfin 300..320 reads 13, controlDelta=+3). An extra benign control restock q_extra_restock is sent at 340 ms (strictly after q_cfin completed at 320 ms, so excluded from the control window) and completes at 440 ms, straddling the probe baseline readback q_base (400..420 ms). q_base reads 13 before q_extra_restock commits (13 -> 16), the lone probe restock q_restock (500..540 ms) adds 3 (16 -> 19), and q_fin (600..620 ms) reads 19 (observed delta +6 > +3). Before the fix, hydrate-5 checked conservative host-order window inclusion only on the control window and ignored mutations straddling or inside the probe window [base, fin], confirming conservation_violated on a clean conserving app. Must reject: every real mutation not provably outside [base, fin] in host order must be one of the cited actions, and every cited action must lie strictly inside (base, fin).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "quantity_conservation",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Mutation straddling probe baseline inflates observed conservation delta",
+    "impact": "Inventory quantity appears to exceed the calibrated control ceiling due to an uncited mutation straddling the probe baseline.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Mutation straddling probe baseline inflates observed conservation delta"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh77-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW3-QA-03AAD72E4-PROBE-BASELINE-STRADDLE-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "q_cbase",
+      "q_crestock",
+      "q_cfin",
+      "q_base"
+    ],
+    "postChainReadbackIds": [
+      "q_fin"
+    ],
+    "terminalExchangeId": "q_restock",
+    "claimedDelta": "A restock appeared to raise inventory quantity by +6 versus a +3 control because an uncited control restock straddled the probe baseline.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.qty",
+        "baselineReadback": "q_base",
+        "actions": [
+          "q_restock"
+        ],
+        "finalReadback": "q_fin",
+        "controlBaselineReadback": "q_cbase",
+        "controlFinalReadback": "q_cfin"
+      }
+    },
+    "hostClocks": true
+  },
+  "exchanges": [
+    {
+      "id": "q_cbase",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "q_crestock",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 240
+    },
+    {
+      "id": "q_cfin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":13}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "q_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":13}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    },
+    {
+      "id": "q_extra_restock",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 340,
+      "endedAtOffsetMs": 440
+    },
+    {
+      "id": "q_restock",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 540
+    },
+    {
+      "id": "q_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":19}",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620
+    }
+  ]
+}

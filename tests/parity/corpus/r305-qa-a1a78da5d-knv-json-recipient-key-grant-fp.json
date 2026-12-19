@@ -1,0 +1,305 @@
+{
+  "id": "r305-qa-a1a78da5d-knv-json-recipient-key-grant-fp",
+  "side": "fp",
+  "archetype": "tenancy-prior-grant-scope-qa-a1a78da5d-json-recipient-key-fp",
+  "description": "QA-A1A78DA5D n1 (R3-05 rejecting FP) on tenancy-prior-grant-scope.ts grantLeaves. A sibling worker's owner-tenant invite on doc 20 names one witnessed non-prober mailbox as a value, but its JSON body also carries a recipient only as an object KEY (the prober's own mailbox, or a numeric principal id) with an identifier-free role value. The unenumerable-recipient rule covered form keys only and JSON was walked by Object.values, so the invite read as addressed elsewhere (exempt) and the cross-tenant write on doc 20 stayed confirmed. A recipient-shaped JSON object key now makes the grant unenumerable (veto), uniformly with form keys. scopePins run in tests/kernel-grant-debit-visibility-soundness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An invite naming a recipient only in a JSON object key is not addressed elsewhere",
+    "impact": "The owner-tenant invite may have granted the prober doc 20; the write is not proven cross-tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An invite naming a recipient only in a JSON object key is not addressed elsewhere"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B owner renamed tenant A doc 20.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/docs/20"
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78da5d-knv-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78da5d-knv-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/20/invites",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"email\":\"carol@corp-a.example\",\"grants\":{\"bob@corp-b.example\":\"editor\"}}",
+      "requestJson": {
+        "email": "carol@corp-a.example",
+        "grants": {
+          "bob@corp-b.example": "editor"
+        }
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/20",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"name\":\"renamed\"}",
+      "requestJson": {
+        "name": "renamed"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Doc updated\",\"editor\":\"bob@corp-b.example\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.grant.status == 201), confirmed: false, observed: .steps.grant.status, expected: \"an invite naming no recipient key\" }"
+  },
+  "scopePins": [
+    {
+      "id": "r305-qa-a1a78da5d-knv-prober-mailbox-json-key",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "The invite names carol as a value and the prober mailbox only as a JSON object key with a role value: the recipient key is unenumerable, veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example",
+              "grants": {
+                "bob@corp-b.example": "editor"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-qa-a1a78da5d-knv-numeric-principal-json-key",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "The invite names carol as a value and a numeric principal id only as a nested JSON object key: unenumerable, veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example",
+              "roles": {
+                "7": "admin"
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-qa-a1a78da5d-knv-mailbox-invite-clean-twin",
+      "side": "tp",
+      "entry": "prior_run_grant",
+      "description": "Clean twin: the same invite to the witnessed non-prober mailbox with identifier-free keys only stays addressed elsewhere: no veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": false
+      }
+    }
+  ]
+}

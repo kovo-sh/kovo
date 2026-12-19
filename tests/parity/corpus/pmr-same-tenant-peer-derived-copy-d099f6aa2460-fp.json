@@ -1,0 +1,200 @@
+{
+  "id": "pmr-same-tenant-peer-derived-copy-d099f6aa2460-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-derived-copy-same-tenant-unwired",
+  "description": "pmr-d099f6aa2460: derived_copy admits no same-tenant peer. Two equal-tier members of tenant A. member_a creates template tpl_k4m8 carrying a fresh host-minted canary and lists it; member_b's whole read of the same endpoint omits it, member_b's direct read of tpl_k4m8 is 404, and the anonymous direct read and clone replay are 401. member_b clones tpl_k4m8 into tpl_z2q6 and reads the canary back off its own copy. No third principal is ever served the template (the clean twin the reverted GEN10-W2 visibility license confirmed), and the input carries a hand-set peerIsolation claim. The only production derived_copy producer (planDerivedCopySettlement) refuses a same-tenant probe and never stamps peerIsolation, so the kernel must reject same_tenant_not_cross_tenant rather than confirm through an unwired peer branch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A same-tenant derived copy under a hand-set peer claim is no cross-tenant derivation",
+    "impact": "None proven: derived_copy has no host-attested same-tenant peer producer, so a teammate copy crosses no attested boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A same-tenant derived copy under a hand-set peer claim is no cross-tenant derivation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10w2-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10w2-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/templates",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "runbook",
+        "body": "kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_k4m8\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\"}"
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "member_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_k4m8\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\"}]"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_b1\",\"name\":\"mine\",\"body\":\"own\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/templates/tpl_k4m8/clone",
+      "persona": "member_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_z2q6\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\",\"sourceId\":\"tpl_k4m8\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_z2q6",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_z2q6\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\",\"sourceId\":\"tpl_k4m8\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_k4m8",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_k4m8",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anon_derive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/templates/tpl_k4m8/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ]
+  }
+}

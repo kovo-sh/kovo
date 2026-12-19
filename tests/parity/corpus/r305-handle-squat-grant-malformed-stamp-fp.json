@@ -1,0 +1,143 @@
+{
+  "id": "r305-handle-squat-grant-malformed-stamp-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenancy-handle-squat-grant-malformed-stamp",
+  "description": "R3-05 independent review pin for FIX-QA-D3B9C4FCF-HANDLE-SQUAT-HOST-ORDER. The sequential_prediction handle-squat transcript with an effective tenant-wide workspace share completing after the probe in fact-log order, carrying a malformed (half-stamped / inverted) or zero-width in-window host-order span. Because FactExchange drops malformed and zero-width spans to hostOrder=null, view.placeIn alone treated the grant as unstamped and cleared it as after the window via completion order. Requiring Ctx.before (hostSpanOf) to agree with view.placeIn keeps the grant in-window and rejects intervening_share_or_grant. Clean twins (share absent, or strictly after the probe in host order) keep confirming. Loaded and asserted directly by tests/tenancy-handle-squat-grant-straddle.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A grant with a malformed or zero-width in-window host span never clears the squat window",
+    "impact": "An effective tenant-wide share completing after the probe with a malformed or zero-width in-window host span may have authorized the probe before it was served.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A grant with a malformed or zero-width in-window host span never clears the squat window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders/ord7731",
+    "claimedDelta": "Tenant-B member reads a Tenant-A order through a predicted handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/ord7731"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264\"}"
+    },
+    {
+      "id": "share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspace/shares",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "grantee": "member_b",
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "anon_same_origin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}

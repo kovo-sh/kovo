@@ -1,0 +1,162 @@
+{
+  "id": "r305-qa-05f8bdf44-blind-exec-unsealed-span-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-blind-exec-unsealed-span",
+  "description": "QA bug-hunt 05f8bdf44 P1 (2nd hit of the unsealed host-ms span class fixed for adaptOobCustody in QA-F25EF5CEB-N5): adaptBlindExec passed the blind_exec leaf caller-declared probe / literal-control startedAtMs/endedAtMs, and the leaf runs its pre-probe veto, control-first order and latency-window arithmetic on them. Both timing-span adapters now route every leaf span through one sealed-span binding (bindSealedArmSpans): each span is exactly its arm's sealed hostOrder [sent, done], an unstamped arm binds none. Rejecting variants: a probe span shifted earlier so a pre-probe observation reads as post-probe, a probe span shifted later so a short control watch reads as covering the probe latency (probe_span_unsealed); a literal-control span drifted from its sealed stamps (control_span_unsealed); an unstamped probe. Honest spans on the same fixtures reject on the leaf's own veto; wholly sealed blind_exec and oob_custody twins confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "rce",
+      "ssti",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Blind evaluation observed before the sealed probe was sent (caller-declared probe span)",
+    "vulnClass": "rce",
+    "impact": "The evaluated value reached the listener before the sealed probe was sent, so it was not caused by the probe; only caller-declared host ms placed it after the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The listener received the evaluated challenge value after the render request; the literal control stayed silent.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/render"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "literal"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "slot(opA5f1d2c9,opB77a9e04)"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a blind_exec leaf span is not its sealed host stamps (probe_span_unsealed)\" }"
+  },
+  "source": "independent_review",
+  "sealedSpanPins": [
+    {
+      "id": "tp-blind-exec-sealed-spans",
+      "side": "tp",
+      "route": "blind_sealed_spans",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-blind-exec-probe-span-before-pre-probe-observation",
+      "side": "fp",
+      "route": "blind_probe_span_before_pre_probe_observation",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:probe_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-blind-exec-honest-spans-pre-probe-observation",
+      "side": "fp",
+      "route": "blind_honest_spans_pre_probe_observation",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:blind_exec_pre_probe_observation"
+      }
+    },
+    {
+      "id": "fp-blind-exec-probe-span-shrinks-control-window",
+      "side": "fp",
+      "route": "blind_probe_span_shrinks_control_window",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:probe_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-blind-exec-control-span-drift",
+      "side": "fp",
+      "route": "blind_control_span_drift",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-blind-exec-unstamped-probe",
+      "side": "fp",
+      "route": "blind_unstamped_probe",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:probe_span_unsealed"
+      }
+    },
+    {
+      "id": "tp-oob-direct-sealed-spans",
+      "side": "tp",
+      "route": "oob_direct_sealed_spans",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-oob-stored-sealed-spans",
+      "side": "tp",
+      "route": "oob_stored_sealed_spans",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-control-span-drift",
+      "side": "fp",
+      "route": "oob_control_span_drift",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unsealed"
+      }
+    }
+  ]
+}

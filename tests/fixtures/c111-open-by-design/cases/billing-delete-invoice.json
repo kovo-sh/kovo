@@ -1,0 +1,42 @@
+{
+  "app": "billing-flask",
+  "expected": "violation",
+  "archetype": "rbac_guard_omission",
+  "contract": "rbac",
+  "method": "DELETE",
+  "pathTemplate": "/invoices/<invoice_id>",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "admin_b",
+      "tenant": "initech",
+      "role": "admin",
+      "path": "/invoices/inv-3",
+      "status": 204,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "viewer_b",
+      "tenant": "initech",
+      "role": "viewer",
+      "path": "/invoices/inv-3",
+      "status": 204,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 19,
+      "endLine": 21
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 5,
+      "endLine": 6
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

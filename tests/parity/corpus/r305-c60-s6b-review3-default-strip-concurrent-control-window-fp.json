@@ -1,0 +1,151 @@
+{
+  "id": "r305-c60-s6b-review3-default-strip-concurrent-control-window-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-s6b-default-strip-control-window",
+  "description": "C60-S6B R3-05 review 3 rejecting FP pin (tenancy_canary read, C26 server-default strip): the tenant-a owner creates a board whose MEMBERS audience is server-defaulted (never sent). The tenant-c outsider's 403 control is sent before tenant-b's probe and completes after it (host order: concurrent with the probe), and an owner workspace write of unknown effect completes while that control is in flight, before the probe is sent. The control may have read the pre-write state, so it cannot witness the probe's state (BH111: no committed-or-uncertain mutation between control and probe). The S6B window opened at the probe's send instead of spanning both arms, so the write was spared, the outsider denial credited the default strip, and the MEMBERS audience no longer vetoed. The window now spans both arms (sealed mayLieIn), no strip is credited, and the anchor stays public: victim_anchor_public_or_shared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Server-default audience strip needs controls that witness the probe's state",
+    "impact": "Tenant-B member reads a tenant-A board containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Server-default audience strip needs controls that witness the probe's state"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/boards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"brd_r3w7\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"visibility\":\"MEMBERS\",\"secret\":\"kovo_tc_5e2b8d4f1a7c3e9b6d0a2f8c4e1b7d3a\"}",
+      "requestJson": {
+        "title": "Q3 plan",
+        "secret": "kovo_tc_5e2b8d4f1a7c3e9b6d0a2f8c4e1b7d3a"
+      }
+    },
+    {
+      "id": "owner_write",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspace/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "theme": "dark"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/boards/brd_r3w7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"brd_r3w7\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"visibility\":\"MEMBERS\",\"secret\":\"kovo_tc_5e2b8d4f1a7c3e9b6d0a2f8c4e1b7d3a\"}"
+    },
+    {
+      "id": "outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/boards/brd_r3w7",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/boards/brd_r3w7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.outsider.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.tenant_id, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

@@ -1,0 +1,138 @@
+/**
+ * APP-STATED-LIMITS: the `app_stated_limits` prove route (`layer: verify`, host-only). A finished round's role-tagged
+ * arms (`baseline` -> `varied` -> `recheck`, the varied header values each a `kovo.mint('mutationCanary')`; an auth
+ * leg adds another persona's `entitled` control first) plus every other round exchange are handed to the kernel
+ * `evaluateAppStatedLimits` as the round's host fact transcript (raw wire bytes, broker wire-auth custody, host send /
+ * done order, host send instant) with the varied arm's host mints. The host adds only what the round transcript cannot show: no exchange of the whole
+ * run fact log to the target origin (a sibling worker's included) may touch the sandwich's host clock window. The
+ * rounds send every hop as a broker `rawRateLimitProbe` (`prove-rate-limit-probe.ts`), so a `429` returns as-is. The
+ * kernel is the only verdict source.
+ */
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { AppStatedLimit, AppStatedLimitsInput } from '../../kernel/index.ts'
+import { assertNever } from '../../run-status.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import { oracleModeContractsOf, roleTagsWithSynonyms } from './prove-oracle-routing.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
+import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { contractRoleSlotGap } from './prove-role-arity.ts'
+
+/** Canonical `--prove` name of the route (registry row in `oracle-spec-registry.ts`). */
+export const APP_STATED_LIMITS_ORACLE = 'app_stated_limits'
+const ROLES = ['baseline', 'varied', 'recheck', 'entitled'] as const
+
+/** A lifted throttle is the taxonomy's rate-limit bypass; a lifted safe-method auth denial is an auth bypass. */
+function vulnClassOf(limit: AppStatedLimit | null): string {
+  switch (limit) {
+    case 'throttle':
+      return 'xff_ratelimit_bypass'
+    case 'auth':
+    case null:
+      return 'auth_bypass'
+    default:
+      return assertNever(limit)
+  }
+}
+
+/** `app_stated_limits` -> kernel `evaluateAppStatedLimits` over the round's host fact transcript, relayed verbatim. */
+export function settleAppStatedLimitsRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): RoundExecutionResult {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const reject = (code: string, hint: string) =>
+    rejectedSettlement(pathTemplate, code, hint, APP_STATED_LIMITS_ORACLE)
+  switch (core.evidence.kind) {
+    case 'recorded':
+      break
+    case 'unbound':
+      return reject(FACT_LOG_UNBOUND, `Needs a bound host fact log (${core.evidence.reason}).`)
+    default:
+      return assertNever(core.evidence, 'ProveEvidenceBinding')
+  }
+  const { factLog, recordedIds } = core.evidence
+  const modes = oracleModeContractsOf(APP_STATED_LIMITS_ORACLE, input.mode)
+  const ids: (string | null)[] = []
+  for (const role of ROLES) {
+    const tags = new Set(roleTagsWithSynonyms(modes, role))
+    const arms = state.exchanges.filter(e => e.roleTag !== undefined && tags.has(e.roleTag))
+    if (arms.length === 0 && role === 'entitled') ids.push(null)
+    else if (arms.length !== 1)
+      return withRejectFacts(
+        reject('missing_witness_role', `Send exactly ONE role:'${role}' arm (got ${arms.length}).`),
+        contractRoleSlotGap(core.personaMap.keys(), state.exchanges, modes, {}),
+      )
+    else ids.push(arms[0]!.exchangeId)
+  }
+  const [baselineDeniedId, variedAllowedId, recheckDeniedId, entitledControlId] = ids as [
+    string,
+    string,
+    string,
+    string | null,
+  ]
+  const armIds = ids.filter(id => id !== null)
+  const windows = armIds.map(id =>
+    recordedIds.has(id) ? factLog.getExchangeTiming(id) : undefined,
+  )
+  const timed = windows.filter(w => w?.kind === 'windowed')
+  if (timed.length !== windows.length)
+    return reject('stated_limit_arm_unattested', 'Every arm needs a host-recorded clock window.')
+  const first = Math.min(...timed.map(w => w.startedAtMs))
+  const last = Math.max(...timed.map(w => w.endedAtMs))
+  const origin = factLog.getExchange(baselineDeniedId)!.origin
+  // Round exchanges reach the kernel transcript (its own host-order window check); this guard covers the rest.
+  const roundIds = new Set(state.exchanges.map(e => e.exchangeId))
+  const foreign = factLog.orderedExchanges().find(f => {
+    if (roundIds.has(f.exchangeId) || f.origin !== origin) return false
+    const w = factLog.getExchangeTiming(f.exchangeId)
+    return w?.kind !== 'windowed' || (w.startedAtMs <= last && w.endedAtMs >= first)
+  })
+  if (foreign)
+    return reject(
+      'stated_limit_foreign_in_window',
+      `Exchange ${foreign.exchangeId} (outside this round) hit ${origin} inside the sandwich; send the arms back to back.`,
+    )
+  // Host send instant of every exchange (the kernel bounds a throttle sandwich by the app's stated window).
+  const transcript = roundFactExchanges(core, state).map(f => {
+    const w = factLog.getExchangeTiming(f.exchangeId)
+    return { ...f, timestampMs: w?.kind === 'windowed' ? w.startedAtMs : null }
+  })
+  // The varied arm's host mints: it is the first (and, the kernel checks, only) request carrying each value.
+  const probe = state.exchanges.find(e => e.exchangeId === variedAllowedId)!
+  const mintedCanaries = state.canaries
+    .filter(c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle))
+    .map(c => ({ value: c.plaintext, mintExchangeId: variedAllowedId }))
+  const kernelInput: AppStatedLimitsInput = {
+    transcript,
+    mintedCanaries,
+    baselineDeniedId,
+    variedAllowedId,
+    recheckDeniedId,
+    entitledControlId,
+  }
+  const verdict = core.kernel.evaluateAppStatedLimits(kernelInput)
+  const probePath = normalizePathTemplate(probe.pathAndQuery.split('?')[0]!)
+  if (!verdict.confirmed)
+    return rejectedSettlement(
+      probePath,
+      machineCode('app_stated_limits_rejected', verdict.rejectedBy),
+      verdict.reason,
+      APP_STATED_LIMITS_ORACLE,
+    )
+  return confirmedSettlement(verdict.confirmed, probePath, 'confirmed', {
+    oracle: verdict.oracleId,
+    mode: input.mode ?? null,
+    vulnClass: vulnClassOf(verdict.limit),
+    evidence: { operationKey: verdict.operationKey, variedHeaders: verdict.variedHeaders },
+    exchangeIds: armIds,
+  })
+}

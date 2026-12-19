@@ -1,0 +1,61 @@
+/**
+ * The exact-value agent wire view of one brokered response: the broker's pre-heuristic raw capture (`onRawResponse`)
+ * with ONLY Kovo's own broker-injected persona secrets scrubbed (the run's static secrets, the grant's current persona
+ * credentials, and any vault cookie the target rotated on this very response). Target-returned CSRF tokens, JWTs, reset
+ * tokens, signed URLs and cookies stay readable, so the view keeps the wire's own bytes beside the wire
+ * `Content-Length`: a heuristic / jar-custody placeholder is longer than the value it replaces, and a redacted body
+ * would seal as a cut capture. Persisted surfaces (store, transcripts, UI, receipts) keep their full heuristic
+ * `redact()`. Shared by every prove seam that hands a script a brokered response (the live seam and the retest tail).
+ */
+import { cookieHeaderPairs, createSecretNeedleBuilder } from '../custody/vault-secret-needles.ts'
+import { redactExactValues, type NamedSecret } from '../../redact.ts'
+import type { Grant } from './broker.ts'
+import type { BrokerHttpRequest } from './broker-types.ts'
+
+/** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
+export type BrokerRawCapture = Parameters<NonNullable<BrokerHttpRequest['onRawResponse']>>[0]
+
+/**
+ * Exact needles of one agent view: the run's static secrets, the grant's current persona credentials, and any persona
+ * credential the target rotated on this very response — a raw `Set-Cookie` re-setting a cookie the Persona Vault
+ * injected on the request (attested `vaultCookieNames`). Target-issued cookies (CSRF, preferences) stay readable.
+ */
+export function currentWireSecrets(input: {
+  readonly secrets: readonly NamedSecret[]
+  readonly personas: Grant['personas']
+  readonly rotation: {
+    readonly persona: string | null
+    readonly rawHeaders: Readonly<Record<string, string>>
+    readonly vaultCookieNames: readonly string[]
+  }
+}): NamedSecret[] {
+  const builder = createSecretNeedleBuilder()
+  for (const persona of input.personas?.values() ?? [])
+    builder.addPersona(persona, { refreshFromDisk: false })
+  const { persona, rawHeaders, vaultCookieNames } = input.rotation
+  const vaultNames = new Set(vaultCookieNames)
+  const placeholder = `[persona:${persona ?? 'session'}:secret]`
+  for (const [name, value] of Object.entries(rawHeaders)) {
+    if (name.toLowerCase() !== 'set-cookie') continue
+    for (const pair of cookieHeaderPairs(value, true)) {
+      const eq = pair.indexOf('=')
+      const cookie = pair.slice(0, eq).trim()
+      if (eq > 0 && vaultNames.has(cookie))
+        builder.addCookiePair(placeholder, cookie, pair.slice(eq + 1), 'primary_credential')
+    }
+  }
+  return [...input.secrets, ...builder.build()]
+}
+
+/** One raw capture's agent view: every header value and the body exact-scrubbed of `secrets` (nothing else). */
+export function exactScrubbedWireView(
+  raw: Pick<BrokerRawCapture, 'body' | 'headers'>,
+  secrets: readonly NamedSecret[],
+): Pick<BrokerRawCapture, 'body' | 'headers'> {
+  return {
+    headers: Object.fromEntries(
+      Object.entries(raw.headers).map(([k, v]) => [k, redactExactValues(v, secrets)]),
+    ),
+    body: redactExactValues(raw.body, secrets),
+  }
+}

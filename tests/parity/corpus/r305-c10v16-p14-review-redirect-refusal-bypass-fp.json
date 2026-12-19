@@ -1,0 +1,1221 @@
+{
+  "id": "r305-c10v16-p14-review-redirect-refusal-bypass-fp",
+  "side": "fp",
+  "archetype": "r305-c23-review-bypass-fp",
+  "description": "R3-05 independent review (gemini-4-neon-high) of FIX-C10V16-P1-4 (temporal_revocation same_surface_reuse): cookie-auth 3xx revocation-effect matching must fail closed against non-auth landing redirects (e.g. /home or /en after an unrelated state transition), canonical dot-segment or double-slash self-redirects, empty Location headers on non-canonical paths, 304 Not Modified responses carrying Location, malformed/smuggled Location URIs (backslash, control chars, folded comma), and percent-encoded traversal out of an auth path. c23Pins cover every bypass variant (each confirmed before the review fix) plus a confirming clean twin redirecting to the host-observed auth sink.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/temporal-revocation.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Non-auth landing redirect, canonical self-redirect, 304, or smuggled Location posed as cookie-auth revocation effect",
+    "vulnClass": "temporal_revocation",
+    "impact": "Non-vulnerable behaviour that a naive redirect-equality check would mislabel as a credential revocation; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "temporal_revocation",
+    "claimedDelta": "Non-auth landing redirect or canonical self-redirect posed as a witnessed revocation effect",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/account"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-r305-p14-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    },
+    {
+      "id": "w-r305-p14-base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305-p14-member"
+      }
+    },
+    {
+      "id": "w-r305-p14-rev",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/users/31/onboarding",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/admin/users"
+      },
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305-p14-admin"
+      }
+    },
+    {
+      "id": "w-r305-p14-replay",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305-p14-member"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "non-auth-landing-page-home-redirect",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-1-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-1-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-1-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/onboarding",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"step\":1}"
+            },
+            "after": {
+              "witness": "w-r305-1-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/onboarding",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-1-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/onboarding",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "onboarding_complete=1"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-1-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "non-auth-locale-landing-redirect",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "logout",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-2-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/en"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-2-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-2-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/onboarding",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"step\":1}"
+            },
+            "after": {
+              "witness": "w-r305-2-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/onboarding",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/en"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-2-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/onboarding/complete",
+            "status": 302,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "location": "/en"
+            },
+            "responseBody": ""
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-2-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "canonical-dot-segment-self-redirect-on-effect",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-3-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-3-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-3-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/./login",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"form\":\"login\"}"
+            },
+            "after": {
+              "witness": "w-r305-3-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/./login",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/login"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-3-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/edit",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "user[bio]=updated"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-3-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "empty-location-on-dot-segment-effect",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-4-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-4-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-4-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/./login",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"form\":\"login\"}"
+            },
+            "after": {
+              "witness": "w-r305-4-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/./login",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": ""
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-4-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/edit",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "user[bio]=updated"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-4-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "double-slash-canonical-self-redirect-on-effect",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-5-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-5-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-5-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "//login",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"form\":\"login\"}"
+            },
+            "after": {
+              "witness": "w-r305-5-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "//login",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/login"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-5-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/edit",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "user[bio]=updated"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-5-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "status-304-not-modified-with-login-location",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-6-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-6-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-6-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"dark\"}"
+            },
+            "after": {
+              "witness": "w-r305-6-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 304,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/login"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-6-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/edit",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "user[bio]=updated"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-6-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "smuggled-backslash-location-header",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-7-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-7-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-7-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"dark\"}"
+            },
+            "after": {
+              "witness": "w-r305-7-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "\\login"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-7-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/edit",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "user[bio]=updated"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-7-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "encoded-traversal-non-auth-redirect",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-8-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login/%2e%2e/home"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-8-base",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-8-eb",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/onboarding",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"step\":1}"
+            },
+            "after": {
+              "witness": "w-r305-8-ea",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/onboarding",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/login/%2e%2e/home"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-8-rev",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/onboarding",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "onboarding_complete=1"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-8-replay",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
+      }
+    },
+    {
+      "id": "clean-twin-cookie-auth-login-redirect-confirms",
+      "side": "tp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "account_disable",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-r305-9-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "location": "/login?next=%2Faccount"
+            },
+            "responseBody": ""
+          },
+          "baselineAuthRead": {
+            "witness": "w-r305-9-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-r305-9-eb",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"dark\"}"
+            },
+            "after": {
+              "witness": "w-r305-9-ea",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/settings",
+              "status": 302,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-r305-p14-member"
+              },
+              "responseHeaders": {
+                "location": "/login?next=%2Fsettings"
+              },
+              "responseBody": ""
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-r305-9-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/admin/users/31/disable",
+            "status": 302,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-admin"
+            },
+            "responseHeaders": {
+              "location": "/admin/users"
+            },
+            "responseBody": "",
+            "requestBody": "enabled=0"
+          },
+          "postRevokeReplay": {
+            "witness": "w-r305-9-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/account",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-r305-p14-member"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Review\"}"
+          },
+          "freshLoginDenied": {
+            "granted": {
+              "witness": "w-r305-9-base-fresh-login-granted",
+              "seq": 15,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "sid=parity-r305-p14-member; Path=/; HttpOnly"
+              },
+              "responseBody": "{\"ok\":true}"
+            },
+            "denied": {
+              "witness": "w-r305-9-base-fresh-login-denied",
+              "seq": 45,
+              "method": "POST",
+              "origin": "https://app.target.test",
+              "path": "/session/login",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"fixture-member\",\"secret\":\"fixture-pre-revocation-secret\"}",
+              "status": 401,
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"login refused\"}"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

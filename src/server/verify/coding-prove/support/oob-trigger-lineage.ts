@@ -1,0 +1,290 @@
+/**
+ * Host OOB probe lineage (`layer: verify`, pure): what an OOB round's live probe carried and what followed it.
+ *
+ *   - Carriage: the request planes of a recorded exchange and the live mints whose token rides them.
+ *   - 2-step readback: the host-timed span + planes of the probe's `role: 'afterRead'` reads (`oobProbeReadbackOf`).
+ *   - 2nd-order (stored) trigger lineage (C94 M3 / W1-K2): a create -> trigger flow carries each token only in its arm's
+ *     create exchange, so the kernel arm window ends at the create (`endedAtMs + grace`). When the probe's earliest
+ *     confirming callback lands past that window, the host forwards (never re-anchors) the host-recorded trigger hop
+ *     that started at/before the callback (`204` / body-less triggers included: timing, not bodies, binds them) and
+ *     the inert control's own trigger hop as the kernel's `trigger` lineage; the kernel (`oob-custody-trigger.ts`)
+ *     verifies the asymmetric windows itself. The control arm's watch is stated as the broker's attested silence
+ *     through max(`controlTriggerEndedAtMs + grace`, control create end + probe latency, probe callback + grace);
+ *     the kernel also requires the control's create + trigger to precede the probe create. A callback that precedes
+ *     every trigger hop (a create-time prefetcher draining late) or outlives the bound trigger's grace forwards
+ *     nothing: the kernel input stays create-anchored (fail closed). A control without its own trigger is forwarded
+ *     as such (`oob_control_trigger_missing`).
+ */
+import type { HostExchangeFact } from '../../../host-fact-log.ts'
+import type {
+  OobCarrierArm,
+  OobCustodyInput,
+  OobProbeReadback,
+} from '../../../kernel/oracles/oob-custody.ts'
+import type {
+  OobTriggerEvidence,
+  OobTriggerHopFact,
+} from '../../../kernel/support/oob-custody-trigger.ts'
+import { assertNever } from '../../../run-status.ts'
+import type { ProveOobMint } from '../prove-host-ports.ts'
+import {
+  factEndMs,
+  factStartMs,
+  OOB_CONFIRMING_PROTOCOLS,
+  type OobInertControlEligibility,
+  requestText,
+} from './oob-custody-assembly.ts'
+
+/** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
+export const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>
+  [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].map(v =>
+    v.toLowerCase(),
+  )
+
+/** Live mints whose token rides a request plane of `fact` (lowercased, as `requestPlanes` lowercases). */
+export const carriedMints = (
+  live: readonly ProveOobMint[],
+  fact: Readonly<HostExchangeFact>,
+): ProveOobMint[] => live.filter(m => requestPlanes(fact).some(v => v.includes(m.token)))
+
+/** Callback latency of the probe arm's first confirming post-send hit (`Infinity` when it has none). */
+export const probeLatencyMs = (probe: Pick<OobCarrierArm, 'oobHits' | 'startedAtMs'>): number =>
+  Math.min(...confirmingHitsMs(probe)) - probe.startedAtMs
+
+/** Receipt times of the arm's confirming-protocol callbacks at/after its send. */
+const confirmingHitsMs = (arm: Pick<OobCarrierArm, 'oobHits' | 'startedAtMs'>): number[] =>
+  arm.oobHits
+    .filter(h => OOB_CONFIRMING_PROTOCOLS.has(h.protocol.toLowerCase()))
+    .map(h => h.receivedAtMs)
+    .filter(ms => ms >= arm.startedAtMs)
+
+/**
+ * The probe's 2-step `afterRead` readback for the kernel: host span (earliest start .. latest end) and request planes
+ * of the recorded readback exchanges plus the caller's (relay-scrubbed) `body`. Null without a body or host timing,
+ * so the kernel only ever widens the Tier A window on a host-timed readback.
+ */
+export function oobProbeReadbackOf(
+  facts: readonly Readonly<HostExchangeFact>[],
+  body: string,
+): OobProbeReadback | null {
+  const startedAtMs = Math.min(...facts.map(factStartMs))
+  const endedAtMs = Math.max(...facts.map(factEndMs))
+  if (
+    !body ||
+    facts.length === 0 ||
+    !Number.isSafeInteger(startedAtMs) ||
+    !Number.isSafeInteger(endedAtMs)
+  )
+    return null
+  return {
+    startedAtMs,
+    endedAtMs,
+    requestText: facts.map(requestText).join('\n'),
+    responseText: body,
+  }
+}
+
+/** Where an independent inert control goes (single-hop and multi-step create -> trigger rounds alike). */
+const INERT_ARM_HINT =
+  "Send it bare in its OWN role:'control' exchange on the probe's route + slot; for a create -> trigger flow run " +
+  "the control arm's create (inert token) and its trigger before the probe arm's create (live URL) and trigger."
+
+/**
+ * `oob_missing_inert_control` diagnostic straight from the assembly's token-free eligibility (the same carrier scan the
+ * kernel arms came from); never echoes a minted token or a target response.
+ */
+export function inertMintDiagnostic(
+  mints: readonly ProveOobMint[],
+  eligibility: OobInertControlEligibility,
+): string {
+  if (!mints.some(m => m.carrier === 'inert'))
+    return `No inert control was minted. Mint one with carrier: "inert". ${INERT_ARM_HINT}`
+  switch (eligibility.kind) {
+    case 'not_sent':
+      return `An inert control was minted but never sent in a recorded request. ${INERT_ARM_HINT}`
+    case 'live_minted':
+      return (
+        `The only other carrier (slot ${eligibility.slot}) was minted live. Mint the control with ` +
+        `carrier: "inert" and send it verbatim; a 400/403 reject is valid. ${INERT_ARM_HINT}`
+      )
+    case 'probe_exchange_only':
+      return `The inert control rode the probe exchange itself (slot ${eligibility.slot}). ${INERT_ARM_HINT}`
+    case 'no_live_carrier':
+      return 'No host-minted live carrier was recorded, so no inert control could be paired with a probe.'
+    case 'selected':
+      return `An inert control arm was assembled from exchange ${eligibility.exchangeId}.`
+    default:
+      return assertNever(eligibility, 'OobInertControlEligibility')
+  }
+}
+
+/** One host-recorded trigger hop after an arm's create: any status (a `204` / empty-body trigger is kept). */
+export interface OobTriggerHop extends OobTriggerHopFact {
+  readonly status: number | null
+}
+
+/** Why a stored trigger could not be bound (the kernel input then stays create-anchored). */
+export type OobTriggerUnboundReason =
+  | 'callback_before_trigger'
+  | 'callback_after_trigger_window'
+  | 'control_trigger_missing'
+  | 'control_silence_unobserved'
+
+/**
+ * `first_order`: the earliest confirming callback lands inside the create-anchored window (or none exists): nothing
+ * to forward. `stored_trigger_bound`: `probeTrigger` / `controlTrigger` were forwarded as the kernel `trigger`
+ * lineage; the control token was watched silent through `controlSilentUntilMs`. `control_silence_pending`: everything
+ * binds but the broker watch over the control token has not yet reached that floor (`waitMs` more). `unbound`: fail
+ * closed.
+ */
+export type OobTriggerLineage =
+  | { readonly kind: 'first_order' }
+  | {
+      readonly kind: 'stored_trigger_bound'
+      readonly probeTrigger: OobTriggerHop
+      readonly controlTrigger: OobTriggerHop
+      readonly controlSilentUntilMs: number
+    }
+  | { readonly kind: 'control_silence_pending'; readonly waitMs: number }
+  | { readonly kind: 'unbound'; readonly reason: OobTriggerUnboundReason }
+
+/**
+ * The recorded trigger hops (`triggerRefs`) after `armId` in round order, stopping at `stopId` (the other arm's
+ * create when it follows). Only host-timed hops (safe-integer start / end) can bind a window.
+ */
+export function triggerHopsAfter(
+  facts: readonly Readonly<HostExchangeFact>[],
+  triggerRefs: ReadonlySet<string>,
+  armId: string,
+  stopId: string | null,
+): OobTriggerHop[] {
+  const hops: OobTriggerHop[] = []
+  let open = false
+  for (const f of facts) {
+    if (f.exchangeId === armId) open = true
+    else if (open && f.exchangeId === stopId) break
+    else if (open && triggerRefs.has(f.exchangeId)) {
+      const startedAtMs = factStartMs(f)
+      const endedAtMs = factEndMs(f)
+      if (Number.isSafeInteger(startedAtMs) && Number.isSafeInteger(endedAtMs))
+        hops.push({
+          ...{ exchangeId: f.exchangeId, origin: f.origin, status: f.status },
+          ...{ startedAtMs, endedAtMs },
+        })
+    }
+  }
+  return hops
+}
+
+/** The trigger lineage of an assembled `oob_custody` input plus the (possibly re-anchored) input itself. */
+export interface OobLineageBinding {
+  readonly input: OobCustodyInput
+  readonly lineage: OobTriggerLineage
+}
+
+/**
+ * Bind (or refuse) the 2nd-order trigger lineage of an assembled `oob_custody` input (see the module doc).
+ * `controlWatchUntilMs` is the broker's raw watch close over the control token (never the kernel arm's possibly
+ * clipped `observedUntilMs`); every control callback up to it is already in the control arm's `oobHits`.
+ */
+export function bindStoredTriggerLineage(a: {
+  readonly input: OobCustodyInput
+  readonly facts: readonly Readonly<HostExchangeFact>[]
+  readonly triggerRefs: readonly string[]
+  readonly graceMs: number
+  readonly controlWatchUntilMs: number | null
+}): OobLineageBinding {
+  const { input, graceMs } = a
+  const probe = input.probe
+  const unchanged = (lineage: OobTriggerLineage): OobLineageBinding => ({ input, lineage })
+  const hits = confirmingHitsMs(probe)
+  if (hits.length === 0) return unchanged({ kind: 'first_order' })
+  const firstHitMs = Math.min(...hits)
+  if (firstHitMs <= probe.endedAtMs + graceMs) return unchanged({ kind: 'first_order' })
+  const order = new Map(a.facts.map((f, i) => [f.exchangeId, i]))
+  const ctrl = input.inertControl ?? null
+  const ctrlFirst =
+    ctrl !== null && (order.get(ctrl.exchangeId) ?? -1) < (order.get(probe.exchangeId) ?? -1)
+  const refs = new Set(a.triggerRefs)
+  const probeHops = triggerHopsAfter(
+    a.facts,
+    refs,
+    probe.exchangeId,
+    ctrlFirst ? null : (ctrl?.exchangeId ?? null),
+  )
+  const bound = probeHops.filter(t => t.startedAtMs <= firstHitMs).at(-1)
+  if (!bound) return unchanged({ kind: 'unbound', reason: 'callback_before_trigger' })
+  if (firstHitMs > bound.endedAtMs + graceMs)
+    return unchanged({ kind: 'unbound', reason: 'callback_after_trigger_window' })
+  const ctrlTrigger = ctrl
+    ? triggerHopsAfter(a.facts, refs, ctrl.exchangeId, ctrlFirst ? probe.exchangeId : null).at(-1)
+    : undefined
+  const stored = (controlTrigger: OobTriggerHop | null): OobTriggerEvidence => ({
+    kind: 'stored_trigger',
+    probeTrigger: bound,
+    controlTrigger,
+  })
+  if (!ctrl) return unchanged({ kind: 'unbound', reason: 'control_trigger_missing' })
+  if (!ctrlTrigger)
+    return {
+      input: { ...input, trigger: stored(null) },
+      lineage: { kind: 'unbound', reason: 'control_trigger_missing' },
+    }
+  // Kernel watch floor: the control's trigger + grace, its create END + the probe's create-relative latency, and the
+  // probe callback + grace (a wall-clock / queue-drain pass); latency = the last confirming callback inside the bound
+  // trigger window, so the kernel's HTTP-callback re-check is covered too. The kernel also requires the control's
+  // create + trigger to have completed before the probe create (control-first).
+  const lastHitMs = Math.max(...hits.filter(ms => ms <= bound.endedAtMs + graceMs))
+  const controlSilentUntilMs = Math.max(
+    ctrlTrigger.endedAtMs + graceMs,
+    ctrl.endedAtMs + (lastHitMs - probe.startedAtMs),
+    lastHitMs + graceMs,
+  )
+  if (a.controlWatchUntilMs === null || !Number.isSafeInteger(a.controlWatchUntilMs))
+    return unchanged({ kind: 'unbound', reason: 'control_silence_unobserved' })
+  if (a.controlWatchUntilMs < controlSilentUntilMs)
+    return unchanged({
+      kind: 'control_silence_pending',
+      waitMs: controlSilentUntilMs - a.controlWatchUntilMs,
+    })
+  // The broker watched the control token through `controlWatchUntilMs` >= `controlSilentUntilMs` (every callback up
+  // to it is already in `oobHits`); the arm states that attested silence, never past the raw watch.
+  const control: OobCarrierArm = {
+    ...ctrl,
+    observedUntilMs: Math.max(ctrl.observedUntilMs, controlSilentUntilMs),
+  }
+  return {
+    input: { ...input, inertControl: control, trigger: stored(ctrlTrigger) },
+    lineage: {
+      kind: 'stored_trigger_bound',
+      probeTrigger: bound,
+      controlTrigger: ctrlTrigger,
+      controlSilentUntilMs,
+    },
+  }
+}
+
+/**
+ * Raw host fact about a refused stored-trigger lineage (`''` when nothing was refused), never a verdict input: the
+ * kernel window stayed anchored at the probe's create, so a late callback reads as out of window.
+ */
+export function oobTriggerLineageFact(lineage: OobTriggerLineage): string {
+  switch (lineage.kind) {
+    case 'first_order':
+    case 'stored_trigger_bound':
+      return ''
+    case 'control_silence_pending':
+      return (
+        `storedTriggerLineage=control_silence_pending (${lineage.waitMs}ms short): the broker had not watched the ` +
+        'inert control token through its trigger + grace before the drain closed. '
+      )
+    case 'unbound':
+      return (
+        `storedTriggerLineage=${lineage.reason}: the probe's callback landed past its create window and could not ` +
+        "be bound to a recorded role:'afterRead' trigger hop that started before it, followed by a silent inert " +
+        'control that ran its own create -> trigger first. '
+      )
+    default:
+      return assertNever(lineage, 'OobTriggerLineage')
+  }
+}

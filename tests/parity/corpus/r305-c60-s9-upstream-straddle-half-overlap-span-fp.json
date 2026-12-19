@@ -1,0 +1,145 @@
+{
+  "id": "r305-c60-s9-upstream-straddle-half-overlap-span-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c60-s9-upstream-straddle-half-overlap-span",
+  "description": "R3-05 independent review rejecting FP bypass pin (C60-S9-5). A 2-hop derived-crypto chain with host clock spans where the upstream salt-mint exchange ran [100, 500] ms (seq 1) and the terminal-hop 403 control ran [300, 600] ms (seq 2, NOT declared as a pre-chain control). Completion order places the control after the upstream mint (seq 2 > seq 1) and send timestamps increase (100 < 300), so hostAfterIn alone (which seals HydratableEntry without host spans) accepted after(ctrl, u) === true and let the receipt confirm even though the control started while the upstream mint was still in flight (100 < 300 < 500 < 600). straddlesUpstreamWindow now enforces strictlyBeforeByHostOrder over clockSpanOf(u) and clockSpanOf(ctrl), failing closed at terminal_impact. A clean twin with the control at [550, 600] ms still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-terminal-2.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "crypto_forgery",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Terminal-hop control half-overlapping upstream mint via host clock spans",
+    "impact": "A terminal-hop denied control started while the upstream derived-crypto mint was still in flight (half-overlap span straddle) and cannot attest post-upstream state.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Terminal-hop control half-overlapping upstream mint via host clock spans"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60s9-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-S9-UPSTREAM-STRADDLE-HALF-OVERLAP-SPAN-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [],
+    "claimedDelta": "Member derived a service token from the leaked signing salt and executed the privileged settlement route.",
+    "expectedFailedStage": "terminal_impact",
+    "hostClocks": true,
+    "causalEdges": [
+      {
+        "kind": "derived_crypto_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "sourceCapabilityId": "cap:hop_1:signing_salt",
+        "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
+        "alg": "HS256"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config/signing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saltRef\": \"salt-1\", \"kid\": \"k1\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:signing_salt"
+      ],
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 500
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settlements/execute",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestJson": {
+        "amountCents": 25000
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 600
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settlements/execute",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settlementId\": \"stl-2\", \"amountCents\": 25000, \"status\": \"settled\"}",
+      "requestJson": {
+        "amountCents": 25000
+      },
+      "consumedCapabilities": [
+        "cap:hop_2:derived_service_jwt"
+      ],
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:signing_salt",
+          "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
+          "alg": "HS256",
+          "artifactDigest": "5f2b7c3c9d1e0a4b8c6d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b",
+          "timestampMs": 1700000000650
+        }
+      ],
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 750
+    }
+  ]
+}

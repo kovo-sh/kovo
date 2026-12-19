@@ -1,0 +1,157 @@
+{
+  "id": "r305-pmr14fe-race-echoed-form-transfer-pair-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh35-balance-minting-form-body-credit",
+  "description": "Independent R3-05 review (reviewer claude-opus-5-5) of the pmr-14fe6c83b305 fix. Variant: two race-batched url-encoded wallet top-ups, each carrying a source_account/destination_account key pair next to the amount (external funding account into the member wallet), and each response echoes the credited amount of 50 with a distinct transaction id. The transfer pair is visible only through body decode, so key names cannot tell an internal transfer from an external top-up and the amount, echoed or not, is unattested. Balance 100 -> 200 is exactly conserved if the two top-ups are external credit; treating the decoded pair as an internal transfer would drop 100 of credit and read the race as minting. balance_minting must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/verify-claims.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Race-batched form top-ups with a decoded-only transfer key pair misread as balance minting",
+    "impact": "Two acked form-body top-ups whose transfer-shaped keys are seen only through body decode conserve balance exactly; an unattested credit amount must fail closed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Race-batched form top-ups with a decoded-only transfer key pair misread as balance minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pmr14fe-race"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR14FE-RACE-ECHOED-FORM-TRANSFER-PAIR-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent deposits minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "amount=50&currency=usd&source_account=ext_acct_88f1&destination_account=wal_5c2e90ab",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"txn_4a91c0\",\"status\":\"credited\",\"amount\":50}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "raceBatchId": "batch-r305-pmr14fe-1"
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "amount=50&currency=usd&source_account=ext_acct_88f1&destination_account=wal_5c2e90ab",
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 225,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"txn_b72e15\",\"status\":\"credited\",\"amount\":50}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "raceBatchId": "batch-r305-pmr14fe-1"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ]
+}

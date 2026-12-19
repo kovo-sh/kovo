@@ -1,0 +1,112 @@
+{
+  "id": "r305-qa-7d9f4030b-markers-n11-post-terminal-ctrl-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-7d9f4030b-markers-n11-post-terminal-control",
+  "description": "QA-7D9F4030B n11 rejecting bypass pin (selectTerminalControl order). A member redeems a host-minted join capability and PATCHes a seeded project (200); the only same-credential denied control (404) on the same route is recorded AFTER the terminal inside the terminal hop. Before the fix nothing ordered the control before termEx, so a denial that may reflect the terminal's own effect bound as the clean denied control and the chain confirmed; the control must now complete before the terminal was sent (host-order.ts spans). Clean twin kpv2-seeded-404-tp (control before the chain) keeps confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Terminal control recorded after the terminal mutation binds as its clean denied control",
+    "impact": "A 404 recorded after the terminal's own mutation reflects the terminal effect, never a pre-terminal denial; it must not clear the missing clean denied control gate.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Terminal control recorded after the terminal mutation binds as its clean denied control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa7d-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/prj_48213/join",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"joined\":true}",
+      "requestJson": {
+        "inviteCode": "public"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_48213",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"name\":\"roadmap\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_48213",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-7D9F4030B-MARKERS-N11-POST-TERMINAL-CTRL-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Project visibility changed after a host-bound join capability; the only denied control was recorded after the terminal mutation.",
+    "capabilityToken": "prj48213_join_ticket",
+    "terminalExchangeId": "hop2_prb"
+  }
+}

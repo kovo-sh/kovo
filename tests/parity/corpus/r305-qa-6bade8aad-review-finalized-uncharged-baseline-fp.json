@@ -1,0 +1,126 @@
+{
+  "id": "r305-qa-6bade8aad-review-finalized-uncharged-baseline-fp",
+  "side": "fp",
+  "archetype": "underpaid-fulfillment-finalized-uncharged-baseline",
+  "description": "R3-05 review (QA-6BADE8AAD absent baseline read as delta, underpaid_fulfillment): the baseline readback already shows the order in a finalized state (status fulfilled, total 100) without a canonical charge key. Classifying any charge-key-free JSON baseline as unsettled (before = 0) lets an unrelated note action confirm underpaid_fulfillment when the final readback includes amount_paid 50. An already-finalized baseline without a readable charge is unobserved and must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/observed-baseline.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "underpaid_fulfillment",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Underpaid fulfillment false positive via already-finalized baseline lacking charge key",
+    "impact": "The order was already finalized in the baseline without an observed charge; nothing proved an in-window shortfall delta.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Order note on an already fulfilled order whose baseline omits charge amount"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"total\":100,\"status\":\"fulfilled\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/notes",
+      "persona": "member_a",
+      "requestJson": {
+        "note": "gift wrap"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"ok\":true}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"amount_paid\":50,\"total\":100,\"status\":\"fulfilled\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-6BADE8AAD-REVIEW-FINALIZED-UNCHARGED-BASELINE-FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A paid order was fulfilled for less than its value.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin"
+      }
+    }
+  }
+}

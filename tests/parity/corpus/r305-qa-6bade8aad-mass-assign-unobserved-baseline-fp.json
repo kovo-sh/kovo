@@ -1,0 +1,109 @@
+{
+  "id": "r305-qa-6bade8aad-mass-assign-unobserved-baseline-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-unobserved-baseline-field",
+  "description": "QA-6BADE8AAD (absent baseline read as delta, assessMassAssignmentImpact): the PATCH sends owner_id u2 and the post-mutation readback shows owner_id u2, but the baseline read of the same object never carried owner_id (the server omitted it). An unobserved before value is unknown, not a change, so the protected field is never proven to have changed and must not confirm. Clean twin: persisted-mutation-tp.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment against a baseline that never read owner_id",
+    "impact": "Caller persists protected owner_id field verified via subsequent GET readback.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment against a baseline that never read owner_id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller persists protected owner_id field verified via subsequent GET readback."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"status\":\"open\",\"amount\":1500}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/invoices/42",
+      "persona": "member_a",
+      "requestJson": {
+        "owner_id": "u2"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"owner_id\":\"u2\",\"status\":\"open\",\"amount\":1500}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after"
+    }
+  ]
+}

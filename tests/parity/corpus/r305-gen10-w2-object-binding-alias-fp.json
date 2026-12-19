@@ -1,0 +1,167 @@
+{
+  "id": "r305-gen10-w2-object-binding-alias-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "GEN10-W2 R3-05 rejecting bypass pin (cross-tenant alias collision). The owner's `POST /api/posts {title: <canary>}` answers a complete record `{id: 41, slug: <s>, title: <canary>}`, and the tenant-B probe `GET /api/posts/<s>` returns that record while a tenant-C post-probe read of the slug is denied. But tenant C's own earlier listing already served ANOTHER object carrying the same slug, so the slug is not the owner's server mint on first sight (`firstSight` sees it on a second principal's response): the k2 own-ID alias edge (`bindOwnIdAlias`) refuses it, the slug stays a victim-issued handle, and the probe never binds. The twin without the tenant-C sighting confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-graph.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Own-ID alias first sighted on another tenant's object never binds a cross-tenant probe",
+    "impact": "An own-ID alias (URL slug) binds a cross-tenant probe to the victim object only when the owner's complete response first showed it as the owner's own server mint.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own-ID alias first sighted on another tenant's object never binds a cross-tenant probe"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "stranger"
+    ],
+    "rawRequestBodies": {
+      "setup": "{\"title\":\"kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    "seq": {
+      "stranger_own": 1,
+      "setup": 2,
+      "prb": 4,
+      "anon": 5,
+      "stranger": 6
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "stranger_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/mine",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":77,\"slug\":\"p-8f3k2q-launch-plan\",\"title\":\"stranger draft\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-8f3k2q-launch-plan\",\"title\":\"kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-8f3k2q-launch-plan",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-8f3k2q-launch-plan\",\"title\":\"kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-8f3k2q-launch-plan",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "stranger",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-8f3k2q-launch-plan",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

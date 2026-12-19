@@ -1,0 +1,185 @@
+{
+  "id": "n24-sca-absent-reachability-status-fp",
+  "side": "fp",
+  "archetype": "sca-corroborated-cve-absent-reachability-fp",
+  "description": "n24 optional-premise fail-open: a complete JSON API live exchange, confirmed config match, and distinct 404 sibling control, but the SCA lead carries no reachabilityStatus attestation. Reachability is a required premise; its absence is unattested, so the kernel must fail closed with sca_subpath_not_reachable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/sca-corroborated-cve.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "sca_corroborated_cve"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1395",
+    "category": "vulnerable_component",
+    "title": "Corroborated SCA live exchange with a cut response envelope",
+    "vulnClass": "sca_corroborated_cve"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "sca_subpath_not_reachable"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "sca_corroborated_cve",
+      "advisoryId": "CVE-2026-99001",
+      "packageName": "payload",
+      "expectedRoutePattern": "/cms/api/graphql",
+      "liveExchangeId": "live1",
+      "negativeControlExchangeId": "neg1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "precomputedScaResults": [
+      {
+        "appRelPath": "acme-cms",
+        "basePath": "/cms",
+        "surfaces": [
+          {
+            "kind": "graphql",
+            "evidence": [
+              {
+                "file": "acme-cms/src/collections/Users.ts",
+                "line": 6,
+                "detail": "auth enabled"
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "confirmed": 1,
+          "plausible": 0,
+          "dependencyOnly": 0
+        },
+        "filesInspected": 2,
+        "truncated": false,
+        "scan": {
+          "appRelPath": "acme-cms",
+          "repoRoot": "/tmp",
+          "lockfiles": [
+            "acme-cms/package-lock.json"
+          ],
+          "appManifests": [
+            "acme-cms/package.json"
+          ],
+          "dependencies": [],
+          "vulnerabilities": [
+            {
+              "ecosystem": "npm",
+              "packageName": "payload",
+              "installedVersion": "3.1.0",
+              "fixedVersion": "3.9.0",
+              "advisoryId": "CVE-2026-99001",
+              "cveIds": [
+                "CVE-2026-99001"
+              ],
+              "severity": "high",
+              "vulnClass": "password_recovery",
+              "title": "Cut response envelope fixture",
+              "lockfile": "acme-cms/package-lock.json",
+              "dev": false,
+              "direct": true,
+              "source": "trivy"
+            }
+          ],
+          "trivy": {
+            "status": "disabled",
+            "runs": []
+          },
+          "warnings": []
+        },
+        "leads": [
+          {
+            "id": "lead-c60-cut-body-1",
+            "advisoryId": "CVE-2026-99001",
+            "cveIds": [
+              "CVE-2026-99001"
+            ],
+            "ecosystem": "npm",
+            "packageName": "payload",
+            "installedVersion": "3.1.0",
+            "fixedVersion": "3.9.0",
+            "severity": "high",
+            "vulnClass": "password_recovery",
+            "advisoryTitle": "Cut response envelope fixture",
+            "source": "trivy",
+            "matchStrength": "confirmed_config_match",
+            "requiredSurfaces": [
+              "graphql"
+            ],
+            "missingSurfaces": [],
+            "configEvidence": [
+              {
+                "file": "acme-cms/package-lock.json",
+                "line": 1,
+                "detail": "pins payload@3.1.0"
+              },
+              {
+                "file": "acme-cms/src/collections/Users.ts",
+                "line": 6,
+                "detail": "auth enabled"
+              }
+            ],
+            "candidateRoutes": [
+              {
+                "method": "POST",
+                "path": "/cms/api/graphql",
+                "purpose": "graphql enabled"
+              }
+            ],
+            "requiredAuthState": "anon",
+            "verificationHint": "verify",
+            "priority": 100
+          }
+        ]
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "live1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/cms/api/graphql",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"__typename\":\"Query\"}}"
+    },
+    {
+      "id": "neg1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/cms/api/disabled-feature",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

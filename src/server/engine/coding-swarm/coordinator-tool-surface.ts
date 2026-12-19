@@ -1,0 +1,208 @@
+/**
+ * The Universal Root Agent's model-facing control-tool schemas (C43 W0; C47-MWPI W1-S4 cutover): `spawn_worker`
+ * (`mode` verify | audit, default verify), `wait_for_workers`, `message_worker`, `stop_worker` and `finish_scan` (explicit
+ * `TerminalDisposition`),
+ * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
+ * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
+ * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Root session served
+ * through the seam LLM port sees its own tools instead of having them silently filtered out of the provider turn.
+ *
+ * Worker sessions request only `bash` and still receive exactly `[bash]` (byte-identical tool list, KV prefix
+ * unchanged): the driver offers a declared schema only when the session asks for it by name.
+ * `scripts/check-seam-reachability.ts` reads `COORDINATOR_SWARM_TOOLS` statically and fails when any of them is
+ * missing from `OPTION7_PI_TOOLS` (`stripped_coordinator_tool`).
+ *
+ * Everything here is run-constant text: no route catalog, no framework vocabulary, no host bucketing.
+ */
+import type { Tool } from '@earendil-works/pi-ai'
+import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+
+/**
+ * Sub-worker modes, both on the full Script API (`kovo-run` probes and proves through the broker): `verify` works a
+ * leased area probe-first; `audit` is the lease-free source-first lane that posts leads (`FCJ-DISPATCH-3`).
+ */
+export type RootWorkerMode = 'audit' | 'verify'
+
+export const ROOT_WORKER_MODES: readonly RootWorkerMode[] = ['audit', 'verify']
+
+/**
+ * The mode an omitted `spawn_worker.mode` resolves to: `verify` (full source + live probes + kernel prove), so leads a
+ * worker finds are never stranded unprobed by default. `audit` is a lease-free, source-first white-box worker whose
+ * board leads verify workers prove.
+ */
+export const DEFAULT_ROOT_WORKER_MODE: RootWorkerMode = 'verify'
+
+/** Orthogonal verification lenses a sub-worker can be focused on (its fixed paragraph rides its opening brief). */
+export type SwarmLens = 'cross_tenant' | 'vertical_role' | 'state_mutation' | 'browser_client'
+
+export const SWARM_LENSES: readonly SwarmLens[] = [
+  'cross_tenant',
+  'vertical_role',
+  'state_mutation',
+  'browser_client',
+]
+
+/** A verify lease's lens component: an omitted `spawn_worker.lens` leases the `general` lane. */
+export type LeaseLens = SwarmLens | 'general'
+
+/** Every `TerminalDisposition`, in schema order. */
+export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
+  'verified',
+  'inconclusive',
+  'budget',
+  'deadline',
+]
+
+/** `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free). */
+export const SPAWN_WORKER_PI_TOOL: Tool = {
+  name: 'spawn_worker',
+  description:
+    'Launch one sub-worker on an area you chose. Both modes read source, probe the live target with kovo-run and ' +
+    'prove findings through the kernel. mode=verify (the default) works its area probe-first; mode=audit is a ' +
+    'source-first review that posts leads to the board for verify workers to prove. A verify area is a lease keyed on (area, ' +
+    'lens, attempt slot): one overlapping a running verify worker area (path prefix) on the same lens and slot is ' +
+    'refused, so distinct lenses and the k slots of one attempt group work the same area in parallel; when one ' +
+    'attempt of a group confirms, the host posts that fact to its running siblings and you. ' +
+    'An audit worker takes no lease, so its area may ' +
+    'overlap running verify areas and it runs beside them in parallel. ' +
+    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
+  parameters: {
+    type: 'object',
+    properties: {
+      mode: {
+        type: 'string',
+        enum: [...ROOT_WORKER_MODES],
+        description:
+          `Optional; omitted = ${DEFAULT_ROOT_WORKER_MODE}. audit = lease-free source-first review with the same ` +
+          'kovo-run Script API that posts leads (rides the reasoning pool when the run binds one).',
+      },
+      area: {
+        type: 'string',
+        description:
+          'Repo-relative path prefix or short label the worker covers (a verify lease; audit takes none).',
+      },
+      brief: {
+        type: 'string',
+        description: 'What the worker should verify or rule out, with concrete starting points.',
+      },
+      lens: {
+        type: 'string',
+        enum: [...SWARM_LENSES],
+        description: 'Optional verification lens; its fixed paragraph opens the worker brief.',
+      },
+      lead: {
+        type: 'integer',
+        description:
+          'Optional board seq of a kovo-board lead (#N) the worker follows up; its area must overlap the lead area.',
+      },
+      attempt: {
+        type: 'object',
+        description:
+          'Optional pass@k attempt: up to k verify workers of one group run independently on the same area and lens.',
+        properties: {
+          group: { type: 'string', description: 'Attempt group label shared by the k attempts.' },
+          k: { type: 'integer', minimum: 2, description: 'Parallel attempt slots of the group.' },
+        },
+        required: ['group', 'k'],
+        additionalProperties: false,
+      },
+    },
+    required: ['area', 'brief'],
+    additionalProperties: false,
+  },
+}
+
+/** `wait_for_workers`: next swarm event or a bounded host heartbeat (`SwarmWaitResult` JSON). */
+export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
+  name: 'wait_for_workers',
+  description:
+    'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
+    '{wokeOn, reports, workers}. wokeOn lists what woke it since your previous call: worker_exit, board_post (a ' +
+    'worker board note), confirmed (a kernel confirmation) or heartbeat (bounded host timer). reports are workers ' +
+    'settled since your previous call (each frees its slot); workers are live facts of every running worker. ' +
+    'waitSec requests an earlier heartbeat.',
+  parameters: {
+    type: 'object',
+    properties: {
+      waitSec: {
+        type: 'number',
+        description: 'Optional positive seconds until an earlier host heartbeat.',
+      },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+}
+
+/** `message_worker`: append one note to a running worker's next turn (never rewrites its earlier history). */
+export const MESSAGE_WORKER_PI_TOOL: Tool = {
+  name: 'message_worker',
+  description:
+    'Post a targeted board note to a running worker. The worker reads it before its next turn. ' +
+    'Refused with host facts when the worker is no longer running.',
+  parameters: {
+    type: 'object',
+    properties: {
+      workerId: { type: 'string', description: 'Id of the running worker (from spawn_worker).' },
+      message: { type: 'string', description: 'The note to deliver.' },
+    },
+    required: ['workerId', 'message'],
+    additionalProperties: false,
+  },
+}
+
+/** `stop_worker`: cancel one running worker through its own abort signal (siblings and the run keep going). */
+export const STOP_WORKER_PI_TOOL: Tool = {
+  name: 'stop_worker',
+  description:
+    'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its area ' +
+    'lease frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
+    'Refused with host facts when the worker is no longer running.',
+  parameters: {
+    type: 'object',
+    properties: {
+      workerId: { type: 'string', description: 'Id of the running worker (from spawn_worker).' },
+      reason: { type: 'string', description: 'Why it is stopped (recorded in its report).' },
+    },
+    required: ['workerId', 'reason'],
+    additionalProperties: false,
+  },
+}
+
+/** `finish_scan`: end the scan with an explicit terminal disposition (in-flight workers are awaited). */
+export const FINISH_SCAN_PI_TOOL: Tool = {
+  name: 'finish_scan',
+  description:
+    `End the scan with an explicit disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}). ` +
+    'A valid call ends the scan, except while budget and time remain and sub-worker results are still undelivered ' +
+    '(active_children running or uncollected reports) or a wait_for_workers earlier in the same turn delivered new ' +
+    'reports or leads: then it returns raw [host facts] and the scan stays open. Once budget or time is spent, in-flight workers are ' +
+    'awaited. A text-only reply keeps the scan open.',
+  parameters: {
+    type: 'object',
+    properties: {
+      disposition: {
+        type: 'string',
+        enum: [...ROOT_TERMINAL_DISPOSITIONS],
+        description: 'Use verified when high-value areas have been proven or ruled out.',
+      },
+      summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
+    },
+    required: ['disposition', 'summary'],
+    additionalProperties: false,
+  },
+}
+
+/** Every Coordinator tool schema (static list: the seam guard resolves each name and pins it into `OPTION7_PI_TOOLS`). */
+export const COORDINATOR_SWARM_TOOLS: readonly Tool[] = [
+  SPAWN_WORKER_PI_TOOL,
+  WAIT_FOR_WORKERS_PI_TOOL,
+  MESSAGE_WORKER_PI_TOOL,
+  STOP_WORKER_PI_TOOL,
+  FINISH_SCAN_PI_TOOL,
+]
+
+/** True when a turn's requested tool surface includes any Coordinator tool (a Coordinator session). */
+export function requestsCoordinatorTools(toolNames: readonly string[]): boolean {
+  return COORDINATOR_SWARM_TOOLS.some(t => toolNames.includes(t.name))
+}

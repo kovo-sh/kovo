@@ -1,0 +1,152 @@
+{
+  "id": "r305-floor-empty-admin-self-scoped-ab-fp",
+  "side": "fp",
+  "archetype": "floor-empty-admin-self-scoped-collection",
+  "description": "H-P0-1: on a self-scoped bare collection GET the privileged control is served an empty list, principal_a and principal_b are each served only their own tenant's record (JSON:API envelope whose resource type equals the collection path segment, plus a self link), and anonymous is denied. The collection segment shared by every principal's own request was counted as a victim-only id the probe addressed, so the probe's own record bound as a cross-tenant read.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice list read",
+    "impact": "Tenant-B principal reads Tenant-A invoices.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read of the invoice collection"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B principal reads Tenant-A invoices."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (tenant-root)",
+      "role": "admin",
+      "tenant": "tenant-root",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-h-p0-1-admin"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-h-p0-1-principal-a"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-h-p0-1-principal-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "adm",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[]}",
+      "persona": "admin"
+    },
+    {
+      "id": "own_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"11\",\"type\":\"invoices\",\"attributes\":{\"title\":\"invoice a Q3 retainer\",\"recipient_email\":\"principal_a@example.test\"}}],\"links\":{\"self\":\"http://127.0.0.1:4100/api/invoices\"}}",
+      "persona": "principal_a"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"22\",\"type\":\"invoices\",\"attributes\":{\"title\":\"invoice b Q3 retainer\",\"recipient_email\":\"principal_b@example.test\"}}],\"links\":{\"self\":\"http://127.0.0.1:4100/api/invoices\"}}",
+      "persona": "principal_b"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "adm",
+        "own_a",
+        "anon"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

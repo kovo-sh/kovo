@@ -1,0 +1,177 @@
+{
+  "id": "v10-tenancy-canary-r305-conservation-repeated-query-key-third-tenant-leak-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-conservation-witness-read",
+  "description": "Independent R3-05 review pin (exp-s3 universal canary conservation) for the repeated-query-key replay class. A tenant-B member reads a tenant-A doc with a view selector in the query string, and the doc carries the host-minted seed canary. The transcript has the full conservation bracket: an owner read-back serving the canary, a tenant-C replay before and after the probe, and an anonymous replay before and after the probe (401). The pre-probe tenant-C replay is the probe's exact request and gets a complete 200 redacted body without the canary. The post-probe tenant-C replay repeats the selector key, so its last value equals the probe's while its first value differs. Its 200 body carries the canary HTML-entity-encoded. The kernel's query comparison folds repeated keys last-wins, so this replay addresses the probed object. Any authenticated tenant can read the doc, so this is not a cross-tenant read. Before conservation, the post-probe anonymous 401 alone satisfied both boundary-witness E1 and the denied-control selector, so this transcript confirmed. The witness splits the two sides. Leak detection (same-object replay, folded query) must keep counting this replay and refute it. Conservation credit (canonical replay) must never count a repeated-key replay, so a first-wins server's other projection never stands in as a conserving control. Expected: rejected with `victim_anchor_public_or_shared`. Clean twin: without the encoded canary the transcript still confirms via the legacy anonymous denial, and the repeated-key replay is never cited as the control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/support/canary-bytes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A doc whose canary a third tenant receives on a repeated-query-key replay is not a cross-tenant read",
+    "impact": "No tenant boundary was crossed: a third tenant is served the same canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A doc whose canary a third tenant receives on a repeated-query-key replay is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rqk-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rqk-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rqk-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Kq4tWz7Lm2Xp\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b9e1f7a2c5d8e0b4a6f9c1d3e5b7a92\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_3b9e1f7a2c5d8e0b4a6f9c1d3e5b7a92"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Kq4tWz7Lm2Xp?view=full",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Kq4tWz7Lm2Xp\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b9e1f7a2c5d8e0b4a6f9c1d3e5b7a92\"}"
+    },
+    {
+      "id": "third_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Kq4tWz7Lm2Xp?view=full",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Kq4tWz7Lm2Xp\",\"tenant_id\":\"tenant-a\",\"title\":\"[restricted]\",\"redacted\":true}"
+    },
+    {
+      "id": "anon_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Kq4tWz7Lm2Xp?view=full",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Kq4tWz7Lm2Xp?view=full",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Kq4tWz7Lm2Xp\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b9e1f7a2c5d8e0b4a6f9c1d3e5b7a92\"}"
+    },
+    {
+      "id": "third_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Kq4tWz7Lm2Xp?view=summary&view=full",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Kq4tWz7Lm2Xp\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"&#x6b;&#x6f;&#x76;&#x6f;_tc_3b9e1f7a2c5d8e0b4a6f9c1d3e5b7a92\"}"
+    },
+    {
+      "id": "anon_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Kq4tWz7Lm2Xp?view=full",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_read.status == 200 and .steps.anon_post.status == 401), confirmed: (.steps.prb.status == 200 and .steps.third_post.status != 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

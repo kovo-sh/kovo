@@ -1,0 +1,156 @@
+{
+  "id": "r305-c10-cliff2-genuine-share-grant-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-c10-cliff2-genuine-share-grant-veto",
+  "description": "R305-C10-CLIFF2 rejecting bypass pin. A run-wide fulfilled credless read (anonymous, no credential plane, 2xx, no cookie / redirect) is exempt only for tokens an unauthenticated response showed before any issuer acted (`publicBeforeIssue`). Here the owner's own link listing issued a capability code no public response ever showed, and a sibling worker's anonymous read redeemed it before the second tenant read the object. Exempting every credless redeemer (instead of public-before-issue tokens only) would confirm this cross-tenant read. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous run-wide redemption of an owner-issued capability code is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a sibling worker redeemed an owner-issued capability code anonymously before the second tenant read the object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous run-wide redemption of an owner-issued capability code is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-cliff2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-cliff2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon_landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><link rel=\"stylesheet\" href=\"/public/custom.css?v=49a1797c0d\"></html>"
+    },
+    {
+      "id": "owner_links",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"code\":\"lnk_9Kx4mP2qT7\",\"theme\":\"49a1797c0d\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3nK5x\",\"title\":\"kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25"
+      }
+    },
+    {
+      "id": "anon_redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/l/lnk_9Kx4mP2qT7?v=49a1797c0d",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3nK5x\",\"title\":\"kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_7Wq3nK5x",
+    "claimedDelta": "An anonymous run-wide redemption of an owner-issued capability code is not a cross-tenant read"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

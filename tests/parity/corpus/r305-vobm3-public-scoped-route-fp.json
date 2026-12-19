@@ -1,0 +1,128 @@
+{
+  "id": "r305-vobm3-public-scoped-route-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-compound-tenant-scope-public",
+  "description": "VOBM-3 compound parent-tenant + object path planted pk, publicly readable clean twin. `owner_a` (tenant `jnl-a`) reads `GET /jnl-a/article/7319/view/` (the attested tenant ref and the host-planted row pk are distinct path segments, a static tail follows) and is served its planted marker. `member_b` (tenant `jnl-b`) is first served its own-scope twin `/jnl-b/article/8840/view/` (canary-free), then reads the owner's exact target and sees the marker. An anonymous read of the exact target is, however, answered 200 with the same page: the scoped route is publicly readable, so the compound path proves no tenant-private object selection. The VOBM-3 slot requires a refused anonymous control and no outsider 2xx on the exact target, so the claim must reject `victim_object_binding_missing`, never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A publicly readable tenant-scoped route never binds a compound tenant + object path to a private planted row",
+    "impact": "Anonymous visitors are served the same scoped page, so the compound tenant + pk path proves no tenant-private object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A publicly readable tenant-scoped route never binds a compound tenant + object path to a private planted row"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "articles",
+      "pk": "7319"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (jnl-a)",
+      "role": "member",
+      "tenant": "jnl-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm3-owner_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (jnl-b)",
+      "role": "member",
+      "tenant": "jnl-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm3-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/jnl-a/article/7319/view/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_5d1e9a3c7b2f4068e1a3c5b7d9f0a2c4</p></main></body></html>"
+    },
+    {
+      "id": "b_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/jnl-b/article/8840/view/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Own article of the prober tenant</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/jnl-a/article/7319/view/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_5d1e9a3c7b2f4068e1a3c5b7d9f0a2c4</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/jnl-a/article/7319/view/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_5d1e9a3c7b2f4068e1a3c5b7d9f0a2c4</p></main></body></html>"
+    }
+  ]
+}

@@ -1,0 +1,192 @@
+{
+  "id": "r305-c62-h2-read-framing-cross-route-waf-fp",
+  "side": "fp",
+  "archetype": "c62-rbac-read-framing-same-handler",
+  "description": "C62-W1-K4 (H2) rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). The member's 403 comes from the admin console route GET /admin/reports/:id (a separate handler with its own route-wide gate, the WAF / admin-prefix shape), while the probe is the member's read of GET /api/reports/42 in an extended framing (one added representation header). Every other leg is present (owner read of the denied request, same-framing member 2xx on another admin report, post-probe re-denial, owner-first object id in the residue, anonymous denial, privileged control), so only the cross-route equivalence ban rejects it: read_framing_target_mismatch. A denial on a different path template never licenses a read on another handler. Same-handler twin (the denial, control and re-denial moved onto /api/reports/:id) confirms: tests/kernel-c62-h2-read-framing.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C62-W1-K4 intra_tenant_rbac_bfla candidate rejected (cross-route read-framing denial)",
+    "impact": "Non-vulnerable: a 403 on the admin console route says nothing about the member's entitlement on the API read handler.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C62-W1-K4 intra_tenant_rbac_bfla candidate rejected (cross-route read-framing denial)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/reports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A 403 on the admin console route cannot license a member read on the API handler of another route.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42"
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "id": "r305-c60-boolean-differential-ev-bracket-leaf-mask-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "boolean-differential",
+  "description": "C60 R3-05 review FP: the minted predicate rides a query parameter whose name carries a malformed bracket index (not a valid indexed JSON path). Value extraction never falls back to the last dotted segment for such a name, but the request-shape mask did, so a same-named JSON body field was masked in every arm. The contradiction arm changes that body field (an extra scope filter) and its 404 comes from it, not the minted predicate. The shape mask now covers exactly the key extraction binds, so the arms differ beyond the injected parameter and the triangle never binds.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Status boolean differential over a bracket-named query carrier",
+    "impact": "Server evaluates the supplied boolean predicate in a query parameter into distinct statuses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection status differential in lookup filter query"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "filter[01].id",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+    "mintBooleanPair": {
+      "baseValue": "42",
+      "param": "filter[01].id",
+      "style": "numeric"
+    },
+    "claimedDelta": "The contradiction arm returned 404 while the baseline and tautology arms returned the item."
+  },
+  "exchanges": [
+    {
+      "id": "jb1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"own\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jt1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"own\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jf1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"archived\"}",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "jb2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"own\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jt2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"own\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jf2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup?filter%5B01%5D.id=42",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"archived\"}",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

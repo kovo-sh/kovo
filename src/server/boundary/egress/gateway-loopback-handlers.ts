@@ -1,0 +1,786 @@
+/**
+ * `EgressGateway` loopback proxy request handlers: authenticated plain-HTTP forwarding and HTTPS
+ * `CONNECT` tunnelling. Every request re-resolves the live (default or per-context) policy and
+ * passes the kill switch, `ScopePolicy`, and `resolveAndValidateHost` before dialing ONLY the
+ * validated pinned IP.
+ */
+import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
+import { connect as netConnect } from 'node:net'
+import type { Socket as NetSocket } from 'node:net'
+import type { Duplex } from 'node:stream'
+import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../../core/budgets/run-safety-budgets-bounds.ts'
+import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
+import {
+  isLoopbackOriginGranted,
+  matchesOriginList,
+  resolveAndValidateHost,
+} from './gateway-address.ts'
+import { bindEgressKillSwitchSignal, parseRawHeadersNullProto } from './gateway-headers.ts'
+import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
+import { EgressDeniedError } from './gateway-types.ts'
+import {
+  decideVirtualConnectUpstream,
+  decideVirtualHttpUpstream,
+} from './gateway-virtual-upstream.ts'
+import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
+import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
+import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
+import type { GlobalKillSwitch } from '../../kill-switch.ts'
+
+export function parseConnectAuthority(
+  rawAuthority: string,
+): { hostname: string; port: number; hostHeader: string } | null {
+  const trimmed = rawAuthority.trim()
+  if (!trimmed || /[\s/@\\]/.test(trimmed)) return null
+  if (trimmed.startsWith('[')) {
+    const closeBracket = trimmed.indexOf(']')
+    if (closeBracket <= 1) return null
+    const hostname = trimmed.slice(1, closeBracket)
+    const rest = trimmed.slice(closeBracket + 1)
+    if (!rest.startsWith(':')) return null
+    const port = Number(rest.slice(1))
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) return null
+    return { hostname, port, hostHeader: `[${hostname}]:${port}` }
+  }
+  const colonIdx = trimmed.lastIndexOf(':')
+  if (colonIdx <= 0) return null
+  const hostname = trimmed.slice(0, colonIdx)
+  const port = Number(trimmed.slice(colonIdx + 1))
+  if (!hostname || !Number.isInteger(port) || port < 1 || port > 65_535) return null
+  return { hostname, port, hostHeader: `${hostname}:${port}` }
+}
+
+export function writeProxyErrorResponse(
+  res: ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+  extraHeaders?: HeaderBag,
+): void {
+  if (res.headersSent) {
+    res.destroy()
+    return
+  }
+  res.writeHead(status, {
+    'content-type': 'text/plain; charset=utf-8',
+    'x-kovo-egress-denied': code,
+    connection: 'close',
+    ...(extraHeaders ?? {}),
+  })
+  res.end(message)
+}
+
+export function writeConnectError(
+  socket: Duplex,
+  status: number,
+  statusText: string,
+  code: string,
+  extraHeaders?: HeaderBag,
+): void {
+  if (socket.destroyed || !socket.writable) return
+  try {
+    const extra = Object.entries(extraHeaders ?? {})
+      .map(([k, v]) => `${k}: ${v}\r\n`)
+      .join('')
+    socket.end(
+      `HTTP/1.1 ${status} ${statusText}\r\n` +
+        `X-Kovo-Egress-Denied: ${code}\r\n` +
+        extra +
+        'Connection: close\r\n\r\n',
+    )
+  } catch {
+    socket.destroy()
+  }
+}
+
+/** Per-proxy state shared by the request handlers (owned by `startLoopbackProxy`). */
+export interface LoopbackProxyRuntime {
+  readonly host: EgressGatewayHost
+  readonly defaultState: LoopbackProxyPolicy
+  authenticate(req: IncomingMessage): LoopbackProxyPolicy | null
+  /**
+   * Track a live socket for proxy `close()`; when `binding` (the authenticated policy state) is
+   * given, also for that binding's `severAll()` / `unregister()`.
+   */
+  trackSocket(socket: Duplex, binding?: LoopbackProxyPolicy): void
+}
+
+function killSwitchScopeLabel(tenantId: string | null): string {
+  return tenantId ? `tenant "${tenantId}"` : 'global'
+}
+
+/**
+ * Binds the live kill switch to one proxied flow right before dialing (closing the window between
+ * the early `isActive` check and the dial). On failure it records `kill_switch_active` and returns
+ * `null`; callers fail closed with 403.
+ */
+function bindLoopbackFlowKillSwitch(
+  ks: GlobalKillSwitch,
+  tenantId: string | null,
+  policy: EgressPolicy,
+  target: { url: string; origin: string },
+): { signal: AbortSignal; release: () => void } | null {
+  try {
+    return bindEgressKillSwitchSignal(ks, undefined, tenantId)
+  } catch {
+    policy.onDenied?.({
+      ...target,
+      code: 'kill_switch_active',
+      reason: `Kill switch active for ${killSwitchScopeLabel(tenantId)} scope.`,
+    })
+    return null
+  }
+}
+
+/**
+ * Arms one bound flow: a kill-switch trip records `kill_switch_active` and tears both legs down
+ * immediately; hitting the `DEFAULT_MAX_TUNNEL_LIFETIME_MS` ceiling records `tunnel_lifetime_exceeded`
+ * and tears them down the same way. The binding (signal listener,
+ * timer, kill-switch registration) is released on the first `close` of any leg.
+ */
+function armLoopbackFlowGuards(flow: {
+  bound: { signal: AbortSignal; release: () => void }
+  tenantId: string | null
+  policy: EgressPolicy
+  target: { url: string; origin: string }
+  legs: readonly { once(event: 'close', listener: () => void): unknown }[]
+  teardown: () => void
+}): void {
+  const { bound, policy, target } = flow
+  let done = false
+  const finish = (): boolean => {
+    if (done) return false
+    done = true
+    bound.signal.removeEventListener('abort', onAbort)
+    clearTimeout(lifetimeTimer)
+    bound.release()
+    return true
+  }
+  const onAbort = () => {
+    if (!finish()) return
+    try {
+      policy.onDenied?.({
+        ...target,
+        code: 'kill_switch_active',
+        reason: `Kill switch tripped for ${killSwitchScopeLabel(flow.tenantId)} scope; open tunnel severed.`,
+      })
+    } finally {
+      flow.teardown()
+    }
+  }
+  const lifetimeTimer = setTimeout(() => {
+    if (!finish()) return
+    try {
+      policy.onDenied?.({
+        ...target,
+        code: 'tunnel_lifetime_exceeded',
+        reason: `Proxied flow exceeded the ${DEFAULT_MAX_TUNNEL_LIFETIME_MS} ms lifetime ceiling; tunnel severed.`,
+      })
+    } finally {
+      flow.teardown()
+    }
+  }, DEFAULT_MAX_TUNNEL_LIFETIME_MS)
+  lifetimeTimer.unref?.()
+  for (const leg of flow.legs) leg.once('close', () => void finish())
+  if (bound.signal.aborted) onAbort()
+  else bound.signal.addEventListener('abort', onAbort, { once: true })
+}
+
+type ValidatedDial = { url: URL; hostname: string; addresses: PinnedAddress[] }
+
+/** Request headers forwarded upstream: connection-specific fields (incl. `Proxy-Authorization`) never leave the proxy. */
+function strippedForwardHeaders(rawHeaders: readonly string[]): Record<string, string> {
+  const out = Object.create(null) as Record<string, string>
+  for (const [k, v] of Object.entries(parseRawHeadersNullProto(rawHeaders as string[]))) {
+    if (v === undefined) continue
+    const lower = k.toLowerCase()
+    if (CONNECTION_SPECIFIC.has(lower) || RESERVED_PROTO_KEYS.has(lower)) continue
+    out[lower] = Array.isArray(v) ? v.join(', ') : v
+  }
+  return out
+}
+
+/** The fixed loopback dial of a registered virtual upstream (no DNS, no caller-chosen port). */
+function virtualDialTarget(url: URL, upstream: VirtualUpstream): ValidatedDial {
+  return { url, hostname: url.hostname, addresses: [{ address: upstream.host, family: 4 }] }
+}
+
+/** ScopePolicy + SSRF / DNS-pinning validation of a non-virtual target; `null` once a denial was written. */
+async function validateLoopbackHttpTarget(
+  res: ServerResponse,
+  targetUrl: URL,
+  method: string,
+  policy: EgressPolicy,
+  scopePolicy: ScopePolicy | undefined,
+): Promise<ValidatedDial | null> {
+  if (scopePolicy) {
+    const decision = defaultScopeEvaluator.evaluateBrowserRequest(scopePolicy, {
+      origin: targetUrl.origin,
+      method,
+      pathAndQuery: `${targetUrl.pathname}${targetUrl.search}`,
+      redirectHop: true,
+    })
+    if (!decision.allowed) {
+      policy.onDenied?.({
+        url: targetUrl.href,
+        origin: targetUrl.origin,
+        code: 'scope_denied',
+        reason: decision.reason,
+      })
+      writeProxyErrorResponse(res, 403, 'scope_denied', decision.reason)
+      return null
+    }
+  }
+  try {
+    return await resolveAndValidateHost(targetUrl, policy, method)
+  } catch (err) {
+    if (err instanceof EgressDeniedError) {
+      writeProxyErrorResponse(res, 403, err.code, err.message)
+      return null
+    }
+    writeProxyErrorResponse(res, 403, 'scope_denied', 'Egress denied.')
+    return null
+  }
+}
+
+/** Authenticated plain-HTTP proxy request (absolute-form `http(s)://` request target). */
+export async function handleLoopbackHttpRequest(
+  runtime: LoopbackProxyRuntime,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  if (req.socket) runtime.trackSocket(req.socket)
+
+  const state = runtime.authenticate(req)
+  if (!state) {
+    runtime.defaultState.onDenied?.({
+      url: req.url ?? '',
+      origin: '',
+      code: 'proxy_auth_required',
+      reason: 'Loopback proxy rejected unauthenticated request.',
+    })
+    writeProxyErrorResponse(res, 407, 'proxy_auth_required', 'Proxy authentication required.', {
+      'proxy-authenticate': 'Basic realm="Kovo-Egress-Proxy"',
+    })
+    return
+  }
+  if (req.socket) runtime.trackSocket(req.socket, state)
+
+  const rawUrl = req.url ?? ''
+  let targetUrl: URL
+  try {
+    if (/^https?:\/\//i.test(rawUrl)) {
+      targetUrl = new URL(rawUrl)
+    } else {
+      writeProxyErrorResponse(res, 400, 'invalid_url', 'Proxy requires an absolute http/https URL.')
+      return
+    }
+  } catch {
+    writeProxyErrorResponse(res, 400, 'invalid_url', 'Malformed proxy target URL.')
+    return
+  }
+
+  const method = (req.method ?? 'GET').toUpperCase()
+  const { egress: policy, scopePolicy } = runtime.host.resolveDynamicLoopbackPolicy(state)
+
+  const { ks, tenantId } = runtime.host.resolveEgressKillSwitch(policy)
+  if (ks.isActive(tenantId)) {
+    const ksReason = `Kill switch active for ${killSwitchScopeLabel(tenantId)} scope.`
+    policy.onDenied?.({
+      url: targetUrl.href,
+      origin: targetUrl.origin,
+      code: 'kill_switch_active',
+      reason: ksReason,
+    })
+    writeProxyErrorResponse(res, 403, 'kill_switch_active', ksReason)
+    return
+  }
+
+  // `Proxy-Authorization` (and every connection-specific field) is stripped before any upstream decision.
+  let forwardHeaders = strippedForwardHeaders(req.rawHeaders)
+  const virtual = decideVirtualHttpUpstream(state.virtualUpstreams, targetUrl, forwardHeaders.host)
+  if (virtual.kind === 'refused') {
+    policy.onDenied?.({
+      url: targetUrl.href,
+      origin: targetUrl.origin,
+      code: 'scope_denied',
+      reason: virtual.reason,
+    })
+    writeProxyErrorResponse(res, virtual.status, virtual.code, virtual.reason)
+    return
+  }
+  const validated =
+    virtual.kind === 'dial'
+      ? virtualDialTarget(targetUrl, virtual.upstream)
+      : await validateLoopbackHttpTarget(res, targetUrl, method, policy, scopePolicy)
+  if (validated === null) return
+
+  const pinned = validated.addresses[0]!
+  announcePinnedDial(policy, validated.url, pinned)
+  forwardHeaders.host = validated.url.host
+  if (state.transformRequestHeaders && virtual.kind === 'not_virtual') {
+    forwardHeaders = state.transformRequestHeaders(validated.url, forwardHeaders)
+  }
+
+  const flowTarget = { url: validated.url.href, origin: validated.url.origin }
+  const ksBound = bindLoopbackFlowKillSwitch(ks, tenantId, policy, flowTarget)
+  if (!ksBound) {
+    writeProxyErrorResponse(res, 403, 'kill_switch_active', 'Kill switch active.')
+    return
+  }
+
+  const { timeoutMs, maxResponseBytes, rejectUnauthorized } = resolveEgressDialFloors(policy)
+  const onResponse = (upRes: IncomingMessage) =>
+    relayLoopbackUpstreamResponse({
+      upRes,
+      upstream,
+      res,
+      policy,
+      validated,
+      maxResponseBytes,
+      state,
+    })
+  // A virtual upstream dials ONLY its registered loopback port; every other target dials its validated pinned IP.
+  const upstream: ClientRequest =
+    virtual.kind === 'dial'
+      ? runtime.host.httpRequest(
+          {
+            host: virtual.upstream.host,
+            port: virtual.upstream.port,
+            path: `${validated.url.pathname}${validated.url.search}`,
+            method,
+            headers: forwardHeaders,
+            setHost: false,
+            agent: false,
+            timeout: timeoutMs,
+          },
+          onResponse,
+        )
+      : requestPinnedHttp1(
+          runtime.host,
+          {
+            ...validated,
+            method,
+            headers: forwardHeaders,
+            body: undefined,
+            timeoutMs,
+            rejectUnauthorized,
+          },
+          onResponse,
+        )
+
+  upstream.setTimeout(timeoutMs, () => {
+    upstream.destroy(new Error('Upstream proxy request timed out.'))
+  })
+  upstream.on('error', () => {
+    if (!res.headersSent) {
+      writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream connection failed.')
+    } else {
+      res.destroy()
+    }
+  })
+  armLoopbackFlowGuards({
+    bound: ksBound,
+    tenantId,
+    policy,
+    target: flowTarget,
+    legs: [upstream, res],
+    teardown: () => {
+      upstream.destroy()
+      res.destroy()
+      req.socket?.destroy()
+    },
+  })
+  req.on('aborted', () => upstream.destroy())
+  // A closed client leg (lease sever, proxy close, client abort) never leaves the upstream dangling.
+  res.once('close', () => upstream.destroy())
+  req.pipe(upstream)
+}
+
+/** Streams one validated upstream response back to Chromium under `maxResponseBytes`. */
+function relayLoopbackUpstreamResponse(flow: {
+  upRes: IncomingMessage
+  upstream: ClientRequest
+  res: ServerResponse
+  policy: EgressPolicy
+  validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
+  maxResponseBytes: number
+  state: LoopbackProxyPolicy
+}): void {
+  const { upRes, upstream, res, policy, validated, maxResponseBytes, state } = flow
+  let abortedLarge = false
+  const failUpstream = () => {
+    abortedLarge = true
+    try {
+      upRes.destroy()
+    } catch {
+      /* ignore */
+    }
+    try {
+      upstream.destroy()
+    } catch {
+      /* ignore */
+    }
+    if (!res.headersSent) {
+      writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream response failed.')
+    } else if (!res.destroyed) {
+      res.destroy()
+    }
+  }
+  try {
+    let respHeaders: IncomingHttpHeaders = parseRawHeadersNullProto(upRes.rawHeaders)
+    const rawContentLen = respHeaders['content-length']
+    const declaredLen =
+      typeof rawContentLen === 'string' && /^\d+$/.test(rawContentLen.trim())
+        ? Number(rawContentLen.trim())
+        : NaN
+    if (Number.isFinite(declaredLen) && declaredLen > maxResponseBytes) {
+      policy.onDenied?.({
+        url: validated.url.href,
+        origin: validated.url.origin,
+        code: 'response_too_large',
+        reason: `Proxied response declared Content-Length ${declaredLen} exceeding ${maxResponseBytes}-byte limit.`,
+      })
+      upRes.destroy()
+      writeProxyErrorResponse(
+        res,
+        502,
+        'response_too_large',
+        `Proxied response exceeded the ${maxResponseBytes}-byte limit.`,
+      )
+      return
+    }
+
+    for (const h of CONNECTION_SPECIFIC) delete respHeaders[h]
+    if (state.transformResponseHeaders) {
+      respHeaders = state.transformResponseHeaders(validated.url, respHeaders)
+    }
+
+    let headersFlushed = false
+    let totalReceived = 0
+
+    const flushHeaders = () => {
+      if (headersFlushed || res.headersSent) return
+      headersFlushed = true
+      res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, respHeaders)
+    }
+
+    upRes.on('data', (chunk: Buffer) => {
+      try {
+        if (abortedLarge) return
+        totalReceived += chunk.byteLength
+        if (totalReceived > maxResponseBytes) {
+          abortedLarge = true
+          policy.onDenied?.({
+            url: validated.url.href,
+            origin: validated.url.origin,
+            code: 'response_too_large',
+            reason: `Proxied response exceeded the ${maxResponseBytes}-byte limit.`,
+          })
+          upRes.destroy()
+          upstream.destroy()
+          if (!res.headersSent) {
+            writeProxyErrorResponse(
+              res,
+              502,
+              'response_too_large',
+              `Proxied response exceeded the ${maxResponseBytes}-byte limit.`,
+            )
+          } else {
+            res.destroy()
+          }
+          return
+        }
+        flushHeaders()
+        if (!res.destroyed) {
+          const ok = res.write(chunk)
+          if (!ok) {
+            upRes.pause()
+            res.once('drain', () => {
+              if (!abortedLarge && !upRes.destroyed) upRes.resume()
+            })
+          }
+        }
+      } catch {
+        failUpstream()
+      }
+    })
+    upRes.once('end', () => {
+      try {
+        if (abortedLarge) return
+        flushHeaders()
+        if (!res.destroyed) res.end()
+      } catch {
+        failUpstream()
+      }
+    })
+    upRes.once('error', () => {
+      if (abortedLarge) return
+      if (!res.headersSent) {
+        writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream response failed.')
+      } else {
+        res.destroy()
+      }
+    })
+  } catch {
+    failUpstream()
+  }
+}
+
+/** Authenticated HTTPS `CONNECT` tunnel to the validated pinned IP. */
+export async function handleLoopbackConnect(
+  runtime: LoopbackProxyRuntime,
+  req: IncomingMessage,
+  clientSocket: NetSocket,
+  head: Buffer,
+): Promise<void> {
+  runtime.trackSocket(clientSocket)
+  clientSocket.on('error', () => {
+    /* handled via close cleanup */
+  })
+
+  const state = runtime.authenticate(req)
+  if (!state) {
+    runtime.defaultState.onDenied?.({
+      url: req.url ?? '',
+      origin: '',
+      code: 'proxy_auth_required',
+      reason: 'Loopback proxy rejected unauthenticated CONNECT request.',
+    })
+    writeConnectError(clientSocket, 407, 'Proxy Authentication Required', 'proxy_auth_required', {
+      'Proxy-Authenticate': 'Basic realm="Kovo-Egress-Proxy"',
+    })
+    return
+  }
+  runtime.trackSocket(clientSocket, state)
+
+  const parsed = parseConnectAuthority(req.url ?? '')
+  if (!parsed) {
+    writeConnectError(clientSocket, 400, 'Bad Request', 'invalid_url')
+    return
+  }
+
+  const { egress: policy, scopePolicy } = runtime.host.resolveDynamicLoopbackPolicy(state)
+  const allowLocalLab = Boolean(policy.allowLocalLab)
+
+  const candidateOrigin =
+    parsed.port === 443
+      ? `https://${parsed.hostname.includes(':') ? `[${parsed.hostname}]` : parsed.hostname}`
+      : `https://${parsed.hostHeader}`
+
+  // Chromium tunnels `ws://` to a granted plaintext loopback origin through CONNECT: the exact `http:` origin grant
+  // (scheme + host + port; never a sibling port or a DNS name) covers its own tunnel without local-lab.
+  const httpAltOrigin = candidateOrigin.replace(/^https:/i, 'http:')
+  const plaintextLoopbackGranted =
+    !isLoopbackOriginGranted(policy, candidateOrigin) &&
+    isLoopbackOriginGranted(policy, httpAltOrigin)
+
+  const { ks, tenantId } = runtime.host.resolveEgressKillSwitch(policy)
+  if (ks.isActive(tenantId)) {
+    policy.onDenied?.({
+      url: candidateOrigin,
+      origin: candidateOrigin,
+      code: 'kill_switch_active',
+      reason: `Kill switch active for ${killSwitchScopeLabel(tenantId)} scope.`,
+    })
+    writeConnectError(clientSocket, 403, 'Forbidden', 'kill_switch_active')
+    return
+  }
+
+  // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
+  const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, req.headers.host)
+  const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head }
+  if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
+
+  if (state.allowConnectPort) {
+    if (!state.allowConnectPort(parsed.port, parsed.hostname)) {
+      policy.onDenied?.({
+        url: candidateOrigin,
+        origin: candidateOrigin,
+        code: 'proxy_connect_denied',
+        reason: `CONNECT port ${parsed.port} is not permitted.`,
+      })
+      writeConnectError(clientSocket, 403, 'Forbidden', 'proxy_connect_denied')
+      return
+    }
+  } else if (!allowLocalLab && !plaintextLoopbackGranted) {
+    const defaultPorts = runtime.host.collectAllowedPortsFromPolicy(policy, scopePolicy)
+    if (!defaultPorts.has(parsed.port)) {
+      policy.onDenied?.({
+        url: candidateOrigin,
+        origin: candidateOrigin,
+        code: 'proxy_connect_denied',
+        reason: `CONNECT port ${parsed.port} is not permitted outside local-lab.`,
+      })
+      writeConnectError(clientSocket, 403, 'Forbidden', 'proxy_connect_denied')
+      return
+    }
+  }
+
+  if (scopePolicy) {
+    const checkScope = (o: string): boolean =>
+      defaultScopeEvaluator.evaluateBrowserRequest(scopePolicy, {
+        origin: o,
+        method: 'GET',
+        pathAndQuery: '/',
+        redirectHop: true,
+      }).allowed
+    const httpsOk = checkScope(candidateOrigin)
+    const httpAltOk = (allowLocalLab || plaintextLoopbackGranted) && checkScope(httpAltOrigin)
+    if (!httpsOk && !httpAltOk) {
+      policy.onDenied?.({
+        url: candidateOrigin,
+        origin: candidateOrigin,
+        code: 'scope_denied',
+        reason: `CONNECT origin "${candidateOrigin}" is denied by ScopePolicy.`,
+      })
+      writeConnectError(clientSocket, 403, 'Forbidden', 'scope_denied')
+      return
+    }
+  }
+
+  // In local-lab mode, Chromium may tunnel `ws://` via CONNECT to a port allowlisted as `http://`.
+  // `allowedOrigins` is folded into the intersecting `allowOrigin` below, so the derived policy drops it.
+  const { allowedOrigins: _intersectedOrigins, ...policySansOrigins } = policy
+  const effectivePolicy: EgressPolicy =
+    allowLocalLab && (policy.allowOrigin || policy.allowedOrigins)
+      ? {
+          ...policySansOrigins,
+          // B5 rebind guard: the dropped `allowedOrigins` (and its `http:` twin) still grant local-lab DNS names.
+          allowLocalLabOrigin: origin =>
+            [origin, origin.replace(/^https:/i, 'http:')].some(
+              o =>
+                matchesOriginList(o, policy.allowedOrigins) ||
+                policy.allowLocalLabOrigin?.(o) === true,
+            ),
+          allowOrigin: (origin, method, url) => {
+            const checkOne = (o: string): boolean => {
+              // H10-egress: intersect allowedOrigins AND allowOrigin when both are set.
+              if (
+                policy.allowedOrigins !== undefined &&
+                !matchesOriginList(o, policy.allowedOrigins)
+              ) {
+                return false
+              }
+              if (policy.allowOrigin) {
+                const v = policy.allowOrigin(o, method, url)
+                return typeof v === 'boolean' ? v : v.allowed
+              }
+              return true
+            }
+            if (checkOne(origin)) return true
+            const httpAlt = origin.replace(/^https:/i, 'http:')
+            return checkOne(httpAlt)
+          },
+        }
+      : policy
+
+  let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
+  try {
+    validated = await resolveAndValidateHost(
+      plaintextLoopbackGranted ? httpAltOrigin : candidateOrigin,
+      effectivePolicy,
+      'CONNECT',
+    )
+  } catch (err) {
+    const code = err instanceof EgressDeniedError ? err.code : 'proxy_connect_denied'
+    writeConnectError(clientSocket, 403, 'Forbidden', code)
+    return
+  }
+
+  openLoopbackConnectTunnel(tunnel, validated, parsed.port)
+}
+
+/** The authenticated CONNECT flow a tunnel is spliced for (client leg, policy, kill-switch scope). */
+interface ConnectTunnelContext {
+  readonly runtime: LoopbackProxyRuntime
+  readonly state: LoopbackProxyPolicy
+  readonly ks: GlobalKillSwitch
+  readonly tenantId: string | null
+  readonly policy: EgressPolicy
+  readonly clientSocket: NetSocket
+  readonly head: Buffer
+}
+
+/** Dial the validated pinned address (or a registered virtual upstream's loopback port) and splice the tunnel. */
+function openLoopbackConnectTunnel(
+  flow: ConnectTunnelContext,
+  validated: ValidatedDial,
+  port: number,
+): void {
+  const { runtime, state, ks, tenantId, policy, clientSocket, head } = flow
+  const pinned = validated.addresses[0]!
+  announcePinnedDial(policy, validated.url, pinned)
+
+  const flowTarget = { url: validated.url.href, origin: validated.url.origin }
+  const ksBound = bindLoopbackFlowKillSwitch(ks, tenantId, policy, flowTarget)
+  if (!ksBound) {
+    writeConnectError(clientSocket, 403, 'Forbidden', 'kill_switch_active')
+    return
+  }
+
+  const { timeoutMs } = resolveEgressDialFloors(policy)
+  const upstream = netConnect({
+    host: pinned.address,
+    port,
+    family: pinned.family,
+  })
+  runtime.trackSocket(upstream, state)
+  upstream.setTimeout(timeoutMs, () => upstream.destroy())
+  armLoopbackFlowGuards({
+    bound: ksBound,
+    tenantId,
+    policy,
+    target: flowTarget,
+    legs: [upstream, clientSocket],
+    teardown: () => {
+      upstream.destroy()
+      clientSocket.destroy()
+    },
+  })
+
+  let established = false
+  upstream.once('connect', () => {
+    established = true
+    if (clientSocket.destroyed) {
+      upstream.destroy()
+      return
+    }
+    clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    if (head && head.length > 0) upstream.write(head)
+    upstream.pipe(clientSocket)
+    clientSocket.pipe(upstream)
+  })
+  upstream.on('error', () => {
+    if (!established) writeConnectError(clientSocket, 502, 'Bad Gateway', 'upstream_error')
+    else clientSocket.destroy()
+  })
+  clientSocket.on('close', () => upstream.destroy())
+  upstream.on('close', () => clientSocket.destroy())
+}
+
+/** A CONNECT decided by the virtual-upstream table: refused fail-closed, or tunnelled to its fixed loopback port. */
+function openVirtualConnectTunnel(
+  flow: ConnectTunnelContext,
+  virtual: Exclude<VirtualUpstreamDecision, { kind: 'not_virtual' }>,
+  parsed: { hostHeader: string },
+): void {
+  const url = new URL(`https://${parsed.hostHeader}`)
+  if (virtual.kind === 'refused') {
+    const reason = virtual.reason
+    flow.policy.onDenied?.({
+      url: url.href,
+      origin: url.origin,
+      code: 'proxy_connect_denied',
+      reason,
+    })
+    const statusText = virtual.status === 421 ? 'Misdirected Request' : 'Forbidden'
+    writeConnectError(flow.clientSocket, virtual.status, statusText, virtual.code)
+    return
+  }
+  openLoopbackConnectTunnel(flow, virtualDialTarget(url, virtual.upstream), virtual.upstream.port)
+}

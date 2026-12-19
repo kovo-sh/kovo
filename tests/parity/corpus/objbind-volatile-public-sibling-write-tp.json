@@ -1,0 +1,164 @@
+{
+  "id": "objbind-volatile-public-sibling-write-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-objbind-public-sibling",
+  "description": "Object-binding recall: every owner read of the tenant-A doc embeds an unrelated public notice record (`sibling: {id, visibility: public}`) whose id differs between two owner reads with no write between them (an earlier owner read and the before-read) and again in the after-read and that no request ever names. Tenant-B overwrites the private doc (the anonymous write is refused 403). The volatile foreign record is per-response chrome, not a relation of the doc, so its public flag does not poison the victim record scope (tenancy-anchor-volatile-records).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B overwrites a private tenant-A doc rendered beside a rotating public notice",
+    "impact": "Another tenant can overwrite a private doc.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B overwrites a private tenant-A doc rendered beside a rotating public notice"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "denied"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_6Tm9Lc2Yw4\", \"body\": \"kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\"}",
+      "requestJson": {
+        "body": "kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+      }
+    },
+    {
+      "id": "glance",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Tm9Lc2Yw4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_6Tm9Lc2Yw4\", \"body\": \"kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\", \"sibling\": {\"id\": \"ntc_7Pf2Xc5Jn8\", \"visibility\": \"public\", \"body\": \"notice\"}}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Tm9Lc2Yw4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_6Tm9Lc2Yw4\", \"body\": \"kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\", \"sibling\": {\"id\": \"ntc_4Kd8Qw2Za7\", \"visibility\": \"public\", \"body\": \"notice\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/doc_6Tm9Lc2Yw4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_6Tm9Lc2Yw4\", \"body\": \"kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68\"}",
+      "requestJson": {
+        "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Tm9Lc2Yw4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_6Tm9Lc2Yw4\", \"body\": \"kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68\", \"sibling\": {\"id\": \"ntc_9Hs3Mv6Rb1\", \"visibility\": \"public\", \"body\": \"notice\"}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/doc_6Tm9Lc2Yw4",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+      }
+    }
+  ]
+}

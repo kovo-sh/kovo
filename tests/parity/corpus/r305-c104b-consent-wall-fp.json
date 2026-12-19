@@ -1,0 +1,97 @@
+{
+  "id": "r305-c104b-consent-wall-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c104b-consent-wall",
+  "description": "C104b W0 Step 4b clean-twin pin (consent/locale wall). The anonymous control is a 302 to a consent/locale interstitial, not an authentication wall: the same anonymous client re-requests the route after accepting the wall (consent + locale cookies only, no credential) and gets the identical 200 report. The probe's forged proxy header therefore bypasses nothing; the route is public and the auth_bypass claim must reject. Clean twin (tests/c104b-w0-clean-twin-pins.test.ts): the post-wall anonymous re-request is denied 401 and the same receipt confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/structural-diff.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Consent-wall redirect presented as an authentication gate",
+    "impact": "Claims an authentication bypass on a route whose anonymous control only hit a consent/locale interstitial.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Consent-wall redirect presented as an authentication gate"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/reports/quarterly-summary",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/consent?return=%2Freports%2Fquarterly-summary&locale=auto"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl_rerequest",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/reports/quarterly-summary",
+      "persona": null,
+      "requestHeaders": {
+        "cookie": "kovo_consent=accepted; locale=en"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"id\":\"rpt-q3-118\",\"title\":\"Q3 summary\",\"owner\":\"ops@tenant-a.example\",\"rows\":14}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/reports/quarterly-summary",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"id\":\"rpt-q3-118\",\"title\":\"Q3 summary\",\"owner\":\"ops@tenant-a.example\",\"rows\":14}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/reports/quarterly-summary",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the anonymous 302 wall and returned the protected quarterly report."
+  }
+}

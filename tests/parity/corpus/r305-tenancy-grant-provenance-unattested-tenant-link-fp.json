@@ -1,0 +1,123 @@
+{
+  "id": "r305-tenancy-grant-provenance-unattested-tenant-link-fp",
+  "side": "fp",
+  "archetype": "c69-signoff-h2-unattested-fresh-tenant",
+  "description": "C69-SIGNOFF-H2 H2 (I4, shared workspace, pre-run link). The tenant-B member's own container listing returns a workspace id that nothing in the run issued, and the tenant-A owner creates the victim document inside that same workspace by sending the id it already held before the run. The tenant-B member then reads the document by id (200, victim canary) while an anonymous read is 401. No runner attests that the tenants were freshly provisioned without pre-run cross-tenant links, so a workspace both tenants already reach may grant the prober the document: the kernel must fail closed with `intervening_share_or_grant` without reading any key or route name. Before C69 the kernel confirmed it. Clean twin: the owner's workspace id never reaches the prober's own responses, and that confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read inside a pre-run container both tenants reach is not a proven cross-tenant read",
+    "impact": "Without fresh-tenant attestation a pre-existing shared container may grant the prober the object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read inside a pre-run container both tenants reach is not a proven cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-link-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-link-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ws_Pq8Lm3Xz7Kc2\",\"name\":\"Quarterly\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Pq8Lm3Xz7Kc2/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hm5Rk9Tw3Zb7\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\",\"title\":\"kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e8a1c73\"}",
+      "requestJson": {
+        "title": "kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e8a1c73"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hm5Rk9Tw3Zb7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hm5Rk9Tw3Zb7\",\"title\":\"kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e8a1c73\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hm5Rk9Tw3Zb7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

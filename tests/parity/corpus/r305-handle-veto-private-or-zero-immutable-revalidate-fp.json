@@ -1,0 +1,140 @@
+{
+  "id": "r305-handle-veto-private-or-zero-immutable-revalidate-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-handle-veto-immutable-revalidate-static-issuer",
+  "description": "R3-05 rejecting bypass variant for FIX-C10V10-HANDLE-VETO-PUBLIC-MUST-REVALIDATE. The principal_b owner fetches a script entry declared `Cache-Control: immutable, max-age=3600, must-revalidate` (no `public`) (GET, 200, application/javascript, Vary Accept-Encoding, no Set-Cookie), whose body names a chunk handle; the response never names the victim document id. The principal_a member then fetches that chunk as a genuine static subresource served `public, max-age=3600, must-revalidate`, and its read-only GET probe returns the victim canary. Admitting `must-revalidate` beside `immutable` alone (without an explicit `public`) turns a revalidated response the server never declared shared into a static issuer and lets the chunk hop redeem its handle freely; the issuer must stay a victim-side handoff and reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A handle issued by a non-shared must-revalidate victim script and redeemed by a public must-revalidate static hop is still an intervening grant",
+    "impact": "No tenant guard was bypassed; the second tenant fetched a handle a per-requester victim response issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A handle issued by a non-shared must-revalidate victim script and redeemed by a public must-revalidate static hop is still an intervening grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-immutablerev-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-immutablerev-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81"
+      }
+    },
+    {
+      "id": "owner_entry",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/_nuxt/entry.js",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "immutable, max-age=3600, must-revalidate",
+        "vary": "Accept-Encoding"
+      },
+      "body": "import(\"./chunk-Bv7mQ2xK9pLw4RtN.js\")"
+    },
+    {
+      "id": "chunk",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/_nuxt/chunk-Bv7mQ2xK9pLw4RtN.js",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=3600, must-revalidate",
+        "vary": "Accept-Encoding"
+      },
+      "body": "export const v = 1"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

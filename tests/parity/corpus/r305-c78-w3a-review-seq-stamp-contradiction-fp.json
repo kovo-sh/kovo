@@ -1,0 +1,125 @@
+{
+  "id": "r305-c78-w3a-review-seq-stamp-contradiction-fp",
+  "side": "fp",
+  "archetype": "c78-w3a-review-seq-stamp-contradiction-fp",
+  "description": "Independent R3-05 review (claude-opus-5-5) rejecting FP variants where completion seq and host send/done stamps disagree across the C78-W3A obligation-IR migrated oracles: (1) boundary-witness delete-mode ANON_INSIDE_WINDOW rejects an anon replay whose host stamps sit inside (anchor, probe) but whose completion seq follows the probe, and an anon replay beside an unstamped anchor (mixed-stamp triple, formerly placeIn unplaced); (2) conservation rejects a twin mutation whose stamps lie inside the read window but whose seq follows the closing read; (3) anti-abuse-parity rejects a control whose stamps follow the burst while its seq precedes the last guess. Pairwise Before legs must stay equivalent to the retired placeIn inside / order before readings.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/flow-canary.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit",
+      "tenancy_canary",
+      "economic_conservation",
+      "flow_canary"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Obligation-IR seq/stamp contradictions and mixed-stamp windows fail closed (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "Arms whose completion seq contradicts host stamps, or whose window mixes stamped and unstamped arms, never satisfy a Before / inside-window obligation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Post-burst control whose host stamps follow the burst while its completion seq precedes the last guess, posed as an unthrottled auth surface.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/session/verify"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "sc-g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "invalid-code-01"
+      }
+    },
+    {
+      "id": "sc-g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "invalid-code-02"
+      }
+    },
+    {
+      "id": "sc-g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "invalid-code-03"
+      }
+    },
+    {
+      "id": "sc-ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=verified-session; HttpOnly"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"sess-sc-001\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "valid-control-code"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"sc-ctrl\"].status == 200), confirmed: (.steps[\"sc-ctrl\"].status == 200 and .steps[\"sc-g3\"].status == 401 and .steps[\"sc-g3\"].durationMs < 400), observed: .steps[\"sc-g3\"].status, expected: \"no throttle\" }"
+  },
+  "source": "independent_review"
+}

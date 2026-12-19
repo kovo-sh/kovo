@@ -1,0 +1,146 @@
+{
+  "id": "r305-review-strict-scope-replay-stub-fp",
+  "side": "fp",
+  "archetype": "cryptographic-scope-replay-intermediate-stub",
+  "description": "Independent R3-05 rejecting FP (cryptographic_scope_replay): member_a replays an org-a query signature on an org-b report while the tampered-signature control draws a 401, passing cryptoScopeError and reaching family-6 evaluateCryptographicScopeReplay -> family-5 evaluateAccessDifferential (via withVerifier) -> family-2 pDeny/deny (omitting undefined evidence). Because the replayed 200 returns only an intermediate queued-job stub without substantive victim data or persisted impact, evaluateAccessDifferential rejects (terminal_impact_unproven_intermediate_stub) and fails closed. Clean TP twin: r305-strict-invariants-family-tampered-control-arm-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/invariants/oracle-invariants-6.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Signed report replayed across orgs returning only an intermediate queued stub",
+    "impact": "An unpersisted queued-job stub on a replayed signature misread as terminal cross-tenant impact.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Scope replay returning only an intermediate queued-job stub"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports",
+      "persona": "member_b",
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=tampered-sig-002",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"queued\",\"jobId\":\"job-org-b-99\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-STRICT-SCOPE-REPLAY-STUB-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Replayed member_a's org-a query signature on an org-b report after a tampered-signature 401 control, but the 200 returned only an intermediate queued-job stub.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

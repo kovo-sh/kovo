@@ -1,0 +1,365 @@
+/**
+ * One worker's LLM conversation (C87 M6, extracted from `worker-loop.ts`): the append-only message history and its
+ * durable transcript, the fresh-session opening turn, and the PROACTIVE physical overflow checkpoint
+ * (`checkpointIfOverflowing`) with its reactive twin (`checkpointAndReset`, on a provider context-length rejection).
+ * Messages are never rewritten: a rollover archives the closing conversation write-once to `sessions/<conv>.jsonl`,
+ * writes the write-once ledger `checkpoints/r<N>.md` (`worker-checkpoint-state.ts`: counters, archive index, persisted
+ * explore scripts, own board events, last reasoning) and swaps in a NEW conversation (`<worker>.r<N>`) whose opening
+ * turn carries only POINTERS to them (zero tail carry-over; the model reads them with `sed -n` / `jq`, Harness Law 1).
+ *
+ * Overflow estimate: the last provider-reported `inputTokens + outputTokens` (the assistant turn, its tool calls and
+ * reasoning are already in `outputTokens`) plus the bytes of user / tool turns appended since, at the one registered
+ * `LLM_CHARS_PER_TOKEN` ratio.
+ *
+ * The opening board section keeps every line when it fits the registered `resolveSwarmSessionBriefMaxBytes` budget;
+ * on overflow it keeps the newest lines behind an explicit omission marker, counted `brief.board_omitted`, with the
+ * full board readable on disk via `sed -n`.
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { RuntimeTranscriptTurn } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  LLM_CHARS_PER_TOKEN,
+  resolveSwarmSessionBriefMaxBytes,
+  SWARM_SESSION_BUDGET_BOUNDS,
+} from '../../core/budgets/run-safety-budgets-llm.ts'
+import * as role from './root-session.ts'
+import type { WorkerScratch } from './run-artifacts.ts'
+import {
+  observedSurfaceLines,
+  publishObservedSurface,
+  renderSharedPlaneFacts,
+} from './shared-plane-surface.ts'
+import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
+import type { ErrorCardKind } from '../../verify/coding-prove/kovo-sdk-error-cards/card.ts'
+import { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
+import { renderSwarmBoardEvent } from './swarm-board.ts'
+import { renderNewestWithinBytes } from './swarm-floor.ts'
+import type { SwarmLlmMessage, SwarmLlmResponse } from './swarm-llm-types.ts'
+import {
+  SESSION_OPENING_TAIL,
+  sessionKindOf,
+  type SwarmSessionKind,
+} from './swarm-prompt-doctrine.ts'
+import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
+import {
+  buildCheckpointHostState,
+  renderCheckpointHeader,
+  renderCheckpointLedger,
+} from './worker-checkpoint-state.ts'
+import type { MinimalWorkerOptions } from './worker-loop.ts'
+
+/** Upper bound on one `renderNewestWithinBytes` omission marker line, excluding its hint. */
+const OMISSION_MARKER_RESERVE_BYTES = 64
+
+/** The fixed parts of a fresh-session opening turn (the production worker and the eval fixtures render the same). */
+export interface OpeningTurnLayout {
+  readonly area: string
+  readonly workerId: string
+  /** The checkpoint resume header; `''` on a fresh session. */
+  readonly checkpointHeader: string
+  /** `renderSharedPlaneFacts(plane)`. */
+  readonly sharedPlaneFacts: string
+  /** `observedSurfaceNote(...)`. */
+  readonly surface: string
+  readonly kind: SwarmSessionKind
+  /** The verbatim role brief (the Root's carries its Turn-0 orientation card). */
+  readonly brief: string
+}
+
+/** One budgeted opening section: its title and kept lines (`null` = no lines at all, rendered `<title> none`). */
+export interface OpeningSection {
+  readonly title: string
+  readonly text: string | null
+}
+
+/** The observed-surface line: where the published raw lines live, or that none were recorded yet. */
+export function observedSurfaceNote(
+  published: { readonly lines: number; readonly at: string } | null,
+): string {
+  if (published === null) return 'Observed surface: none recorded yet.'
+  return `Observed surface: ${published.lines} raw JSON line(s) at ${published.at} (advisory seed).`
+}
+
+/** The sibling board section title over board sequence numbers `#1..#cursor`. */
+export const boardSectionTitle = (cursor: number): string =>
+  `Board (#1..#${cursor}, sibling events):`
+
+/** The opening user turn: area, worker id, resume header, plane facts, surface, sections, session tail, brief. */
+export function renderOpeningTurn(
+  l: OpeningTurnLayout,
+  sections: readonly OpeningSection[],
+): string {
+  return [
+    `Your area lease: ${l.area}`,
+    `Worker id: ${l.workerId}`,
+    l.checkpointHeader,
+    l.sharedPlaneFacts,
+    l.surface,
+    ...sections.map(s => (s.text === null ? `${s.title} none` : `${s.title}\n${s.text}`)),
+    SESSION_OPENING_TAIL[l.kind],
+    l.brief,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** The opening board section: its title, lines (oldest first) and the scratch file holding its full text. */
+interface BriefSection {
+  readonly title: string
+  readonly lines: readonly string[]
+  readonly path: string
+}
+
+/** Worker-lifetime counts a checkpoint header reports. */
+export interface WorkerCheckpointStats {
+  readonly turns: number
+  readonly toolCalls: number
+  readonly spills: number
+}
+
+type TranscriptExtra = { readonly toolName?: string; readonly metadata?: Record<string, unknown> }
+
+export interface WorkerSessionDeps {
+  readonly o: Pick<
+    MinimalWorkerOptions,
+    'rt' | 'board' | 'workerId' | 'area' | 'sessionId' | 'scratchDir' | 'contextWindow' | 'role'
+  >
+  readonly scratch: WorkerScratch
+  /** The run-constant `buildWorkerSystemPrompt()` prefix every conversation opens with. */
+  readonly systemPrompt: string
+  /** The worker's spill dir (named in the checkpoint header). */
+  readonly outputsDir: string
+  readonly now: () => number
+  /** `coding_swarm_minimal.<name>` worker counter. */
+  readonly counter: (name: string, delta?: number) => void
+  readonly swarmCounter: role.SwarmCounter
+  readonly stats: () => WorkerCheckpointStats
+}
+
+/** One worker's conversation: `messages` is append-only; a checkpoint reset swaps in a NEW array. */
+export class WorkerSession {
+  private readonly d: WorkerSessionDeps
+  private messages: SwarmLlmMessage[] = []
+  private transcriptIndex = 0
+  private pendingBytes = 0
+  private lastUsageTokens = 0
+  private resets = 0
+  private turnsInSession = 0
+  /** The board cursor this worker has seen (the opening turn and every live board delta advance it). */
+  seenSeq = 0
+  /** Run-wide identical-rejection counts (the verdict's `repeat:` line): they survive a conversation reset. */
+  private readonly rejectRepeats = new ProveRejectRepeatCounter()
+  /**
+   * Error-card kinds already shown in full: checkpoint-carried, so a fresh conversation gets the `docs:` pointer (the
+   * card stays readable at `/kovo-sdk/errors/<kind>.md`) instead of the full card text again.
+   */
+  private readonly seenErrorCards = new Set<ErrorCardKind>()
+  /** First-miss recipe cards of the CURRENT conversation: a reset starts a fresh set (the old cards left context). */
+  private cards = new KovoRunRecipeCards(this.rejectRepeats, this.seenErrorCards)
+
+  constructor(d: WorkerSessionDeps) {
+    this.d = d
+  }
+
+  /** Checkpoint resets so far (each started a new conversation). */
+  get checkpointResets(): number {
+    return this.resets
+  }
+  /** Turns served in the current (post-reset) conversation. */
+  get sessionTurns(): number {
+    return this.turnsInSession
+  }
+  /** The current conversation's first-miss recipe cards + the session's seen error cards (`renderProveRun`). */
+  get recipeCards(): KovoRunRecipeCards {
+    return this.cards
+  }
+  /** A copy of the current conversation (the provider request never aliases the live array). */
+  snapshot(): SwarmLlmMessage[] {
+    return [...this.messages]
+  }
+
+  /** Run-relative provider conversation id (replay-stable); a checkpoint reset starts a NEW conversation. */
+  conversationId(): string {
+    const { workerId } = this.d.o
+    return this.resets === 0 ? workerId : `${workerId}.r${this.resets}`
+  }
+
+  /** Fold one served turn: its provider-reported `inputTokens + outputTokens` re-bases the overflow estimate. */
+  noteResponse(res: Pick<SwarmLlmResponse, 'usage'>): void {
+    this.turnsInSession += 1
+    this.lastUsageTokens = res.usage.inputTokens + res.usage.outputTokens
+    this.pendingBytes = 0
+  }
+
+  async append(msg: SwarmLlmMessage, extra?: TranscriptExtra): Promise<void> {
+    this.messages.push(Object.freeze({ ...msg }))
+    const content = msg.content ?? ''
+    // The assistant turn (text, tool calls and replayed reasoning) is already in the provider's `outputTokens`:
+    // only user / tool / system turns grow the estimate, each counted once.
+    if (msg.role !== 'assistant') this.pendingBytes += Buffer.byteLength(content, 'utf8')
+    await this.record(msg.role, content, {
+      ...extra,
+      metadata: { ...extra?.metadata, ...toolCallTranscriptMetadata(msg) },
+    })
+  }
+
+  /** Open the worker's first conversation. */
+  open(): Promise<void> {
+    return this.start(null)
+  }
+
+  /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */
+  async checkpointIfOverflowing(): Promise<void> {
+    const window = this.d.o.contextWindow
+    const estimate = this.lastUsageTokens + Math.ceil(this.pendingBytes / LLM_CHARS_PER_TOKEN)
+    if (estimate < window * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio) return
+    await this.checkpointAndReset()
+  }
+
+  /**
+   * Roll over: archive the closing conversation write-once, write the write-once ledger `checkpoints/r<N>.md`, and open
+   * a fresh session (`<worker>.r<N>`) whose opening header only points at them.
+   */
+  async checkpointAndReset(): Promise<void> {
+    const closing = { id: this.conversationId(), messages: this.messages }
+    this.resets += 1
+    this.d.counter('checkpoint_reset')
+    await this.start(await this.writeLedger(closing))
+  }
+
+  /** Write-once rollover archives (`wx`: an existing archive fails loudly, never overwritten); returns the header. */
+  private async writeLedger(closing: {
+    readonly id: string
+    readonly messages: readonly SwarmLlmMessage[]
+  }): Promise<string> {
+    const { board, workerId, area, scratchDir } = this.d.o
+    const { scratch } = this.d
+    const { turns, toolCalls, spills } = this.d.stats()
+    const sessionsDir = join(scratchDir, 'sessions')
+    const checkpointsDir = join(scratchDir, 'checkpoints')
+    await mkdir(sessionsDir, { recursive: true })
+    await mkdir(checkpointsDir, { recursive: true })
+    const archive = join(sessionsDir, `${closing.id}.jsonl`)
+    const lines = closing.messages.map(m => JSON.stringify(m))
+    await writeFile(archive, lines.map(l => `${l}\n`).join(''), { flag: 'wx' })
+    const ledger = join(checkpointsDir, `r${this.resets}.md`)
+    const state = buildCheckpointHostState({
+      reset: this.resets,
+      workerId,
+      area,
+      turns,
+      toolCalls,
+      spills,
+      ledger: scratch.shown(ledger),
+      archive: scratch.shown(archive),
+      sessionsDir: scratch.shown(sessionsDir),
+      spillDir: scratch.shown(this.d.outputsDir),
+      exploreDir: scratch.shown(scratch.exploreDir),
+      exploreScripts: [...scratch.exploreScripts.keys()],
+      closing,
+    })
+    // Own events (notes, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
+    const own = board.readDeltaSince(0).events.filter(e => e.workerId === workerId)
+    await writeFile(ledger, renderCheckpointLedger(state, own.map(renderSwarmBoardEvent)), {
+      flag: 'wx',
+    })
+    this.d.counter('checkpoint.host_state_rendered')
+    scratch.shareWithWorker(sessionsDir, archive, checkpointsDir, ledger)
+    this.d.counter('checkpoint.ledger_written')
+    return renderCheckpointHeader(state)
+  }
+
+  private async start(checkpointHeader: string | null): Promise<void> {
+    this.messages = []
+    this.cards = new KovoRunRecipeCards(this.rejectRepeats, this.seenErrorCards)
+    this.turnsInSession = 0
+    this.pendingBytes = 0
+    this.lastUsageTokens = 0
+    await this.append({ role: 'system', content: this.d.systemPrompt })
+    const meta =
+      checkpointHeader === null ? undefined : { metadata: { checkpointReset: this.resets } }
+    await this.append({ role: 'user', content: await this.openingUser(checkpointHeader) }, meta)
+  }
+
+  private async record(
+    turnRole: RuntimeTranscriptTurn['role'],
+    content: string,
+    extra?: TranscriptExtra,
+  ): Promise<void> {
+    const { rt, sessionId, workerId, area } = this.d.o
+    const sink = rt.transcript
+    if (!sink) return
+    await sink.recordTurn({
+      sessionId,
+      turnIndex: this.transcriptIndex++,
+      role: turnRole,
+      content,
+      timestampMs: this.d.now(),
+      ...(extra?.toolName ? { toolName: extra.toolName } : {}),
+      metadata: { workerId, area, ...(extra?.metadata ?? {}) },
+    })
+  }
+
+  /**
+   * Fresh-session opening turn: the run-shared plane facts (the observed surface is published there first), then the
+   * role-scoped board view (`unseenBoardEvents`: no foreign DMs / Root-only notes for a child) within the registered
+   * brief budget, then the role's full, untruncated brief. A rollover adds only its pointer header.
+   */
+  private async openingUser(checkpointHeader: string | null): Promise<string> {
+    const { o, scratch } = this.d
+    const { workerId, area, scratchDir, rt } = o
+    const { cursor, events } = role.unseenBoardEvents(o, 0, this.d.swarmCounter)
+    this.seenSeq = cursor
+    const plane = scratch.shared
+    const observed = observedSurfaceLines(rt)
+    let published: { lines: number; at: string } | null = null
+    if (observed.length > 0) {
+      published = { lines: observed.length, at: publishObservedSurface(plane, observed) }
+      this.d.counter('surface.observed_lines_published', observed.length)
+    }
+    const layout: OpeningTurnLayout = {
+      area,
+      workerId,
+      checkpointHeader: checkpointHeader ?? '',
+      sharedPlaneFacts: renderSharedPlaneFacts(plane),
+      surface: observedSurfaceNote(published),
+      kind: sessionKindOf(o.role),
+      brief: o.role.brief,
+    }
+    // The verbatim role brief shares the one opening ceiling with the fixed parts.
+    const fixed = Buffer.byteLength(renderOpeningTurn(layout, []), 'utf8') + 3 * 2
+    const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(o.contextWindow) - fixed)
+    const board: BriefSection = {
+      title: boardSectionTitle(cursor),
+      lines: events.map(renderSwarmBoardEvent),
+      path: join(scratchDir, 'board.md'),
+    }
+    return renderOpeningTurn(layout, [await this.brief(board, spare)])
+  }
+
+  private hintOf(s: BriefSection): string {
+    return `full text: sed -n 'A,Bp' ${this.d.scratch.shown(s.path)}`
+  }
+  private reserveBytes(s: BriefSection): number {
+    return (
+      Buffer.byteLength(`${s.title}\n${this.hintOf(s)}`, 'utf8') + OMISSION_MARKER_RESERVE_BYTES
+    )
+  }
+
+  /**
+   * The board section within `share` bytes (title + omission marker included). Drops are counted as
+   * `brief.board_omitted` and the full board is persisted to its path.
+   */
+  private async brief(s: BriefSection, share: number): Promise<OpeningSection> {
+    if (s.lines.length === 0) return { title: s.title, text: null }
+    const hint = this.hintOf(s)
+    const r = renderNewestWithinBytes(s.lines, Math.max(0, share - this.reserveBytes(s)), hint)
+    if (r.omitted > 0) {
+      this.d.counter('brief.board_omitted', r.omitted)
+      await writeFile(s.path, s.lines.join('\n'))
+      this.d.scratch.shareWithWorker(s.path)
+    }
+    return { title: s.title, text: r.text }
+  }
+}

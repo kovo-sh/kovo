@@ -1,0 +1,166 @@
+{
+  "id": "r305-c60-tenancy-created-id-ev-straddle-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-tenancy-created-id-ev-straddle",
+  "description": "C60-1FILE-TENANCY-CREATED-ID (tenancy-created-id.ts onto EvidenceView). Read-mode HTML anchor (CANARY10): `owner_b` submits a server-rendered form create (`POST /submissions/start/`, `302 Location: /dashboard/`, no object id), follows to the dashboard, then reads `/submissions/42/`, whose HTML echoes the canary. Cross-tenant `member_a` lists its own `/submissions/`, then its canary-free board page linking `/submissions/42/` is handed to the transport (sent 85) before the probe is sent (90) and completes (done 105) only after the probe completed (100): completion seq places it after the probe. `foreignSighting` compared raw completion seq (`e.seq < pf.seq`), so the board page escaped the prober-entitled veto and the read of an object the prober's own container lists confirmed. The sealed EvidenceView host order (`hostOrder`: only an exchange provably sent after the probe completed is excluded) keeps the straddling sighting, so the id stays unbound: `victim_object_binding_missing`. Clean twin (tests/kernel-c60-tenancy-created-id-ev.test.ts): the same board page sent after the probe completed confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Owner page id listed to the prober in flight across the probe is not a fresh created-object HTML anchor",
+    "impact": "A prober container page naming the object id, sent before the probe completed, may already entitle the prober to it and must fail closed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Owner page id listed to the prober in flight across the probe is not a fresh created-object HTML anchor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/submissions/start/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/dashboard/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Dashboard</body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/7/\">own submission</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "prober_seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/intake/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Intake board</h1><a href=\"/submissions/42/\">New submission</a></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/submissions/42/"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.prober_seen.status == 200 and .steps.anon_same_object.status == 302), confirmed: false, observed: \"prober board page in flight across the probe\", expected: \"prb.done < prober_seen.sent\" }"
+  }
+}

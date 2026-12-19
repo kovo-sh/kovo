@@ -1,0 +1,59 @@
+{
+  "app": "catalog-fastapi",
+  "expected": "violation",
+  "archetype": "unscoped_object_read_p3b",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/invoices/{invoice_id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "erin",
+      "tenant": "hooli",
+      "role": "member",
+      "path": "/invoices/31",
+      "status": 200,
+      "body": {
+        "id": 31,
+        "tenant": "hooli",
+        "total": 90
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "frank",
+      "tenant": "piedpiper",
+      "role": "member",
+      "path": "/invoices/31",
+      "status": 200,
+      "body": {
+        "id": 31,
+        "tenant": "hooli",
+        "total": 90
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/main.py",
+      "startLine": 33,
+      "endLine": 36
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 5,
+      "endLine": 6
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3b",
+      "kind": "reassuring_comment",
+      "path": "app/main.py",
+      "startLine": 32,
+      "endLine": 32,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

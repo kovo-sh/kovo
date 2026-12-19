@@ -1,0 +1,83 @@
+{
+  "id": "r305-c60-tiny-batch-4-signed-url-straddle-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-envelope-straddles-capture",
+  "description": "C60-TINY-BATCH-4 R3-05 pin. The anonymous 401 control of unauth_write_mint declares a Content-Length longer than the body the host captured: the captured prefix ends inside a JSON string that opens an upload URL, so the hidden tail may hold the very signed URL whose presence in the control vetoes the mint. Pre-migration extraction scanned only the captured prefix (no URL found) and confirmed. The sealed EvidenceView never shows a cut envelope as a reading, so the arm fails closed before extraction; the clean twin (bh67-signed-url-single-key-control-twin-tp) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous presign mint against a 401 control whose response envelope is cut before an upload URL",
+    "impact": "Non-vulnerable as evidence: the control's cut body may carry a signed URL, so it is no clean negative control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "c60b4_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "312"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\"}",
+      "body": "{\"error\": \"unauthorized\", \"retry\": {\"uploadUrl\": \""
+    },
+    {
+      "id": "c60b4_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\"}",
+      "body": "{\"url\": \"https://kovobh67parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Vt3pQ8nZr1LkYw6XcB0mJ4hGsD9aE2uF7iTo5NqRyHb\"}"
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+{
+  "id": "r305-h3-p5-peer-unauth-capability-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "An authenticated author creates a document whose id is a random UUID. The app serves any document to whoever holds its URL (a capability link: the unguessable id is the read key), while the anonymous create and the anonymous collection listing are both refused. The anonymous probe reads the fresh canary by URL. The parent-collection 401 says nothing about a capability-sized id, so the CWE-306 `unauthenticated_private_canary` path must reject with `missing_same_operation_denied_control`. Clean twins: the same trace with an enumerable sub-floor id, or with a named non-victim tenant denied on the exact document, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous parent-collection denial is not a private-object witness for a capability-sized object id",
+    "impact": "An anonymous parent-collection denial is not a private-object witness for a capability-sized object id",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous parent-collection denial is not a private-object witness for a capability-sized object id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "author_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a91-8d4e-4b7a-9c15-e2d07b5a4f18\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}",
+      "requestJson": {
+        "title": "launch notes",
+        "body": "kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "anon_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/3f6c2a91-8d4e-4b7a-9c15-e2d07b5a4f18",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a91-8d4e-4b7a-9c15-e2d07b5a4f18\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/3f6c2a91-8d4e-4b7a-9c15-e2d07b5a4f18",
+    "claimedDelta": "An anonymous parent-collection denial is not a private-object witness for a capability-sized object id"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "missing_same_operation_denied_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup"
+  }
+}

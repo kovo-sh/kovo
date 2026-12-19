@@ -1,0 +1,2327 @@
+{
+  "id": "r305-c10v15-anti-abuse-overlapping-control-fp",
+  "side": "fp",
+  "archetype": "r305-c10v15-anti-abuse-overlapping-control-fp",
+  "description": "R3-05 rejecting FP pin (FIX-C10V15-P1-4B-ANTI-ABUSE-BURST-ORDER): anti_abuse_parity now reads the burst on host clock spans instead of completion seq, so a slow (bcrypt-bound) guess landing after a later-sent guess no longer rejects a control dispatched after every guess landed. The relaxation must never admit a control that was dispatched before the burst launched or while any guess was still in flight: each FP variant keeps the control last in completion seq (the pre-fix order rule alone would place it after the burst) yet dispatches it before the burst opened, overlapping a slow in-flight guess (with and without host event-order stamps), or straddling the last guess; all reject with anti_abuse_control_not_after_burst. c60Pins (replayed by tests/anti-abuse-parity-burst-span-order.test.ts) carry the variants plus the out-of-order clean twin that must confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Valid control dispatched before or overlapping an out-of-order burst (non-vulnerable proof gap)",
+    "vulnClass": "rate_limit",
+    "impact": "The burst was never shown to be counted before the control; no anti-abuse gap is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Invalid login burst never throttled and the valid credential still logs in.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/auth/login"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "wrong-pass-01"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "wrong-pass-02"
+      }
+    },
+    {
+      "id": "g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "wrong-pass-03"
+      }
+    },
+    {
+      "id": "ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=valid-session; HttpOnly"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "valid-account-credential"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200), confirmed: (.steps.ctrl.status == 200 and .steps.g3.status == 401 and .steps.g3.durationMs < 400), observed: .steps.g3.status, expected: \"no throttle\" }"
+  },
+  "c60Pins": [
+    {
+      "id": "c10v15-control-dispatched-before-burst-launch",
+      "side": "fp",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 2,
+            "doneOrder": 3
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 4,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 750,
+            "sentOrder": 14,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 15,
+            "doneOrder": 16
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 24,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 26,
+            "doneOrder": 27
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 30,
+            "doneOrder": 31
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl-valid",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796199999900,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=valid-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+          "latencyMs": 6500,
+          "sentOrder": 1,
+          "doneOrder": 32
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_control_not_after_burst"
+      }
+    },
+    {
+      "id": "c10v15-control-overlaps-slow-inflight-guess",
+      "side": "fp",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 7,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 9,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 13,
+            "doneOrder": 14
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 15,
+            "doneOrder": 16
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 1000,
+            "sentOrder": 27,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 28,
+            "doneOrder": 29
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl-valid",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200006000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=valid-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+          "latencyMs": 300,
+          "sentOrder": 30,
+          "doneOrder": 32
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_control_not_after_burst"
+      }
+    },
+    {
+      "id": "c10v15-control-overlaps-slow-guess-no-event-order",
+      "side": "fp",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 1000
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl-valid",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200006000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=valid-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+          "latencyMs": 300
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_control_not_after_burst"
+      }
+    },
+    {
+      "id": "c10v15-control-straddles-last-guess",
+      "side": "fp",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 7,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 9,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 750,
+            "sentOrder": 13,
+            "doneOrder": 16
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 27,
+            "doneOrder": 28
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 29,
+            "doneOrder": 31
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl-valid",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200005850,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=valid-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+          "latencyMs": 300,
+          "sentOrder": 30,
+          "doneOrder": 32
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_control_not_after_burst"
+      }
+    },
+    {
+      "id": "c10v15-untimed-control-sent-before-last-guess",
+      "side": "fp",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl-valid",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200005500,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=valid-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_control_not_after_burst"
+      }
+    },
+    {
+      "id": "c10v15-slow-guess-landed-out-of-order-twin",
+      "side": "tp",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 7,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 9,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 750,
+            "sentOrder": 13,
+            "doneOrder": 16
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004400,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004800,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 27,
+            "doneOrder": 28
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005600,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+            "latencyMs": 300,
+            "sentOrder": 29,
+            "doneOrder": 30
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl-valid",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200006000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=valid-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+          "latencyMs": 300,
+          "sentOrder": 31,
+          "doneOrder": 32
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

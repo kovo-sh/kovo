@@ -1,0 +1,247 @@
+{
+  "id": "r305-qa-6bade8aad-header-fold-page-gate-fp",
+  "side": "fp",
+  "archetype": "qa-6bade8aad-rbac-page-gate-header-fold",
+  "description": "QA 6bade8aad rejecting FP (intra_tenant_rbac_bfla, server_page_gate). The member's denied GET /admin/settings repeats the Accept header name in another case: a first copy Accept: text/x-component, then accept: text/html, while the owner page read sent accept: text/html. validateServerPageGate folded request header names last-wins, so before the fix the page denial matched the owner page and the member server action confirmed. A first-wins server denied a different request (the Flight representation), so it never shows the page gate: page_gate_member_not_denied. Clean twin (the first, shadowed copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "QA 6bade8aad intra_tenant_rbac_bfla candidate rejected (case-folded duplicate header on the page denial)",
+    "impact": "Non-vulnerable as proven: the page denial answered another request plane.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "QA 6bade8aad intra_tenant_rbac_bfla candidate rejected (case-folded duplicate header on the page denial)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=qa6b-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=qa6b-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_page",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "accept": "text/html"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><main><h1>Admin Settings</h1></main></body></html>"
+    },
+    {
+      "id": "member_page",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "Accept": "text/x-component",
+        "accept": "text/html"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "requestHeaders": {
+        "next-action": "act_admin_save_01"
+      },
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "requestJson": [
+        "org_set_1",
+        "owner-set"
+      ],
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"ok\":true,\"id\":\"org_set_1\"}\n"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings/org_set_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org_set_1\",\"note\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "requestHeaders": {
+        "next-action": "act_admin_save_01"
+      },
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "requestJson": [
+        "org_set_1",
+        "kovo_rb_qa6bade8aadhdrfold0001"
+      ],
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"ok\":true,\"id\":\"org_set_1\"}\n"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings/org_set_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org_set_1\",\"note\":\"kovo_rb_qa6bade8aadhdrfold0001\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "next-action": "act_admin_save_01"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": [
+        "org_set_1",
+        "owner-set"
+      ],
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_page.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.note != .steps.before.json.note), observed: .steps.after.json.note, expected: \"owner-set\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A page denial whose header repeats under another case never shows the page gate.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "headerFoldPin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "transcript_integrity_failed",
+    "cleanTwin": {
+      "exchange": "member_page",
+      "dropHeader": "Accept"
+    },
+    "rbac": {
+      "premise": {
+        "kind": "server_page_gate",
+        "hostVerified": true,
+        "operationKey": "POST /admin/settings#next-action:act_admin_save_01",
+        "requiredRole": "owner",
+        "ownerPageId": "owner_page",
+        "memberDeniedPageId": "member_page",
+        "memberAliveId": "member_alive",
+        "routeExclusiveVerified": true,
+        "targetSubject": "org_set_1",
+        "actorSubject": "u_member3",
+        "actorCustody": [
+          "member@example.test"
+        ]
+      },
+      "privilegedControl": "priv",
+      "before": "before",
+      "after": "after",
+      "anon": [
+        "anon"
+      ],
+      "targetTenant": "org-a",
+      "readbackMarker": "kovo_rb_qa6bade8aadhdrfold0001",
+      "readbackField": "note"
+    }
+  }
+}

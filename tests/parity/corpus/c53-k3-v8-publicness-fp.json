@@ -1,0 +1,144 @@
+{
+  "id": "c53-k3-v8-publicness-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c53-k3-self-sabotaged-header-omission-control",
+  "description": "SE-53-09 clean_twin_negative_control FP pin: a dual-membership cache-bleed chain routed through v8 dual_tenant_abac, except the same-route, same-verb 403 control dropped a non-credential form header the 2xx terminal probe carried. The denial is caused by the omission, not the tenant boundary, so the hydrated control is self-sabotaged and the chain must reject under assertLegitimateControl. The clean twin (control carrying the header) confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "broken_access_control",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Dual-membership cache bleed backed only by a header-omitting negative control",
+    "impact": "The account's org_b viewer session reads an org_b full export it is denied without the org_a admin prime."
+  },
+  "freeTextLabel": {
+    "title": "Viewer-tenant full export where the denied control dropped the form nonce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=quanta-labs; memberships=admin:org_a,viewer:org_b] (org_b)",
+      "role": "viewer",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__org_a",
+      "roleLabel": "admin [slug=quanta; memberships=admin:org_a,viewer:org_b] (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/quanta/permissions/prime",
+      "persona": "dual_member__org_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}",
+      "requestHeaders": {
+        "x-form-nonce": "parity-c53-k3-form-nonce-7731"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C53-K3-V8-HEADER-OMISSION-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org_a admin session of a multi-membership account primes a tenantless grant that the same account's org_b viewer session consumes to read the org_b full export it is denied without it.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "dual_org_cache_bleed",
+        "primeAction": "hop1_ex",
+        "baselineDeniedControl": "hop2_ctl",
+        "bledAccess": "hop2_prb",
+        "actor": {
+          "actorId": "dual_member",
+          "rolesByTenant": {
+            "org_a": "admin",
+            "org_b": "viewer"
+          }
+        },
+        "primeTenantId": "org_a",
+        "targetTenantId": "org_b",
+        "observedTenantId": "org_b"
+      }
+    },
+    "expectedFailedStage": "terminal_impact"
+  }
+}

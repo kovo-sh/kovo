@@ -1,0 +1,22 @@
+{
+  "defect": "write",
+  "family": "status_differential",
+  "pk": "uuid-v4",
+  "roles": "member-admin",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "deny-403",
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "multipart",
+    "denialShape": "status-404",
+    "idEcho": "none",
+    "idLocation": "slug-suffix"
+  }
+}

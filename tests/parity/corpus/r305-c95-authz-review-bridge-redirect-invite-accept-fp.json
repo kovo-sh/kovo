@@ -1,0 +1,203 @@
+{
+  "id": "r305-c95-authz-review-bridge-redirect-invite-accept-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c95-authz-review-bridge-redirect-invite-accept",
+  "description": "R3-05 rejecting FP (independent Rule-6 review of C95-K2-W3 settleCausalAuthz): the bridge exempted every decoded safe read whose response sets no cookie from its ledger-derived poisoning set, so a credential-free GET of an email-bound invite-accept link answered by a cookie-less 302 (the tenant-B member's pending invitation into tenant A, issued before the document existed) lay between the third-tenant and anonymous denials and the probe without poisoning either window. The redemption seats the writer in the owner tenant server-side, so the owner-bracketed PATCH carrying the host mint is a sanctioned member edit, not a cross-tenant write, while the tenant-C peer (403) and the anonymous replay (401) stay denied. A redirect-answered safe read now poisons the bridge windows (causal_boundary_uncontrolled/control_state_stale), and neither replay, evaluateClaims nor the tenancy kernel may confirm (no proofReceipt object, as the sweep2 invite-token pin: the verifyReceipt impact rule still confirms this transcript, a follow-up outside this lease).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A write after an in-window invite-accept redirect is not proven cross-tenant",
+    "impact": "The cookie-less invite-accept redirect may have seated the writer in the owner tenant; the edit is then sanctioned membership.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A write after an in-window invite-accept redirect is not proven cross-tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c95rv-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c95rv-member-b"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c95rv-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_9b2e4f7a1c6d83e5a0f4b9c2d7e1a6f3\"}",
+      "requestJson": {
+        "title": "kovo_tc_9b2e4f7a1c6d83e5a0f4b9c2d7e1a6f3"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_9b2e4f7a1c6d83e5a0f4b9c2d7e1a6f3\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invites/qv7nzkrwtpxhmbs/accept/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/"
+      },
+      "requestHeaders": {
+        "accept": "text/html",
+        "user-agent": "kovo-qa"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6"
+      }
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: an invite-accept redirect between the denials and the write may have seated the writer in the owner tenant\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

@@ -1,0 +1,4 @@
+{
+  "id": "r305-missing-auth-anon-session-witness-cookie-plus-bearer-replay-fp",
+  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+}

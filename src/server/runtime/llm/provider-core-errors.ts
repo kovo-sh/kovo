@@ -1,0 +1,524 @@
+/**
+ * Typed provider failure errors plus the HTTP/body helpers that build them (quota bodies,
+ * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in `provider.ts`.
+ */
+import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
+import type { NamedSecret } from '../../redact.ts'
+import {
+  FAILURE_POLICY,
+  failureKindPolicy,
+  resolveStatusFailureRule,
+  type FailureStatusRule,
+} from './failure-policy.ts'
+import { redactProviderText } from './provider-stream.ts'
+
+export interface ProviderFailureOptions {
+  kind: ProviderFailureKind
+  status?: number
+  retryAfterMs?: number
+  emitted?: boolean
+  retryable?: boolean
+  hard?: boolean
+  profileId?: string
+  cause?: unknown
+}
+
+export class ProviderFailureError extends Error {
+  readonly kind: ProviderFailureKind
+  readonly status?: number
+  readonly retryAfterMs?: number
+  readonly emitted: boolean
+  readonly retryable: boolean
+  readonly hard: boolean
+  readonly profileId?: string
+
+  constructor(message: string, opts: ProviderFailureOptions) {
+    super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined)
+    this.name = 'ProviderFailureError'
+    this.kind = opts.kind
+    this.status = opts.status
+    this.retryAfterMs = opts.retryAfterMs
+    this.emitted = Boolean(opts.emitted)
+    this.hard = opts.hard ?? failureKindPolicy(opts.kind).hard
+    this.retryable = opts.retryable ?? failureKindPolicy(opts.kind).retryable
+    this.profileId = opts.profileId
+  }
+}
+
+export class QuotaExhaustedError extends ProviderFailureError {
+  override readonly status = 402
+  constructor(
+    message: string,
+    opts: Omit<ProviderFailureOptions, 'kind' | 'status' | 'hard' | 'retryable'> = {},
+  ) {
+    super(message, { ...opts, kind: 'quota', status: 402, hard: true, retryable: false })
+    this.name = 'QuotaExhaustedError'
+  }
+}
+
+export class BudgetExceededError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BudgetExceededError'
+  }
+}
+
+export class ProviderRequestMutationError extends Error {
+  readonly status = 400
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProviderRequestMutationError'
+  }
+}
+
+const LOCAL_MUTATION_400_PLACEHOLDER_RE = /\[persona:[^\]]+\]|\[redacted(?::[^\]]+)?\]/
+
+/**
+ * Canonical messages Kovo itself mints for typed stream failures. They cross `pi-ai`'s string-flattening boundary
+ * (`stopReason: 'error'` + `errorMessage`), so a flattened message is decoded by exact identity, never by prose search.
+ */
+export const KOVO_PROVIDER_FAILURE_MESSAGES = Object.freeze({
+  firstEventTimeout: 'The model provider timed out before returning the first event.',
+  idleTimeout: 'The model stream timed out while waiting for data.',
+  streamDropped: 'The model stream dropped before completion.',
+  notStreaming: 'The provider did not return a streaming response.',
+  streamFailed: 'The model stream failed before completion.',
+})
+
+export function extractConciseProviderErrorDetail(
+  errText: string,
+  key: string,
+  secrets: readonly NamedSecret[],
+): string {
+  let detail = ''
+  if (errText) {
+    try {
+      const parsed = JSON.parse(errText) as {
+        error?: { message?: unknown } | string
+        message?: unknown
+      }
+      if (parsed && typeof parsed === 'object') {
+        if (
+          parsed.error &&
+          typeof parsed.error === 'object' &&
+          typeof parsed.error.message === 'string'
+        ) {
+          detail = parsed.error.message
+        } else if (typeof parsed.error === 'string') {
+          detail = parsed.error
+        } else if (typeof parsed.message === 'string') {
+          detail = parsed.message
+        }
+      }
+    } catch {
+      detail = errText
+    }
+  }
+  const normalized = detail.replace(/\s+/g, ' ').trim()
+  if (!normalized) return ''
+  return redactProviderText(normalized, key, secrets).slice(0, 200)
+}
+
+export function diagnoseLocalMutation400(
+  errText: string,
+  locallyMutated: boolean,
+  key: string,
+  secrets: readonly NamedSecret[],
+): string | null {
+  if (!errText) return null
+  const echoesPlaceholder = LOCAL_MUTATION_400_PLACEHOLDER_RE.test(errText)
+  const schemaFailureAfterMutation = locallyMutated && isRequestSchemaRejection(errText)
+  if (!echoesPlaceholder && !schemaFailureAfterMutation) return null
+  const detail = extractConciseProviderErrorDetail(errText, key, secrets)
+  return detail
+    ? `Local provider request mutation caused HTTP 400: ${detail}`
+    : 'Local provider request mutation caused HTTP 400 (provider rejected locally modified request payload).'
+}
+
+/** JSON body or `undefined` when the body is not JSON (only `SyntaxError` is absorbed). */
+function parseJsonBody(body: string): unknown {
+  try {
+    return JSON.parse(body)
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+/**
+ * Machine-readable error tokens (`error.code`, `error.type`, top-level `code`/`type`) of a provider
+ * error body; free-form `message` prose is never included. Top-level `type: "error"` is only the
+ * Anthropic envelope discriminator, so it carries no classification signal.
+ */
+function structuredErrorTokens(body: string): string[] {
+  return structuredRecordTokens(asRecord(parseJsonBody(body)))
+}
+
+function structuredRecordTokens(parsed: Record<string, unknown> | undefined): string[] {
+  if (!parsed) return []
+  const nested = asRecord(parsed.error)
+  const candidates = [
+    nested?.code,
+    nested?.type,
+    parsed.code,
+    parsed.type === 'error' ? undefined : parsed.type,
+  ]
+  const tokens: string[] = []
+  for (const value of candidates) {
+    if (typeof value === 'string' && value.trim()) tokens.push(value.trim())
+    else if (typeof value === 'number' && Number.isFinite(value)) tokens.push(String(value))
+  }
+  return tokens
+}
+
+/**
+ * Quota (hard-open 402) vs rate-limit decision for an HTTP 429 body, read only from its structured `code` / `type`
+ * fields (numeric `402` or a wire code that stands for 402). Prose `message` text never decides it.
+ */
+export function isQuotaResponseBody(body: string): boolean {
+  return wireStatusOf(structuredErrorTokens(body)) === 402
+}
+
+/**
+ * HTTP 400 request-schema rejection, from structured fields only: the OpenAI-compatible `error.param` pointer or a
+ * schema wire code (`invalid_request_error` is Anthropic's 400 type; `invalid_value` OpenAI's enum rejection).
+ */
+function isRequestSchemaRejection(body: string): boolean {
+  const parsed = asRecord(parseJsonBody(body))
+  const nested = asRecord(parsed?.error)
+  if (typeof nested?.param === 'string' && nested.param) return true
+  return structuredRecordTokens(parsed).some(token => REQUEST_SCHEMA_WIRE_CODES.has(token))
+}
+const REQUEST_SCHEMA_WIRE_CODES: ReadonlySet<string> = new Set([
+  'invalid_request_error',
+  'invalid_value',
+])
+
+/**
+ * Provider wire error codes (OpenAI-compatible `error.code` / `error.type`, Anthropic `error.type`) -> the HTTP status
+ * they stand for, so a streamed error frame (no HTTP status of its own) classifies through the same status rules.
+ */
+const WIRE_ERROR_CODE_STATUS: ReadonlyMap<string, number> = new Map([
+  ['rate_limit_exceeded', 429],
+  ['rate_limit_error', 429],
+  ['insufficient_quota', 402],
+  ['insufficient_credits', 402],
+  ['billing_error', 402],
+  ['invalid_api_key', 401],
+  ['authentication_error', 401],
+  ['permission_error', 403],
+  ['not_found_error', 404],
+  ['model_not_found', 404],
+  ['context_length_exceeded', 400],
+  ['request_too_large', 413],
+  ['server_error', 500],
+  ['api_error', 500],
+  ['overloaded_error', 529],
+])
+
+/** HTTP status a set of structured error tokens denotes: a numeric 4xx/5xx code wins, then the wire-code table. */
+function wireStatusOf(tokens: readonly string[]): number | undefined {
+  for (const token of tokens) {
+    const numeric = /^\d+$/.test(token) ? Number(token) : NaN
+    if (numeric >= 400 && numeric <= 599) return numeric
+  }
+  for (const token of tokens) {
+    const status = WIRE_ERROR_CODE_STATUS.get(token)
+    if (status !== undefined) return status
+  }
+  return undefined
+}
+
+/**
+ * Status + structured body of a streamed provider error frame (`error` / `response.failed`), read from its
+ * machine-readable `code` / `type` fields only (never `message` prose); `{}` when the frame carries none.
+ */
+export function structuredFrameFailure(frame: Record<string, unknown>): {
+  status?: number
+  body?: string
+} {
+  const response = asRecord(frame.response)
+  const holder = response && asRecord(response.error) ? response : frame
+  const status = wireStatusOf(structuredRecordTokens(holder))
+  return status === undefined ? {} : { status, body: JSON.stringify(holder) }
+}
+
+/** Delivers one usage record; an observer throw is reported (error name only) and never breaks the stream. */
+export function notifyUsageObserver(onUsage: UsageCallback | undefined, event: UsageEvent): void {
+  if (!onUsage) return
+  try {
+    onUsage(event)
+  } catch (error) {
+    console.warn(
+      `[provider] usage observer threw; record dropped: ${error instanceof Error ? error.name : typeof error}`,
+    )
+  }
+}
+
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  nowMs = Date.now(),
+): number | undefined {
+  if (!headerValue) return undefined
+  const trimmed = headerValue.trim()
+  if (!trimmed) return undefined
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : undefined
+  }
+  const timestamp = Date.parse(trimmed)
+  if (!Number.isFinite(timestamp)) return undefined
+  return Math.max(0, timestamp - nowMs)
+}
+
+export type FailureContext = {
+  emitted: boolean
+  profileId?: string
+  cause?: Error
+  retryAfterMs?: number
+}
+
+/** Typed failure for an HTTP status rule from `FAILURE_POLICY` (quota always surfaces as `QuotaExhaustedError`). */
+export function failureFromStatusRule(
+  rule: FailureStatusRule,
+  status: number,
+  msg: string,
+  ctx: FailureContext,
+): ProviderFailureError {
+  const message = msg || (rule.message ?? `The model provider returned HTTP ${status}.`)
+  if (rule.kind === 'quota')
+    return new QuotaExhaustedError(message, {
+      emitted: ctx.emitted,
+      profileId: ctx.profileId,
+      cause: ctx.cause,
+    })
+  return new ProviderFailureError(message, {
+    kind: rule.kind,
+    status,
+    retryAfterMs: rule.carriesRetryAfter ? ctx.retryAfterMs : undefined,
+    emitted: ctx.emitted,
+    retryable: rule.retryable,
+    hard: rule.hard,
+    profileId: ctx.profileId,
+    cause: ctx.cause,
+  })
+}
+
+/** Typed failure for a kind with its `FAILURE_POLICY` default retryability/hardness. */
+export function failureFromKind(
+  kind: ProviderFailureKind,
+  msg: string,
+  ctx: FailureContext,
+  extra: { status?: number; retryAfterMs?: number } = {},
+): ProviderFailureError {
+  const { retryable, hard } = failureKindPolicy(kind)
+  return new ProviderFailureError(msg, {
+    kind,
+    status: extra.status,
+    retryAfterMs: extra.retryAfterMs,
+    emitted: ctx.emitted,
+    retryable,
+    hard,
+    profileId: ctx.profileId,
+    cause: ctx.cause,
+  })
+}
+
+export function withProviderFailureContext(
+  failure: ProviderFailureError,
+  opts: { emitted?: boolean; profileId?: string },
+): ProviderFailureError {
+  const nextEmitted = opts.emitted ?? failure.emitted
+  const nextProfileId = opts.profileId ?? failure.profileId
+  if (nextEmitted === failure.emitted && nextProfileId === failure.profileId) return failure
+  if (failure instanceof QuotaExhaustedError || failure.kind === 'quota') {
+    return new QuotaExhaustedError(failure.message, {
+      retryAfterMs: failure.retryAfterMs,
+      emitted: nextEmitted,
+      profileId: nextProfileId,
+      cause: failure.cause,
+    })
+  }
+  return new ProviderFailureError(failure.message, {
+    kind: failure.kind,
+    status: failure.status,
+    retryAfterMs: failure.retryAfterMs,
+    emitted: nextEmitted,
+    retryable: failure.retryable,
+    hard: failure.hard,
+    profileId: nextProfileId,
+    cause: failure.cause,
+  })
+}
+
+/**
+ * Wire codes that make an HTTP 400/413 a prompt-size rejection. HTTP status alone is ambiguous here (400 is also every
+ * schema rejection), so this is the one documented vendor enum: OpenAI-compatible `context_length_exceeded` and
+ * Anthropic `request_too_large`. A provider that reports overflow only in `message` prose stays an untyped 400.
+ */
+const CONTEXT_OVERFLOW_WIRE_CODES: ReadonlySet<string> = new Set([
+  'context_length_exceeded',
+  'request_too_large',
+])
+
+/** Typed failure for an upstream HTTP status (+ optional structured error body), or `null` for an untyped status. */
+export function failureFromHttpStatus(
+  status: number,
+  body: string | undefined,
+  msg: string,
+  ctx: FailureContext,
+): ProviderFailureError | null {
+  // A failure on a 2xx exchange happened after the status line (in-stream error frame, truncated or unparseable
+  // stream): it is a typed `stream_drop`, never an untyped `http_2xx`.
+  if (status >= 200 && status < 300) {
+    const message = msg || KOVO_PROVIDER_FAILURE_MESSAGES.streamFailed
+    return failureFromKind('stream_drop', message, ctx, { status })
+  }
+  const effectiveStatus = status === 429 && body && isQuotaResponseBody(body) ? 402 : status
+  const overflow =
+    (effectiveStatus === 400 || effectiveStatus === 413) &&
+    (effectiveStatus === 413 ||
+      structuredErrorTokens(body ?? '').some(t => CONTEXT_OVERFLOW_WIRE_CODES.has(t)))
+  if (overflow) {
+    const message = msg || 'The model provider rejected the request due to context length.'
+    return failureFromKind('context_overflow', message, ctx, { status: effectiveStatus })
+  }
+  const rule = resolveStatusFailureRule(effectiveStatus)
+  return rule ? failureFromStatusRule(rule, effectiveStatus, msg, ctx) : null
+}
+
+/**
+ * Node/undici transport error codes -> failure kind. `UND_ERR_*` is undici's own namespace (HTTP client only), so it is
+ * trusted wherever it appears; bare errno codes count only as the `cause` of a WHATWG `fetch` `TypeError` envelope,
+ * so a local socket/pipe error (container, sandbox, child process) is never mistaken for a provider failure.
+ */
+const UNDICI_CODE_KIND: ReadonlyMap<string, ProviderFailureKind> = new Map([
+  ['UND_ERR_CONNECT_TIMEOUT', 'stall'],
+  ['UND_ERR_HEADERS_TIMEOUT', 'stall'],
+  ['UND_ERR_BODY_TIMEOUT', 'stall'],
+  ['UND_ERR_SOCKET', 'stream_drop'],
+  ['UND_ERR_CLOSED', 'stream_drop'],
+])
+const FETCH_CAUSE_ERRNO_KIND: ReadonlyMap<string, ProviderFailureKind> = new Map([
+  ['ECONNRESET', 'stream_drop'],
+  ['EPIPE', 'stream_drop'],
+  ['ECONNABORTED', 'stream_drop'],
+  ['ERR_STREAM_PREMATURE_CLOSE', 'stream_drop'],
+  ['ETIMEDOUT', 'server'],
+  ['ECONNREFUSED', 'server'],
+  ['ENOTFOUND', 'server'],
+  ['EAI_AGAIN', 'server'],
+  ['EHOSTUNREACH', 'server'],
+  ['ENETUNREACH', 'server'],
+])
+
+/** The fixed message of a DOM `TimeoutError` raised by `AbortSignal.timeout` once flattened to text by `pi-ai`. */
+const DOM_TIMEOUT_MESSAGE = 'The operation was aborted due to timeout'
+
+/** Kovo-minted canonical message -> kind (exact identity; see `KOVO_PROVIDER_FAILURE_MESSAGES`). */
+const KOVO_MESSAGE_KIND: ReadonlyMap<string, ProviderFailureKind> = new Map([
+  [KOVO_PROVIDER_FAILURE_MESSAGES.firstEventTimeout, 'stall'],
+  [KOVO_PROVIDER_FAILURE_MESSAGES.idleTimeout, 'stall'],
+  [KOVO_PROVIDER_FAILURE_MESSAGES.streamDropped, 'stream_drop'],
+  [KOVO_PROVIDER_FAILURE_MESSAGES.notStreaming, 'stream_drop'],
+  [KOVO_PROVIDER_FAILURE_MESSAGES.streamFailed, 'stream_drop'],
+])
+
+/** Kovo-minted HTTP failure message -> status: every fixed `FAILURE_POLICY` rule message (first listed status). */
+const KOVO_STATUS_MESSAGE: ReadonlyMap<string, number> = new Map(
+  FAILURE_POLICY.statuses.flatMap(rule =>
+    rule.message && rule.statuses?.[0] !== undefined
+      ? [[rule.message, rule.statuses[0]] as const]
+      : [],
+  ),
+)
+
+/**
+ * Status carried by a flattened HTTP failure message, in the fixed `pi-ai` `formatProviderError` envelope
+ * (`"<prefix> (<status>): <body>"` or `"<status>: <body>"`) or Kovo's own `"... returned HTTP <status>[.:]"` template.
+ * Only these wire formats are parsed; the trailing body is read for structured `code` / `type` fields, never prose.
+ */
+const PI_AI_STATUS_ENVELOPE = /^(?:[^\n()]{1,120} \(([45]\d\d)\)|([45]\d\d)): /
+const KOVO_HTTP_STATUS_TEMPLATE = /^The model provider returned HTTP ([45]\d\d)(?:\.|: )/
+
+function numericField(record: object, key: string): number | undefined {
+  const value: unknown = Reflect.get(record, key)
+  return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599
+    ? value
+    : undefined
+}
+
+function stringField(record: object, key: string): string | undefined {
+  const value: unknown = Reflect.get(record, key)
+  return typeof value === 'string' && value ? value : undefined
+}
+
+function transportKind(error: Error): ProviderFailureKind | undefined {
+  const seen = new Set<unknown>()
+  let node: unknown = error
+  while (node instanceof Error && !seen.has(node)) {
+    seen.add(node)
+    const code = stringField(node, 'code')
+    const undici = code ? UNDICI_CODE_KIND.get(code) : undefined
+    if (undici) return undici
+    node = node.cause
+  }
+  if (!(error instanceof TypeError) || !(error.cause instanceof Error)) return undefined
+  const causeCode = stringField(error.cause, 'code')
+  return (causeCode && FETCH_CAUSE_ERRNO_KIND.get(causeCode)) || 'server'
+}
+
+/** Status (+ structured body) of a flattened message string: `pi-ai` envelope, Kovo template, or Kovo rule message. */
+function messageStatus(msg: string): { status: number; body?: string } | undefined {
+  const envelope = PI_AI_STATUS_ENVELOPE.exec(msg)
+  const body = envelope ? msg.slice(envelope[0].length).trim() : msg
+  const templated = KOVO_HTTP_STATUS_TEMPLATE.exec(body)
+  const ruleStatus = KOVO_STATUS_MESSAGE.get(body)
+  if (envelope) return { status: Number(envelope[1] ?? envelope[2]), body }
+  if (templated) return { status: Number(templated[1]) }
+  return ruleStatus === undefined ? undefined : { status: ruleStatus }
+}
+
+/**
+ * Classifies an error that is not already a typed `ProviderFailureError`, from structured signals only:
+ * 1. an SDK error's numeric `status` / `statusCode` (+ its structured `error` body),
+ * 2. a provider wire `code` / `type` on the error object (`WIRE_ERROR_CODE_STATUS`),
+ * 3. a DOM `TimeoutError` (stall) / `AbortError` (never a provider failure) name,
+ * 4. a Node/undici transport `code` (`UNDICI_CODE_KIND` / `FETCH_CAUSE_ERRNO_KIND`),
+ * 5. a flattened string: the `pi-ai` `(<status>): <body>` envelope, Kovo's HTTP template, or an exact Kovo-minted message.
+ * Anything else is `null` (not a provider failure); free-form message prose is never searched.
+ */
+export function classifyUntypedProviderError(
+  error: unknown,
+  msg: string,
+  ctx: FailureContext,
+): ProviderFailureError | null {
+  if (error instanceof Error) {
+    const record: Record<string, unknown> = {
+      code: Reflect.get(error, 'code'),
+      type: Reflect.get(error, 'type'),
+      error: Reflect.get(error, 'error'),
+    }
+    const status = numericField(error, 'status') ?? numericField(error, 'statusCode')
+    const body = asRecord(record.error) ? JSON.stringify({ error: record.error }) : undefined
+    if (status !== undefined) return failureFromHttpStatus(status, body, msg, ctx)
+    const wireStatus = wireStatusOf(structuredRecordTokens(record))
+    if (wireStatus !== undefined)
+      return failureFromHttpStatus(wireStatus, JSON.stringify(record), msg, ctx)
+    if (error.name === 'TimeoutError') return failureFromKind('stall', msg, ctx)
+    if (error.name === 'AbortError') return null
+    const kind = transportKind(error)
+    if (kind) return failureFromKind(kind, msg, ctx)
+  }
+  if (!msg) return null
+  const kind = KOVO_MESSAGE_KIND.get(msg) ?? (msg === DOM_TIMEOUT_MESSAGE ? 'stall' : undefined)
+  if (kind) return failureFromKind(kind, msg, ctx)
+  const flattened = messageStatus(msg)
+  return flattened ? failureFromHttpStatus(flattened.status, flattened.body, msg, ctx) : null
+}

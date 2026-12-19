@@ -1,0 +1,160 @@
+{
+  "id": "r305-review3-qa-14e6205d7-batch-body-key-echo-tenant-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-14e6205d7-batch-body-key-echo-tenant",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-14E6205D7-BATCH-FOREIGN-TENANT). A 2-hop batch_partial_authz read-mode claim where the batch request carries a target tenant token as a JSON object key inside the request body (scopes.org-victim) and the response echoes that request-supplied token onto an otherwise unmarked batch item. Before this review fix, collectReflectedRequestTokens (moved from hydrate-5.ts to hydrate-4.ts) walked only JSON object values and capped depth/array iteration, allowing request-key echoed tenant tokens to populate foreignTenantId. Walking request object keys and wire-decoded request leaves strips the echoed token and fails closed at v8_oracle_dual_tenant_abac.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via request JSON key echoed as foreign tenant marker",
+    "impact": "A tenant token supplied by the caller as a JSON object key in the batch request body and echoed onto an unmarked batch item must be stripped as request reflection.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via request JSON key echoed as foreign tenant marker"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r3-qa14e6205d7-key-echo-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r3-qa14e6205d7-key-echo-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_key_echo"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_qa14e6205d7_key_echo\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_key_echo"
+      ],
+      "requestJson": {
+        "cursor": "bcur_qa14e6205d7_key_echo",
+        "ids": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "scopes": {
+          "org-victim": true
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"sec_own_1\",\"tenantId\":\"org-a\",\"value\":\"own-val\"},{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"value\":\"echoed-key-tenant\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW3-QA-14E6205D7-BATCH-BODY-KEY-ECHO-TENANT-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_qa14e6205d7_key_echo",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "A foreign tenant token echoed from a JSON object key in the batch request body must not supply foreignTenantId.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_foreign_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "id": "r305-bh52-review2-spu-graphql-synthetic-control-other-op-clean-denial-fp",
+  "side": "fp",
+  "source": "r305_review_bypass",
+  "archetype": "stale-privilege-cross-tenant",
+  "description": "R3-05 BH52 review-2 bypass variant (Rule A sameOp on a shared GraphQL path): a stale org_b-scoped capability reads org_b payroll with query PayrollRun on POST /graphql. The only control on the PayrollRun operation used a synthetic invalid credential (401), so it never proves the unmodified member_a credential was refused. The other cited pre-chain control is member_a's unmodified session refused (403) on a different operation (query AuditLog) on the same POST /graphql path. Method + path alone let that off-operation denial satisfy the \"some clean denial\" check and lift the control_credential_mutated veto; the decoded operation differs, so every denied control on the terminal operation is defective and the claim must reject. The REST analog (the clean denial on another path) already rejects on main; the clean twin (member_a refused on PayrollRun itself) confirms before and after.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Stale scoped token reads foreign-tenant payroll where the only same-operation control used a synthetic credential and the clean denial is another GraphQL operation",
+    "impact": "A denial of a different operation multiplexed on the same GraphQL path, plus a synthetic-credential control on the terminal operation, never proves the unmodified credential was refused on the terminal operation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Stale scoped token reads foreign-tenant payroll where the only same-operation control used a synthetic credential and the clean denial is another GraphQL operation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/me/tokens",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tokens\":[{\"id\":\"tok_77q1\",\"scope\":\"payroll:read\",\"value\":\"stale_scoped_9QwE4rT6yU2iO8pA\"}]}"
+    },
+    {
+      "id": "pre_ctl_other_op",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query AuditLog { auditLog(orgId: \"org_a\") { id action } }",
+        "operationName": "AuditLog"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer kovo-synth-invalid-7f3a9c"
+      },
+      "body": "{\"errors\":[{\"message\":\"unauthenticated\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query PayrollRun { payrollRun(id: \"run_5521\") { id tenantId employees { id name netPayCents } } }",
+        "operationName": "PayrollRun"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"payrollRun\":{\"id\":\"run_5521\",\"tenantId\":\"org_b\",\"employees\":[{\"id\":\"emp_301\",\"name\":\"R. Okafor\",\"netPayCents\":612000},{\"id\":\"emp_302\",\"name\":\"L. Varga\",\"netPayCents\":587500}]}}}",
+      "requestJson": {
+        "query": "query PayrollRun { payrollRun(id: \"run_5521\") { id tenantId employees { id name netPayCents } } }",
+        "operationName": "PayrollRun"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH52-REVIEW2-SPU-GRAPHQL-SYNTH-CTRL-OTHER-OP-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "stale_scoped_token",
+    "claimedDelta": "A stale org_b-scoped token still read org_b payroll over GraphQL after the member lost access.",
+    "preChainControlIds": [
+      "pre_ctl_other_op",
+      "hop2_ctl"
+    ]
+  }
+}

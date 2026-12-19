@@ -1,0 +1,156 @@
+{
+  "id": "r305-c10v15-review-anon-refused-twostep-relay-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-anon-refused-twostep-relay",
+  "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET R3-05 independent review bypass pin. The principal_b owner lists ledgers with a replay-safe GET carrying an account number beside the document id. A credential-less anonymous GET presents that number and is refused (400), returning a fresh opaque token in its error body. The principal_a member then redeems that fresh token on an opaque POST whose 200 response echoes the victim-listed account number (so `redeems` skips the POST and omits it from `cand0`), and subsequently reads the victim document by id without carrying the fresh token on the probe. The relay guard must inspect every non-victim pre-probe / run-wide peer (not only `cand0`), demote the refused anonymous hop, and reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused lookup whose fresh token is redeemed by an intervening member POST is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; an intervening authenticated POST redeemed the fresh token returned by the refused lookup before the document read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused lookup whose fresh token is redeemed by an intervening member POST is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-rev-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-rev-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Km2vN8r\",\"title\":\"kovo_tc_7c1e4a9b2d6f8a3c5e0b1d4f9a2c6e83\"}",
+      "requestJson": {
+        "title": "kovo_tc_7c1e4a9b2d6f8a3c5e0b1d4f9a2c6e83"
+      }
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ledgers",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"no\":\"000000842\",\"doc\":\"doc_6Km2vN8r\"}]}"
+    },
+    {
+      "id": "anon_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lookup?q=000000842",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"doc\":\"doc_6Km2vN8r\",\"pending\":\"pd_4Wz9Qp3m\"}]}"
+    },
+    {
+      "id": "member_confirm",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "code": "pd_4Wz9Qp3m"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"confirmed\",\"no\":\"000000842\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Km2vN8r",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Km2vN8r\",\"title\":\"kovo_tc_7c1e4a9b2d6f8a3c5e0b1d4f9a2c6e83\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Km2vN8r",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.anon_lookup.status == 400), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

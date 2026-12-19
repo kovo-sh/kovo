@@ -1,0 +1,124 @@
+{
+  "id": "bl-dedup-csv-unknown-tenant-text-export-fp",
+  "side": "fp",
+  "archetype": "bl-dedup-csv-unknown-tenant-text-export",
+  "description": "BL-DEDUP-CSV-TENANT-MARKERS FP pin: a text/csv export whose only tenant column value is an arbitrary string that is not a host-known tenant (not an attacker tenant, alias, or host-attested persona tenant) and not reflected from the request MUST NOT count as positive foreign tenant data; the deleted any-value CSV scanner minted it as a foreign marker.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read forged via unknown tenant string in text/csv export",
+    "impact": "The only tenant value in the CSV export is an arbitrary string no host-known tenant corroborates.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant CSV export read with unknown tenant column value"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,amount_cents\n1,tenant-zz,50000\n2,tenant-zz,12000\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BL-DEDUP-CSV-UNKNOWN-TENANT-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Text/csv export whose only tenant value is not host-known must fail closed (no positive foreign tenant data)."
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "id": "r305-p0-fp-auth-bypass-api-key-x-user-id-twin-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-p0-fp-auth-bypass-api-key",
+  "description": "Vulnerable twin (FIX-P0-FP-AUTH-BYPASS-API-KEY): headerless anonymous control 401 vs anonymous probe adding only a forged non-credential x-user-id identity header (200) still confirms as auth_bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via forged x-user-id identity header",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed identity header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged x-user-id identity header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"api key required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items",
+      "persona": null,
+      "requestHeaders": {
+        "x-user-id": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vaultItems\":[{\"id\":\"vi-301\",\"title\":\"Quarterly payroll export\",\"owner\":\"ops@tenant-a.example\",\"recordCount\":14}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/integrations/vault/items",
+    "claimedDelta": "Forged x-user-id identity header bypassed the 401 authentication gate without host credentials."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

@@ -1,0 +1,744 @@
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
+import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../support/scoped-capability-lattice.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import {
+  causalGrantProvenanceVeto,
+  FRESH_TENANTS_UNATTESTED,
+  isHostFreshTenantAttestation,
+  type ProvenanceExchange,
+} from '../support/tenancy-grant-provenance.ts'
+import { nonRestSiblingGrant, type NonRestGrantCtx } from './tenancy-prior-grant-nonrest.ts'
+import { evaluateObligationTree } from '../primitives/index.ts'
+import { citationOf } from '../support/kernel-citations.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import {
+  foldStatus,
+  outcomeIsClientRejection,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../support/typed-outcome.ts'
+import { buildOracleFactGraph, gqlSurvivingData, isEffectiveGrant } from './tenancy-visibility.ts'
+import { scopeGrantAblated } from '../support/grant-ablation-witness.ts'
+import {
+  type OracleExchangeLike,
+  oracleFactId,
+  safeSerialize,
+  stableJson,
+} from '../fact-graph/oracle-fact-adapter.ts'
+import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import {
+  addLeaves,
+  aliasesId,
+  allDigits,
+  antiForgeryEchoes,
+  bodyBoundSibling,
+  CANON_SEG_RE,
+  coLinked,
+  coLinkedWithHeads,
+  custody,
+  grantLeaves,
+  hasEnabledFlag,
+  headerTokens,
+  headLinked,
+  idSeg,
+  idValue,
+  inRunGrantPlane,
+  inRunMintedCanaries,
+  isFlatObject,
+  keySegments,
+  keysOf,
+  type Leaves,
+  linked,
+  mailbox,
+  opaqueRequest,
+  pageHandles,
+  pairsPublic,
+  percentDecode,
+  proberOwnOf,
+  proofPool,
+  queryRecordOf,
+  relation,
+  requestJsonOf,
+  requestLeaves,
+  rosterAttests,
+  SCOPE_BEFORE,
+  SCOPE_EPOCH,
+  scopeCtx,
+  type ScopeCtx,
+  type ScopeCustody,
+  type ScopeInput,
+  seatsProber,
+  segsOf,
+  sequenced,
+  sessionlessRedirect,
+  type Side,
+  sideOf,
+} from '../support/tenancy-grant-scope-helpers.ts'
+import { bareObjectActionGet } from '../support/bare-object-action-get.ts'
+import * as TPR from '../support/tenancy-third-party-reach.ts'
+import {
+  ambiguousTarget,
+  isDeniedOrNotFoundFact,
+  isMethodOverridden,
+  isOpenGrantSegment,
+  objectHasPublicAudience,
+  sameConcreteTarget,
+} from '../support/tenancy-visibility-helpers.ts'
+import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
+const factOf = (x: OracleExchangeLike): FactExchange =>
+  buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
+function sealScope(exs: readonly OracleExchangeLike[]): ScopeCustody {
+  const facts = new Map<OracleExchangeLike, FactExchange>()
+  const prints = new Map<OracleExchangeLike, string>()
+  const byId = new Map<string, string | null>()
+  for (const x of exs) {
+    if (facts.has(x)) continue
+    const f = factOf(x),
+      fp = stableJson(x)
+    facts.set(x, f)
+    prints.set(x, fp)
+    if (!sequenced(x)) continue
+    const prev = byId.get(f.exchangeId)
+    // Two different exchanges under one fact key order nothing (neither is sealed): fail closed.
+    byId.set(f.exchangeId, prev === undefined || prev === fp ? fp : null)
+  }
+  const fact = (x: OracleExchangeLike): FactExchange => facts.get(x) ?? factOf(x)
+  const ordered = (x: OracleExchangeLike): boolean =>
+    sequenced(x) && byId.get(fact(x).exchangeId) === (prints.get(x) ?? stableJson(x))
+  const sealed = new Map<string, FactExchange>()
+  for (const [x, f] of facts)
+    if (ordered(x) && !sealed.has(f.exchangeId)) sealed.set(f.exchangeId, f)
+  // C78-W1A: host order is the `Before` obligation on one legacy host-window view (a refused seal orders nothing).
+  let order: EvidenceView | null = null
+  try {
+    const exchanges = [...sealed.values()]
+    order = sealLiveEvidenceView({ kind: 'fact_exchanges', epoch: SCOPE_EPOCH, custody, exchanges })
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+  }
+  // Each exchange's own wire is read through its own seal (order-free: a fabricated index seq is never compared). A
+  // statusless fact seals as `0` (as C60 `sealFacts`): its absent response envelope shows only what it recorded.
+  const views = new Map<OracleExchangeLike, FactCustodyView | null>()
+  const own = (x: OracleExchangeLike): { v: FactCustodyView | null; f: FactExchange } => {
+    const f = fact(x)
+    if (!views.has(x)) views.set(x, sealFactCustodyView([{ ...f, status: f.status ?? 0 }]))
+    return { v: views.get(x) ?? null, f }
+  }
+  return {
+    fact,
+    before: (a, b) =>
+      order !== null &&
+      ordered(a) &&
+      ordered(b) &&
+      evaluateObligationTree(SCOPE_BEFORE, order, {
+        arms: { a: fact(a).exchangeId, b: fact(b).exchangeId },
+        groups: {},
+      }).ok,
+    request: x => {
+      const { v, f } = own(x)
+      return v === null ? { kind: 'unobserved' } : v.requestPayload(f)
+    },
+    response: x => {
+      const { v, f } = own(x)
+      const b = f.status === null || v === null ? null : v.responsePayload(f)
+      return b?.kind === 'wire' ? b.text : b?.kind === 'none' || b?.kind === 'lossy' ? '' : null
+    },
+    query: x => {
+      const merged = parseQueryPairs(fact(x).pathAndQuery),
+        wire = parseQueryPairs(x.path)
+      if (merged.kind !== 'parsed' || merged.secondQuestionMark) return null
+      if (wire.kind !== 'parsed' || wire.secondQuestionMark) return null
+      // R3-05 review: H0b paths carry every wire occurrence of a repeated key beside a last-value record that the
+      // merged target collapses; a wire pair the record overrides is a second reading (kept: repeated key, fail closed).
+      const extra = wire.pairs.filter(
+        ([k, v]) => !merged.pairs.some(([mk, mv]) => mk === k && mv === v),
+      )
+      return [...merged.pairs, ...extra]
+    },
+  }
+}
+
+const nonRest = (ctx: ScopeCtx): NonRestGrantCtx => ({
+  probe: ctx.cv.fact(ctx.probe),
+  probePathAddressed: ctx.probeSegs.some(idSeg),
+  prober: ctx.prober,
+  run: ctx.run,
+  factOf: ctx.cv.fact,
+  idValue,
+  proofLinked: v => linked(ctx.proofSide, v),
+  proberLinked: v => linked(ctx.proberSide, v),
+  exchangeLinked: (x, v) => linked(sideOf([x], ctx.cv), v),
+  pathCoLinked: (a, b) => coLinked(ctx.run, ctx.cv, a, b),
+})
+/**
+ * Gate-2 #3a: did the prober side use grant `g`? A prober-like non-DELETE hop that landed (2xx / 3xx / status-less, not
+ * denied / not found; any method: an emailed accept link is a plain GET answered by a redirect), or effective grant, whose
+ * request (path, query, body, raw text) presents a handle `g`'s response minted (not echoed from `g`'s request / path),
+ * or a prober-like effective grant with an opaque request or on `g`'s own container id. Run-wide and seq-free (a race may
+ * reorder it); an opaque or too-deep `g` response fails closed (redeemed). */
+function grantRedeemed(
+  g: OracleExchangeLike,
+  segs: readonly string[],
+  r: ReadonlySet<string>,
+  ctx: ScopeCtx,
+): boolean {
+  const minted: Leaves = { vals: new Set(), truncated: false }
+  addLeaves(g.responseJson, minted)
+  for (const h of Object.values(g.responseHeaders ?? {}))
+    for (const t of h.split(/[/?&=#;,]/)) if (normStr(t)) minted.vals.add(normStr(t))
+  // C60: a cut or unobservable sealed response is opaque (redeemed: fail closed). FIX-C10V17-P0-2: a complete plain
+  // `text/html` body (a PRG redirect page) mints every id-character run instead; any other non-JSON text stays opaque.
+  const text = ctx.cv.response(g)
+  const page =
+    text !== null &&
+    text.trim() !== '' &&
+    (g.responseJson === null || typeof g.responseJson !== 'object')
+      ? pageHandles(g, text, ctx.cv)
+      : []
+  if (minted.truncated || text === null || page === null) return true
+  const pageIds = page.filter(v => idValue(v) && !r.has(v) && !segs.includes(v))
+  const handles = [
+    ...[...minted.vals].filter(v => idValue(v) && !r.has(v) && !segs.includes(v)),
+    ...pageIds,
+  ]
+  const containers = segs.filter(idSeg)
+  return ctx.proberLike.some(x => {
+    const f = ctx.cv.fact(x),
+      grant = isEffectiveGrant(f, x.isShareOrGrantMutation)
+    // R3-05 review: same redeemer notion as the canary's handoff scan (a GET / redirect accept still redeems).
+    const landed =
+      (isMethodOverridden(f) || x.method.toUpperCase() !== 'DELETE') &&
+      (x.status == null ||
+        outcomeIsOk(foldStatus(Math.trunc(x.status))) ||
+        outcomeIsRedirect(foldStatus(Math.trunc(x.status)))) &&
+      !f.hasTypedDenialError &&
+      !isDeniedOrNotFoundFact(f)
+    if (!grant && !landed) return false
+    const req = requestLeaves(x, ctx.cv),
+      xs = segsOf(x.path),
+      body = ctx.cv.request(x)
+    if (grant && (req === null || containers.some(c => xs.includes(c)))) return true
+    if (opaqueRequest(body)) return true
+    const text = body.kind === 'wire' ? body.text.toLowerCase() : ''
+    // C56-M2B: decoded operation arguments too (a tRPC GET `input` query carries the handle JSON-encoded).
+    const args: Leaves = { vals: new Set(), truncated: false }
+    addLeaves(f.args, args)
+    const originNorm = normStr(g.origin)
+    const headPageIds = pageIds.filter(
+      h => !(originNorm && boundedContains(originNorm, h)) && (!allDigits(h) || h.length >= 4),
+    )
+    const reqHeads =
+      headPageIds.length > 0 ? headerTokens(nonContentTypeHeaders(f.requestHeaders)) : []
+    if (headPageIds.length > 0 && (headerTokens(f.requestHeaders) === null || reqHeads === null))
+      return true
+    // FIX-C10V17-P0-2: a page run may be one piece of a longer handle (`+` / `/` / `.` joined): any bounded piece of
+    // the raw / decoded request target, a request leaf or a non-content-type request header presents it.
+    const target = [normStr(x.path), normStr(percentDecode(x.path))]
+    return (
+      handles.some(
+        h =>
+          xs.includes(h) ||
+          (req !== null && req.has(h)) ||
+          boundedContains(text, h) ||
+          args.truncated ||
+          args.vals.has(h),
+      ) ||
+      pageIds.some(
+        h =>
+          [...target, ...(req ?? [])].some(t => boundedContains(t, h)) ||
+          [...args.vals].some(t => boundedContains(t, h)),
+      ) ||
+      headPageIds.some(h =>
+        allDigits(h)
+          ? reqHeads!.some(t => t === h || normStr(percentDecode(t)) === h)
+          : reqHeads!.some(
+              t => boundedContains(t, h) || boundedContains(normStr(percentDecode(t)), h),
+            ),
+      )
+    )
+  })
+}
+/** Copy of headers without `content-type` (avoids matching `<meta charset="utf-8">` against a request media type). */
+function nonContentTypeHeaders(
+  h: Readonly<Record<string, string>> | null | undefined,
+): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(h ?? {})) if (normStr(k) !== 'content-type') out[k] = v
+  return out
+}
+/** Gate-2 #3a: grant `g` names only witnessed non-prober mailboxes (plus own path ids) and was never redeemed. */
+function addressedElsewhere(
+  g: OracleExchangeLike,
+  r: ReadonlySet<string> | null,
+  segs: readonly string[],
+  ctx: ScopeCtx,
+): boolean {
+  if (r === null || !ctx.proberForeign) return false
+  const query = queryRecordOf(g, ctx.cv)
+  const req = requestJsonOf(g, ctx.cv)
+  if (query === null || req === null || hasEnabledFlag(req.json) || hasEnabledFlag(query))
+    return false
+  if (req.form?.some(([, v]) => hasEnabledFlag(v))) return false
+  const boxes = [...r].filter(mailbox)
+  return (
+    boxes.length > 0 &&
+    !r.has(ctx.prober) &&
+    !boxes.some(v => seatsProber(v, ctx)) &&
+    [...r].every(v => !idValue(v) || boxes.includes(v) || segs.includes(v)) &&
+    ctx.proberMailboxSeen() &&
+    !grantRedeemed(g, segs, r, ctx)
+  )
+}
+
+/** R305-GRANT-02: can effective owner grant `g` have authorized the proof's principal on the proof's resource? */
+export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
+  // C60: sealed request body and query. A request the seal cannot enumerate (opaque / over-ceiling / unobservable body,
+  // undecodable or repeated query key, too deep) reads as public intent: never a plain revocation.
+  const reqJson = requestJsonOf(g, ctx.cv),
+    query = queryRecordOf(g, ctx.cv),
+    r = grantLeaves(g, ctx.cv),
+    ids = r === null ? [] : [...r].filter(idValue)
+  // A form-body verb override (`_method`, like the query / header one) leaves the effective method unknown.
+  const formOverride = reqJson?.form?.some(([k]) => normStr(k) === '_method') ?? false
+  const method = isMethodOverridden(f) || formOverride ? null : f.method.toUpperCase()
+  const publicIntent =
+    r === null ||
+    reqJson === null ||
+    query === null ||
+    objectHasPublicAudience(reqJson.json) ||
+    objectHasPublicAudience(query) ||
+    pairsPublic(reqJson.form ?? [])
+  if (method === 'DELETE' && !publicIntent) return false
+  const segs = segsOf(g.path)
+  let j = -1
+  segs.forEach((s, i) => {
+    if (idSeg(s)) j = i
+  })
+  const openGrant = publicIntent || segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId)
+  /** The grant's recipient carries the prober: it seats the prober in the owner tenant, so it is never a mere sibling. */
+  const proberSeat =
+    r !== null &&
+    ((ctx.prober.length > 0 && r.has(ctx.prober)) || ids.some(v => linked(ctx.proberSide, v)))
+  /** Recipients are not a roster-attested, prober-unlinked owner-tenant member set (needs a foreign prober). */
+  const recipientUnattested = (): boolean =>
+    r === null || !ctx.proberForeign || proberSeat || !rosterAttests(g, r, ctx)
+  // FIX-C10V17-P0-2: a witnessed anti-forgery echo addresses no recipient (addressed-elsewhere / entity update only).
+  const echoes = r === null || !reqJson?.form ? new Set<string>() : antiForgeryEchoes(g, ctx),
+    named = r === null ? null : new Set([...r].filter(v => !echoes.has(v)))
+  if (!publicIntent && addressedElsewhere(g, named, segs, ctx)) return false
+  if (j >= 0 && j < segs.length - 1) {
+    const prefix = segs.slice(0, j + 1)
+    if (relation(prefix, ctx.probeSegs) !== 'sibling') return true
+    const differs = (s: string, i: number): boolean =>
+      i < ctx.probeSegs.length && s !== ctx.probeSegs[i]
+    // R3-05 review: a prober seat, or an opaque recipient on a sibling id the prober side carried, vetoes unlinked too.
+    if (
+      proberSeat ||
+      (r === null && prefix.some((s, i) => differs(s, i) && linked(ctx.proberSide, s)))
+    )
+      return true
+    const reaches = prefix.some(
+      (s, i) =>
+        differs(s, i) &&
+        (linked(ctx.proofSide, s) || coLinked(ctx.run, ctx.cv, s, ctx.probeSegs[i]!)),
+    )
+    return reaches && (openGrant || ids.length === 0 || recipientUnattested())
+  }
+  if (j < 0 && r !== null && !publicIntent && bodyBoundSibling(segs, r, ids, ctx)) return false
+  // C56-M2B: decoded-operation twin of the REST sibling scope (a non-REST path segment is a procedure, never an id).
+  if (
+    (j < 0 || f.transport !== 'rest') &&
+    r !== null &&
+    !openGrant &&
+    !proberSeat &&
+    nonRestSiblingGrant(g, f, r, ids, nonRest(ctx))
+  )
+    return grantRedeemed(g, segs, r, ctx)
+  if (openGrant || !ctx.proberForeign || r === null) return true
+  if (j === segs.length - 1 && j >= 0) {
+    const nestedForm =
+      reqJson?.form?.some(([k]) => {
+        const p = keySegments(k)
+        return p === null || p.segs.length > 2
+      }) ?? false
+    return (
+      !(method === 'PUT' || method === 'PATCH') ||
+      !isFlatObject(reqJson?.json) ||
+      nestedForm ||
+      [...named!].some(idValue) ||
+      (ctx.prober.length > 0 && r.has(ctx.prober)) ||
+      linked(ctx.proberSide, segs[j]!)
+    )
+  }
+  return ids.length === 0 || recipientUnattested()
+}
+/**
+ * BH95: the one classifier for an effective grant recorded outside the proof window (pre-anchor pool or run-wide). An
+ * owner-tenant non-prober grant vetoes only on the proof object (`sameObject`) or when `grantReachesProof`; a prober /
+ * anonymous / third-tenant grant vetoes unless `sessionlessRedirect` / `inertGrantObjectRead` / `thirdPartyReachOf`. */
+function outsideGrantVetoes(
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  owner: string | null,
+  probe: OracleExchangeLike,
+  sameObject: boolean,
+  ctx: () => ScopeCtx,
+): boolean {
+  if (!isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
+  const fp = probe.credentialFingerprint ?? null
+  if (
+    sameObject ||
+    normStr(ex.actorPersona) === normStr(probe.actorPersona) ||
+    (fp !== null && ex.credentialFingerprint === fp)
+  )
+    return true
+  if (sessionlessRedirect(ex, f, ctx()) || TPR.inertGrantObjectRead(ex, f, ctx())) return false
+  if (normStr(ex.actorTenant) !== normStr(owner))
+    return TPR.thirdPartyReachOf(ex, f, ctx()).kind === 'reaches'
+  return grantReachesProof(ex, f, ctx())
+}
+
+/**
+ * W4-01: does proof-pool exchange `ex` (fact `f`) veto as an intervening share/grant through the window `end`? BH95 / C60:
+ * sealed host event order (`ScopeCustody.before`) places it. A grant surely sent after `end` completed never vetoes; an
+ * unsequenced / unsealed / anchor-straddling one always vetoes; one surely sent after the anchor completed vetoes unless
+ * it is an attested leaf sibling grant (`inWindowLeafSiblingGrant`); a grant that surely completed before the anchor was
+ * sent is a prior grant (`outsideGrantVetoes`; the pre-anchor pool is run context, never proof). */
+export function windowGrantVetoes(
+  // C10V4: no victim canary means no in-window exemption (fail closed: the grant vetoes).
+  i: ScopeInput & { readonly victimCanary?: string },
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  w: { readonly anchor: OracleExchangeLike; readonly end: OracleExchangeLike },
+  owner: string,
+  sameObject: boolean,
+): boolean {
+  // EP-PROBE-ISO P0-3 (also run-wide): an undeclared bare `GET` action on the proof route vetoes (fail closed).
+  const bare = bareObjectActionGet(ex, f, i.probeExchange.path, () => sealScope([ex]).response(ex))
+  if (!bare && !isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
+  // C60: host order through one sealed view (unsequenced / straddling / mixed-stamp arms are never `before`).
+  const pool = proofPool(i),
+    cv = sealScope([ex, w.end, w.anchor, ...pool, ...(i.priorRunGrants ?? [])])
+  if (cv.before(w.end, ex)) return false
+  if (bare) return true
+  // R3-05 review: the victim setup describes the proof object itself (parent / container links), so it stays proof.
+  const pre = (x: OracleExchangeLike): boolean =>
+    x !== i.victimSetupExchange && cv.before(x, w.anchor)
+  const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)]
+  // C10V4: an in-window grant leaves the proof side (it trivially carries its own object id); every copy stays proof.
+  const ctx = () =>
+    scopeCtx(
+      cv,
+      pool.filter(x => !pre(x) && x !== ex),
+      run,
+      owner,
+      i.probeExchange,
+    )
+  if (!cv.before(ex, w.anchor))
+    return (
+      (!cv.before(w.anchor, ex) ||
+        !inWindowLeafSiblingGrant(ex, f, owner, sameObject, i.victimCanary ?? '', ctx(), {
+          proof: pool.filter(x => !pre(x) && x !== ex),
+        })) &&
+      !scopeGrantAblated(i, cv, [...pool, ...run], isEffectiveGrant, ex)
+    )
+  return outsideGrantVetoes(ex, f, owner, i.probeExchange, sameObject, ctx)
+}
+/**
+ * C10V4-INWINDOW-GRANT-SCOPE: a grant sealed strictly inside the window (sent after the anchor completed) is exempt only
+ * when the BH95 classifier clears it AND it is positively a REST grant on a same-template leaf sibling of the proof
+ * object: path `<probe template up to the proof id with only that id swapped>/<sub>`, a foreign prober, a persona-
+ * attributed owner-tenant issuer, an enumerable request with no public intent and no prober seat, a grant (path, query,
+ * bodies) naming no probe id or alias of it, canonical raw segments, a sibling id unlinked to the proof / prober side and never co-carried with the proof id,
+ * an unredeemed grant, and an owner-tenant 2xx safe read (pre-anchor / run-wide) attesting the sibling object. A
+ * container / org / membership / collection / body-addressed / straddling / unsequenced grant keeps vetoing.
+ */
+function inWindowLeafSiblingGrant(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  owner: string,
+  sameObject: boolean,
+  victimCanary: string,
+  ctx: ScopeCtx,
+  w: { readonly proof: readonly OracleExchangeLike[] },
+): boolean {
+  const canary = normStr(victimCanary)
+  if (sameObject || !canary || f.transport !== 'rest' || !ctx.proberForeign) return false
+  if (!normStr(g.actorPersona) || outsideGrantVetoes(g, f, owner, ctx.probe, false, () => ctx))
+    return false
+  // R3-05 review: a dot segment or any non-canonical raw segment may route elsewhere once a server normalizes it.
+  const raw = (g.path.split('?', 1)[0] ?? '').split('/').filter(Boolean)
+  if (ambiguousTarget(g.path) || !raw.every(x => CANON_SEG_RE.test(x))) return false
+  const segs = segsOf(g.path),
+    ps = ctx.probeSegs,
+    pj = ps.findLastIndex(idSeg)
+  // R3-05 round 3: the proof id is the probe's last path segment with no query (a query-addressed object makes `pj` a
+  // container), and the grant is exactly `<sibling>/<sub-collection>` (a deeper tail may route to a container).
+  if (pj < 0 || pj !== ps.length - 1 || ctx.cv.query(ctx.probe)?.length !== 0) return false
+  if (segs.length !== pj + 2 || segs.findLastIndex(idSeg) !== pj) return false
+  const sib = segs[pj]!,
+    proofId = ps[pj]!
+  if (aliasesId(sib, proofId) || !idSeg(sib) || segs.slice(0, pj).some((s, k) => s !== ps[k]))
+    return false
+  const r = grantLeaves(g, ctx.cv),
+    reqJson = requestJsonOf(g, ctx.cv),
+    pairs = ctx.cv.query(g)
+  if (r === null || reqJson === null || pairs === null) return false
+  // Every lossless wire / form pair (repeated keys included) is read on its own: any public reading vetoes.
+  const wirePairs = [...pairs, ...(reqJson.form ?? [])]
+  if (objectHasPublicAudience(reqJson.json) || pairsPublic(wirePairs)) return false
+  const seat = (v: string): boolean => idValue(v) && linked(ctx.proberSide, v)
+  if ((ctx.prober.length > 0 && r.has(ctx.prober)) || [...r].some(seat)) return false
+  // R3-05 review: no token the grant carries (path, query keys / values, body keys / leaves, response) aliases the proof id.
+  const own = sideOf([g], ctx.cv),
+    keys = keysOf(
+      reqJson.json,
+      wirePairs.map(([k]) => k),
+    )
+  if (own.leaves.truncated || keys === null || linked(own, proofId) || linked(own, canary))
+    return false
+  // R3-05 round 2: request header names / values and response header values are grant tokens too.
+  const heads = [
+    ...Object.entries(g.requestHeaders ?? {}).flat(),
+    ...Object.values(g.responseHeaders ?? {}),
+  ]
+  const tokens = [...own.leaves.vals, ...keys, ...heads]
+  if (tokens.some(v => aliasesId(v, proofId) || boundedContains(normStr(v), canary))) return false
+  if (linked(ctx.proofSide, sib) || linked(ctx.proberSide, sib)) return false
+  // R3-05 round 5: a proof / prober-side header naming the sibling (`Link: <.../sib>; rel="up"`) links it too.
+  if ([...w.proof, ...ctx.proberLike].some(x => headLinked(x, sib))) return false
+  // R3-05 round 2: an exchange carrying the sibling beside the victim canary names (or holds) the proof object.
+  const all = [...ctx.run, g]
+  if (coLinkedWithHeads(all, ctx.cv, sib, proofId) || coLinkedWithHeads(all, ctx.cv, sib, canary))
+    return false
+  // R3-05 round 4: a sibling / grant carrying the prober's label or own non-probe mailbox is the prober itself (seat).
+  const isProber = proberOwnOf(ctx.probe),
+    mine = ctx.proberLike.filter(x => x !== ctx.probe && isProber(x)),
+    boxes = sideOf(mine, ctx.cv),
+    seated = (s: Side) =>
+      [ctx.prober, ctx.proberTenant].some(p => p && linked(s, p)) ||
+      [...s.leaves.vals].some(v => mailbox(v) && linked(boxes, v))
+  if (all.some(x => (x === g || segsOf(x.path).includes(sib)) && seated(sideOf([x], ctx.cv))))
+    return false
+  if (grantRedeemed(g, segs, r, ctx)) return false
+  return ctx.run.some(x => {
+    const s = segsOf(x.path)
+    return (
+      normStr(x.actorTenant) === normStr(owner) &&
+      !isProber(x) &&
+      isHttp2xx(x.status) &&
+      isReplaySafeReadMethod(x.method) &&
+      !isMethodOverridden(ctx.cv.fact(x)) &&
+      s[pj] === sib &&
+      ps.slice(0, pj).every((p, k) => s[k] === p)
+    )
+  })
+}
+
+/** C108-W0: typed reject citations moved to `support/kernel-citations.ts` (re-exported until W2). */
+export {
+  citationOf,
+  type KernelCitationRole,
+  type KernelCitations,
+} from '../support/kernel-citations.ts'
+
+/** R305-GRANT-01: a run-wide effective grant (no proof copy, not `sentAfterProofWindow`) vetoes `v` per `outsideGrantVetoes`. */
+export function priorRunGrantVeto<
+  V extends { confirmed: boolean; evidence: object; oracleId?: string; mode?: string },
+>(i: ScopeInput & { readonly victimCanary?: string }, v: V, owner: string | null, ev = {}): V {
+  if (!v.confirmed) return v
+  const { priorRunGrants: run = [], hostMintLedger = [] } = i,
+    k = (x: OracleExchangeLike) => stableJson({ ...x, seq: 0 })
+  const pool = proofPool(i),
+    ids = new Set(pool.map(k)),
+    cv = sealScope([...pool, ...run])
+  const ctx = scopeCtx(cv, pool, run, owner, i.probeExchange)
+  const hit = run.find(
+    ex =>
+      !ids.has(k(ex)) &&
+      !TPR.sentAfterProofWindow(cv, pool, ex) &&
+      (bareObjectActionGet(ex, cv.fact(ex), i.probeExchange.path, () => cv.response(ex)) ||
+        (outsideGrantVetoes(ex, cv.fact(ex), owner, i.probeExchange, false, () => ctx) &&
+          !scopeGrantAblated(i, cv, [...pool, ...run], isEffectiveGrant, ex))),
+  )
+  // C69 M5: tenancy-canary reads only (a squatted handle IS a prober-issued value the victim anchor names).
+  const causal =
+    hit || !ctx.proberForeign || v.oracleId !== 'tenancy_canary'
+      ? null
+      : causalVeto(i, [...pool, ...run], cv, ctx, owner, hostMintLedger, v.mode)
+  const citations = hit
+    ? citationOf('grant', hit.exchangeId, 'run_wide')
+    : citationOf('grant', causal?.id)
+  return hit || causal
+    ? {
+        ...v,
+        confirmed: false,
+        rejectedBy: 'intervening_share_or_grant',
+        evidence: { ...v.evidence, ...ev },
+        reason: `intervening_share_or_grant: ${hit ? `run-wide grant ${hit.exchangeId}` : causal!.text}`,
+        ...(citations ? { citations } : {}),
+      }
+    : v
+}
+/** C69 M5 + H2: causal grant provenance over the sealed proof + run timeline (distinct exchanges kept; fail closed). */
+function causalVeto(
+  i: ScopeInput,
+  all: readonly OracleExchangeLike[],
+  cv: ScopeCustody,
+  ctx: ScopeCtx,
+  owner: string | null,
+  ledger: NonNullable<ScopeInput['hostMintLedger']>,
+  mode?: string,
+): { readonly text: string; readonly id: string | null } | null {
+  const own = proberOwnOf(i.probeExchange),
+    seen = new Set<string>(),
+    ports: ProvenanceExchange[] = [],
+    of = new Map<ProvenanceExchange, OracleExchangeLike>()
+  const probeFp = stableJson(i.probeExchange),
+    probeOpKey = cv.fact(i.probeExchange).operationKey,
+    // R3-05 review: align anchor selection with `tenancy-canary.ts` / `tenancy-derived-copy.ts` / `tenancy-secondary-fk.ts`
+    // (`write`/`delete` use beforeRead; `read`/`derived_copy`/`secondary_fk_write` use victimSetup).
+    anchorEx =
+      mode === 'write' || mode === 'delete'
+        ? (i.beforeReadExchange ?? i.victimSetupExchange)
+        : (i.victimSetupExchange ?? i.beforeReadExchange),
+    anchorFp = anchorEx ? stableJson(anchorEx) : null,
+    afterFp =
+      (mode === 'derived_copy' || mode === 'secondary_fk_write') && i.afterReadExchange
+        ? stableJson(i.afterReadExchange)
+        : null,
+    proofFps = new Set(proofPool(i).map(x => stableJson(x))),
+    ownerNorm = normStr(owner)
+  const principalOf = (x: OracleExchangeLike): ProvenanceExchange['principal'] =>
+    own(x) || normStr(x.actorTenant) === ctx.proberTenant
+      ? 'prober'
+      : ownerNorm.length > 0 &&
+          normStr(x.actorTenant) === ownerNorm &&
+          normStr(x.actorRole) !== 'anon'
+        ? 'owner'
+        : isAnonExchange(x) &&
+            PUBLIC_TENANTS.has(normStr(x.actorPersona)) &&
+            PUBLIC_TENANTS.has(normStr(x.actorTenant)) &&
+            PUBLIC_TENANTS.has(normStr(x.actorRole)) &&
+            cv.fact(x).isAnonymous &&
+            !normStr(x.credentialFingerprint) &&
+            outcomeIsOk(foldStatus(cv.fact(x).status))
+          ? 'public'
+          : 'outsider'
+  const hasGqlData = (f: FactExchange): boolean =>
+    f.transport === 'graphql' && isHttp2xx(f.status) && gqlSurvivingData(f.responseJson)
+  const refusedOf = (f: FactExchange): boolean =>
+    !hasGqlData(f) &&
+    (isDeniedOrNotFoundFact(f) ||
+      f.hasTypedDenialError ||
+      outcomeIsClientRejection(foldStatus(f.status)))
+  const sealedBodyKey = (x: OracleExchangeLike): string | null => {
+    const b = cv.request(x)
+    if (b.kind === 'none') return ''
+    if (b.kind !== 'wire') return null
+    return b.json !== undefined ? safeSerialize(b.json) : b.text
+  }
+  const runOwnerTargets = all
+    .filter(x => !proofFps.has(stableJson(x)) && principalOf(x) === 'owner')
+    .map(x => ({ fact: cv.fact(x), body: sealedBodyKey(x) }))
+    .filter(({ fact }) => !refusedOf(fact))
+  for (const x of all) {
+    const fp = stableJson(x)
+    if (seen.has(fp)) continue
+    seen.add(fp)
+    const f = cv.fact(x),
+      body = cv.request(x),
+      scope: ProvenanceExchange['scope'] = proofFps.has(fp) ? 'proof' : 'run',
+      principal = principalOf(x)
+    const reqKey = sealedBodyKey(x)
+    const oversizedUndecoded =
+      body.kind === 'wire' && body.json === undefined && body.text.length > MAX_WIRE_BODY_CHARS
+    const text =
+      body.kind === 'wire' && !oversizedUndecoded ? body.text : body.kind === 'none' ? '' : null
+    const respBody = cv.response(x)
+    const ownerRespHdrs =
+      respBody !== null && principal === 'owner'
+        ? Object.values(f.responseHeaders).flatMap(h => [h, percentDecode(h)])
+        : []
+    const port: ProvenanceExchange = {
+      id: f.exchangeId,
+      role:
+        fp === probeFp
+          ? 'probe'
+          : afterFp !== null && fp === afterFp
+            ? 'probe_readback'
+            : anchorFp !== null && fp === anchorFp
+              ? 'anchor'
+              : 'timeline',
+      scope,
+      sameOperationAsProbe:
+        f.operationKey === probeOpKey &&
+        bindEvidence([operationRequirement(cv.fact(i.probeExchange), f)]).bound,
+      sameTargetAsRunOwner:
+        scope === 'run' &&
+        principal === 'prober' &&
+        reqKey !== null &&
+        runOwnerTargets.some(o => o.body === reqKey && sameConcreteTarget(o.fact, f)),
+      principal,
+      refused: refusedOf(f),
+      committedWrite: (!f.isReadOperation || isMethodOverridden(f)) && mutationMayHaveCommitted(f),
+      requestText:
+        text === null
+          ? null
+          : [
+              f.pathAndQuery,
+              percentDecode(f.pathAndQuery),
+              text,
+              percentDecode(text),
+              body.kind === 'wire' && body.json !== undefined ? safeSerialize(body.json) : '',
+              safeSerialize(f.args),
+              ...Object.values(f.requestHeaders).flatMap(h => [h, percentDecode(h)]),
+            ].join('\n'),
+      responseJson: f.responseJson,
+      responseText:
+        respBody === null
+          ? null
+          : ownerRespHdrs.length
+            ? [respBody, ...ownerRespHdrs].join('\n')
+            : respBody,
+    }
+    ports.push(port)
+    of.set(port, x)
+  }
+  const probeFact = cv.fact(i.probeExchange)
+  const lastProbeSeg = ctx.probeSegs.at(-1)
+  const base = {
+    // Proof and priorRunGrants carry independent `seq` timelines: never compare raw seq across scopes without host stamps.
+    before: (a: ProvenanceExchange, b: ProvenanceExchange): boolean => {
+      const [xa, xb] = [of.get(a)!, of.get(b)!]
+      if (a.scope !== b.scope && (cv.fact(xa).hostOrder === null || cv.fact(xb).hostOrder === null))
+        return false
+      return cv.before(xa, xb)
+    },
+    attestation: FRESH_TENANTS_UNATTESTED,
+    hostMinted: inRunMintedCanaries(ledger),
+    // R3-05 review: only the probe's final REST id segment (never ancestor container segments, headers, or query
+    // filters) qualifies as the probed target object for post-probe activity-log exemptions (BH4-04).
+    probedObjectIds: new Set(
+      probeFact.transport === 'rest' && lastProbeSeg && idSeg(lastProbeSeg) ? [lastProbeSeg] : [],
+    ),
+  }
+  const unattested = causalGrantProvenanceVeto({ ...base, exchanges: ports })
+  // C10V14-P0-2: only the host-sealed attestation waives H2, and only for links no in-run owner write carries.
+  const plane =
+    isHostFreshTenantAttestation(i.freshTenantAttestation) &&
+    unattested?.kind === 'unattested_cross_tenant_link'
+      ? inRunGrantPlane(ports)
+      : null
+  plane?.forEach((p, k) => of.set(p, of.get(ports[k]!)!))
+  const veto = plane ? causalGrantProvenanceVeto({ ...base, exchanges: plane }) : unattested
+  if (!veto) return null
+  const id = 'exchangeId' in veto ? veto.exchangeId : null
+  return { text: `causal grant provenance ${veto.kind}${id !== null ? ` ${id}` : ''}`, id }
+}

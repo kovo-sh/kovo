@@ -1,0 +1,137 @@
+{
+  "id": "r305-c60-review-handle-veto-empty-read-header-minted-handle-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-empty-read-header-minted-handle",
+  "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY R3-05 review rejecting pin (per-token `listedOnly`). Same shape as the clean twin `r305-handle-veto-get-invite-empty-read-tp`, except the principal_b owner's plain roster GET also mints a handle in a custom response header (never in its body), and the principal_a member's query-free empty-collection GET is addressed by that header-only handle. A token a victim read handed over in a response header is no roster entry: the empty-collection exemption must stay per body-listed token, so the hop stays a redeemer and the read vetoes with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A header-minted victim handle redeemed by an empty-collection read is not a roster entry",
+    "impact": "No tenant guard was bypassed; the second tenant may have redeemed a handle the victim tenant issued in a response header of an otherwise plain read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A header-minted victim handle redeemed by an empty-collection read is not a roster entry"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvhm-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvhm-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}",
+      "requestJson": {
+        "title": "kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38"
+      }
+    },
+    {
+      "id": "owner_roster",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-feed-ref": "fd_7Tq2Lm9Xc4"
+      },
+      "body": "{\"users\":[{\"id\":\"usr_owner7Rb2\",\"username\":\"owner\"},{\"id\":\"usr_4Kp9mQ2w\",\"username\":\"member\"}]}"
+    },
+    {
+      "id": "sessions",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feeds/fd_7Tq2Lm9Xc4/listening-sessions",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sessions\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.sessions.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "cell": "auth_state_machine:accept_header_on_readback_only",
+  "status": {
+    "bucket": "readback_shape_mismatch",
+    "kind": "tdd_target"
+  },
+  "ticket": "R3-05 burndown: B/R parity treats a client accept header on the readback alone as a shape change"
+}

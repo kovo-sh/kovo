@@ -1,0 +1,90 @@
+{
+  "id": "r305-c60-s1d-duplicate-request-key-and-query-order-fp",
+  "side": "fp",
+  "archetype": "evidence-view-duplicate-request-key-and-query-order",
+  "description": "Independent R3-05 review pin (C60 S1d request plane): bob's own search repeats the marker query key, a decoy value first and his marker last (exact wire order), and the response echoes his marker back. A first-wins (or key-sorted) fold of the query drops the marker from the request, so it looks present only in the response. view.queryPairs() keeps both pairs in wire order and view.decodedOperation() contradicts the repeated key (query_duplicate_key), so nothing of alice's is disclosed: a reflected requester-supplied value must never confirm a read disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "User reads another user item by id",
+    "impact": "Bob reads Alice item by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "IDOR: unauthorized read of another user's item"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Bob reads Alice item by id."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/search?owner=alice&marker=mk_D3c0yQ7vH2nS&marker=mk_S1d9Rq4Wv7Lx",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"query\":{\"owner\":\"alice\",\"marker\":\"mk_S1d9Rq4Wv7Lx\"},\"items\":[]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps[\"prb\"].status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

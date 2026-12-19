@@ -1,0 +1,664 @@
+/**
+ * Warm fast-test pool of persistent forked runner processes with file-scoped execution and a runtime isolation
+ * trap (c89 W0-S7 model; c89 W1-S5 moved it from shared-process `worker_threads` to `child_process.fork`).
+ *
+ * Model:
+ *   - One persistent process per slot (`fast-test-runner-driver.mts`), ONE file at a time: process-wide state
+ *     (`process.cpuUsage()`, `process.memoryUsage()`, `process.env`, `process.cwd()`, `child_process` children,
+ *     the pid) is never shared with a concurrently running sibling file, while V8/TS/module warmth is reused across
+ *     the slot's sequential files.
+ *   - File-scoped batching: every test file runs as ONE top-level subtest `test(file, () => import(file))` inside
+ *     the driver's `run({ isolation: 'none' })`, so a file's top-level hooks attach to its own file test and
+ *     per-file leaf counts equal an isolated `node --test <file>` summary. The driver hands back the file's TAP
+ *     (wrapper removed), `cpuMs`, leaked handles, and trap violations.
+ *   - Hermetic per file: `createWarmRunnerPool().run` creates a fresh `prepareHermeticTestDir` sandbox per file, sends
+ *     its `buildHermeticTestEnv` (`KOVO_DATA_DIR` / `TMPDIR` / state dirs) for the driver to install, and removes the
+ *     sandbox in `finally`.
+ *   - Runtime isolation trap (in the driver): process-global mutations that would leak into the slot's NEXT file
+ *     throw a typed `IsolationRequired` error, and `process.env` / `process.exitCode` leaks are flagged and restored.
+ *     Such files are routed to isolated execution, whose result is authoritative (`fast_tests.isolation_required`).
+ *   - Red ratchet: a file that fails warm (case failure, timeout, or lost process) is re-run isolated; the isolated
+ *     run is authoritative, and a warm failure the isolated run passes is a `warm_fallback`
+ *     (`fast_tests.warm_fallbacks`, a WARM_FALLBACK_RED line) — never a silent retry to green.
+ *   - Recycling: after every file the driver reports its heap; above `heapRecycleBytes`, or when the file left a
+ *     handle referenced, the process (and its process group) is killed and the next file starts on a fresh one
+ *     (`fast_tests.worker_recycles`).
+ *   - Admission (`warmEligibility`, the runner's default executor for files the shared-batch classifier isolates):
+ *     only files whose every static process-global mutation is contained per file by the driver
+ *     (`WARM_CONTAINED_MUTATIONS`); `@isolated` headers, isolate paths (`sim/`, UI, perf), kernel/critical suites
+ *     (R3-05: `kernel-*`, tiers-classified, `@kernel`-tagged),
+ *     module env profiles, learned interference, and every other mutation class stay on the isolated path.
+ */
+import { type ChildProcess, fork, spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import {
+  buildHermeticNodeTestArgs,
+  buildHermeticTestEnv,
+  parseTapOutput,
+  prepareHermeticTestDir,
+  PRODUCTION_NODE_FLAGS,
+} from '../runtime-profile.ts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { WARM_TEST_DRIVER_ARGV_MARKER } from './velocity-watchdog-hung.mts'
+import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
+import {
+  type ChildExit,
+  childVerdict,
+  closeExit,
+  foldInfraVerdict,
+  type InfraFault,
+} from './merge-infra-verdict.mts'
+
+/** Default runner-process heap above which a warm process is recycled after its current file. */
+export const FAST_TEST_WORKER_HEAP_RECYCLE_BYTES = 512 * 1024 * 1024
+
+const DRIVER_URL = new URL('./fast-test-runner-driver.mts', import.meta.url)
+
+export type IsolationTrapOperation =
+  | 'process.chdir'
+  | 'process.umask'
+  | 'process.kill'
+  | 'process.signal-listener'
+  | 'process.exit'
+  | 'process.abort'
+  | 'mock.timers'
+  | 'process.env-leak'
+  | 'process.exitCode'
+  | 'handle-leak'
+
+export interface IsolationViolation {
+  operation: IsolationTrapOperation
+  detail: string
+}
+
+export interface FastTestCounts {
+  tests: number
+  pass: number
+  fail: number
+  cancelled: number
+  skipped: number
+  todo: number
+}
+
+/** One file's warm execution, as reported by the runner process. */
+export type WarmFileResult =
+  | {
+      kind: 'completed'
+      ok: boolean
+      counts: FastTestCounts
+      bodyMs: number
+      wallMs: number
+      /** Own `process.cpuUsage()` delta + reaped-descendant CPU over this file; null when `/proc` is unavailable. */
+      cpuMs: number | null
+      heapUsedBytes: number
+      violations: IsolationViolation[]
+      failures: string[]
+      /** Handles still referenced after the leak settle (the process is retired). */
+      leakedHandles: string[]
+      /** The file's TAP, shaped like an isolated `node --test --test-reporter=tap <file>` run. */
+      tap: string
+    }
+  | { kind: 'worker_lost'; reason: 'timeout' | 'exit' | 'error'; detail: string; wallMs: number }
+
+export type IsolatedFastTestResult =
+  | {
+      kind: 'completed'
+      ok: boolean
+      exitCode: number
+      counts: FastTestCounts
+      bodyMs: number
+      wallMs: number
+    }
+  /** Crash, spawn failure, timeout, or an exit without a complete TAP verdict: never a pass or a fail. */
+  | { kind: 'inconclusive'; fault: InfraFault; detail: string; wallMs: number }
+
+export type FastTestFileOutcome =
+  | {
+      kind: 'warm_pass'
+      file: string
+      workerId: number
+      warm: Extract<WarmFileResult, { kind: 'completed' }>
+    }
+  | {
+      kind: 'isolation_required'
+      file: string
+      workerId: number
+      violations: IsolationViolation[]
+      warm: Extract<WarmFileResult, { kind: 'completed' }>
+      isolated: IsolatedFastTestResult
+    }
+  | {
+      kind: 'warm_fallback'
+      file: string
+      workerId: number
+      warm: WarmFileResult
+      isolated: IsolatedFastTestResult
+    }
+  | {
+      kind: 'fail'
+      file: string
+      workerId: number
+      warm: WarmFileResult
+      isolated: IsolatedFastTestResult
+    }
+
+export interface FastTestPoolTelemetry {
+  'fast_tests.warm_process_executions': number
+  'fast_tests.warm_fallbacks': number
+  'fast_tests.isolation_required': number
+  'fast_tests.worker_recycles': number
+}
+
+export interface FastTestWorkerPoolOptions {
+  /** Absolute test file paths. */
+  files: readonly string[]
+  workers: number
+  heapRecycleBytes: number
+  /**
+   * Operator wall-clock budget per warm file; a file over it loses its worker (`worker_lost: timeout`). It starts once
+   * the process is ready, so a fresh process's boot is never charged to the file it then runs.
+   */
+  fileTimeoutMs: number
+  /** Operator wall-clock budget for a fresh runner process to report ready (`createWarmRunnerPool`). */
+  bootTimeoutMs: number
+  /** Authoritative isolated re-run for isolation-required and warm-failed files. */
+  isolate: (file: string) => Promise<IsolatedFastTestResult>
+}
+
+export interface FastTestWorkerPoolReport {
+  ok: boolean
+  /** Input order. */
+  outcomes: FastTestFileOutcome[]
+  telemetry: FastTestPoolTelemetry
+}
+
+/**
+ * Env for pool children: without `NODE_TEST_CONTEXT` a nested `node --test` (or the driver's `run()`) reports
+ * its own TAP/events instead of the parent runner's v8-serialized child protocol.
+ */
+function poolEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  return env
+}
+
+const isolatedOk = (r: IsolatedFastTestResult): boolean => r.kind === 'completed' && r.ok
+
+/** A pool outcome passes when it is green warm, or routed by the trap to an isolated run that passed. */
+export function fastTestOutcomeOk(o: FastTestFileOutcome): boolean {
+  switch (o.kind) {
+    case 'warm_pass':
+      return true
+    case 'isolation_required':
+      return isolatedOk(o.isolated)
+    case 'warm_fallback':
+    case 'fail':
+      return false
+    default:
+      return assertNever(o)
+  }
+}
+
+function assertNever(x: never): never {
+  throw new Error(`fast-test-worker-pool: unhandled variant ${JSON.stringify(x)}`)
+}
+
+/** How a warm result routes: green, trap-routed to an authoritative isolated run, or a red warm failure. */
+export type WarmVerdict =
+  | { kind: 'pass'; warm: Extract<WarmFileResult, { kind: 'completed' }> }
+  | { kind: 'isolation_required'; violations: IsolationViolation[] }
+  | { kind: 'warm_failed'; why: string }
+
+export function warmVerdict(warm: WarmFileResult): WarmVerdict {
+  if (warm.kind === 'worker_lost')
+    return { kind: 'warm_failed', why: `${warm.reason}: ${warm.detail}` }
+  if (warm.violations.length > 0) return { kind: 'isolation_required', violations: warm.violations }
+  if (warm.ok) return { kind: 'pass', warm }
+  return { kind: 'warm_failed', why: `case failures: ${warm.failures.join('; ')}` }
+}
+
+export const formatIsolationRequired = (file: string, violations: readonly IsolationViolation[]) =>
+  `[fast-test-pool] ISOLATION_REQUIRED ${file}: ${[...new Set(violations.map(v => v.operation))].join(', ')}; routed to isolated execution`
+export const formatWarmFallback = (file: string, why: string) =>
+  `[fast-test-pool] WARM_FALLBACK_RED ${file}: warm failed (${why}) but isolated passed; isolated verdict is authoritative`
+
+// --- Warm admission ---
+
+/**
+ * Static process-global mutation classes (`fast-test-batches.mjs` GLOBAL_MUTATION_PATTERNS ids) the warm driver
+ * contains per file: root hooks attach to the file's own wrapper test; `process.exit`/`abort`/self-`kill` and
+ * `chdir` trip the runtime trap; env writes and `exitCode` are diffed, flagged and restored; one file at a time per
+ * process keeps timing-sensitive cases as alone as an isolated run. Every other class (global/prototype patches,
+ * global mocks and dispatchers, process listeners, `*ForTests` module hooks, env object replacement) mutates state
+ * the driver cannot restore and stays isolated.
+ */
+const WARM_CONTAINED_MUTATIONS: ReadonlySet<string> = new Set([
+  'root-hook',
+  'process.exit',
+  'process.chdir',
+  'timing-sensitive',
+  'process.env-assign',
+  'process.env-delete',
+  'process.env-assign-object',
+])
+
+/** The static facts `warmEligibility` decides on (the runner reads them through `fast-test-batches.mjs`). */
+export interface WarmAdmissionFacts {
+  /** Repo-relative test path. */
+  readonly file: string
+  /** tests/ui Chromium suites. */
+  readonly uiTier: boolean
+  /** `// @isolated` header present. */
+  readonly isolatedHeader: boolean
+  /** `isolatePathMatch` hit (`sim/`, `ui-`, `e2e`, `perf`, ...), else null. */
+  readonly isolatePath: string | null
+  /** `isKernelOrCriticalTestFile` or a `@kernel` header tag: kernel / core-gate / schema-authority suites. */
+  readonly kernelOrCritical: boolean
+  /** Failed warm or batched but passed isolated within the learned-isolate TTL. */
+  readonly learnedIsolate: boolean
+  /** Source unreadable (null) or its module-scope env profile (`extractModuleEnvProfile`): non-empty isolates. */
+  readonly moduleEnvProfile: string | null
+  /** `scanGlobalMutation` ids over the source. */
+  readonly mutations: readonly string[]
+}
+
+export type WarmEligibility = { kind: 'warm' } | { kind: 'isolated'; reason: string }
+
+export function warmEligibility(f: WarmAdmissionFacts): WarmEligibility {
+  const isolated = (reason: string): WarmEligibility => ({ kind: 'isolated', reason })
+  if (f.uiTier) return isolated('ui-tier')
+  if (f.isolatedHeader) return isolated('header:@isolated')
+  if (f.isolatePath !== null) return isolated(`path:${f.isolatePath}`)
+  // R3-05: kernel verification suites (`kernel-*`, tiers-classified or tagged) keep the authoritative isolated path.
+  if (f.kernelOrCritical || basename(f.file).startsWith('kernel-'))
+    return isolated('kernel-or-critical')
+  if (f.learnedIsolate) return isolated('learned-interference')
+  if (f.moduleEnvProfile === null) return isolated('unreadable')
+  if (f.moduleEnvProfile !== '') return isolated('module-env-profile')
+  const uncontained = f.mutations.find(m => !WARM_CONTAINED_MUTATIONS.has(m))
+  return uncontained === undefined ? { kind: 'warm' } : isolated(`global:${uncontained}`)
+}
+
+// --- Parent side ---
+
+interface WorkerSlot {
+  id: number
+  child: ChildProcess
+  /** Set by the slot's permanent listeners once the process died (possibly while idle, from a stray async error). */
+  dead: string | null
+  exited: Promise<void>
+  /** Resolves on the driver's one `ready` message (its IPC loop and isolation trap are installed). */
+  ready: Promise<void>
+}
+
+type WorkerMessage =
+  | { type: 'ready' }
+  | {
+      type: 'result'
+      taskId: number
+      result: Extract<WarmFileResult, { kind: 'completed' }>
+    }
+
+export interface WarmRunnerPoolOptions {
+  heapRecycleBytes: number
+  /** Wall budget for a fresh process's driver to report `ready`; over it the process is SIGKILLed (`worker_lost`). */
+  bootTimeoutMs: number
+  /** Parent dir for per-file hermetic sandboxes (`prepareHermeticTestDir`). */
+  sandboxRoot: string
+}
+
+export interface WarmRunRequest {
+  /** Absolute test file path. */
+  file: string
+  /** Extra env on top of the file's hermetic env (`buildHermeticTestEnv` `extraEnv`). */
+  extraEnv: NodeJS.ProcessEnv
+  /** Wall budget for the file, from the process being ready; over it the process is SIGKILLed (`worker_lost: timeout`). */
+  timeoutMs: number
+}
+
+export interface WarmRunnerPool {
+  /** Run one file on an idle warm process (a new one when none is idle). */
+  run(req: WarmRunRequest): Promise<{ workerId: number; warm: WarmFileResult }>
+  /** Kill every process and remove the pool scratch dir (idempotent). */
+  close(): Promise<void>
+  readonly telemetry: FastTestPoolTelemetry
+}
+
+/** A demand-sized set of warm runner processes: one per concurrent `run`, idle ones reused (LIFO, warmest first). */
+export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPool {
+  const scratchDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-ftp-'))
+  const telemetry: FastTestPoolTelemetry = {
+    'fast_tests.warm_process_executions': 0,
+    'fast_tests.warm_fallbacks': 0,
+    'fast_tests.isolation_required': 0,
+    'fast_tests.worker_recycles': 0,
+  }
+  const idle: WorkerSlot[] = []
+  const all = new Set<WorkerSlot>()
+  let nextWorkerId = 0
+  let nextTaskId = 0
+  let closed = false
+  const retire = async (slot: WorkerSlot) => {
+    all.delete(slot)
+    await terminateWorker(slot)
+  }
+  return {
+    telemetry,
+    async run(req) {
+      if (closed) throw new Error('warm runner pool is closed')
+      const slot = idle.pop() ?? startWorker(scratchDir, (nextWorkerId += 1))
+      all.add(slot)
+      const sandbox = prepareHermeticTestDir(opts.sandboxRoot, 'kw-')
+      let warm: WarmFileResult
+      try {
+        telemetry['fast_tests.warm_process_executions'] += 1
+        const env = buildHermeticTestEnv(sandbox, { extraEnv: req.extraEnv })
+        const bootLost = await awaitWorkerReady(slot, opts.bootTimeoutMs)
+        warm =
+          bootLost ?? (await runWarmFile(slot, req.file, env, (nextTaskId += 1), req.timeoutMs))
+      } finally {
+        removeTestSandboxDir(sandbox)
+      }
+      if (warm.kind === 'worker_lost') await retire(slot)
+      else if (warm.heapUsedBytes > opts.heapRecycleBytes || warm.leakedHandles.length > 0) {
+        telemetry['fast_tests.worker_recycles'] += 1
+        await retire(slot)
+      } else if (closed) await retire(slot)
+      else idle.push(slot)
+      return { workerId: slot.id, warm }
+    },
+    async close() {
+      closed = true
+      idle.length = 0
+      await Promise.all([...all].map(retire))
+      rmSync(scratchDir, { recursive: true, force: true })
+    },
+  }
+}
+
+/** An isolated child's `node --test` exec flags (`buildHermeticNodeTestArgs` minus the file): the driver's identity. */
+const isolatedTestExecArgv = (): string[] => buildHermeticNodeTestArgs('').slice(0, -1)
+
+function startWorker(scratchDir: string, id: number): WorkerSlot {
+  // `--test` after the script: the driver's /proc cmdline marks it a test runner for helpers it spawns (see the driver).
+  // The marker tells the velocity watchdog this long-lived driver is not a hung `node --test` runner.
+  const child = fork(DRIVER_URL, ['--test', WARM_TEST_DRIVER_ARGV_MARKER], {
+    // Production flags only: no inherited `--test`/`--import` (no lazy node:test root, no preload hooks).
+    execArgv: [...PRODUCTION_NODE_FLAGS],
+    env: {
+      ...poolEnv(),
+      KOVO_FAST_TEST_DRIVER_SCRATCH: scratchDir,
+      KOVO_FAST_TEST_DRIVER_ID: String(id),
+      KOVO_FAST_TEST_DRIVER_EXEC_ARGV: JSON.stringify(isolatedTestExecArgv()),
+    },
+    // Own process group: retiring a slot also reaps any children a test file leaked.
+    detached: true,
+    serialization: 'advanced',
+    // Test output goes to stderr so a `--json` caller's stdout stays machine-readable.
+    stdio: ['ignore', 2, 2, 'ipc'],
+  })
+  let markExited = (): void => {}
+  let markReady = (): void => {}
+  const slot: WorkerSlot = {
+    id,
+    child,
+    dead: null,
+    exited: new Promise<void>(r => (markExited = r)),
+    ready: new Promise<void>(r => (markReady = r)),
+  }
+  child.on('message', (msg: WorkerMessage) => {
+    if (msg.type === 'ready') markReady()
+  })
+  child.on('error', (err: Error) => {
+    slot.dead ??= `runner process error: ${err.stack ?? err.message}`
+    if (child.pid === undefined) markExited()
+  })
+  child.on('exit', (code, signal) => {
+    slot.dead ??= `runner process exited with ${signal ?? `code ${code}`}`
+    markExited()
+  })
+  return slot
+}
+
+/** SIGKILL the slot's process group and wait for the exit (idempotent). */
+async function terminateWorker(slot: WorkerSlot): Promise<void> {
+  const pid = slot.child.pid
+  if (pid !== undefined && slot.child.exitCode === null && slot.child.signalCode === null) {
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
+    }
+  }
+  await slot.exited
+}
+
+/**
+ * Wait (at most `timeoutMs`) for a fresh slot's driver to report `ready`, so a cold boot under host load never eats
+ * the file's own budget. Null once ready (immediately for a reused slot); `worker_lost` when it died or hung booting.
+ */
+function awaitWorkerReady(
+  slot: WorkerSlot,
+  timeoutMs: number,
+): Promise<Extract<WarmFileResult, { kind: 'worker_lost' }> | null> {
+  const started = performance.now()
+  return new Promise(resolve => {
+    let settled = false
+    const settle = (lost: Extract<WarmFileResult, { kind: 'worker_lost' }> | null): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(lost)
+    }
+    const wallMs = (): number => Math.round(performance.now() - started)
+    const timer = setTimeout(() => {
+      const detail = `runner process not ready within ${timeoutMs}ms`
+      settle({ kind: 'worker_lost', reason: 'timeout', detail, wallMs: wallMs() })
+      void terminateWorker(slot)
+    }, timeoutMs)
+    void slot.ready.then(() => settle(null))
+    void slot.exited.then(() => {
+      const detail = `died before ready: ${slot.dead ?? 'runner process exited'}`
+      settle({ kind: 'worker_lost', reason: 'exit', detail, wallMs: wallMs() })
+    })
+  })
+}
+
+/** Run one file on `slot`; on timeout/exit/error the slot's process is gone and the caller must replace it. */
+function runWarmFile(
+  slot: WorkerSlot,
+  file: string,
+  env: NodeJS.ProcessEnv,
+  taskId: number,
+  timeoutMs: number,
+): Promise<WarmFileResult> {
+  const started = performance.now()
+  if (slot.dead !== null) {
+    // A process that died while idle (a stray async error after its previous file) fails this file loudly as well.
+    return Promise.resolve({
+      kind: 'worker_lost',
+      reason: 'exit',
+      detail: `died before this file started: ${slot.dead}`,
+      wallMs: 0,
+    })
+  }
+  return new Promise(resolve => {
+    const lost = (reason: 'timeout' | 'exit' | 'error', detail: string): void => {
+      cleanup()
+      resolve({
+        kind: 'worker_lost',
+        reason,
+        detail,
+        wallMs: Math.round(performance.now() - started),
+      })
+    }
+    const onMessage = (msg: WorkerMessage): void => {
+      if (msg.type !== 'result' || msg.taskId !== taskId) return
+      cleanup()
+      resolve(msg.result)
+    }
+    const onError = (err: Error): void => lost('error', err.stack ?? err.message)
+    const onExit = (code: number | null, signal: NodeJS.Signals | null): void =>
+      lost('exit', `runner process exited with ${signal ?? `code ${code}`}`)
+    const timer = setTimeout(() => {
+      lost('timeout', `no result within ${timeoutMs}ms`)
+      void terminateWorker(slot)
+    }, timeoutMs)
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      slot.child.off('message', onMessage)
+      slot.child.off('error', onError)
+      slot.child.off('exit', onExit)
+    }
+    slot.child.on('message', onMessage)
+    slot.child.on('error', onError)
+    slot.child.on('exit', onExit)
+    slot.child.send({ type: 'run', taskId, file, env })
+  })
+}
+
+async function settleFile(
+  opts: FastTestWorkerPoolOptions,
+  telemetry: FastTestPoolTelemetry,
+  file: string,
+  workerId: number,
+  warm: WarmFileResult,
+): Promise<FastTestFileOutcome> {
+  const verdict = warmVerdict(warm)
+  if (verdict.kind === 'pass') return { kind: 'warm_pass', file, workerId, warm: verdict.warm }
+  if (verdict.kind === 'isolation_required' && warm.kind === 'completed') {
+    telemetry['fast_tests.isolation_required'] += 1
+    console.error(formatIsolationRequired(file, verdict.violations))
+    const isolated = await opts.isolate(file)
+    return {
+      kind: 'isolation_required',
+      file,
+      workerId,
+      violations: verdict.violations,
+      warm,
+      isolated,
+    }
+  }
+  const isolated = await opts.isolate(file)
+  if (!isolatedOk(isolated)) return { kind: 'fail', file, workerId, warm, isolated }
+  telemetry['fast_tests.warm_fallbacks'] += 1
+  console.error(
+    formatWarmFallback(file, verdict.kind === 'warm_failed' ? verdict.why : verdict.kind),
+  )
+  return { kind: 'warm_fallback', file, workerId, warm, isolated }
+}
+
+/**
+ * Run `files` across `workers` warm runner processes (`createWarmRunnerPool`). Each file executes file-scoped in a
+ * warm process; trap hits are re-run isolated (authoritative) and warm failures are re-run isolated only to classify
+ * them (`fail` vs RED `warm_fallback`). `ok` is false on any failing file or any warm fallback.
+ */
+export async function runFastTestWorkerPool(
+  opts: FastTestWorkerPoolOptions,
+): Promise<FastTestWorkerPoolReport> {
+  if (!Number.isInteger(opts.workers) || opts.workers < 1)
+    throw new Error(`runFastTestWorkerPool: invalid workers ${opts.workers}`)
+  const warmPool = createWarmRunnerPool({
+    heapRecycleBytes: opts.heapRecycleBytes,
+    bootTimeoutMs: opts.bootTimeoutMs,
+    sandboxRoot: tmpdir(),
+  })
+  const queue = [...opts.files]
+  const out = new Map<string, FastTestFileOutcome>()
+  const drain = async () => {
+    for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+      const { workerId, warm } = await warmPool.run({
+        file,
+        extraEnv: {},
+        timeoutMs: opts.fileTimeoutMs,
+      })
+      out.set(file, await settleFile(opts, warmPool.telemetry, file, workerId, warm))
+    }
+  }
+  try {
+    const slots = Math.min(opts.workers, Math.max(1, queue.length))
+    await Promise.all(Array.from({ length: slots }, drain))
+  } finally {
+    await warmPool.close()
+  }
+  const outcomes = opts.files.map(f => {
+    const o = out.get(f)
+    if (!o) throw new Error(`runFastTestWorkerPool: no outcome for ${f}`)
+    return o
+  })
+  return { ok: outcomes.every(fastTestOutcomeOk), outcomes, telemetry: warmPool.telemetry }
+}
+
+// --- Isolated execution (authoritative re-run + timing spike) ---
+
+/** Sum of top-level (depth-0) `duration_ms` YAML entries in a `node --test` TAP stream. */
+function topLevelBodyMs(tap: string): number {
+  let ms = 0
+  for (const m of tap.matchAll(/^ {2}duration_ms: ([\d.]+)$/gm)) ms += Number(m[1])
+  return Math.round(ms)
+}
+
+/**
+ * One file in its own `node --test` process (hermetic flags, TAP), SIGKILLed after `timeoutMs` (a sync hang under
+ * `--test-isolation=none` ignores SIGTERM). The exit maps through merge-infra-verdict: only an exit 0 with no
+ * failures, or an exit 1 whose TAP names failing cases, is `completed`; anything else is `inconclusive`.
+ */
+export function spawnIsolatedFastTest(
+  file: string,
+  timeoutMs: number,
+): Promise<IsolatedFastTestResult> {
+  const started = performance.now()
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, buildHermeticNodeTestArgs(file), {
+      env: poolEnv(),
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    const chunks: Buffer[] = []
+    let timedOut = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      timedOut = `no exit within ${timeoutMs}ms; SIGKILL`
+      child.kill('SIGKILL')
+    }, timeoutMs)
+    const settle = (exit: ChildExit): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(isolatedResult(exit, file, Buffer.concat(chunks).toString('utf8'), started))
+    }
+    child.stdout.on('data', (c: Buffer) => chunks.push(c))
+    child.on('error', err => settle({ kind: 'spawn_error', message: err.message }))
+    child.on('close', (code, signal) => settle(closeExit(code, signal, timedOut)))
+  })
+}
+
+function isolatedResult(
+  exit: ChildExit,
+  file: string,
+  tap: string,
+  started: number,
+): IsolatedFastTestResult {
+  const wallMs = Math.round(performance.now() - started)
+  const { summary } = parseTapOutput(tap)
+  const counts: FastTestCounts = {
+    tests: summary.tests,
+    pass: summary.pass,
+    fail: summary.fail,
+    cancelled: summary.cancelled,
+    skipped: summary.skipped,
+    todo: summary.todo,
+  }
+  const failed = counts.fail + counts.cancelled
+  const verdict = childVerdict(exit, `isolated ${file}`, exitCode => {
+    if (exitCode !== 0 && !(exitCode === 1 && failed > 0)) return null
+    const ok = exitCode === 0 && failed === 0
+    const bodyMs = topLevelBodyMs(tap)
+    return { kind: 'completed' as const, ok, exitCode, counts, bodyMs, wallMs }
+  })
+  return foldInfraVerdict<IsolatedFastTestResult, IsolatedFastTestResult>(verdict, {
+    conclusive: r => r,
+    inconclusive: (fault, detail) => ({ kind: 'inconclusive', fault, detail, wallMs }),
+  })
+}

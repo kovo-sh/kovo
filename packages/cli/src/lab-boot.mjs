@@ -1,0 +1,719 @@
+// `kovo lab boot` / `kovo lab down`: the host CLI boots the agent-written `<repo>/.kovo/lab.compose.yml` on the user's
+// sandbox engine (rootless Docker, the `kovo` WSL distro, Colima) and Kovo only tests it. The server's own LabRunner
+// stays refused behind docker-proxy; nothing here loosens that.
+//
+//   validate  `docker compose config --format json`, then the fail-closed policy (`lab-compose-policy.mjs`)
+//   build     `docker compose build <service>` per built service (failures carry that service's build log)
+//   start     `docker compose up -d --wait` in the lab's own project network
+//   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
+//   health    attach the Kovo server to the entry service's network (no alias), give the entry service a lab-unique
+//             alias through a compose override on stdin, and probe the origin from inside the Kovo server
+//   register  create/update the local-lab Kovo project (origin approved as its seed) and copy the code read-only
+//             into `/data/repos/<projectId>/local/<repo>` with `docker cp -a -`
+//
+// Lab compose runs with a minimal process env (what the engine CLI needs) plus the repo's own `.env.example` / `.env`
+// as `--env-file`s, so `${VAR}` in the lab file can never pull a host secret into the app.
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
+import { writeFileDurable } from './durable-write.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { chooseLabEntry, labComposeViolations } from './lab-compose-policy.mjs'
+import {
+  boundedLogTail,
+  consentedKovoContainer,
+  containerNetworks,
+  diagnoseReach,
+  joinNetwork,
+  kovoContainer,
+  lastLine,
+  LAB_BOOT_LOG_TAIL_LINES,
+  output,
+  probeOrigin,
+  PROJECT_LABEL,
+} from './lab-network.mjs'
+import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { RpcError, rpcCall } from './rpc.mjs'
+import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
+
+export {
+  boundedLogTail,
+  LAB_BOOT_LOG_TAIL_LINES,
+  LAB_PROBE_ATTEMPT_TIMEOUT_MS,
+  LAB_PROBE_PAUSE_MS,
+} from './lab-network.mjs'
+/** Default agent-written compose file, relative to the repo. */
+export const LAB_COMPOSE_FILE = join('.kovo', 'lab.compose.yml')
+/**
+ * Mirror of a registered server budget (`src/server/run-safety-budgets.ts`), pinned equal by
+ * `tests/cli-lab-boot.test.ts`: LAB_BOOT_WAIT_MS = LAB_COLD_BOOT_DISCOVERY_MAX_MS (one wall clock for start + HTTP
+ * health). The log tail and probe mirrors live in `lab-network.mjs`.
+ */
+export const LAB_BOOT_WAIT_MS = 300_000
+/** Compose project name prefix of every CLI-booted lab (`kovo lab down` and `kovo uninstall` only touch these). */
+export const LAB_PROJECT_PREFIX = 'kovo-lab-'
+/** Label marking a lab project's port relay containers on the Kovo VM (`lab-vm.mjs`); `labDown` removes them too. */
+export const RELAY_LABEL = 'sh.kovo.lab-relay'
+/** Server data volume layout read by white-box runs: `<KOVO_DATA_DIR>/repos/<projectId>/<owner>/<repo>`. */
+const SERVER_REPOS_DIR = '/data/repos'
+const REPO_OWNER_DIR = 'local'
+/** Repo env files lab-file variables come from, lowest precedence first. */
+const LAB_ENV_FILES = ['.env.example', '.env']
+/** Host variables the engine CLI and the runtime adapter need (matched case-insensitively for Windows). */
+const LAB_HOST_ENV = new Set([
+  'PATH',
+  'HOME',
+  'DOCKER_HOST',
+  'DOCKER_CONTEXT',
+  'DOCKER_CONFIG',
+  'DOCKER_CERT_PATH',
+  'DOCKER_TLS_VERIFY',
+  'XDG_RUNTIME_DIR',
+  'SYSTEMROOT',
+  'WINDIR',
+  'USERPROFILE',
+  'LOCALAPPDATA',
+  'APPDATA',
+  'TEMP',
+  'TMP',
+  'PATHEXT',
+  'COMSPEC',
+])
+const HOSTNAME_MAX = 63
+/** `compose up` arguments shared by boot and restore: detached, waiting for health on the boot wall clock. */
+export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout', String(LAB_BOOT_WAIT_MS / 1000)])
+/**
+ * @typedef {import('./lab-network.mjs').RunResult} RunResult
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {'validate' | 'build' | 'start' | 'health' | 'register'} LabBootStage
+ * @typedef {'compose_file' | 'kovo'} LabBootFixBy who can fix a failure: the agent (edit the lab compose file and
+ *   retry) or Kovo's own stack (editing the compose file cannot help)
+ * @typedef {{ name: string, healthy: boolean }} LabService
+ * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
+ * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
+ * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[] }
+ *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
+ *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string }
+ * } LabBootResult
+ * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
+ * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
+ *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
+ * @typedef {{ label: string, step: number, total: number | null }} LabProgress one human-readable boot stage
+ * @typedef {{
+ *   repo: string, labRoot: string, composeFile: string, service: string | null, port: number | null,
+ *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
+ *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null,
+ * }} LabBootInput `repo` is the host path; `labRoot` is the same repo as the engine sees it (the distro copy on
+ *   the `kovo` WSL distro); `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
+ *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
+ *   project setup already registered for this repo (reused when the lab record is gone), null when none
+ * @typedef {{ args: string[], override: string, service: string, network: string, alias: string }} LabRestoreSpec
+ *   how to bring the booted lab back with `compose up -d` (engine-view compose args + the alias override)
+ * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[] }} LabRecord
+ *   `hostPorts`: the lab ports forwarded from host 127.0.0.1 on the Kovo VM (`recordLabHostPorts`); a fresh boot
+ *   clears them until its ports are published again
+ * @typedef {{ cwd: string, now: () => number, sleep: (ms: number) => Promise<void>,
+ *   runner: (command: string, args: string[], options?: object) => Promise<RunResult> }} LabCtx
+ * @typedef {{ kind: 'down', project: string, removed: string[] } | { kind: 'failed', project: string, reason: string }} LabDownResult
+ */
+
+/** Attempts of one lab RPC while the server does not answer (1 s, 2 s, ... apart: about 45 s in all). */
+const LAB_RPC_ATTEMPTS = 10
+/** Transport errors of a server that is restarting (a Kovo VM port forward accepts, then resets). */
+const RESTARTING = new Set(['ECONNRESET', 'ECONNREFUSED'])
+
+/**
+ * Bind {@link rpcCall} to the local Kovo server for a lab boot. Enabling local labs restarts the server, so a call
+ * that hits the restart (connection reset or refused) is retried. A session gate 401 means `session.json` belongs to
+ * another server (e.g. after switching engines): `remint` replaces it from the running server and the call is
+ * retried once. Every other failure throws as is.
+ * @param {{ sleep: (ms: number) => Promise<void> }} ctx CLI context (`createContext`)
+ * @param {{ connect: () => object, remint: () => Promise<void> }} port `connect`: the current connection (read again
+ *   after a re-mint)
+ * @returns {LabRpc}
+ */
+export function connectedLabRpc(ctx, { connect, remint }) {
+  return async (name, data) => {
+    let reminted = false
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await rpcCall(ctx, connect(), name, data)
+      } catch (error) {
+        if (!(error instanceof RpcError)) throw error
+        const { failure } = error
+        if (failure.kind === 'gate' && failure.status === 401 && !reminted) {
+          reminted = true
+          await remint()
+        } else if (failure.kind === 'unreachable' && RESTARTING.has(failure.code) && attempt < LAB_RPC_ATTEMPTS) {
+          await ctx.sleep(attempt * 1_000)
+        } else throw error
+      }
+    }
+  }
+}
+
+/**
+ * The user's sandbox engine as the Kovo stack drives it (same runtime adapter, socket and WSL env forwarding).
+ * @param {object} ctx CLI context (may carry `stackRuntime`) @param {string} home Kovo home
+ * @returns {LabEngine}
+ */
+export function labEngine(ctx, home) {
+  const config = resolveStackConfig(ctx, home)
+  return {
+    kovoProject: config.project,
+    docker: (args, options = {}) => runStackDocker(ctx, config, args, options),
+    compose: (args, options = {}) =>
+      runCompose(ctx, config, args, { ...options, env: labHostEnv(ctx.env) }),
+  }
+}
+
+/**
+ * The only host variables lab compose sees: the engine CLI's own needs. Lab-file variables come from the repo's
+ * env files (`--env-file`), never from the user's shell.
+ * @param {Record<string, string | undefined>} env @returns {Record<string, string>}
+ */
+export function labHostEnv(env) {
+  /** @type {Record<string, string>} */
+  const out = {}
+  for (const [name, value] of Object.entries(env))
+    if (value !== undefined && LAB_HOST_ENV.has(name.toUpperCase())) out[name] = value
+  return out
+}
+
+/**
+ * Hostname the Kovo server uses for a lab service: `<lab-slug>-<service>`, unique per lab so two labs with a `web`
+ * service never collide on the Kovo container, and a valid DNS label (hashed when it would exceed 63 chars).
+ * @param {string} project lab compose project (`labProjectName`) @param {string} service
+ */
+export function labAlias(project, service) {
+  const svc =
+    service
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'svc'
+  const full = `${project.slice(LAB_PROJECT_PREFIX.length)}-${svc}`
+  if (full.length <= HOSTNAME_MAX) return full
+  const tag = createHash('sha256').update(`${project}\0${service}`).digest('hex').slice(0, 8)
+  return `${full.slice(0, HOSTNAME_MAX - tag.length - 1).replace(/-+$/, '')}-${tag}`
+}
+
+/**
+ * Compose project of the lab for a host repo path: stable per repo, lowercase, `kovo-lab-<name>-<hash>`.
+ * @param {string} repo absolute host path
+ */
+export function labProjectName(repo) {
+  const name =
+    basename(repo)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'app'
+  return `${LAB_PROJECT_PREFIX}${name}-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`
+}
+
+/**
+ * @param {LabBootStage} stage @param {LabBootFixBy} fixBy @param {FailedLabService[]} services @param {string} hint
+ * @returns {LabBootResult}
+ */
+function failed(stage, fixBy, services, hint) {
+  return { kind: 'failed', stage, fixBy, services, hint }
+}
+
+/** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
+function engineJoin(root, segments) {
+  return (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix).join(root, ...segments)
+}
+
+/** Project ids become a path under the server data volume: never anything but one plain path segment. */
+const isProjectId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)
+const labsDir = home => join(home, 'labs')
+const recordPath = (home, project) => join(labsDir(home), `${project}.json`)
+
+const isStringArray = v => Array.isArray(v) && v.every(x => typeof x === 'string')
+
+/** @returns {LabRestoreSpec | null} */
+function parseRestore(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const { args, override, service, network, alias } = raw
+  const strings = [override, service, network, alias].every(v => typeof v === 'string' && v !== '')
+  return strings && isStringArray(args) ? { args, override, service, network, alias } : null
+}
+
+/**
+ * The lab a previous boot registered (`<kovoHome>/labs/<project>.json`); `restore` is null for records written
+ * before Kovo recorded how to restart the lab.
+ * @param {string} home @param {string} project @returns {LabRecord | null}
+ */
+export function readLabRecord(home, project) {
+  const file = recordPath(home, project)
+  if (!existsSync(file)) return null
+  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  if (!isProjectId(parsed?.projectId)) return null
+  const origin = typeof parsed.origin === 'string' ? parsed.origin : ''
+  const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
+  const hostPorts = ports.filter(p => Number.isInteger(p) && p > 0 && p < 65536)
+  return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }
+}
+
+/**
+ * Record the lab ports now forwarded from host 127.0.0.1, so a later liveness check reads a missing forward (e.g.
+ * after a reboot restarted the Kovo VM) as a down lab. No-op when the lab has no record.
+ * @param {string} home @param {string} project @param {number[]} hostPorts
+ */
+export function recordLabHostPorts(home, project, hostPorts) {
+  const record = readLabRecord(home, project)
+  if (record !== null) writeLabRecord(home, project, { ...record, hostPorts })
+}
+
+/** @param {string} home @param {string} project @param {LabRecord} record */
+function writeLabRecord(home, project, record) {
+  writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
+}
+
+/**
+ * Compose override (JSON is YAML) giving the entry service the lab-unique alias on its lab network, fed to
+ * `docker compose -f -` on stdin so it needs no file the engine (e.g. inside the WSL distro) would have to see.
+ * @param {string} service @param {string} networkKey compose network key (e.g. `default`) @param {string} alias
+ */
+export function aliasOverride(service, networkKey, alias) {
+  return JSON.stringify({ services: { [service]: { networks: { [networkKey]: { aliases: [alias] } } } } })
+}
+
+/**
+ * Hint for an origin Kovo cannot reach, from resolved vs expected addresses: only a name that resolves to the entry
+ * container makes the listener the agent's problem.
+ * @param {import('./lab-network.mjs').ReachDiagnosis} reach @param {{ origin: string, service: string,
+ *   port: number | string, reason: string, retry: string }} what
+ * @returns {{ fixBy: LabBootFixBy, hint: string }}
+ */
+export function unreachableHint(reach, what) {
+  const head = `Kovo cannot reach ${what.origin} from its network (${what.reason}).`
+  switch (reach.kind) {
+    case 'resolves_to_app':
+      return {
+        fixBy: 'compose_file',
+        hint:
+          `${head} ${reach.alias} resolves to ${reach.expected}, the ${what.service} container, so nothing answers on port ` +
+          `${what.port}: make ${what.service} listen on 0.0.0.0:${what.port}, or pass --service/--port for the right entry, then retry.`,
+      }
+    case 'resolves_elsewhere':
+      return {
+        fixBy: 'kovo',
+        hint:
+          `${head} ${reach.alias} resolves to ${reach.resolved.join(', ') || 'no address'} inside Kovo, but ${what.service} is at ` +
+          `${reach.expected ?? 'no address'} on the lab network. This is a Kovo networking problem, not your lab file: ${what.retry}.`,
+      }
+    case 'unknown':
+      return {
+        fixBy: 'compose_file',
+        hint:
+          `${head} Kovo could not compare addresses (${reach.detail}). Check that ${what.service} is running and listens on ` +
+          `0.0.0.0:${what.port}, then retry.`,
+      }
+    default:
+      throw new Error(`unexpected reach diagnosis ${JSON.stringify(reach)}`)
+  }
+}
+
+/**
+ * Validate, boot, connect, probe and register the repo's lab.
+ * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
+ */
+export async function labBoot(ctx, input) {
+  const { engine } = input
+  const repoDir = resolve(ctx.cwd, input.repo)
+  const composePath = isAbsolute(input.composeFile)
+    ? input.composeFile
+    : resolve(repoDir, input.composeFile)
+  const rel = relative(repoDir, composePath)
+  if (!rel.startsWith(`.kovo${sep}`) || rel.split(sep).includes('..')) {
+    return failed(
+      'validate',
+      'compose_file',
+      [],
+      `${composePath} is outside ${join(repoDir, '.kovo')}. Write the lab compose file to ${join(repoDir, LAB_COMPOSE_FILE)}.`,
+    )
+  }
+  if (!existsSync(composePath) || !statSync(composePath).isFile()) {
+    return failed(
+      'validate',
+      'compose_file',
+      [],
+      `${composePath} does not exist. Write the lab compose file there, then retry.`,
+    )
+  }
+  const shown = rel.split(sep).join('/')
+  const project = labProjectName(repoDir)
+  const envFiles = LAB_ENV_FILES.filter(name => {
+    const file = join(repoDir, name)
+    return existsSync(file) && statSync(file).isFile()
+  }).flatMap(name => ['--env-file', engineJoin(input.labRoot, [name])])
+  const base = ['-p', project, '-f', engineJoin(input.labRoot, rel.split(sep)), ...envFiles]
+  const lab = (args, options) => engine.compose([...base, ...args], options)
+
+  input.onProgress({ label: 'validating the lab file', step: 1, total: null })
+  const normalized = await lab(['config', '--format', 'json'])
+  if (normalized.code !== 0) {
+    return failed(
+      'validate',
+      'compose_file',
+      [{ name: 'compose', healthy: false, logTail: boundedLogTail(output(normalized)) }],
+      `docker compose rejected ${shown}: ${lastLine(normalized)}. Fix the file, then retry.`,
+    )
+  }
+  let model
+  try {
+    model = JSON.parse(normalized.stdout)
+  } catch (error) {
+    return failed(
+      'validate',
+      'kovo',
+      [],
+      `Kovo could not read the normalized compose model: ${redactText(String(error), { max: 200 })}`,
+    )
+  }
+  const violations = labComposeViolations(model, {
+    root: input.labRoot,
+    hostRoot: repoDir,
+    project,
+    text: readFileSync(composePath, 'utf8'),
+  })
+  if (violations.length) {
+    const byService = new Map()
+    for (const v of violations) {
+      const where = `${shown}${v.line === null ? '' : ` line ${v.line}`} (${v.path})`
+      const key = v.service ?? 'top-level'
+      byService.set(key, [...(byService.get(key) ?? []), `${where}: ${v.problem}. ${v.fix}`])
+    }
+    const first = violations[0]
+    return failed(
+      'validate',
+      'compose_file',
+      [...byService].map(([name, logTail]) => ({ name, healthy: false, logTail })),
+      `Kovo refuses this lab file: ${shown}${first.line === null ? '' : ` line ${first.line}`} (${first.path}) ${first.problem}. ` +
+        `${first.fix}${violations.length > 1 ? ` ${violations.length - 1} more problem(s) are listed in the logs.` : ''}`,
+    )
+  }
+  const entry = chooseLabEntry(model, { service: input.service, port: input.port })
+  if (entry.kind === 'ambiguous')
+    return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates }
+  const network = entryNetwork(model, entry.service)
+  if (network === null) {
+    return failed(
+      'validate',
+      'compose_file',
+      [],
+      `Service ${entry.service} is on no lab network, so Kovo cannot reach it. Remove its network_mode / networks override in ${shown}.`,
+    )
+  }
+
+  const builds = Object.keys(model.services)
+    .sort()
+    .filter(name => model.services[name]?.build)
+  const total = builds.length + 5
+  let step = 1
+  const stage = label => input.onProgress({ label, step: ++step, total })
+  for (const name of builds) {
+    stage(`building ${name}`)
+    const built = await lab(['build', name])
+    if (built.code !== 0) {
+      return failed(
+        'build',
+        'compose_file',
+        [{ name, healthy: false, logTail: boundedLogTail(output(built)) }],
+        `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`,
+      )
+    }
+  }
+
+  stage('starting the lab')
+  const alias = labAlias(project, entry.service)
+  const override = aliasOverride(entry.service, network.key, alias)
+  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  const up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], {
+    input: Buffer.from(override),
+  })
+  if (up.code !== 0) {
+    const states = await serviceStates(lab)
+    const services = await failedServices(lab, model, states, up)
+    const unhealthy = states.some(s => s.health === 'unhealthy')
+    return failed(
+      unhealthy ? 'health' : 'start',
+      'compose_file',
+      services,
+      `The lab did not ${unhealthy ? 'become healthy' : 'start'}: ${lastLine(up)}. Fix ${shown} using the log tails, then retry.`,
+    )
+  }
+
+  stage('connecting Kovo to the lab')
+  const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
+  if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason)
+  const joined = await joinNetwork(engine, kovo.id, network.name, alias)
+  if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
+
+  stage('waiting for the app to answer')
+  const origin = `http://${alias}:${entry.port}`
+  const watch = { kind: 'service', project, service: entry.service }
+  const probe = await probeOrigin(ctx, engine, kovo.id, origin, deadline, watch)
+  if (probe.kind === 'failed') {
+    const where = { kovoId: kovo.id, project, service: entry.service, network: network.name, alias }
+    const reach = await diagnoseReach(engine, where)
+    const logs = await lab([
+      'logs',
+      '--tail',
+      String(LAB_BOOT_LOG_TAIL_LINES),
+      '--no-color',
+      entry.service,
+    ])
+    const { fixBy, hint } = unreachableHint(reach, {
+      origin,
+      service: entry.service,
+      port: entry.port,
+      reason: probe.reason,
+      retry: 'run `kovo lab down --json`, then `kovo lab boot --json`',
+    })
+    const logTail = boundedLogTail(output(logs))
+    return failed('health', fixBy, [{ name: entry.service, healthy: false, logTail }], hint)
+  }
+
+  stage('registering the lab with Kovo')
+  // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write).
+  const known =
+    input.knownProjectId === null ? null : { projectId: input.knownProjectId, origin: '', restore: null, hostPorts: [] }
+  const prior = readLabRecord(input.home, project) ?? known
+  const registered = await registerProject(input.rpc, prior, origin, basename(repoDir))
+  if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
+  const restore = { args: base, override, service: entry.service, network: network.name, alias }
+  writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
+  const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)
+  if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
+
+  const services = readyServices(await serviceStates(lab))
+  return { kind: 'ready', origin, projectId: registered.projectId, services }
+}
+
+/** Healthy/unhealthy per service from `compose ps`. @returns {LabService[]} */
+export function readyServices(states) {
+  return states.map(s => ({
+    name: s.service,
+    healthy: s.state === 'running' && (s.health === '' || s.health === 'healthy'),
+  }))
+}
+
+/**
+ * The network the entry service answers on (its `default` network first): compose key and engine name.
+ * @returns {{ key: string, name: string } | null}
+ */
+function entryNetwork(model, service) {
+  const nets = model.services[service]?.networks
+  const keys = nets && typeof nets === 'object' ? Object.keys(nets) : []
+  const key = keys.includes('default') ? 'default' : keys.sort()[0]
+  const name = key === undefined ? undefined : model.networks?.[key]?.name
+  return typeof name === 'string' ? { key, name } : null
+}
+
+/** @returns {Promise<ReturnType<typeof parseComposePs>>} */
+export async function serviceStates(lab) {
+  const ps = await lab(['ps', '--all', '--format', 'json'])
+  if (ps.code !== 0) return []
+  return parseComposePs(ps.stdout).sort((a, b) =>
+    String(a.service).localeCompare(String(b.service)),
+  )
+}
+
+/** Every declared service with its health and log tail; the failing compose output when no container exists. */
+async function failedServices(lab, model, states, up) {
+  const services = []
+  for (const name of Object.keys(model.services).sort()) {
+    const state = states.find(s => s.service === name)
+    const healthy =
+      state !== undefined &&
+      state.state === 'running' &&
+      (state.health === '' || state.health === 'healthy')
+    const logs =
+      state === undefined
+        ? null
+        : await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])
+    services.push({
+      name,
+      healthy,
+      logTail: boundedLogTail(logs === null ? up.stderr : output(logs)),
+    })
+  }
+  return services
+}
+
+/**
+ * Reuse the project a previous boot registered (adding the origin as an approved first-party asset when it changed),
+ * else create a local-lab project seeded with the origin (seeds are approved in its default scope).
+ * @returns {Promise<{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }>}
+ */
+async function registerProject(rpc, record, origin, repoName) {
+  try {
+    if (record !== null) {
+      const ws = await rpc('workspaceData', undefined)
+      if ((ws?.projects ?? []).some(p => p?.id === record.projectId)) {
+        const detail = await rpc('projectData', { projectId: record.projectId })
+        if (!(detail?.assets ?? []).some(a => a?.origin === origin)) {
+          await rpc('addProjectAsset', {
+            requestId: randomUUID(),
+            projectId: record.projectId,
+            origin,
+            source: 'kovo lab boot',
+            thirdParty: false,
+          })
+        }
+        return { kind: 'registered', projectId: record.projectId }
+      }
+    }
+    const project = await rpc('createProject', {
+      requestId: randomUUID(),
+      name: `Lab · ${repoName}`.slice(0, 160),
+      seeds: [origin],
+      environment: 'local-lab',
+    })
+    if (!isProjectId(project?.id))
+      return { kind: 'failed', reason: 'The Kovo server returned no usable project id.' }
+    return { kind: 'registered', projectId: project.id }
+  } catch (error) {
+    const line =
+      String(error?.message ?? error)
+        .split(/\r?\n/)
+        .find(l => l.trim() !== '') ?? 'unknown error'
+    return {
+      kind: 'failed',
+      reason: `The Kovo server refused the lab project: ${redactText(line.trim(), { max: 300 })}`,
+    }
+  }
+}
+
+/**
+ * Replace `/data/repos/<projectId>` with a fresh snapshot owned by the server user.
+ * @returns {Promise<{ kind: 'copied', files: number } | { kind: 'failed', reason: string }>}
+ */
+async function copyRepo(ctx, engine, id, repoDir, projectId) {
+  const listed = await listRepoFiles(repoDir, args => ctx.runner('git', args, {}))
+  if (listed.kind === 'failed') return { kind: 'failed', reason: redactText(listed.reason) }
+  const uid = await engine.docker(['exec', id, 'id', '-u'])
+  const gid = await engine.docker(['exec', id, 'id', '-g'])
+  if (
+    uid.code !== 0 ||
+    gid.code !== 0 ||
+    !/^\d+$/.test(uid.stdout.trim()) ||
+    !/^\d+$/.test(gid.stdout.trim())
+  ) {
+    return { kind: 'failed', reason: 'Kovo could not read its server user id to copy the code.' }
+  }
+  const dest = `${SERVER_REPOS_DIR}/${projectId}`
+  for (const args of [
+    ['rm', '-rf', dest],
+    ['mkdir', '-p', `${dest}/${REPO_OWNER_DIR}`],
+  ]) {
+    const res = await engine.docker(['exec', id, ...args])
+    if (res.code !== 0)
+      return { kind: 'failed', reason: `Kovo could not prepare ${dest}: ${lastLine(res)}` }
+  }
+  const prefix =
+    basename(repoDir)
+      .replace(/[^A-Za-z0-9_.-]/g, '_')
+      .replace(/^\.+/, '_')
+      .slice(0, 128) || 'app'
+  const tar = repoTar(repoDir, listed.files, {
+    prefix,
+    uid: Number(uid.stdout.trim()),
+    gid: Number(gid.stdout.trim()),
+  })
+  const res = await engine.docker(['cp', '-a', '-', `${id}:${dest}/${REPO_OWNER_DIR}`], {
+    input: tar,
+  })
+  if (res.code !== 0)
+    return { kind: 'failed', reason: `Copying the code into Kovo failed: ${lastLine(res)}` }
+  return { kind: 'copied', files: listed.files.length }
+}
+
+/**
+ * Remove one lab: detach the Kovo server from its networks, then delete every container, network and volume
+ * labelled with the lab's compose project. Works from engine labels alone, so it never re-reads a compose file.
+ * @param {LabEngine} engine @param {string} home @param {string} project a `kovo-lab-*` compose project
+ * @returns {Promise<LabDownResult>}
+ */
+export async function labDown(engine, home, project) {
+  if (!project.startsWith(LAB_PROJECT_PREFIX))
+    return { kind: 'failed', project, reason: `${project} is not a Kovo lab.` }
+  const removed = []
+  const kovo = await kovoContainer(engine)
+  if (kovo.kind === 'found') {
+    const nets = Object.keys((await containerNetworks(engine, kovo.id)) ?? {})
+    for (const net of nets.filter(n => n.startsWith(`${project}_`))) {
+      const res = await engine.docker(['network', 'disconnect', net, kovo.id])
+      if (res.code !== 0)
+        return {
+          kind: 'failed',
+          project,
+          reason: `Could not detach Kovo from ${net}: ${lastLine(res)}`,
+        }
+    }
+  }
+  const filter = `label=${PROJECT_LABEL}=${project}`
+  for (const [what, list, remove] of [
+    // The port relays first: they are not compose containers, and outliving the lab they keep its port open.
+    ['port relay', ['ps', '-aq', '--filter', `label=${RELAY_LABEL}=${project}`], ['rm', '-f']],
+    ['container', ['ps', '-aq', '--filter', filter], ['rm', '-f', '-v']],
+    ['network', ['network', 'ls', '-q', '--filter', filter], ['network', 'rm']],
+    ['volume', ['volume', 'ls', '-q', '--filter', filter], ['volume', 'rm', '-f']],
+  ]) {
+    const found = await engine.docker(list)
+    if (found.code !== 0)
+      return {
+        kind: 'failed',
+        project,
+        reason: `Could not list the lab's ${what}s: ${lastLine(found)}`,
+      }
+    const ids = found.stdout.split(/\s+/).filter(Boolean)
+    if (ids.length === 0) continue
+    const res = await engine.docker([...remove, ...ids])
+    if (res.code !== 0)
+      return {
+        kind: 'failed',
+        project,
+        reason: `Could not remove the lab's ${what}s: ${lastLine(res)}`,
+      }
+    removed.push(`${ids.length} ${what}(s)`)
+  }
+  rmSync(recordPath(home, project), { force: true })
+  return { kind: 'down', project, removed }
+}
+
+/**
+ * Remove every CLI-booted lab on the engine (`kovo uninstall`).
+ * @param {LabEngine} engine @param {string} home @returns {Promise<LabDownResult[]>}
+ */
+export async function labDownAll(engine, home) {
+  const projects = new Set()
+  for (const [list, label] of [
+    [['ps', '-a'], PROJECT_LABEL],
+    [['network', 'ls'], PROJECT_LABEL],
+    [['volume', 'ls'], PROJECT_LABEL],
+    [['ps', '-a'], RELAY_LABEL],
+  ]) {
+    const res = await engine.docker([...list, '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
+    if (res.code !== 0)
+      return [
+        {
+          kind: 'failed',
+          project: LAB_PROJECT_PREFIX,
+          reason: `Could not list labs: ${lastLine(res)}`,
+        },
+      ]
+    for (const name of res.stdout.split(/\s+/))
+      if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
+  }
+  const results = []
+  for (const project of [...projects].sort()) results.push(await labDown(engine, home, project))
+  return results
+}

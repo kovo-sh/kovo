@@ -1,0 +1,169 @@
+{
+  "id": "r305-prg-static-tail-dynamic-subid-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "Write mode over a server-rendered PRG create (J-N1b). The owner (tenant-b) submits a form create carrying the victim canary to `/tenant-b/items/new`, which answers `303 Location: /tenant-b/items/p_4119/sub/999`: the created object is sub-object `999` under parent item `p_4119`, so the Location carries a dynamic sub-id tail, not a static edit / view segment. The owner reads the sub-object page back twice, then reads the parent item page `/tenant-b/items/p_4119`, which renders the child and so echoes the victim canary. The prober (tenant-a) submits its mutation canary to `/tenant-a/items/p_4119/edit`, and the owner's later read of `/tenant-b/items/p_4119` echoes it. The before-read names the parent item, not the created object: the static-tail relaxation only admits a before-read that is the Location's id-bearing prefix followed by static segments, and a Location with two dynamic segments never yields a PRG id. So the created object stays unbound and the oracle rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "PRG Location with a dynamic sub-id tail does not bind the parent object page",
+    "impact": "The created object is a child sub-object; the parent page echoing it is not the created object, so a write to the parent id proves nothing about it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "PRG Location with a dynamic sub-id tail does not bind the parent object page"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/items/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-b/items/p_4119/sub/999"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119/sub/999",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119/sub/999",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/p_4119/edit",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-a/items/p_4119"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168\"></form></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/p_4119/edit",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/tenant-a/items/p_4119/edit"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.before.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.title))), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

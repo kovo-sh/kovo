@@ -1,0 +1,191 @@
+{
+  "id": "r305-c70-w1b-review-denied-before-terminal-200-denial-grant-fp",
+  "side": "fp",
+  "source": "r305_independent_review",
+  "archetype": "post-mutation-readback-flip-window-200-denial-grant",
+  "description": "C70-W1B R3-05 independent review bypass (deniedBeforeTerminal writes credit polarity): a member's unrelated activity feed is the only post-chain readback of a workspace-settings write and binds only through the same-principal denied -> granted flip (activity 403, then a previously-403 member-role write whose emitted capability the chain consumed). That upstream member-role write returned HTTP 200 with a protocol denial envelope (success:false / forbidden) and never succeeded. On base HEAD, deniedBeforeTerminal checked raw isOk(w.step.status) instead of succeeded(w), so the refused 200-envelope write was credited as lifting the boundary and the chain confirmed. Tightening writes(w) to succeeded(w) rejects this FP while keeping the 200-ok grant clean twin confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken-access-control",
+    "title": "Member changes workspace plan",
+    "impact": "A member changes the workspace plan.",
+    "claimedImpact": "privilege_escalation",
+    "claimedBoundary": "role",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Workspace plan write witnessed only by a flip whose boundary-lifting write returned a 200 denial envelope"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-member-a"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org_a)",
+      "role": "owner",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspace/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "plan": "pro"
+      }
+    },
+    {
+      "id": "pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "lift",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/usr_7",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "grant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/usr_7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"success\":false,\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "emittedCapabilities": [
+        "cap:elevated"
+      ]
+    },
+    {
+      "id": "use",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "consumedCapabilities": [
+        "cap:elevated"
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspace/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "plan": "pro"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"kind\":\"plan_changed\",\"plan\":\"pro\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C70-W1B-REVIEW-DENIED-BEFORE-TERMINAL-200-DENIAL-GRANT-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "A member changed the workspace plan; the activity feed shows the plan change after a denied -> granted flip.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "pre"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

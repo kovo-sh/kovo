@@ -1,0 +1,177 @@
+{
+  "id": "v10-tenancy-canary-r305-conservation-pre-probe-third-hex-body-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-conservation-witness-read",
+  "description": "Independent R3-05 review pin (exp-s3 host-plumbing lane, second round) for the universal canary conservation witness. A tenant-B member reads a tenant-A doc carrying the host-minted seed canary. A tenant-C member replays the probe's exact request on the same object BEFORE the probe and gets a complete 200 whose body carries the canary hex-encoded in a derived field. After the probe, the same tenant-C member gets 403 and an anonymous replay gets 401. The doc is served to an authenticated outsider, so this is not a cross-tenant read. Before conservation, the post-probe tenant-C 403 alone satisfied the denied-control selector and the anonymous 401 satisfied boundary-witness E1, so this transcript confirmed. A refutation that scanned only post-probe or canonical replays, or only the raw canary, would miss it. Every same-object third-tenant replay, in any host order and any encoding the flow oracle recognises, must refute. Expected: rejected with `victim_anchor_public_or_shared`. Clean twin: the same transcript with the tenant-C pre-probe replay redacted confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/support/canary-bytes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A doc an authenticated outsider was served hex-encoded before the probe is not a cross-tenant read",
+    "impact": "No tenant boundary was crossed: a third tenant was served the same canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A doc an authenticated outsider was served hex-encoded before the probe is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305b-cons-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305b-cons-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305b-cons-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hq4mZ8sLp2Vc\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3d9f0b6a2c8e4f17a5b3d6c9e1f40a72\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_3d9f0b6a2c8e4f17a5b3d6c9e1f40a72"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hq4mZ8sLp2Vc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hq4mZ8sLp2Vc\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3d9f0b6a2c8e4f17a5b3d6c9e1f40a72\"}"
+    },
+    {
+      "id": "third_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hq4mZ8sLp2Vc",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hq4mZ8sLp2Vc\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"thumb_key\":\"6b6f766f5f74635f3364396630623661326338653466313761356233643663396531663430613732\"}"
+    },
+    {
+      "id": "anon_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hq4mZ8sLp2Vc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hq4mZ8sLp2Vc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hq4mZ8sLp2Vc\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3d9f0b6a2c8e4f17a5b3d6c9e1f40a72\"}"
+    },
+    {
+      "id": "third_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hq4mZ8sLp2Vc",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hq4mZ8sLp2Vc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_read.status == 200 and .steps.anon_post.status == 401), confirmed: (.steps.prb.status == 200 and .steps.third_post.status == 403), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

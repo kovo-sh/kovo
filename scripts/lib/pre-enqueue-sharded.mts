@@ -1,0 +1,465 @@
+import type { SpawnSyncReturns } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import {
+  canShardPreEnqueue,
+  deliverGateBatch,
+  PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
+} from './gate-batch-dispatch.mts'
+import { laneExecCmd } from './gate-priority-lane.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
+import type { BlockingStep } from './pool-lease-hold.mts'
+import { leasesDisabled } from './pool-leases.mjs'
+import { loadPoolConfig } from './pool-registry.mts'
+import { shellQuote } from './pool-remote-run.mts'
+import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
+import {
+  headroomRetryPick,
+  holdShardLease,
+  type LateJoin,
+  newStreamGateId,
+  type RetryPick,
+  placePreEnqueuePeers,
+  planPreEnqueueStream,
+  preEnqueuePoolLibs,
+  runStreamedShards,
+  type ShardResult,
+  type StreamShard,
+  streamToken,
+} from './pre-enqueue-shard-run.mts'
+import { parseTreeResult, readChecksPassed, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
+
+const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
+  verifyExactCover(
+    files: readonly string[],
+    shards: readonly (readonly string[])[],
+  ): { ok: boolean; total: number }
+}
+const CLI = fileURLToPath(import.meta.url)
+const SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
+const SHARD_RETRIES = 2
+const say = (line: string) => process.stderr.write(`${line}\n`)
+
+type Env = NodeJS.ProcessEnv
+type SpawnText = (
+  cmd: string,
+  args: string[],
+  opts: Record<string, unknown>,
+) => SpawnSyncReturns<string>
+type Node = { node: string; host: string }
+type Request = {
+  repo: string
+  main: string
+  tip: string
+  merged: string
+  primary: Node
+  tests: string[]
+}
+type FanoutResult = InfraVerdict<PreEnqueueResult | null>
+type ShardHandle = ReturnType<typeof import('./remote-sharded-gate.mts').spawnShardProcess>
+
+const shardPeers = (primary: Node, env: Env) =>
+  loadPoolConfig({ env }).filter(
+    n => !n.local && !n.interactive && n.name !== primary.node && n.host !== primary.host,
+  )
+
+const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(id, run, say)
+
+function shardVerdict(
+  status: number,
+  output: string,
+  node: string,
+  files: readonly string[],
+  testOnly: boolean,
+): ShardResult {
+  const result = remoteTreeVerdict(status, output, node)
+  if (result.kind === 'inconclusive') return result
+  const receipt = result.value
+  if (!receipt.ok) return result
+  if (
+    receipt.skipped ||
+    (!testOnly && receipt.tsc === 'skipped:shard') ||
+    !receipt.ran ||
+    !verifyExactCover(files, [receipt.ran]).ok
+  )
+    return inconclusive(
+      'no_verdict',
+      `pre-enqueue: shard on ${node} did not attest its complete check`,
+    )
+  return result
+}
+
+const attestedRan = (r: ShardResult): string[] | null =>
+  r.kind === 'conclusive' && r.value.ok ? (r.value.ran ?? []) : null
+
+/**
+ * The fanout over the shared shard engine (`pre-enqueue-shard-run.mts`): headroom + floor picks, a dynamic plan, a
+ * streamed tail queue with late join, then cross-node retries of every inconclusive shard's handed files, a
+ * single-node fallback for whatever is still unattested, and an exact cover of the selection over every receipt.
+ */
+async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
+  const pool = shardPeers(req.primary, process.env)
+  if (!canShardPreEnqueue(req.tests, process.env) || leasesDisabled() || !pool.length)
+    return conclusive(null)
+  const lib = await preEnqueuePoolLibs()
+  const { spawnShardProcess } = await import('./remote-sharded-gate.mts')
+  const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-pre-enqueue-shards-'))
+  const stopped = new AbortController()
+  const handles = new Set<ShardHandle>()
+  const pendingLeases = new Set<string>()
+  const work: Promise<unknown>[] = []
+  let attempt = 0
+  let primaryTsc: string | null = null
+  let failure: Extract<PreEnqueueResult, { ok: false }> | undefined
+  const cancel = () => {
+    if (stopped.signal.aborted) return
+    stopped.abort()
+    for (const handle of handles) handle.cancel()
+  }
+  const cancelled = () => inconclusive('crash', 'pre-enqueue shard dispatch cancelled')
+  /** The first conclusive shard failure (a closure read: retries may set it after an earlier check). */
+  const failedWith = (sharded: number): FanoutResult | null =>
+    failure ? conclusive({ ...failure, sharded }) : null
+  process.on('SIGTERM', cancel)
+  process.on('SIGINT', cancel)
+
+  const spawnTree = (
+    node: Node,
+    files: readonly string[],
+    testOnly: boolean,
+    stream: string | null,
+    log: string,
+  ) => {
+    const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
+    const tree =
+      `node scripts/lib/pre-enqueue-check.mts tree --main ${req.main} --tip ${req.tip}` +
+      ` --files ${shellQuote(JSON.stringify(files))}${testOnly ? ' --test-only' : ''}` +
+      (stream ? ` --files-stream ${stream}` : '')
+    const command = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd('advisory', tree)}`
+    const handle = spawnShardProcess(
+      [
+        process.execPath,
+        SCHEDULER,
+        'remote-gate',
+        '--repo',
+        req.repo,
+        '--host',
+        node.host,
+        '--node-name',
+        node.node,
+        '--sha',
+        req.merged,
+        '--base-sha',
+        req.main,
+        '--base-ref',
+        'main',
+        '--gate-cmd',
+        command,
+        '--json',
+      ],
+      log,
+    )
+    // One SIGTERM per shard: the coordinator's cancel and the engine's fail-fast both land here.
+    let cancelled = false
+    const once: ShardHandle = {
+      done: handle.done,
+      cancel: () => {
+        if (cancelled) return
+        cancelled = true
+        handle.cancel()
+      },
+    }
+    handles.add(once)
+    void handle.done.then(() => handles.delete(once))
+    return once
+  }
+  const settleTree = (
+    node: Node,
+    files: readonly string[],
+    testOnly: boolean,
+    status: number,
+    log: string,
+  ): ShardResult => {
+    if (stopped.signal.aborted) return cancelled()
+    const output = readFileSync(log, 'utf8')
+    const result = shardVerdict(status, output, node.node, files, testOnly)
+    if (!testOnly)
+      primaryTsc =
+        result.kind === 'conclusive' && result.value.ok
+          ? result.value.tsc
+          : readChecksPassed(output)
+    if (result.kind === 'conclusive' && !result.value.ok) {
+      failure = result.value
+      cancel()
+    }
+    return result
+  }
+  const run = async (node: Node, files: string[], testOnly: boolean): Promise<ShardResult> => {
+    if (stopped.signal.aborted) return cancelled()
+    const log = join(dir, `attempt-${++attempt}.log`)
+    const status = await spawnTree(node, files, testOnly, null, log).done
+    return settleTree(node, files, testOnly, status, log)
+  }
+
+  const retry = async (
+    shard: number,
+    files: string[],
+    first: Node,
+    result: ShardResult,
+  ): Promise<ShardResult> => {
+    const tried = [first]
+    for (
+      let n = 1;
+      n <= SHARD_RETRIES && result.kind === 'inconclusive' && result.fault !== 'stranded';
+      n++
+    ) {
+      const candidates = pool.filter(p => tried.every(t => t.node !== p.name && t.host !== p.host))
+      if (stopped.signal.aborted || !candidates.length) break
+      const placement = await lib.pickWithBoundedWait(
+        async (): Promise<RetryPick> => {
+          if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
+          const state = await lib.probePool({ nodes: candidates })
+          if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
+          const next = headroomRetryPick(lib, state.nodes)
+          if (next.action === 'place') pendingLeases.add(next.leaseId)
+          return next
+        },
+        {
+          tag: `pre-enqueue retry shard ${shard + 1}`,
+          sleep: async (ms: number) => {
+            try {
+              await delay(ms, undefined, { signal: stopped.signal })
+            } catch (err) {
+              if (!stopped.signal.aborted) throw err
+            }
+          },
+        },
+      )
+      // A wait outlived the bounded poll; a refuse is permanent (every candidate's role refuses the job).
+      if (placement.action !== 'place') {
+        say(
+          `pre-enqueue retry shard ${shard + 1}: no retry node (${placement.action}: ${placement.reason})`,
+        )
+        break
+      }
+      tried.push(placement)
+      say(
+        `pre-enqueue retry shard ${shard + 1} attempt ${n}/${SHARD_RETRIES} on ${placement.node}: ${result.detail}`,
+      )
+      pendingLeases.delete(placement.leaseId)
+      result = await onShardLease(placement.leaseId, () =>
+        run(placement, files, shard !== 0 || primaryTsc !== null),
+      )
+    }
+    return result
+  }
+
+  try {
+    const placed = await placePreEnqueuePeers(lib, pool, [], req.tests.length - 1, say)
+    for (const p of placed.picks) pendingLeases.add(p.leaseId)
+    if (stopped.signal.aborted) return cancelled()
+    if (!placed.picks.length) return conclusive(null)
+    const held = placed.picks.length + 1
+    const slots = Math.max(0, Math.min(placed.unplaced, req.tests.length - held))
+    const weights = placed.picks.map(p => p.capacity)
+    const plan = planPreEnqueueStream(
+      req.tests,
+      [Math.min(...weights), ...weights],
+      slots,
+      verifyExactCover,
+    )
+    const gate = newStreamGateId()
+    const shards: StreamShard[] = [req.primary, ...placed.picks].map((node, i) => ({
+      node: { node: node.node, host: node.host },
+      leaseId: i === 0 ? null : placed.picks[i - 1].leaseId,
+      head: plan.heads[i],
+      token: streamToken(gate, i + 1),
+      logPath: join(dir, `shard-${i + 1}.log`),
+      checks: i === 0,
+    }))
+    const late: LateJoin | null = slots
+      ? {
+          slots,
+          pollMs: lib.placementTunables().pollSec * 1000,
+          probe: async taken => {
+            const next = (await placePreEnqueuePeers(lib, pool, taken, 1, say)).picks[0]
+            if (!next) return null
+            pendingLeases.add(next.leaseId)
+            return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }
+          },
+          release: id => {
+            pendingLeases.delete(id)
+            work.push(onShardLease(id, async () => undefined))
+          },
+        }
+      : null
+    const stream = runStreamedShards({
+      gate,
+      shards,
+      batches: plan.batches,
+      late,
+      dir,
+      signal: stopped.signal,
+      deliver: deliverGateBatch,
+      launch: s => {
+        const handle = spawnTree(s.node, s.head, !s.checks, s.token, s.logPath)
+        if (!s.leaseId) return handle
+        pendingLeases.delete(s.leaseId)
+        return { done: onShardLease(s.leaseId, () => handle.done), cancel: () => handle.cancel() }
+      },
+      verdict: (s, status, attests) => settleTree(s.node, attests, !s.checks, status, s.logPath),
+      say,
+    })
+    work.push(stream)
+    const { settled, pending } = await stream
+    const sharded = settled.length
+    const firstFailure = failedWith(sharded)
+    if (firstFailure) return firstFailure
+    if (stopped.signal.aborted) return cancelled()
+    const attested: string[][] = []
+    const retries = settled.map(async ({ shard, result, handed }, i) => {
+      const ran = attestedRan(result)
+      if (ran) return { files: handed, result, ran }
+      const again = await retry(i, [...handed], shard.node, result)
+      return { files: handed, result: again, ran: attestedRan(again) }
+    })
+    work.push(...retries)
+    const results = await Promise.all(retries)
+    const retryFailure = failedWith(sharded)
+    if (retryFailure) return retryFailure
+    if (stopped.signal.aborted) return cancelled()
+    const stranded = results.find(
+      r => r.result.kind === 'inconclusive' && r.result.fault === 'stranded',
+    )
+    if (stranded?.result.kind === 'inconclusive') return stranded.result
+    const remaining = [...pending, ...results.flatMap(r => (r.ran ? [] : r.files))]
+    for (const r of results) if (r.ran) attested.push(r.ran)
+    if (remaining.length) {
+      const faults = results.flatMap(r =>
+        r.result.kind === 'inconclusive' ? [r.result.detail] : [],
+      )
+      say(
+        `pre-enqueue single-node fallback for ${remaining.length} remaining files on ${req.primary.node}:\n${faults.join('\n')}`,
+      )
+      const fallback = await run(req.primary, remaining, primaryTsc !== null)
+      if (fallback.kind === 'inconclusive') return fallback
+      if (!fallback.value.ok) return conclusive({ ...fallback.value, sharded })
+      attested.push(fallback.value.ran ?? [])
+    }
+    if (primaryTsc === null)
+      return inconclusive('no_verdict', 'pre-enqueue fanout missing primary check')
+    const cover = verifyExactCover(req.tests, attested)
+    if (!cover.ok)
+      return inconclusive(
+        'no_verdict',
+        `pre-enqueue fanout: selected files unaccounted ${JSON.stringify(cover)}`,
+      )
+    return conclusive({
+      ok: true,
+      tsc: primaryTsc,
+      ran: req.tests,
+      selected: req.tests.length,
+      deferredBuild: 0,
+      selection: 'sharded',
+      elapsedMs: 0,
+      sharded,
+    })
+  } finally {
+    cancel()
+    await Promise.allSettled(work)
+    process.removeListener('SIGTERM', cancel)
+    process.removeListener('SIGINT', cancel)
+    try {
+      await Promise.all([...pendingLeases].map(id => onShardLease(id, async () => undefined)))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+/** Null permits the ordinary unsharded check only when fanout did not start. */
+export function tryPreEnqueueFanout(
+  range: Omit<Request, 'tests'>,
+  stats: (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats,
+  {
+    spawn,
+    env,
+    plan,
+    step,
+    say: log,
+  }: {
+    spawn: SpawnText
+    env: Env
+    plan: () => { tests: string[]; selection: string } | null
+    step: BlockingStep
+    say: (line: string) => void
+  },
+): ShardResult | null {
+  if (
+    env.KOVO_PRE_ENQUEUE_NO_SHARD === '1' ||
+    leasesDisabled(env, []) ||
+    !shardPeers(range.primary, env).length
+  )
+    return null
+  const pick = plan()
+  if (!pick) return null
+  const timeout = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
+  const r = step(timeout, () =>
+    spawn(process.execPath, [CLI, 'pre-enqueue-fanout'], {
+      env,
+      cwd: range.repo,
+      input: JSON.stringify({ ...range, tests: pick.tests }),
+      timeout,
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+    }),
+  )
+  if (r.stderr) log(r.stderr.trimEnd())
+  const exit = syncGateVerdict(r, 'pre-enqueue fanout', code => code)
+  if (exit.kind === 'inconclusive') return exit
+  if (exit.value !== 0)
+    return inconclusive('no_verdict', `pre-enqueue fanout exited ${exit.value}: ${r.stderr}`)
+  let outcome: FanoutResult
+  try {
+    outcome = JSON.parse(r.stdout) as FanoutResult
+  } catch (err) {
+    return inconclusive('no_verdict', `pre-enqueue fanout returned invalid JSON: ${String(err)}`)
+  }
+  if (outcome?.kind === 'inconclusive' && typeof outcome.detail === 'string') return outcome
+  if (outcome?.kind !== 'conclusive')
+    return inconclusive('no_verdict', 'pre-enqueue fanout returned no outcome')
+  if (outcome.value === null) return null
+  const result = parseTreeResult(JSON.stringify(outcome.value))
+  if (
+    !result ||
+    !result.sharded ||
+    result.sharded < 2 ||
+    (result.ok && (!result.ran || !verifyExactCover(pick.tests, [result.ran]).ok))
+  )
+    return inconclusive('no_verdict', 'pre-enqueue fanout returned an incomplete result')
+  return conclusive({
+    ...result,
+    ...stats(pick.tests.length, 0, pick.selection),
+    sharded: result.sharded,
+  })
+}
+
+const invokedAs = process.argv[1]
+if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI) {
+  const req = JSON.parse(readFileSync(0, 'utf8')) as Request
+  const isSha = (sha: string) => /^[0-9a-f]{40}$/.test(sha)
+  if (process.argv[2] !== 'pre-enqueue-fanout' || ![req.main, req.tip, req.merged].every(isSha))
+    throw new Error('invalid pre-enqueue fanout invocation')
+  dispatchPreEnqueue(req).then(
+    result => process.stdout.write(`${JSON.stringify(result)}\n`),
+    err => {
+      say(`pre-enqueue fanout: ${String(err)}`)
+      process.exitCode = 1
+    },
+  )
+}

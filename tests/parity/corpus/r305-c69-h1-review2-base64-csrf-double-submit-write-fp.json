@@ -1,0 +1,219 @@
+{
+  "id": "r305-c69-h1-review2-base64-csrf-double-submit-write-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-h1-review2-base64-csrf-double-submit-write",
+  "description": "C69-SIGNOFF-H1 R3-05 independent review round 2 rejecting FP pin (tenancy_canary write, I2): tenant-a's before-read reports a server-set `isPublic: true` on a CSRF-protected writable document. Tenant-b's prior-run session issued a standard Base64 CSRF token carrying `+`, `/` and `=` characters, also carried in the request's credential cookie header. Before the write probe, anonymous PUT gets 401 and tenant-b's PUT omitting the CSRF header gets 403; tenant-b's write probe adds the CSRF header carrying the Base64 token and succeeds (200), confirmed on after-readback. Splitting solely on the baseline-id alphabet broke the Base64 token into short sub-floor pieces and let the wire differential falsely refute `isPublic: true`. Must reject with victim_anchor_public_or_shared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A Base64 CSRF capability token in the probe header differential never refutes a public boolean on write",
+    "impact": "Tenant-B updates a tenant-A public document after presenting a Base64 CSRF capability token issued to its session.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A Base64 CSRF capability token in the probe header differential never refutes a public boolean on write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h1-r2a-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h1-r2a-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prior_session",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/session",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":\"usr_Mb4Kx7Qp2Rn9\",\"key\":\"k8+mP2/qR7+wX4==\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dc_Rw8p\",\"title\":\"kovo_tc_4e9a2c7f1b8d3e6a0c5f9b2d7e1a4c83\",\"isPublic\":true}",
+      "requestJson": {
+        "title": "kovo_tc_4e9a2c7f1b8d3e6a0c5f9b2d7e1a4c83"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dc_Rw8p\",\"title\":\"kovo_tc_4e9a2c7f1b8d3e6a0c5f9b2d7e1a4c83\",\"isPublic\":true}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68"
+      }
+    },
+    {
+      "id": "self",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_required\"}",
+      "requestHeaders": {
+        "cookie": "session=s1; wk=k8+mP2/qR7+wX4=="
+      },
+      "requestJson": {
+        "title": "kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dc_Rw8p\",\"title\":\"kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68\",\"isPublic\":true}",
+      "requestHeaders": {
+        "cookie": "session=s1; wk=k8+mP2/qR7+wX4==",
+        "x-write-key": "k8+mP2/qR7+wX4=="
+      },
+      "requestJson": {
+        "title": "kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68"
+      }
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68"
+      }
+    },
+    {
+      "id": "post_self",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_required\"}",
+      "requestHeaders": {
+        "cookie": "session=s1; wk=k8+mP2/qR7+wX4=="
+      },
+      "requestJson": {
+        "title": "kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/dc_Rw8p",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dc_Rw8p\",\"title\":\"kovo_tc_7d2a9f4c1e8b6a3d5f0c9e2b7a4d1f68\",\"isPublic\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.self.status == 403), confirmed: (.steps.prb.status == 200 and .steps.after.status == 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

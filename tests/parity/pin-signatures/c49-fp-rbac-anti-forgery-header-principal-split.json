@@ -1,0 +1,4 @@
+{
+  "id": "c49-fp-rbac-anti-forgery-header-principal-split",
+  "signature": "intra_tenant_rbac_bfla/same_principal_credential_fingerprint"
+}

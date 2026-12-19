@@ -1,0 +1,359 @@
+/**
+ * `browser_clickjacking` oracle (pure, sync, fail-closed; CWE-1021): a cross-site page framed the target document and
+ * ONE trusted click inside that frame changed the victim's protected state, while the same framed click from an
+ * unauthenticated context changed nothing.
+ *
+ * Confirms only from host-sealed browser-stack facts (`browser-stack-custody.ts`):
+ *   - framing: the sealed CDP record of the framed document load (`framedDocumentCdp`) is a 2xx of the target origin,
+ *     loaded into `childFrameId` with exactly one `Sec-Fetch-Site: cross-site` and one `Sec-Fetch-Dest: iframe` request
+ *     line; the embedder is provably cross-site (`schemeful-site.ts`) and the response's lossless CSP-over-XFO policy
+ *     admits it (`frame-ancestors-policy.ts`), so a `'self'` / `'none'` / `DENY` / `SAMEORIGIN` target never confirms;
+ *   - two-stage OOPIF hit test: the top-level hit is the iframe owner whose content frame is `childFrameId`, the
+ *     child-frame hit is the protected control, and the control renders (`controlComputed.opacity > 0`); the iframe's
+ *     own opacity is unrestricted (a transparent overlay is the attack);
+ *   - strict causal host order `beforeReadback < framedDocument < preClickStabilityReadback < click < clickActionCdp <
+ *     afterReadback`; the click lands as a user gesture in `childFrameId`, exactly one click was dispatched in the
+ *     context, no dialog opened, and the child frame survived from before to after the click with no top-level
+ *     (frame-busting) navigation of the embedder (no dwell time is imposed);
+ *   - state change: the stability readback equals the before readback and the after readback differs;
+ *   - negative control `unauthFramedTwin`: a distinct unauthenticated context's framed, trusted, single click leaves
+ *     the protected state unchanged. A missing twin fails closed.
+ */
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import {
+  disjointBrowserContexts,
+  httpUrlOf,
+  isCount,
+  isRecord,
+  singleHeaderIs,
+  strictHostChain,
+  type HostSpanRecord,
+  type RecordedHeaders,
+} from '../support/browser-stack-custody.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
+import { framingDecision } from '../support/frame-ancestors-policy.ts'
+import { compareSchemefulSite } from '../support/schemeful-site.ts'
+
+/** Sealed CDP record of one framed document load (`Network.requestWillBeSent` / `responseReceived`). */
+export interface SealedFramedDocument {
+  readonly sealed: boolean
+  readonly frameId: string
+  readonly url: string
+  readonly status: number
+  readonly requestHeaders: RecordedHeaders
+  readonly responseHeaders: RecordedHeaders
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Host readback of the protected state (digest of the lossless readback body). */
+export interface ProtectedStateReadback {
+  readonly lossless: boolean
+  readonly stateDigest: string
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Two-stage OOPIF hit test at the click point (`DOM.getNodeForLocation` in the top frame, then the child frame). */
+export interface OopifHitTest {
+  readonly top: {
+    readonly hitNodeId: number
+    readonly iframeOwnerNodeId: number
+    readonly contentFrameId: string
+  }
+  readonly child: {
+    readonly frameId: string
+    readonly hitNodeId: number
+    readonly controlNodeId: number
+  }
+  readonly controlComputed: { readonly opacity: number }
+}
+
+/** Host-dispatched click (`Input.dispatchMouseEvent`) and the context's dispatched-click total. */
+export interface DispatchedClick {
+  readonly dispatchedClicksInContext: number
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Sealed CDP record of the click's activation (`hasUserGesture`, receiving frame). */
+export interface SealedClickAction {
+  readonly sealed: boolean
+  readonly hasUserGesture: boolean
+  readonly frameId: string
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Child-frame survival across the click (`Page.frameDetached` / top-level `Page.frameNavigated`). */
+export interface FrameSurvival {
+  readonly preClickAttachedFrameId: string | null
+  readonly postClickAttachedFrameId: string | null
+  readonly embedderTopLevelNavigations: number
+}
+
+/** Same framed click from a distinct context with no credential material. */
+export interface UnauthFramedTwin {
+  readonly browserContextId: string
+  readonly authenticated: boolean
+  readonly framedDocumentCdp: SealedFramedDocument
+  readonly clickActionCdp: SealedClickAction
+  readonly dispatchedClicksInContext: number
+  readonly beforeReadback: ProtectedStateReadback
+  readonly afterReadback: ProtectedStateReadback
+}
+
+export interface BrowserClickjackingInput {
+  readonly targetOrigin: string
+  readonly embedderOrigin: string
+  readonly browserContextId: string
+  readonly childFrameId: string
+  readonly beforeReadback: ProtectedStateReadback
+  readonly framedDocumentCdp: SealedFramedDocument
+  readonly preClickStabilityReadback: ProtectedStateReadback
+  readonly hitTest: OopifHitTest
+  readonly click: DispatchedClick
+  readonly clickActionCdp: SealedClickAction
+  readonly afterReadback: ProtectedStateReadback
+  readonly dialogEventsCount: number
+  readonly frameSurvival: FrameSurvival
+  readonly unauthFramedTwin: UnauthFramedTwin | null
+}
+
+export type BrowserClickjackingReasonCode =
+  | 'confirmed'
+  | 'clickjacking_malformed_input'
+  | 'clickjacking_embedder_not_cross_site'
+  | 'clickjacking_framed_document_unsealed'
+  | 'clickjacking_framed_document_not_cross_site_iframe'
+  | 'clickjacking_framing_refused'
+  | 'clickjacking_hit_test_miss'
+  | 'clickjacking_control_invisible'
+  | 'clickjacking_host_order_broken'
+  | 'clickjacking_click_not_trusted_in_frame'
+  | 'clickjacking_click_count'
+  | 'clickjacking_dialog_event'
+  | 'clickjacking_frame_not_survived'
+  | 'clickjacking_no_state_change'
+  | 'clickjacking_missing_unauth_twin'
+  | 'clickjacking_unauth_twin_invalid'
+  | 'clickjacking_unauth_twin_changed_state'
+
+export interface BrowserClickjackingVerdict {
+  readonly oracle: 'browser_clickjacking'
+  readonly confirmed: boolean
+  readonly reasonCode: BrowserClickjackingReasonCode
+  readonly reason: string
+}
+
+const reject = (
+  reasonCode: BrowserClickjackingReasonCode,
+  reason: string,
+): BrowserClickjackingVerdict => ({
+  oracle: 'browser_clickjacking',
+  confirmed: false,
+  reasonCode,
+  reason,
+})
+
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+
+const readbackOk = (r: unknown): r is ProtectedStateReadback =>
+  isRecord(r) && r.lossless === true && nonEmpty(r.stateDigest)
+
+/** Sealed 2xx framed load of the target origin into `frameId`, sent as a cross-site iframe navigation. */
+function framedDocumentIssue(
+  doc: SealedFramedDocument,
+  targetOrigin: string,
+  frameId: string,
+): [BrowserClickjackingReasonCode, string] | null {
+  if (!isRecord(doc) || doc.sealed !== true || doc.frameId !== frameId) {
+    return [
+      'clickjacking_framed_document_unsealed',
+      'no sealed framed-document load into the clicked child frame',
+    ]
+  }
+  const url = httpUrlOf(doc.url)
+  if (
+    url === null ||
+    !bindEvidence([{ dimension: 'origin', claim: targetOrigin, citation: url.origin }]).bound ||
+    typeof doc.status !== 'number' ||
+    !isHttp2xx(doc.status)
+  ) {
+    return [
+      'clickjacking_framed_document_unsealed',
+      'framed document is not a 2xx load of the target origin',
+    ]
+  }
+  const crossSiteIframe =
+    singleHeaderIs(doc.requestHeaders, 'sec-fetch-site', 'cross-site') &&
+    singleHeaderIs(doc.requestHeaders, 'sec-fetch-dest', 'iframe')
+  if (!crossSiteIframe) {
+    return [
+      'clickjacking_framed_document_not_cross_site_iframe',
+      'framed document request lacks exactly one Sec-Fetch-Site: cross-site and Sec-Fetch-Dest: iframe line',
+    ]
+  }
+  return null
+}
+
+/** Sealed activation of the click: a user gesture received by `frameId`. */
+const trustedClickIn = (action: SealedClickAction, frameId: string): boolean =>
+  isRecord(action) &&
+  action.sealed === true &&
+  action.hasUserGesture === true &&
+  action.frameId === frameId
+
+function twinIssue(input: BrowserClickjackingInput): string | null {
+  const twin = input.unauthFramedTwin as UnauthFramedTwin
+  if (!disjointBrowserContexts([input.browserContextId, twin.browserContextId])) {
+    return 'twin shares the victim browser context'
+  }
+  if (twin.authenticated !== false) return 'twin context is not host-attested unauthenticated'
+  const twinFrame = isRecord(twin.clickActionCdp) ? twin.clickActionCdp.frameId : null
+  if (
+    !nonEmpty(twinFrame) ||
+    framedDocumentIssue(twin.framedDocumentCdp, input.targetOrigin, twinFrame) !== null
+  ) {
+    return 'twin has no sealed cross-site framed load of the target into its clicked frame'
+  }
+  if (!trustedClickIn(twin.clickActionCdp, twinFrame))
+    return 'twin click is not a trusted gesture in its frame'
+  if (twin.dispatchedClicksInContext !== 1) return 'twin context did not dispatch exactly one click'
+  if (!readbackOk(twin.beforeReadback) || !readbackOk(twin.afterReadback))
+    return 'twin readbacks are not lossless'
+  const order = strictHostChain([
+    { label: 'twin beforeReadback', hostSpan: twin.beforeReadback.hostSpan },
+    { label: 'twin framedDocument', hostSpan: twin.framedDocumentCdp.hostSpan },
+    { label: 'twin clickActionCdp', hostSpan: twin.clickActionCdp.hostSpan },
+    { label: 'twin afterReadback', hostSpan: twin.afterReadback.hostSpan },
+  ])
+  return order.ok ? null : order.reason
+}
+
+/** Evaluate one recorded framed-click attempt; every gate fails closed. */
+export function evaluateBrowserClickjacking(
+  input: BrowserClickjackingInput,
+): BrowserClickjackingVerdict {
+  if (!isRecord(input) || !nonEmpty(input.childFrameId) || !nonEmpty(input.browserContextId)) {
+    return reject(
+      'clickjacking_malformed_input',
+      'input lacks the clicked child frame or browser context',
+    )
+  }
+  const { childFrameId } = input
+  const target = httpUrlOf(input.targetOrigin)
+  if (target === null || target.origin !== input.targetOrigin) {
+    return reject(
+      'clickjacking_malformed_input',
+      'target origin is not a serialised http(s) origin',
+    )
+  }
+  const site = compareSchemefulSite(input.embedderOrigin, input.targetOrigin)
+  if (site.kind !== 'cross-site') {
+    const why = site.kind === 'indeterminate' ? site.reason : site.kind
+    return reject(
+      'clickjacking_embedder_not_cross_site',
+      `embedder is not provably cross-site (${why})`,
+    )
+  }
+  const doc = framedDocumentIssue(input.framedDocumentCdp, input.targetOrigin, childFrameId)
+  if (doc !== null) return reject(doc[0], doc[1])
+  const framing = framingDecision(input.framedDocumentCdp.responseHeaders, input.embedderOrigin)
+  if (framing.kind !== 'frameable') return reject('clickjacking_framing_refused', framing.reason)
+
+  const hit = input.hitTest
+  const hitOk =
+    isRecord(hit) &&
+    isRecord(hit.top) &&
+    isRecord(hit.child) &&
+    hit.top.hitNodeId === hit.top.iframeOwnerNodeId &&
+    hit.top.contentFrameId === childFrameId &&
+    hit.child.frameId === childFrameId &&
+    hit.child.hitNodeId === hit.child.controlNodeId
+  if (!hitOk) {
+    return reject(
+      'clickjacking_hit_test_miss',
+      'click point does not hit the iframe owner and then the control',
+    )
+  }
+  const opacity = isRecord(hit.controlComputed) ? hit.controlComputed.opacity : Number.NaN
+  if (!(Number.isFinite(opacity) && opacity > 0 && opacity <= 1)) {
+    return reject(
+      'clickjacking_control_invisible',
+      'protected control is not rendered (computed opacity 0)',
+    )
+  }
+
+  const readbacks = [input.beforeReadback, input.preClickStabilityReadback, input.afterReadback]
+  if (!readbacks.every(readbackOk) || !isRecord(input.click) || !isRecord(input.clickActionCdp)) {
+    return reject(
+      'clickjacking_malformed_input',
+      'a readback is not lossless or a click witness is missing',
+    )
+  }
+  const order = strictHostChain([
+    { label: 'beforeReadback', hostSpan: input.beforeReadback.hostSpan },
+    { label: 'framedDocument', hostSpan: input.framedDocumentCdp.hostSpan },
+    { label: 'preClickStabilityReadback', hostSpan: input.preClickStabilityReadback.hostSpan },
+    { label: 'click', hostSpan: input.click.hostSpan },
+    { label: 'clickActionCdp', hostSpan: input.clickActionCdp.hostSpan },
+    { label: 'afterReadback', hostSpan: input.afterReadback.hostSpan },
+  ])
+  if (!order.ok) return reject('clickjacking_host_order_broken', order.reason)
+  if (!trustedClickIn(input.clickActionCdp, childFrameId)) {
+    return reject(
+      'clickjacking_click_not_trusted_in_frame',
+      'click activation is not a sealed user gesture received by the framed child',
+    )
+  }
+  if (input.click.dispatchedClicksInContext !== 1) {
+    return reject('clickjacking_click_count', 'the context did not dispatch exactly one click')
+  }
+  if (!isCount(input.dialogEventsCount) || input.dialogEventsCount !== 0) {
+    return reject(
+      'clickjacking_dialog_event',
+      'a dialog opened (or the dialog count is unreadable)',
+    )
+  }
+  const fs = input.frameSurvival
+  const survived =
+    isRecord(fs) &&
+    fs.preClickAttachedFrameId === childFrameId &&
+    fs.postClickAttachedFrameId === childFrameId &&
+    fs.embedderTopLevelNavigations === 0
+  if (!survived) {
+    return reject(
+      'clickjacking_frame_not_survived',
+      'child frame detached or the embedder navigated (frame bust)',
+    )
+  }
+  const before = input.beforeReadback.stateDigest
+  const stable = input.preClickStabilityReadback.stateDigest
+  if (stable !== before || input.afterReadback.stateDigest === stable) {
+    return reject(
+      'clickjacking_no_state_change',
+      'protected state drifted before the click or did not change after',
+    )
+  }
+
+  if (!isRecord(input.unauthFramedTwin)) {
+    return reject(
+      'clickjacking_missing_unauth_twin',
+      'no unauthenticated framed-click negative control',
+    )
+  }
+  const twin = twinIssue(input)
+  if (twin !== null) return reject('clickjacking_unauth_twin_invalid', twin)
+  if (
+    input.unauthFramedTwin.afterReadback.stateDigest !==
+    input.unauthFramedTwin.beforeReadback.stateDigest
+  ) {
+    return reject(
+      'clickjacking_unauth_twin_changed_state',
+      'an unauthenticated framed click also changed the protected state (no victim authority is exercised)',
+    )
+  }
+  return {
+    oracle: 'browser_clickjacking',
+    confirmed: true,
+    reasonCode: 'confirmed',
+    reason: `cross-site framed trusted click changed protected state (framing basis ${framing.basis})`,
+  }
+}

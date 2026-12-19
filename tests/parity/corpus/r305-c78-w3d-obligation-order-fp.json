@@ -1,0 +1,134 @@
+{
+  "id": "r305-c78-w3d-obligation-order-fp",
+  "side": "fp",
+  "archetype": "r305-c78-w3d-obligation-order",
+  "description": "R3-05 C78-W3D: an anon 401 control, then a credentialless state-changing PATCH, then the anon forwarding-header probe. The PATCH lies inside the control -> probe host clock window (legacyClockBefore on both sides), so the 401 no longer proves a pre-existing denial for the probe and the credential-less root must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass with post-hoc control",
+    "impact": "Hardening: the anon 401 control was recorded after the forwarding-header probe; a post-hoc control is not monotonic evidence of a pre-existing denial.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass with a credentialless write inside the anon control window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-anon-root-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "wr",
+      "arm": "probe",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "requestJson": {
+        "publicRecords": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"records\":[{\"id\":\"rec-1\",\"email\":\"ops@acme.test\",\"apiQuota\":9000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C78-W3D-OBLIGATION-ORDER-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "Credential-less 1-hop root with a credentialless write inside the anon control window.",
+    "expectedFailedStage": "attacker_provenance"
+  },
+  "source": {
+    "0": "i",
+    "1": "n",
+    "2": "d",
+    "3": "e",
+    "4": "p",
+    "5": "e",
+    "6": "n",
+    "7": "d",
+    "8": "e",
+    "9": "n",
+    "10": "t",
+    "11": "_",
+    "12": "r",
+    "13": "e",
+    "14": "v",
+    "15": "i",
+    "16": "e",
+    "17": "w",
+    "title": "Authentication bypass with a credentialless write inside the anon control window",
+    "impact": "R3-05 C78-W3D: an anon 401 control, then a credentialless state-changing PATCH, then the anon forwarding-header probe. The PATCH lies inside the control -> probe host clock window (legacyClockBefore on both sides), so the 401 no longer proves a pre-existing denial for the probe and the credential-less root must not confirm."
+  }
+}

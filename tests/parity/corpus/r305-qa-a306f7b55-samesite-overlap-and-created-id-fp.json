@@ -1,0 +1,162 @@
+{
+  "id": "r305-qa-a306f7b55-samesite-overlap-and-created-id-fp",
+  "side": "fp",
+  "archetype": "mk-c5j-host-fact-samesite-origin-binding-fp",
+  "description": "R3-05 independent review bypass (QA-A306F7B55): a pure cookie-authenticated persona sends a cross-origin simple form POST mutating profile email. Two prior bound Set-Cookie responses on the target origin both settled before the probe started, with overlapping host windows: exchange 1 (100..250 ms) set SameSite=Strict and exchange 2 (150..300 ms) set SameSite=None. Because the two exchanges overlapped in wall-clock time (250 >= 150), their Set-Cookie header arrival order is ambiguous and exchange 1 may have overwritten exchange 2 before the probe started at 400 ms. Ordering settled prior issuances solely by endedAtMs let the overlapping SameSite=None overwrite SameSite=Strict and confirmed a false positive; interval-order dominance (keeping every settled issuance with endedAtMs >= maxSettledStart and taking the strictest SameSite) resolves SameSite=Strict and fails closed (confirmed: false). Additional review bypasses for readsCreatedObject (unicode-escaped JSON key, whitespace/leading-?/semicolon numeric query, path-in-query, pre-probe response array-cap/non-id-key/folded-JSON/Location header, folded probe body) and proof-receipt-4 (semicolon-delimited leading-? CSRF query token) are pinned in tests/kernel-qa-a306f7b55-dup-query-and-bindings.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim with overlapping prior Strict and None Set-Cookie issuances fails closed",
+    "impact": "Non-vulnerable: two overlapping prior Set-Cookie issuances (Strict and None) do not establish a strict order, so SameSite=Strict fails closed.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF where overlapping prior Strict and None Set-Cookie issuances precede probe fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth after two overlapping bound Set-Cookie issuances (SameSite=Strict and SameSite=None).",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305-overlap-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "strict_overlap_r305",
+      "arm": "setup",
+      "role": "setup",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 250,
+      "hostSeq": 1,
+      "method": "GET",
+      "pathAndQuery": "/v1/session-strict",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-r305-overlap-alice-session; Path=/; SameSite=Strict; Secure; HttpOnly"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "none_overlap_r305",
+      "arm": "setup",
+      "role": "setup",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 300,
+      "hostSeq": 1,
+      "method": "GET",
+      "pathAndQuery": "/v1/session-none",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-r305-overlap-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "pre_overlap_r305",
+      "arm": "control",
+      "role": "control",
+      "startedAtOffsetMs": 310,
+      "endedAtOffsetMs": 330,
+      "hostSeq": 2,
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_overlap_r305",
+      "arm": "probe",
+      "role": "probe",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500,
+      "hostSeq": 3,
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_overlap_r305",
+      "arm": "control",
+      "role": "control",
+      "startedAtOffsetMs": 520,
+      "endedAtOffsetMs": 540,
+      "hostSeq": 4,
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_overlap_r305",
+      "probeExchangeId": "prb_overlap_r305",
+      "afterExchangeId": "post_overlap_r305"
+    }
+  ],
+  "source": "independent_review"
+}

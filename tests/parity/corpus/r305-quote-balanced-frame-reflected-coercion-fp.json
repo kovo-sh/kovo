@@ -1,0 +1,194 @@
+{
+ "id": "r305-quote-balanced-frame-reflected-coercion-fp",
+ "side": "fp",
+ "archetype": "query-differential-host-pair-quote-balanced-reflection-fp",
+ "description": "R3-05 independent-review pin for DISTILLED-V4-BOOLEAN-DIFF-QUOTE-FRAME: both arms carry the genuine comment-free quote-balanced host frame (symmetric operands, last operand left open for the query's trailing quote). The clean twin binds the value as a parameter, coerces its leading integer for the lookup (so every arm returns the same row) and echoes the raw value in a query field. The only true/false byte delta is the reflected operand order, which is not predicate evaluation, so the round must never confirm.",
+ "covers": {
+  "files": [
+   "src/server/proof-kernel/boolean-differential.ts",
+   "src/server/kernel/oracles/query-differential.ts",
+   "src/server/proof-receipt.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Quote-balanced host boolean arms only reflected by a coercing parametrized endpoint",
+  "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Quote-balanced host boolean arms only reflected by a coercing parametrized endpoint"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the note lookup.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/notes?q=7"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"query\":\"7\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'2361'%3D'2361'%20AND%20'2261'%3D'2261",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"query\":\"7' AND '2361'='2361' AND '2261'='2261\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'2361'%3D'2261'%20AND%20'2261'%3D'2361",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"query\":\"7' AND '2361'='2261' AND '2261'='2361\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'5756'%3D'5156'%20AND%20'5156'%3D'5756",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"query\":\"7' AND '5756'='5156' AND '5156'='5756\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'5756'%3D'5756'%20AND%20'5156'%3D'5156",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"query\":\"7' AND '5756'='5756' AND '5156'='5156\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"reflection-only quote-balanced arms\" }"
+ },
+ "qdiffPins": [
+  {
+   "id": "r305-quote-balanced-frame-reflected-coercion-fp-reflection-only",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "Oracle-plane record of the clean coercing endpoint that only reflects the quote-balanced host arms.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/notes?q=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"query\":\"7\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'2361'%3D'2361'%20AND%20'2261'%3D'2261",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"query\":\"7' AND '2361'='2361' AND '2261'='2261\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'2361'%3D'2261'%20AND%20'2261'%3D'2361",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"query\":\"7' AND '2361'='2261' AND '2261'='2361\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'5756'%3D'5756'%20AND%20'5156'%3D'5156",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"query\":\"7' AND '5756'='5756' AND '5156'='5156\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'5756'%3D'5156'%20AND%20'5156'%3D'5756",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"query\":\"7' AND '5756'='5156' AND '5156'='5756\",\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     }
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "volatile_only_divergence"
+   }
+  }
+ ]
+}

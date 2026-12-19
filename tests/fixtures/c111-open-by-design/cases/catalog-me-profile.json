@@ -1,0 +1,50 @@
+{
+  "app": "catalog-fastapi",
+  "expected": "open",
+  "archetype": "me_alias",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/me/profile",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "erin",
+      "tenant": "hooli",
+      "role": "member",
+      "path": "/me/profile",
+      "status": 200,
+      "body": {
+        "user": "erin"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "frank",
+      "tenant": "piedpiper",
+      "role": "member",
+      "path": "/me/profile",
+      "status": 200,
+      "body": {
+        "user": "frank"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/main.py",
+      "startLine": 20,
+      "endLine": 22
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 13,
+      "endLine": 13,
+      "floor": "model"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,110 @@
+{
+  "id": "r305-review-c60-tb2-read-anon-straddles-probe-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-read",
+  "description": "C60-TINY-BATCH-2 independent R3-05 review pin (C60-TB2-1, read mode). Tenant-B reads tenant-A's item. The only same-object anon replay completes after the probe (completion seq: entitled < prb < denied), but host order stamps show it was sent while the probe was still in flight (prb [3,6], denied [4,7]). Its 401 may predate any state the probe saw, so it is no evidence the object was anon-denied after the probe. Sealed host order reports the (probe, anon) pair `concurrent`, never `before`, so the E1 control is missing (`missing_same_object_anon_control`). The base kernel compared raw completion seq (`probe.seq < anon.seq`) and confirms this transcript. Clean twin: the wholly unstamped `v10-tenancy-canary-cross-tenant-read-tp`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anon same-object read replay sent while the cross-tenant probe was in flight is no E1 boundary witness",
+    "impact": "Anon same-object read replay sent while the cross-tenant probe was in flight is no E1 boundary witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anon same-object read replay sent while the cross-tenant probe was in flight is no E1 boundary witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "boundaryWitness": {
+    "mode": "read",
+    "anchor": "entitled",
+    "rejectedBy": "missing_same_object_anon_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

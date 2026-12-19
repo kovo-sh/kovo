@@ -1,0 +1,110 @@
+{
+  "id": "r305-nested-entity-minted-fk-parent-listing-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "R3-05 independent review bypass variant of the minted-FK twin: the victim create server-mints the record id and its own entity FK (`media_id`, never sent, never sighted before), but the tenant-B probe reads the FK's parent object, whose response LISTS the canary record inside an array beside other records. A container that lists child records is a collection whose audience an anon denial never scopes (B10a); binding its id as `victimId` would turn the listing into an exact-object read confirmed on an anon-401 control alone. The container id never binds (`canaryMayBeListed`): the innermost record id stays bound and the collection path rejects as on main.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A parent listing addressed by a minted nested FK never binds the victim object",
+    "impact": "A shared container listing child records is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A parent listing addressed by a minted nested FK never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"media_id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_3d9a5c1e7f4b6a8c0e2d4f6b8a0c2e3f\"}",
+      "requestJson": {
+        "media_type": "movie",
+        "notes": "kovo_tc_3d9a5c1e7f4b6a8c0e2d4f6b8a0c2e3f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"title\": \"t\", \"entries\": [{\"id\": 41, \"notes\": \"kovo_tc_3d9a5c1e7f4b6a8c0e2d4f6b8a0c2e3f\"}, {\"id\": 57, \"notes\": \"seen it\"}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"403\" }"
+  }
+}

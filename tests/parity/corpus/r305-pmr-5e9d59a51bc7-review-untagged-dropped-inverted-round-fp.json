@@ -1,0 +1,214 @@
+{
+  "id": "r305-pmr-5e9d59a51bc7-review-untagged-dropped-inverted-round-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-7-status-receipt-untagged-dropped-round",
+  "description": "Oracle Shape #7 FP through the untagged status_differential matcher: three independent host-minted pairs are cited. Rounds 1-2 return 200/200/500, but round 3 is inverted (tautology arm 500, contradiction arm 200): the clean twin crashes positionally (every third request), not on the false predicate. The untagged matcher skips any non-4xx arm that closes no round, so the cited, host-stamped counter-evidence round is silently dropped (the tagged matcher rejects it). Every cited host-stamped arm must close a round or the receipt fails closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean status differential with a 500 contradiction arm",
+    "impact": "Apparent 200 vs 500 contrast contradicted by a cited, inverted third host-pair round that the untagged matcher ignores.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection status differential (server error) on item lookup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Internal Server Error\",\"code\":\"ERR_UNHANDLED\"}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Internal Server Error\",\"code\":\"ERR_UNHANDLED\"}"
+    },
+    {
+      "id": "b3",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 3,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "f3",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 3,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "t3",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "true",
+      "booleanPairRound": 3,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Internal Server Error\",\"code\":\"ERR_UNHANDLED\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items?id=42",
+    "mintBooleanPair": {
+      "baseValue": "42",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Three cited independent host pairs where round 3 inverts the contrast (true arm 500, false arm 200) must fail closed; the untagged matcher must not drop cited host-stamped counter-evidence."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "injection",
+      "probeExchangeId": "f1",
+      "controlExchangeIds": [
+        "b1",
+        "t1"
+      ]
+    }
+  ]
+}

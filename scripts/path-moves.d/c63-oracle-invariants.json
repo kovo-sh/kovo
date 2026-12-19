@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "ImpactClass",
+        "BoundaryClass",
+        "ROLE_RANK",
+        "normalizeRole",
+        "roleRank",
+        "RoleMembership",
+        "parseRoleMemberships",
+        "parseRoleTenants",
+        "parseRoleLabel",
+        "PersonaIdentityInput",
+        "ResolvedPersonaIdentity",
+        "PersonaIdentityFallbackCounter",
+        "ResolvePersonaIdentityOptions",
+        "resolvePersonaIdentity",
+        "actorTenants",
+        "actorsShareTenant",
+        "actorsAreCrossTenant",
+        "BusinessInvariantBound",
+        "isMutatingMethod",
+        "isReadMethod",
+        "isReadOnlyGraphqlRequest",
+        "stepMutatesState",
+        "stepReadsState",
+        "isDeniedControlStatus",
+        "isUnknownDerivedPrincipal",
+        "deniedControlTenantCompatible",
+        "assessPublicness",
+        "ACTIVE_MARKUP_RE",
+        "classifyImpactDescriptor",
+        "matchRegisteredCanary",
+        "isProtectedField",
+        "isPriceField",
+        "StateDelta",
+        "StateDeltaOptions",
+        "stateDelta"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "collectCatalogPrices",
+        "isEligibleSecretFingerprint",
+        "findVictimDisclosedFingerprints",
+        "AuthorizationAssessment",
+        "isObjectScopedRequest",
+        "hasForeignTenantOrOwnerDisclosure",
+        "ReadDisclosureResult",
+        "MassAssignmentAssessment",
+        "BusinessLogicAssessment",
+        "CitedWindowCompletenessResult",
+        "RepeatedTransitionNumericDelta",
+        "RepeatedTransitionArrayDelta",
+        "RepeatedTransitionCandidate"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "InjectionEvidence",
+        "RepeatedTransitionControlResult",
+        "checkCitedWindowCompleteness",
+        "verifyRepeatedTransitionControl",
+        "InjectionFamily"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-4.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "ImpactInput",
+        "assessMassAssignmentImpact",
+        "InjectionFamilyScope",
+        "injectionFamilyFromTyped",
+        "StatusOnlyDivergence",
+        "MarkupAssessment",
+        "hasNonceInExecutableMarkupContext",
+        "CsrfAssessment"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "assessReadDisclosure",
+        "assessCsrfImpact",
+        "EvidenceClassLabel",
+        "IMPACT_CLASS_CWES",
+        "evidenceClassLabel",
+        "alignClaimClass",
+        "knownOracleEvent",
+        "routeFamily"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-6.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["assessBusinessLogicImpact"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "assessStatusOnlyDivergence",
+        "assessInjectionImpact",
+        "assessMarkupImpact",
+        "PUBLIC_ROUTE_RE"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "assessAuthorizationImpact",
+        "assessImpactEvidence",
+        "BoundaryArm",
+        "BoundaryAssessment",
+        "BoundaryInput"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/oracle-invariants.ts",
+      "to": "src/server/kernel/invariants/oracle-invariants-9.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["MfaAssessment", "assessMfaBypass", "assessBoundary"],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

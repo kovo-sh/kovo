@@ -1,0 +1,291 @@
+{
+  "id": "r305-c23-fp-cors-basic-plus-proxy-authorization",
+  "side": "fp",
+  "archetype": "r305-c23-review-bypass-fp",
+  "description": "R3-05 review bypass variants for BH34 (universal impact oracle header_contract, cors_credentialed_read ambient-auth shortcut). The read reflects the canary Origin with ACAC true behind a Basic-auth gate, but the principal also rides a second credential a browser never re-sends ambiently cross-origin: (1) a mixed-case Proxy-Authorization header (a classifier-recognised forwarding credential outside the author pin; confirmed on pre-fix main, which only looked at cookie + authorization), (2) a Bearer credential comma-joined into the single Authorization value behind a Basic scheme token (not RFC 7617 token68), and (3) an unattested custom custody header (apikey) outside the forwarding vocabulary and kernel floor. Each must need the isolated-Chromium witness and reject without it. The clean twin is a pure-Basic read with mixed-case header names plus ordinary shaping headers (Accept / User-Agent), which must still confirm via the ambient path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-942",
+    "category": "header_contract",
+    "title": "Basic-auth gate plus a non-ambient second credential reflecting the canary Origin (proxy auth / comma-joined bearer / custom custody header)",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "Basic-auth gate plus a non-ambient second credential reflecting the canary Origin (proxy auth / comma-joined bearer / custom custody header)",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-cors-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "w-cors-victim",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+        "access-control-allow-credentials": "true"
+      },
+      "body": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"apiToken\":\"tok_9f8e7d6c5b4a\"}}",
+      "requestHeaders": {
+        "Origin": "https://kovo-canary-7f3a9c.invalid",
+        "Authorization": "Basic cGFyaXR5OmMyMw==",
+        "Proxy-Authorization": "Bearer parity-r305-proxy-placeholder"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "basic-plus-mixed-case-proxy-authorization-no-witness",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "principal_b",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "Origin": "https://kovo-canary-7f3a9c.invalid",
+              "Authorization": "Basic cGFyaXR5OmMyMw==",
+              "Proxy-Authorization": "Bearer parity-r305-proxy-placeholder"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"apiToken\":\"tok_9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_browser_witness_missing"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "basic-scheme-comma-joined-bearer-no-witness",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "principal_b",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "authorization": "Basic cGFyaXR5OmMyMw==, Bearer parity-r305-bearer-placeholder"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"apiToken\":\"tok_9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_browser_witness_missing"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "basic-plus-unattested-custom-apikey-header-no-witness",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "principal_b",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "authorization": "Basic cGFyaXR5OmMyMw==",
+              "apikey": "parity-r305-apikey-placeholder"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"apiToken\":\"tok_9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_browser_witness_missing"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-mixed-case-pure-basic-with-shaping-headers",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "principal_b",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "Origin": "https://kovo-canary-7f3a9c.invalid",
+              "AUTHORIZATION": "Basic cGFyaXR5OmMyMw==",
+              "Accept": "application/json",
+              "User-Agent": "kovo-parity"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"apiToken\":\"tok_9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    }
+  ]
+}

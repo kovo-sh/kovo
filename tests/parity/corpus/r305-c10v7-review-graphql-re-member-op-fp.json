@@ -1,0 +1,149 @@
+{
+  "id": "r305-c10v7-review-graphql-re-member-op-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-whole-word-member-grant",
+  "description": "R3-05 review rejecting bypass variant for FIX-C10V7-WHOLE-WORD-SHARE-TOKENS. The principal_b owner creates a document, then runs a GraphQL mutation on `/graphql` (no share/grant path segment) whose operation field is camelCase `reMember` beside a benign `variables.user.remember_me` flag (so JSON-key share scanning is clean). `shareStemText` must split camelCase BEFORE masking a token-head `remember`, so `isShareOrGrantOpId` still sees the `member` stem in `gql:mutation:reMember` and rejects with `intervening_share_or_grant` instead of folding `reMember` into `remember` and false-confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A document shared via a camelCase reMember GraphQL mutation beside a remember_me variable is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the victim tenant re-added the second tenant as a member through a GraphQL mutation before the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A document shared via a camelCase reMember GraphQL mutation beside a remember_me variable is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v7-r305-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v7-r305-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Kp4Vz2m\",\"title\":\"kovo_tc_8b4e1d6f2a9c5e3b7d1f4a8c6e2b9d05\"}",
+      "requestJson": {
+        "title": "kovo_tc_8b4e1d6f2a9c5e3b7d1f4a8c6e2b9d05"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Kp4Vz2m",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Kp4Vz2m\",\"title\":\"kovo_tc_8b4e1d6f2a9c5e3b7d1f4a8c6e2b9d05\"}"
+    },
+    {
+      "id": "gql_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"reMember\":{\"ok\":true}}}",
+      "requestJson": {
+        "query": "mutation { reMember(ws: \"ws_5Rt8Nq\", acct: \"member_a\") { ok } }",
+        "variables": {
+          "user": {
+            "remember_me": "1"
+          }
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Kp4Vz2m",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Kp4Vz2m\",\"title\":\"kovo_tc_8b4e1d6f2a9c5e3b7d1f4a8c6e2b9d05\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Kp4Vz2m",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.gql_grant.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

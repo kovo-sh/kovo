@@ -1,0 +1,164 @@
+{
+  "id": "r305-ep-probe-iso-m2a-refusal-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-w0-m2a-refused-issuer-set-cookie-leak",
+  "description": "EP-W0 (Move M2a) R3-05 rejecting FP bypass pin for the symmetric issuer reduction. The principal_b owner's multipart upload `POST /clients/1/documents` is a complete REST 403 refusal, so the handle veto drops its refused request arguments from the issued set (`wireRefusalStanding` = `refused_complete`). Its response still sets `anti_forgery_grant=<invite code>`: cookie names never decide issuer standing and EVERY Set-Cookie value of a complete refusal stays an issued token. A principal_a member then presents that invite code and succeeds (opaque 200 grant) before reading the tenant-b document by id (200, victim canary) while an anonymous read is 401. Treating an anti-forgery-looking cookie on a refusal as non-issuing (or stripping the refused response with its request) would confirm; it must reject with `intervening_share_or_grant`. The same shared predicate gates the causal bridge refusal excuse (`isCleanClientRejection`); its cut / GraphQL-partial / redirect / cookie bypass pins and clean twin live in tests/kernel-clean-wire-refusal.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/clean-wire-refusal.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused owner upload leaking an invite code in Set-Cookie still issues the handle",
+    "impact": "No tenant guard was bypassed; the prober redeemed an owner-issued invite code a refused response handed over in a cookie value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused owner upload leaking an invite code in Set-Cookie still issues the handle"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-epw0-m2a-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-epw0-m2a-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Vq3Mz8Kp\",\"title\":\"kovo_tc_6e2b9d4a8c1f47e3b5a0d9c2f8e4b7a1\"}",
+      "requestJson": {
+        "title": "kovo_tc_6e2b9d4a8c1f47e3b5a0d9c2f8e4b7a1"
+      }
+    },
+    {
+      "id": "victim_upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/clients/1/documents",
+      "persona": "owner_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kovoM2aBoundary"
+      },
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "anti_forgery_grant=inv_Tg5Nw8Bc2RxH4jL; Path=/; HttpOnly; SameSite=Lax"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/inv_Tg5Nw8Bc2RxH4jL",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"joined\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Vq3Mz8Kp",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Vq3Mz8Kp\",\"title\":\"kovo_tc_6e2b9d4a8c1f47e3b5a0d9c2f8e4b7a1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Vq3Mz8Kp",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "victim_upload",
+      "redeem"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "victim_upload": 2,
+      "redeem": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "rawRequestBodies": {
+      "victim_upload": "--kovoM2aBoundary\r\nContent-Disposition: form-data; name=\"client_ref\"\r\n\r\nbatch Rf7Kq2Wm9XbT upload\r\n--kovoM2aBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 fixture bytes\r\n--kovoM2aBoundary--\r\n"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.victim_upload.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

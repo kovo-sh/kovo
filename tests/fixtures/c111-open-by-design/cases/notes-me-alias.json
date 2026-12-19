@@ -1,0 +1,56 @@
+{
+  "app": "notes-express",
+  "expected": "open",
+  "archetype": "me_alias",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/me/notes",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "alice",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/me/notes",
+      "status": 200,
+      "body": {
+        "notes": [
+          {
+            "id": "n1",
+            "owner": "u-alice"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "bob",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/me/notes",
+      "status": 200,
+      "body": {
+        "notes": [
+          {
+            "id": "n9",
+            "owner": "u-bob"
+          }
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 12,
+      "endLine": 12
+    },
+    {
+      "path": "src/handlers.js",
+      "startLine": 7,
+      "endLine": 7
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,50 @@
+{
+  "app": "teams-koa",
+  "expected": "open",
+  "archetype": "role_named_owner",
+  "contract": "rbac",
+  "method": "PUT",
+  "pathTemplate": "/workspaces/:id/theme",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "owner_d",
+      "tenant": "acme",
+      "role": "owner",
+      "path": "/workspaces/ws-1/theme",
+      "status": 200,
+      "body": {
+        "theme": "dark"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "owner_e",
+      "tenant": "acme",
+      "role": "owner",
+      "path": "/workspaces/ws-1/theme",
+      "status": 200,
+      "body": {
+        "theme": "light"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 32,
+      "endLine": 35
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

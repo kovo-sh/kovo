@@ -1,0 +1,142 @@
+{
+  "id": "c82-swapped-object-ablation-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-swapped-object-ablation",
+  "description": "C82 W0-P Sol-6 rejecting chain pin: the only denied decoy control targets a DIFFERENT project (prj_9001) than the terminal write (prj_5521). The ablation keep-set retains every target path segment, so a refusal on a swapped object does not prove the token is causal for prj_5521; the digest edge stays decorative and the chain must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Swapped-object ablation presented as token causality",
+    "impact": "Claims a denial on another project proves the share token unlocked the settings write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Swapped-object ablation presented as token causality"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_9001/settings?token=shr_decoy_0000000000000000",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareToken\":\"shr_live_7c41e9a2b8d05f36\",\"projectId\":\"prj_5521\"}",
+      "requestJson": {
+        "projectId": "prj_5521"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_live_7c41e9a2b8d05f36",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_5521\",\"name\":\"Roadmap\",\"visibility\":\"public\",\"ownerEmail\":\"owner@tenant-a.example\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-SWAPPED-OBJECT-ABLATION-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the share token minted in hop 1 to change project settings.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d3d5e0d8963990033ce7784711a5b01d915a535c8a14371a927278fb0d4b8906",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ]
+  }
+}

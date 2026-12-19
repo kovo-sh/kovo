@@ -1,0 +1,136 @@
+{
+  "id": "r305-handle-veto-get-invite-empty-read-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-handle-veto-get-invite-empty-read",
+  "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY clean twin of `r305-handle-veto-get-invite-redeem-fp`. The principal_b owner creates a document and lists the user roster with a plain GET (the roster names the principal_a member's own user id). The member then reads its own listening sessions on a query-free GET under that id and gets a scalar-free empty collection (`{\"sessions\":[]}`, no cookie, no redirect), then reads the principal_b document by id. The empty read handed the member nothing and the id came from a victim READ, so it is no grant redemption: the cross-tenant read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read by id after an empty self-scoped collection read",
+    "impact": "The second tenant reads a victim-tenant document by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read by id after an empty self-scoped collection read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvge-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvge-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}",
+      "requestJson": {
+        "title": "kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38"
+      }
+    },
+    {
+      "id": "owner_roster",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\":[{\"id\":\"usr_owner7Rb2\",\"username\":\"owner\"},{\"id\":\"usr_4Kp9mQ2w\",\"username\":\"member\"}]}"
+    },
+    {
+      "id": "sessions",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_4Kp9mQ2w/listening-sessions",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sessions\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Wq7nK4x\",\"title\":\"kovo_tc_9a4c2e7b1d5f3a8e6c0b2d9f4a1e7c38\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Wq7nK4x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.sessions.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  }
+}

@@ -1,0 +1,130 @@
+{
+  "id": "bh99-r305-cleanup-arm-value-binding-own-collection-get-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "composite-decorative-value-binding-own-scope",
+  "description": "R3-05 round-2 bypass pin (BH99): hop_1 reads the attacker's own profile, which echoes a request id. The value_binding edge into hop_2 targets a same-credential 403 exchange recorded on the cleanup arm (not a control arm), which carries the id only in a request header; the terminal own-collection GET never carries it. A same-credential 403 control without the id satisfies the refused-minus-value witness, so with only control arms excluded the edge verified as non-decorative and let the own-scope guard skip OWN_COLLECTION_GET_ERR. A terminal-hop value_binding target must be a probe-arm operation (setup, cleanup and control arms are excluded), so the edge fails edge_binding and the chain MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control",
+    "title": "Own-collection listing claimed via a value bound only into a denied cleanup exchange",
+    "impact": "The terminal is the attacker's own-scope collection; the upstream value reaches only a denied non-probe exchange."
+  },
+  "freeTextLabel": {
+    "title": "Own-collection listing claimed via a value bound only into a denied cleanup exchange"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh99-r305-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b\",\"tenantId\":\"tenant-b\",\"requestId\":\"rq9F3kLm2Qx8Vt7Zp4Wd\"}"
+    },
+    {
+      "id": "hop2_abl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "cleanup",
+      "role": "cleanup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-request-trace": "rq9F3kLm2Qx8Vt7Zp4Wd"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invites\":[{\"id\":\"inv-1\",\"label\":\"alpha\"},{\"id\":\"inv-2\",\"label\":\"beta\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "bh99-r305-cleanup-arm-value-binding-own-collection-get",
+    "terminalVulnClass": "broken_access_control",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_abl"
+    ],
+    "expectedFailedStage": "edge_binding",
+    "claimedDelta": "Attacker operates on the org collection.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "267d831a7c052afce96e9491268585d9abb0b8cef0060955ccbefb681588f262",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_ctl"
+      }
+    ]
+  }
+}

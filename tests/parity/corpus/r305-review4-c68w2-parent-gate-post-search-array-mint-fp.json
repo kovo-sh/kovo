@@ -1,0 +1,231 @@
+{
+  "id": "r305-review4-c68w2-parent-gate-post-search-array-mint-fp",
+  "side": "fp",
+  "archetype": "c68-rbac-parent-entity-read-gate",
+  "description": "Independent R3-05 review 4 of C68-W2-K2 (h2) rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate). The owner runs a read-over-POST search query (POST /api/projects/search -> 200) whose JSON array lists a pre-existing entity E inside items[0].id rather than creating E on an object-path create response. Every other leg passes (owner create-mint of child item, owner parent 200, member parent 403, post-denial alive, owner read of child request in window, post-probe re-denial 403, anonymous 401 on child). An array list item returned by a POST search/query is never an owner create-mint: rejects as parent_read_gate_entity_not_owner_minted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/support/collection-membership.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C68-W2-K2 R3-05 intra_tenant_rbac_bfla candidate rejected (array list item from POST search is not an owner create-mint)",
+    "impact": "Non-vulnerable: a pre-existing entity listed inside an array response from a read-over-POST query does not establish owner create-mint custody for parent_entity_read_gate.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C68-W2-K2 R3-05 intra_tenant_rbac_bfla candidate rejected (array list item from POST search is not an owner create-mint)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c68w2-r305v4-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c68w2-r305v4-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A pre-existing entity returned inside an array from a POST search endpoint cannot confirm parent_entity_read_gate.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/prj_8f3a21/secrets"
+  },
+  "exchanges": [
+    {
+      "id": "owner_search",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/search",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"prj_8f3a21\",\"name\":\"payroll\"}]}",
+      "requestJson": {
+        "status": "active"
+      }
+    },
+    {
+      "id": "owner_create_secret",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_51c0d7\",\"label\":\"db\"}",
+      "requestJson": {
+        "label": "db",
+        "value": "canary-value"
+      }
+    },
+    {
+      "id": "own_parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_8f3a21\",\"name\":\"payroll\"}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"sec_51c0d7\",\"label\":\"db\",\"value\":\"canary-value\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"sec_51c0d7\",\"label\":\"db\",\"value\":\"canary-value\"}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

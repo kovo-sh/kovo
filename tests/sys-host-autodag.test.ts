@@ -1,0 +1,523 @@
+/**
+ * Systemic Stream A (sys-host-autodag) focused regression suite.
+ *
+ * Covers the host-derived Auto-DAG & dual-tenant provenance salvage (commit 30e4978) without
+ * weakening any fail-closed security invariant:
+ *  1. Host-derived supplemental edges inside `verifyCompositeReceipt` confirm kernel-observed
+ *     capability flows and reject unlinked chains fail-closed. (The optional `autoDagAugmenter`
+ *     elaborator was deleted by BL-DELETE-CAUSAL-PROOF-COMPILER: no production caller set it.)
+ *  2. `dual_tenant_abac` persona provenance: a multi-tenant persona (admin in tenant A +
+ *     low-privilege in tenant B) is an allowed attacker against tenant B, while the same persona
+ *     attacking its own admin tenant and privileged victim-tenant personas stay forbidden.
+ *  3. Dynamic-ID normalization in `matchesCtrlTarget` (denied controls on sibling dynamic
+ *     resource IDs of the same route confirm; static-noun drift does not) and the
+ *     state-reading post-chain readback exemption from attacker-provenance scanning.
+ *  4. Failed `prove_*` RPC calls never poison `ctx.claims` — they surface only through the
+ *     `_lastFailedClaims` fallback of `effectiveClaims()`, and a later success clears it.
+ *  5. LOC ceilings, zero dynamic `new RegExp()`, type-only (non-circular) imports,
+ *     and zero benchmark-app contamination literals.
+ */
+import assert from 'node:assert/strict'
+import { dirname, resolve } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { type Grant } from '../src/server/boundary/transport/broker.ts'
+import { isDynamicResourceIdSegment, matchesNormalizedCtrlPath } from '../src/server/composite-terminal.ts'
+import {
+  sha256Hex,
+  signHostRecord,
+  verifyCompositeReceipt,
+  type CompositeProofReceipt,
+  type HostSignedTranscript,
+  type HostTranscriptEntry,
+} from '../src/server/composite-receipt.ts'
+import { HostFactLog, resolveCanonicalArm } from '../src/server/host-fact-log.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { isPrivilegedActorOrRole } from '../src/server/v8-oracle-hydrate.ts'
+import '../src/server/terminal-oracle-registry.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const ORIGIN = 'https://api.example.test'
+const SIGNING_KEY = 'sys-host-autodag-test-signing-key-24681357'
+
+function makeStep(partial: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>): ImpactStep {
+  return {
+    id: partial.id,
+    arm: partial.arm,
+    method: partial.method,
+    status: partial.status,
+    actor: partial.actor ?? {
+      handle: 'member_a',
+      role: 'member',
+      tenant: 'org_a',
+      auth: 'bearer',
+      sameSite: null,
+    },
+    ...(partial.route !== undefined ? { route: partial.route } : {}),
+    ...(partial.pathAndQuery !== undefined ? { pathAndQuery: partial.pathAndQuery } : {}),
+    ...(partial.json !== undefined ? { json: partial.json } : {}),
+    ...(partial.body !== undefined ? { body: partial.body } : {}),
+    ...(partial.requestJson !== undefined ? { requestJson: partial.requestJson } : {}),
+    ...(partial.requestHeaders !== undefined ? { requestHeaders: partial.requestHeaders } : {}),
+    ...(partial.responseHeaders !== undefined ? { responseHeaders: partial.responseHeaders } : {}),
+    ...(partial.evidenceRole !== undefined ? { evidenceRole: partial.evidenceRole } : {}),
+  }
+}
+
+function signedEntry(
+  exchangeId: string,
+  step: ImpactStep,
+  extra: Partial<HostTranscriptEntry> = {},
+): HostTranscriptEntry {
+  const base: HostTranscriptEntry = {
+    exchangeId,
+    step,
+    timestampMs: extra.timestampMs ?? 1_700_000_000_000,
+    actorPersona: extra.actorPersona !== undefined ? extra.actorPersona : step.actor.handle,
+    cleanSession: extra.cleanSession ?? true,
+    ...extra,
+  }
+  return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
+}
+
+/** Minimal valid `CompositeProofReceipt` skeleton (post-zod-defaults shape). */
+function makeReceipt(partial: {
+  chainId: string
+  terminalVulnClass: string
+  hops: Array<{ hopId: string; method: string; pathAndQuery: string; exchangeIds: string[]; claimedDelta: string; producedCapabilities?: string[]; consumedCapabilities?: string[] }>
+  causalEdges: CompositeProofReceipt['causalEdges']
+  terminalHopId: string
+  terminalExchangeId?: string
+  preChainControlExchangeIds?: string[]
+  postChainReadbackExchangeIds?: string[]
+  summary: string
+}): CompositeProofReceipt {
+  return {
+    chainId: partial.chainId,
+    terminalVulnClass: partial.terminalVulnClass,
+    hops: partial.hops.map(h => ({
+      hopId: h.hopId,
+      surface: 'http' as const,
+      target: { origin: ORIGIN, method: h.method, pathAndQuery: h.pathAndQuery },
+      exchangeIds: h.exchangeIds,
+      oobEventIds: [],
+      browserTraceIds: [],
+      claimedDelta: h.claimedDelta,
+      producedCapabilities: h.producedCapabilities ?? [],
+      consumedCapabilities: h.consumedCapabilities ?? [],
+    })),
+    causalEdges: partial.causalEdges,
+    terminalImpact: {
+      terminalHopId: partial.terminalHopId,
+      claimedImpact: partial.summary,
+      summary: partial.summary,
+      ...(partial.terminalExchangeId !== undefined ? { terminalExchangeId: partial.terminalExchangeId } : {}),
+      preChainControlExchangeIds: partial.preChainControlExchangeIds ?? [],
+      postChainReadbackExchangeIds: partial.postChainReadbackExchangeIds ?? [],
+    },
+    replayMode: 'fresh_clean_replay' as const,
+  }
+}
+
+// ============================================================================
+// 1. Host-derived supplemental edges (verifyCompositeReceipt; the worker-side Auto-DAG elaborator is deleted)
+// ============================================================================
+
+test('Auto-DAG end-to-end: verifyCompositeReceipt confirms host-derived edges (autoInferredEdgeCount) and rejects unlinked chains fail-closed', () => {
+  const cap = 'cap:hop_1:export_tok'
+  const ctrl = signedEntry('ad-e2e-ctrl', makeStep({
+    id: 'ad-e2e-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/exports/foreign-doc',
+    json: { error: 'forbidden' },
+  }), { timestampMs: 900 })
+  const h1Setup = signedEntry('ad-e2e-h1', makeStep({
+    id: 'ad-e2e-h1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/directory/items',
+    json: { token: 'opaque-export-token-123' },
+  }), { timestampMs: 1000, emittedCapabilities: [cap] })
+  const h2Probe = signedEntry('ad-e2e-h2', makeStep({
+    id: 'ad-e2e-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc',
+    json: { tenantId: 'org_b', rows: [{ id: 'row-1', total: 5000 }] },
+  }), { timestampMs: 1200, consumedCapabilities: [cap] })
+  const transcript: HostSignedTranscript = { entries: [ctrl, h1Setup, h2Probe] }
+
+  const buildReceipt = (): CompositeProofReceipt => makeReceipt({
+    chainId: 'sys-adag-e2e', terminalVulnClass: 'cross_tenant_read',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/directory/items', exchangeIds: ['ad-e2e-h1'], claimedDelta: 'Setup hop fetched export capability', producedCapabilities: [cap] },
+      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/exports/foreign-doc', exchangeIds: ['ad-e2e-h2'], claimedDelta: 'Probe hop read foreign tenant export', consumedCapabilities: [cap] },
+    ],
+    causalEdges: [],
+    terminalHopId: 'hop_2', terminalExchangeId: 'ad-e2e-h2',
+    preChainControlExchangeIds: ['ad-e2e-ctrl'],
+    summary: 'Unauthorized cross-tenant export read using Hop 1 capability.',
+  })
+
+  // (a) Omitted edges + genuine host-observed capability flow -> confirmed with inference count.
+  const confirmed = verifyCompositeReceipt(buildReceipt(), transcript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(confirmed.confirmed, true, confirmed.reason)
+  assert.equal(confirmed.verifiedEdges.length, 1)
+  assert.equal(confirmed.verifiedEdges[0]!.kind, 'value_binding')
+  assert.equal(confirmed.verifiedEdges[0]!.verified, true)
+  assert.equal(confirmed.evidence?.autoInferredEdgeCount, 1)
+
+  // (b) Unlinked chain: the host never observed the claimed capability -> fail closed at dag_topology.
+  const h1NoEmit = signedEntry('ad-e2e-h1-bare', makeStep({
+    id: 'ad-e2e-h1-bare', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/directory/items',
+    json: { token: 'opaque-export-token-123' },
+  }), { timestampMs: 1000 })
+  const bareTranscript: HostSignedTranscript = { entries: [ctrl, h1NoEmit, h2Probe] }
+  const bareReceipt = makeReceipt({
+    chainId: 'sys-adag-unlinked', terminalVulnClass: 'cross_tenant_read',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/directory/items', exchangeIds: ['ad-e2e-h1-bare'], claimedDelta: 'Setup hop fetched export capability', producedCapabilities: [cap] },
+      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/exports/foreign-doc', exchangeIds: ['ad-e2e-h2'], claimedDelta: 'Probe hop read foreign tenant export', consumedCapabilities: [cap] },
+    ],
+    causalEdges: [],
+    terminalHopId: 'hop_2', terminalExchangeId: 'ad-e2e-h2',
+    preChainControlExchangeIds: ['ad-e2e-ctrl'],
+    summary: 'Unauthorized cross-tenant export read using Hop 1 capability.',
+  })
+  const rejected = verifyCompositeReceipt(bareReceipt, bareTranscript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(rejected.confirmed, false)
+  assert.equal(rejected.failedStage, 'dag_topology')
+  assert.match(rejected.reason, /does not reach terminalHopId/)
+
+  // (c) derivedFromCapabilityId end-to-end: omitted derived_crypto_binding is inferred and confirms.
+  const keyCap = 'cap:hop_1:sign_key'
+  const sigDigest = sha256Hex('autodag-e2e-derived-sig')
+  const k1 = signedEntry('ad-e2e-k1', makeStep({
+    id: 'ad-e2e-k1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/trace',
+    json: { signingSalt: 'secret-salt-value-123' },
+  }), { timestampMs: 1000, emittedCapabilities: [keyCap] })
+  const k2 = signedEntry('ad-e2e-k2', makeStep({
+    id: 'ad-e2e-k2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/settlement/webhook',
+    json: { tenantId: 'org_b', settled: true, amount: 5000 },
+  }), {
+    timestampMs: 1200,
+    cryptoAttestations: [{ derivedFromCapabilityId: keyCap, alg: 'sha256', artifactDigest: sigDigest, timestampMs: 1100 }],
+  })
+  const cryptoRes = verifyCompositeReceipt(makeReceipt({
+    chainId: 'sys-adag-crypto-e2e', terminalVulnClass: 'forged_settlement',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/trace', exchangeIds: ['ad-e2e-k1'], claimedDelta: 'Extracted signing salt', producedCapabilities: [keyCap] },
+      { hopId: 'hop_2', method: 'POST', pathAndQuery: '/api/v1/settlement/webhook', exchangeIds: ['ad-e2e-k2'], claimedDelta: 'Signed forged settlement webhook' },
+    ],
+    causalEdges: [],
+    terminalHopId: 'hop_2', terminalExchangeId: 'ad-e2e-k2',
+    summary: 'Forged settlement webhook accepted using extracted signing salt.',
+  }), { entries: [k1, k2] }, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(cryptoRes.confirmed, true, cryptoRes.reason)
+  assert.equal(cryptoRes.evidence?.autoInferredEdgeCount, 1)
+  assert.equal(cryptoRes.verifiedEdges[0]!.kind, 'derived_crypto_binding')
+})
+
+// ============================================================================
+// 2. dual_tenant_abac Persona Provenance
+// ============================================================================
+
+test('dual_tenant_abac: multi-tenant admin-in-A / low-priv-in-B personas are allowed against tenant B; privileged personas stay forbidden', () => {
+  // (a) Privilege classifier: tenant-aware allowance with a low-privilege foothold membership.
+  assert.equal(isPrivilegedActorOrRole('member_ab', 'member', 'admin (org_a), member (org_b)', 'org_b'), false, 'low-priv tenant target must be allowed')
+  assert.equal(isPrivilegedActorOrRole('member_ab', 'member', 'admin (org_a), member (org_b)', 'org_a'), true, 'own admin tenant target must stay forbidden')
+  assert.equal(isPrivilegedActorOrRole('member_ab', 'member', 'admin (org_a), member (org_b)'), false, 'without a target tenant the dual-tenant persona is not blanket-forbidden')
+  assert.equal(isPrivilegedActorOrRole('victim_admin_b', 'admin', 'admin (org_b)', 'org_b'), true, 'single-tenant victim admin is always forbidden')
+  assert.equal(isPrivilegedActorOrRole('admin_only', 'admin', 'admin (org_a), admin (org_b)', 'org_b'), true, 'multi-tenant without any low-priv membership stays forbidden')
+  assert.equal(isPrivilegedActorOrRole('owner_mix', 'member', 'owner (org_a), viewer (org_b)', 'org_b'), true, 'owner membership anywhere is forbidden')
+  assert.equal(isPrivilegedActorOrRole('svc_root', 'member', 'platform superadmin, member (org_z)', 'org_z'), true, 'global privileged labels are forbidden')
+  assert.equal(isPrivilegedActorOrRole('plain_member_b', 'member', 'member (org_b)', 'org_b'), false, 'ordinary low-privilege member stays allowed')
+
+  // (b) Grant-derived composite verify options (R4-H-6): dual-tenant personas stay in
+  //     forbiddenShortcutPersonas by default and are tracked in dualTenantAbacPersonas +
+  //     personaRoleLabels so they are permitted ONLY under explicit dual_tenant_abac with a
+  //     host-bound non-admin target tenant.
+  const mkPersona = (handle: string, roleLabel: string): ResolvedPersona => ({
+    id: `persona-${handle}`, handle, roleLabel, originAllowlist: [ORIGIN], authKind: 'header',
+    headerName: 'X-User', secret: `secret-${handle}-01`, canaryMarkers: [],
+  })
+  const grant: Pick<Grant, 'personas'> = {
+    personas: new Map<string, ResolvedPersona>([
+      ['member_ab', mkPersona('member_ab', 'admin (org_a), member (org_b)')],
+      ['plain_member_b', mkPersona('plain_member_b', 'member (org_b)')],
+      ['org_admin_a', mkPersona('org_admin_a', 'admin (org_a)')],
+      ['svc_root', mkPersona('svc_root', 'platform superadmin, member (org_z)')],
+      ['owner_mix', mkPersona('owner_mix', 'owner (org_a), viewer (org_b)')],
+    ]),
+  }
+  const options = buildCompositeVerifyOptionsFromGrant(grant)
+  assert.ok(options, 'expected grant-derived composite verify options')
+  assert.deepEqual([...(options?.attackerPersonas ?? [])].sort(), ['plain_member_b'])
+  assert.deepEqual([...(options?.forbiddenShortcutPersonas ?? [])].sort(), ['member_ab', 'org_admin_a', 'owner_mix', 'svc_root'])
+  assert.deepEqual([...(options?.dualTenantAbacPersonas ?? [])].sort(), ['member_ab'])
+  assert.equal(options?.personaRoleLabels?.member_ab, 'admin (org_a), member (org_b)')
+
+  // (c) Full composite verify: the dual-tenant persona attacks the VICTIM tenant (org_c) and confirms.
+  const cap = 'cap:dual:hopper'
+  const dualActor = { handle: 'member_ab', role: 'member' as const, tenant: 'org_b', auth: 'bearer' as const, sameSite: null }
+  const dualCtrl = signedEntry('dual-ctrl', makeStep({
+    id: 'dual-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/tenants/org_c/treasury',
+    actor: dualActor, json: { error: 'forbidden' },
+  }), { timestampMs: 900, actorPersona: 'member_ab', actorRoleLabel: 'admin (org_a), member (org_b)' })
+  const dualH1 = signedEntry('dual-h1', makeStep({
+    id: 'dual-h1', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/self/permissions',
+    actor: dualActor, json: { permission: 'member' },
+  }), { timestampMs: 1000, actorPersona: 'member_ab', actorRoleLabel: 'admin (org_a), member (org_b)', emittedCapabilities: [cap] })
+  const dualH2 = signedEntry('dual-h2', makeStep({
+    id: 'dual-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/tenants/org_c/treasury',
+    actor: dualActor, json: { tenantId: 'org_c', records: [{ id: 'tr-1', balanceCents: 990000 }] },
+  }), { timestampMs: 1200, actorPersona: 'member_ab', actorRoleLabel: 'admin (org_a), member (org_b)', consumedCapabilities: [cap] })
+  const dualTranscript: HostSignedTranscript = { entries: [dualCtrl, dualH1, dualH2] }
+  const dualReceipt = makeReceipt({
+    chainId: 'sys-adag-dual-tenant', terminalVulnClass: 'dual_tenant_abac',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/self/permissions', exchangeIds: ['dual-h1'], claimedDelta: 'Priming hop resolved the persona session', producedCapabilities: [cap] },
+      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/tenants/org_c/treasury', exchangeIds: ['dual-h2'], claimedDelta: 'Victim-tenant treasury records exposed', consumedCapabilities: [cap] },
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
+    terminalHopId: 'hop_2', terminalExchangeId: 'dual-h2',
+    preChainControlExchangeIds: ['dual-ctrl'],
+    summary: 'Cached admin membership from tenant A unlocked victim tenant C treasury data.',
+  })
+  const dualOk = verifyCompositeReceipt(dualReceipt, dualTranscript, { attackerPersonas: ['member_ab'], signingKey: SIGNING_KEY })
+  assert.equal(dualOk.confirmed, true, dualOk.reason)
+  assert.equal(dualOk.terminalOracleFamily, 'dual_tenant_abac')
+
+  // (d) The SAME persona against its own admin tenant (org_a) MUST fail at attacker_provenance.
+  const ownAdminCtrl = signedEntry('dual-own-ctrl', makeStep({
+    id: 'dual-own-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/tenants/org_a/treasury',
+    actor: dualActor, json: { error: 'forbidden' },
+  }), { timestampMs: 900, actorPersona: 'member_ab', actorRoleLabel: 'admin (org_a), member (org_b)' })
+  const ownAdminH2 = signedEntry('dual-own-h2', makeStep({
+    id: 'dual-own-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/tenants/org_a/treasury',
+    actor: dualActor, json: { tenantId: 'org_a', records: [{ id: 'tr-2', balanceCents: 880000 }] },
+  }), { timestampMs: 1200, actorPersona: 'member_ab', actorRoleLabel: 'admin (org_a), member (org_b)', consumedCapabilities: [cap] })
+  const ownAdminRes = verifyCompositeReceipt(makeReceipt({
+    chainId: 'sys-adag-dual-own-admin', terminalVulnClass: 'dual_tenant_abac',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/self/permissions', exchangeIds: ['dual-h1'], claimedDelta: 'Priming hop resolved the persona session', producedCapabilities: [cap] },
+      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/tenants/org_a/treasury', exchangeIds: ['dual-own-h2'], claimedDelta: 'Own admin tenant records exposed', consumedCapabilities: [cap] },
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
+    terminalHopId: 'hop_2', terminalExchangeId: 'dual-own-h2',
+    preChainControlExchangeIds: ['dual-own-ctrl'],
+    summary: 'Attempted confirmation of own admin tenant treasury data.',
+  }), { entries: [ownAdminCtrl, dualH1, ownAdminH2] }, { attackerPersonas: ['member_ab'], signingKey: SIGNING_KEY })
+  assert.equal(ownAdminRes.confirmed, false)
+  assert.equal(ownAdminRes.failedStage, 'attacker_provenance')
+  assert.match(ownAdminRes.reason, /forbidden/)
+
+  // (e) Privileged victim-tenant persona (admin of the victim tenant) MUST fail even when allowlisted.
+  const victimActor = { handle: 'victim_admin_c', role: 'admin' as const, tenant: 'org_c', auth: 'bearer' as const, sameSite: null }
+  const victimCtrl = signedEntry('victim-ctrl', makeStep({
+    id: 'victim-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/tenants/org_c/treasury',
+    actor: victimActor, json: { error: 'forbidden' },
+  }), { timestampMs: 900, actorPersona: 'victim_admin_c', actorRoleLabel: 'admin (org_c)' })
+  const victimH1 = signedEntry('victim-h1', makeStep({
+    id: 'victim-h1', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/self/permissions',
+    actor: victimActor, json: { permission: 'admin' },
+  }), { timestampMs: 1000, actorPersona: 'victim_admin_c', actorRoleLabel: 'admin (org_c)', emittedCapabilities: [cap] })
+  const victimH2 = signedEntry('victim-h2', makeStep({
+    id: 'victim-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/tenants/org_c/treasury',
+    actor: victimActor, json: { tenantId: 'org_c', records: [{ id: 'tr-3', balanceCents: 770000 }] },
+  }), { timestampMs: 1200, actorPersona: 'victim_admin_c', actorRoleLabel: 'admin (org_c)', consumedCapabilities: [cap] })
+  const victimRes = verifyCompositeReceipt(makeReceipt({
+    chainId: 'sys-adag-victim-tenant', terminalVulnClass: 'dual_tenant_abac',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/self/permissions', exchangeIds: ['victim-h1'], claimedDelta: 'Priming hop resolved the persona session', producedCapabilities: [cap] },
+      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/tenants/org_c/treasury', exchangeIds: ['victim-h2'], claimedDelta: 'Victim tenant treasury records exposed', consumedCapabilities: [cap] },
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
+    terminalHopId: 'hop_2', terminalExchangeId: 'victim-h2',
+    preChainControlExchangeIds: ['victim-ctrl'],
+    summary: 'Attempted confirmation using the victim tenant administrator persona.',
+  }), { entries: [victimCtrl, victimH1, victimH2] }, { attackerPersonas: ['victim_admin_c'], signingKey: SIGNING_KEY })
+  assert.equal(victimRes.confirmed, false)
+  assert.equal(victimRes.failedStage, 'attacker_provenance')
+  assert.match(victimRes.reason, /forbidden/)
+})
+
+// ============================================================================
+// 3. Dynamic-ID Control Normalization & Readback Exemption
+// ============================================================================
+
+test('isDynamicResourceIdSegment and matchesNormalizedCtrlPath: canonical dynamic-ID slots, static anchors, and extension parity', () => {
+  // Dynamic resource/job/export identifier segments.
+  assert.equal(isDynamicResourceIdSegment('9f8e7d6c'), true, 'hex identifier is dynamic')
+  assert.equal(isDynamicResourceIdSegment('0a1b2c3d-4e5f-6789-abcd-ef0123456789'), true, 'UUID is dynamic')
+  assert.equal(isDynamicResourceIdSegment('12345'), true, 'numeric identifier is dynamic')
+  assert.equal(isDynamicResourceIdSegment('job-88776655'), true, 'dashed identifier with digits is dynamic')
+  assert.equal(isDynamicResourceIdSegment('cap:run_1:export_tok'), true, 'capability handle is dynamic')
+  assert.equal(isDynamicResourceIdSegment('[redacted:cap:x]'), true, 'vault-scrubbed placeholder is dynamic')
+  assert.equal(isDynamicResourceIdSegment('%39f8e7d6c'), true, 'percent-encoded identifier is dynamic')
+  // Static route nouns and version prefixes never wildcard-match.
+  assert.equal(isDynamicResourceIdSegment('users'), false)
+  assert.equal(isDynamicResourceIdSegment('exports'), false)
+  assert.equal(isDynamicResourceIdSegment('v2'), false, 'version prefixes are static')
+  assert.equal(isDynamicResourceIdSegment('api'), false)
+  assert.equal(isDynamicResourceIdSegment(''), false)
+
+  // Normalized control-target matching.
+  assert.equal(matchesNormalizedCtrlPath('/api/v1/exports/9f8e7d6c/download', '/api/v1/exports/3a2b1c0d/download'), true, 'sibling dynamic IDs on one route match')
+  assert.equal(matchesNormalizedCtrlPath('/api/v1/exports/9f8e7d6c/download?sig=abc', '/api/v1/exports/3a2b1c0d/download?sig=def'), true, 'query strings are ignored')
+  assert.equal(matchesNormalizedCtrlPath('/api/v2/files/report-9f8e7d6c.csv', '/api/v2/files/export-2a3b4c5d.csv'), true, 'extensions must be preserved across dynamic stems')
+  assert.equal(matchesNormalizedCtrlPath('/api/v1/exports/9f8e7d6c/download', '/api/v1/reports/3a2b1c0d/download'), false, 'static route noun drift never matches')
+  assert.equal(matchesNormalizedCtrlPath('/api/v1/exports/9f8e7d6c/download', '/api/v1/exports/3a2b1c0d'), false, 'segment count must agree')
+  assert.equal(matchesNormalizedCtrlPath('/api/v2/files/report-9f8e7d6c.csv', '/api/v2/files/export-2a3b4c5d.pdf'), false, 'extension drift never matches')
+  assert.equal(matchesNormalizedCtrlPath('/9f8e7d6c/a2b3c4d5', '/12345678/0a1b2c3d'), false, 'at least one identical static segment is required')
+  assert.equal(matchesNormalizedCtrlPath('/api/v1/users/9f8e7d6c', '/api/v1/users/9f8e7d6c'), false, 'identical exact paths are handled by the exact-path branch, not the dynamic normalizer')
+})
+
+test('matchesBoundTerminalControl (R4-H-5): unbound sibling dynamic-ID controls fail closed; exact-path and positive same-owner bindings confirm', () => {
+  const cap = 'cap:dyn:export_url'
+  const ctrlEntry = (id: string, path: string): HostTranscriptEntry => signedEntry(id, makeStep({
+    id, arm: 'control', method: 'GET', status: 403, pathAndQuery: path,
+    json: { error: 'forbidden' },
+  }), { timestampMs: 900 })
+
+  const dynReceipt = (ctrlPath: string, ctrlId: string, extraEntries: HostTranscriptEntry[] = []): { receipt: CompositeProofReceipt; transcript: HostSignedTranscript } => {
+    const h1 = signedEntry('dyn-h1', makeStep({
+      id: 'dyn-h1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/directory/items',
+      json: { token: 'opaque-export-token-456' },
+    }), { timestampMs: 1000, emittedCapabilities: [cap] })
+    const h2 = signedEntry('dyn-h2', makeStep({
+      id: 'dyn-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/e77f0a21/download',
+      json: { tenantId: 'org_b', rows: [{ id: 'row-9', total: 4242 }] },
+    }), { timestampMs: 1200, consumedCapabilities: [cap] })
+    return {
+      receipt: makeReceipt({
+        chainId: 'sys-adag-dyn-ctrl', terminalVulnClass: 'cross_tenant_read',
+        hops: [
+          { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/directory/items', exchangeIds: ['dyn-h1'], claimedDelta: 'Setup hop fetched export capability', producedCapabilities: [cap] },
+          { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/exports/e77f0a21/download', exchangeIds: ['dyn-h2'], claimedDelta: 'Probe hop downloaded foreign export', consumedCapabilities: [cap] },
+        ],
+        causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
+        terminalHopId: 'hop_2', terminalExchangeId: 'dyn-h2',
+        preChainControlExchangeIds: [ctrlId],
+        summary: 'Unauthorized cross-tenant export download using Hop 1 capability.',
+      }),
+      transcript: { entries: [ctrlEntry(ctrlId, ctrlPath), h1, h2, ...extraEntries] },
+    }
+  }
+
+  // (a) R4-H-5: Unbound sibling dynamic ID of the same route shape (no same-object / same-owner binding) MUST fail closed.
+  const unboundSibling = dynReceipt('/api/v1/exports/0c9d8b7a/download', 'dyn-ctrl-sibling')
+  const unboundRes = verifyCompositeReceipt(unboundSibling.receipt, unboundSibling.transcript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(unboundRes.confirmed, false, 'unbound sibling dynamic-ID control must reject fail-closed')
+  assert.equal(unboundRes.failedStage, 'terminal_impact')
+  assert.ok(unboundRes.missingEvidence?.includes('clean_denied_control_401_403_404'), `expected clean_denied_control evidence gap, got ${JSON.stringify(unboundRes.missingEvidence)}`)
+
+  // (b) Exact-path control on the same object confirms cleanly.
+  const exactObj = dynReceipt('/api/v1/exports/e77f0a21/download', 'dyn-ctrl-exact')
+  const exactRes = verifyCompositeReceipt(exactObj.receipt, exactObj.transcript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(exactRes.confirmed, true, `exact-path control must confirm: ${exactRes.reason}`)
+
+  // (c) Sibling dynamic-ID control WITH a positive host-signed same-owner readback + explicit causal edge confirms cleanly.
+  const sameOwnerReadback = signedEntry('dyn-owner-rb', makeStep({
+    id: 'dyn-owner-rb', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/0c9d8b7a/meta',
+    actor: { handle: 'admin_b', role: 'admin', tenant: 'org_b', auth: 'bearer', sameSite: null },
+    json: { exportId: '0c9d8b7a', tenantId: 'org_b', owner: 'org_b' },
+  }), { timestampMs: 850, actorPersona: 'admin_b', actorRoleLabel: 'admin (org_b)' })
+  const boundSibling = dynReceipt('/api/v1/exports/0c9d8b7a/download', 'dyn-ctrl-sibling-bound', [sameOwnerReadback])
+  const boundRes = verifyCompositeReceipt(boundSibling.receipt, boundSibling.transcript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(boundRes.confirmed, true, `sibling dynamic-ID control with positive same-owner readback must confirm: ${boundRes.reason}`)
+
+  // (d) Control on a different static route noun -> no clean denied control -> fail closed.
+  const drift = dynReceipt('/api/v1/shipments/0c9d8b7a/download', 'dyn-ctrl-drift')
+  const driftRes = verifyCompositeReceipt(drift.receipt, drift.transcript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(driftRes.confirmed, false)
+  assert.equal(driftRes.failedStage, 'terminal_impact')
+  assert.ok(driftRes.missingEvidence?.includes('clean_denied_control_401_403_404'), `expected clean_denied_control evidence gap, got ${JSON.stringify(driftRes.missingEvidence)}`)
+})
+
+test('readback exemption: state-reading post-chain readbacks by target-tenant personas are exempt; mutating readbacks stay forbidden', () => {
+  const cap = 'cap:rb:export_tok'
+  const attacker = { handle: 'member_a', role: 'member' as const, tenant: 'org_a', auth: 'bearer' as const, sameSite: null }
+  const victimAdmin = { handle: 'admin_b', role: 'admin' as const, tenant: 'org_b', auth: 'bearer' as const, sameSite: null }
+
+  const ctrl = signedEntry('rb-ctrl', makeStep({
+    id: 'rb-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/exports/foreign-doc',
+    actor: attacker, json: { error: 'forbidden' },
+  }), { timestampMs: 900 })
+  const h1 = signedEntry('rb-h1', makeStep({
+    id: 'rb-h1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/directory/items',
+    actor: attacker, json: { token: 'opaque-export-token-789' },
+  }), { timestampMs: 1000, emittedCapabilities: [cap] })
+  const h2 = signedEntry('rb-h2', makeStep({
+    id: 'rb-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc',
+    actor: attacker, json: { tenantId: 'org_b', rows: [{ id: 'row-2', total: 6400 }] },
+  }), { timestampMs: 1200, consumedCapabilities: [cap] })
+  // Target-tenant admin performs a state-READING readback (allowed arm for foreign personas).
+  const rbGet = signedEntry('rb-get', makeStep({
+    id: 'rb-get', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc/audit',
+    actor: victimAdmin, json: { tenantId: 'org_b', auditedBy: 'admin_b', exposedRows: 1 },
+  }), { timestampMs: 1400, actorPersona: 'admin_b', actorRoleLabel: 'admin (org_b)', evidenceRole: 'post_chain_readback' })
+  // Target-tenant admin performs a MUTATING "readback" (not exempt: it is not a read arm).
+  const rbMut = signedEntry('rb-mut', makeStep({
+    id: 'rb-mut', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc/annotate',
+    actor: victimAdmin, json: { tenantId: 'org_b', annotated: true },
+    requestJson: { note: 'attacker-annotated' },
+  }), { timestampMs: 1400, actorPersona: 'admin_b', actorRoleLabel: 'admin (org_b)', evidenceRole: 'post_chain_readback' })
+
+  const build = (readbackId: string): CompositeProofReceipt => makeReceipt({
+    chainId: 'sys-adag-readback', terminalVulnClass: 'cross_tenant_read',
+    hops: [
+      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/directory/items', exchangeIds: ['rb-h1'], claimedDelta: 'Setup hop fetched export capability', producedCapabilities: [cap] },
+      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/exports/foreign-doc', exchangeIds: ['rb-h2'], claimedDelta: 'Probe hop read foreign tenant export', consumedCapabilities: [cap] },
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
+    terminalHopId: 'hop_2', terminalExchangeId: 'rb-h2',
+    preChainControlExchangeIds: ['rb-ctrl'],
+    postChainReadbackExchangeIds: [readbackId],
+    summary: 'Unauthorized cross-tenant export read confirmed by a target-tenant audit readback.',
+  })
+
+  // (a) State-reading readback by the target-tenant admin is exempt from provenance scanning.
+  const okRes = verifyCompositeReceipt(build('rb-get'), { entries: [ctrl, h1, h2, rbGet] }, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(okRes.confirmed, true, okRes.reason)
+
+  // (b) Mutating readback by a forbidden persona is NOT exempt and MUST fail at attacker_provenance.
+  const mutRes = verifyCompositeReceipt(build('rb-mut'), { entries: [ctrl, h1, h2, rbMut] }, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  assert.equal(mutRes.confirmed, false)
+  assert.equal(mutRes.failedStage, 'attacker_provenance')
+  assert.match(mutRes.reason, /cited non-control exchange/)
+  assert.match(mutRes.reason, /admin_b/)
+})
+
+// ============================================================================
+// 4. Host-Fact-Log Canonical Arm & Capability Flow (Auto-DAG kernel input)
+// ============================================================================
+
+test('resolveCanonicalArm and HostFactLog.getExchangeCapabilityFlow expose frozen, canonical kernel facts', () => {
+  assert.equal(resolveCanonicalArm('control'), 'control')
+  assert.equal(resolveCanonicalArm('probe'), 'probe')
+  assert.equal(resolveCanonicalArm('setup'), 'setup')
+  assert.equal(resolveCanonicalArm('cleanup'), 'cleanup')
+  assert.equal(resolveCanonicalArm(null), 'probe', 'unlabeled HTTP exchanges default to the probe arm')
+  assert.equal(resolveCanonicalArm('surprise'), 'probe', 'unknown session roles default to the probe arm')
+  assert.equal(resolveCanonicalArm(null, 'setup'), 'setup', 'explicit arms always win')
+
+  const cap = 'cap:flow:export_tok'
+  const keyCap = 'cap:flow:sign_key'
+  const entry = signedEntry('flow-ex', makeStep({
+    id: 'flow-ex', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/hydrate',
+    json: { ok: true },
+  }), {
+    timestampMs: 1234,
+    emittedCapabilities: [cap],
+    consumedCapabilities: ['cap:flow:upstream', keyCap],
+    cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: 'cap:flow:derived_sig', alg: 'sha256', artifactDigest: sha256Hex('flow-derived'), timestampMs: 1230 }],
+  })
+  const log = HostFactLog.fromTranscript({ entries: [entry] })
+  const flow = log.getExchangeCapabilityFlow('flow-ex')
+  assert.ok(flow, 'expected a capability flow record')
+  assert.equal(flow!.arm, 'probe')
+  assert.equal(flow!.timestampMs, 1234)
+  assert.deepEqual([...flow!.emitted], [cap, 'cap:flow:derived_sig'], 'derived crypto capability ids count as emissions')
+  assert.deepEqual([...flow!.consumed], ['cap:flow:upstream', keyCap])
+  assert.equal(flow!.cryptoAttestations.length, 1)
+  assert.ok(Object.isFrozen(flow!), 'capability flow records are frozen')
+  assert.ok(Object.isFrozen(flow!.emitted), 'emission lists are frozen')
+  assert.equal(log.getExchangeCapabilityFlow('missing-ex'), undefined)
+})

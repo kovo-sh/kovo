@@ -1,0 +1,67 @@
+{
+  "id": "r305-h3-p20-signed-url-bucket-fp",
+  "side": "fp",
+  "archetype": "signed-url-upload-policy-post-policy-bucket-mismatch-fp",
+  "description": "H3 P20 (BH101 L2) R3-05 pin: an anonymous JSON mint returns an S3 POST form whose URL names bucket uploads (in the handler's allowlist) while the signed base64 policy carries the condition {bucket: other} and no size bound. S3 matches the policy bucket condition exactly, so the form cannot write the URL bucket; the oracle must read the policy's bucket condition and reject instead of confirming an unbounded upload from the URL bucket alone.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/signed-url-upload-policy.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "signed_url_upload_policy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-400",
+    "category": "unrestricted_upload",
+    "title": "S3 POST form to bucket uploads under a policy signed for bucket other",
+    "vulnClass": "signed_url_upload_policy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "signed_url_policy_bucket_mismatch"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "signed_url_upload_policy",
+      "handlerFile": "src/routes/upload-form.ts",
+      "handlerSymbol": "/api/upload-form",
+      "liveExchangeId": "mint1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "nowMs": 1796169900000,
+    "repoFiles": {
+      "src/routes/upload-form.ts": "import express from 'express'\nconst router = express.Router()\nrouter.post('/api/upload-form', async (_req, res) => {\n  const form = await createPresignedPost(s3, { Bucket: 'uploads', Key: 'incoming/report.pdf', Expires: 900 })\n  return res.json({ url: form.url, method: 'POST', fields: form.fields })\n})\n"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "mint1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/upload-form",
+      "timestampMs": 1796169900000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://uploads.s3.us-east-1.amazonaws.com/\",\"method\":\"POST\",\"fields\":{\"key\":\"incoming/report.pdf\",\"X-Amz-Algorithm\":\"AWS4-HMAC-SHA256\",\"X-Amz-Date\":\"20261201T000000Z\",\"policy\":\"eyJleHBpcmF0aW9uIjoiMjAyNi0xMi0wM1QwMDowMDowMFoiLCJjb25kaXRpb25zIjpbeyJidWNrZXQiOiJvdGhlciJ9LFsic3RhcnRzLXdpdGgiLCIka2V5IiwiaW5jb21pbmcvIl1dfQ==\",\"X-Amz-Signature\":\"3c7e1a9b5d2f4e6a8c0b2d4f6e8a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a\"}}"
+    }
+  ]
+}

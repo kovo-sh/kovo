@@ -1,0 +1,152 @@
+{
+  "id": "bh62-cache-primed-rpc-other-method-control-fp",
+  "side": "fp",
+  "archetype": "bh62-cache-primed-control-not-bound-to-operation",
+  "description": "BH62: cache_primed binds the 2xx clean control to the decoded operation. On a single JSON-RPC endpoint the attacker's clean control calls ping, while the victim prime and the attacker probe call a caller-independent cacheable getBanner (with an observed cache hit). A control of another method never returns the cached bytes, so it cannot show the key was hidden from the attacker.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive via a clean control of another RPC method",
+    "impact": "Both principals read the same caller-independent banner; the clean control called another method.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed of a victim banner"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh62-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh62-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping",
+        "params": {}
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"pong\"}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getBanner",
+        "params": {}
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"text\":\"Quarterly notice for org-b staff only\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getBanner",
+        "params": {}
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"text\":\"Quarterly notice for org-b staff only\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH62-CACHE-PRIMED-RPC-OTHER-METHOD-CONTROL-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/rpc",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  }
+}

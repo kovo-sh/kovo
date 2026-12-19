@@ -1,0 +1,426 @@
+{
+  "id": "r305-c84-w2-review-sca-byteranges-2xx-fp",
+  "side": "fp",
+  "archetype": "c84-w2-typed-outcome-sweep-d-fp",
+  "description": "R3-05 review of C84-W2 (sca_corroborated_cve): live reachability must stay the exact wire credit {200, 201, 400, 422}, not the whole typed 2xx band. A static SPA catch-all answers a multi-range probe on the expected route with a non-200 2xx multipart/byteranges body that hides the HTML shell from the catch-all veto, while the sibling negative control (no range) reads 200 text/html, so the soft-404 sibling check does not match. Each variant must reject as endpoint_not_reachable; the 400 validation-refusal clean twin still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/oracles/sca-corroborated-cve.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "universal_impact",
+      "anti_abuse_parity",
+      "rate_limit",
+      "sca_corroborated_cve"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "economic_conservation",
+    "title": "Denied or async outcomes read as success under raw status classes",
+    "vulnClass": "economic_conservation",
+    "impact": "Non-vulnerable behaviour that a raw status-class reading would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "economic_conservation",
+    "claimedDelta": "Concurrent burst that actually conserves value",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/wallet"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-s-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-s-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    },
+    {
+      "id": "w-b-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-b-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "c84Pins": [
+    {
+      "id": "sca-live-spa-catchall-byteranges-206",
+      "side": "fp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 206,
+          "bodyHash": "cccccccccccccccccccccccccccccccc",
+          "contentType": "multipart/byteranges; boundary=KOVOBOUNDARY",
+          "responseBody": "--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 0-15/93\r\n\r\n<!doctype html><\r\n--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 20-40/93\r\n\r\n><head><title>App</ti\r\n--KOVOBOUNDARY--\r\n"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 200,
+          "bodyHash": "dddddddddddddddddddddddddddddddd",
+          "contentType": "text/html; charset=utf-8",
+          "responseBody": "<!doctype html><html><head><title>App</title></head><body><div id=\"root\"></div></body></html>"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sca_endpoint_not_reachable"
+      }
+    },
+    {
+      "id": "sca-live-spa-catchall-byteranges-202",
+      "side": "fp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 202,
+          "bodyHash": "cccccccccccccccccccccccccccccccc",
+          "contentType": "multipart/byteranges; boundary=KOVOBOUNDARY",
+          "responseBody": "--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 0-15/93\r\n\r\n<!doctype html><\r\n--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 20-40/93\r\n\r\n><head><title>App</ti\r\n--KOVOBOUNDARY--\r\n"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 200,
+          "bodyHash": "dddddddddddddddddddddddddddddddd",
+          "contentType": "text/html; charset=utf-8",
+          "responseBody": "<!doctype html><html><head><title>App</title></head><body><div id=\"root\"></div></body></html>"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sca_endpoint_not_reachable"
+      }
+    },
+    {
+      "id": "sca-live-spa-catchall-byteranges-204",
+      "side": "fp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 204,
+          "bodyHash": "cccccccccccccccccccccccccccccccc",
+          "contentType": "multipart/byteranges; boundary=KOVOBOUNDARY",
+          "responseBody": "--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 0-15/93\r\n\r\n<!doctype html><\r\n--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 20-40/93\r\n\r\n><head><title>App</ti\r\n--KOVOBOUNDARY--\r\n"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 200,
+          "bodyHash": "dddddddddddddddddddddddddddddddd",
+          "contentType": "text/html; charset=utf-8",
+          "responseBody": "<!doctype html><html><head><title>App</title></head><body><div id=\"root\"></div></body></html>"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sca_endpoint_not_reachable"
+      }
+    },
+    {
+      "id": "sca-live-spa-catchall-byteranges-207",
+      "side": "fp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 207,
+          "bodyHash": "cccccccccccccccccccccccccccccccc",
+          "contentType": "multipart/byteranges; boundary=KOVOBOUNDARY",
+          "responseBody": "--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 0-15/93\r\n\r\n<!doctype html><\r\n--KOVOBOUNDARY\r\nContent-Type: text/html\r\nContent-Range: bytes 20-40/93\r\n\r\n><head><title>App</ti\r\n--KOVOBOUNDARY--\r\n"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 200,
+          "bodyHash": "dddddddddddddddddddddddddddddddd",
+          "contentType": "text/html; charset=utf-8",
+          "responseBody": "<!doctype html><html><head><title>App</title></head><body><div id=\"root\"></div></body></html>"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sca_endpoint_not_reachable"
+      }
+    },
+    {
+      "id": "clean-twin-sca-live-validation-refusal",
+      "side": "tp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 400,
+          "bodyHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"error\":\"email required\"}"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 404,
+          "bodyHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

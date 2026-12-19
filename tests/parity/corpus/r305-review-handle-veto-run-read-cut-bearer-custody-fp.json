@@ -1,0 +1,147 @@
+{
+  "id": "r305-review-handle-veto-run-read-cut-bearer-custody-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-run-read-cut-bearer-custody",
+  "description": "R3-05 independent review pin (pmr-cf1cea4b9d9c, FIX-HANDLE-VETO-RUN-READ-OWN-CRED), bearer-plane sibling of the cut custody-key pin. A principal_b owner's run-wide `priorRunGrants` safe read (host fact #4, before principal_a sent anything) of the tenant's API tokens page was cut by the broker (reserved `x-kovo-truncated` mark): only the opening bytes are readable, any token value sits past the cut. It set no cookie, did not redirect and does not name the victim object. The principal_a admin then reads the principal_b timesheet by id with a host-attested `Authorization` bearer (`attestedAuthHeaders: [authorization]`, credential fingerprint set) whose whole scheme-stripped value appears on no other request plane. A blind issuer may have issued that bearer past the cut: the own-custody exemption must not apply on the Authorization plane either, and the read must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A bearer custody value behind a cut victim read is not exempt as the prober own session",
+    "impact": "No tenant guard was bypassed; the second tenant's attested bearer may be an API token the victim tenant's cut token page displayed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A bearer custody value behind a cut victim read is not exempt as the prober own session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvrr-owner-b"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok9Hq4Wz7Rm2Kx8Vb"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/timesheets",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}",
+      "requestJson": {
+        "description": "kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47"
+      }
+    },
+    {
+      "id": "tokens",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1"
+      },
+      "body": "{\"tokens\":[{\"name\":\"ci\",\"value\":\""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "tokens"
+    ],
+    "attestedAuthHeaders": {
+      "prb": [
+        "authorization"
+      ]
+    },
+    "fingerprints": {
+      "prb": "fp-admin-a"
+    },
+    "factLogSeq": {
+      "setup": 5,
+      "prb": 20,
+      "anon": 21,
+      "tokens": 4
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.description | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

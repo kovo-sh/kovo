@@ -1,0 +1,121 @@
+{
+  "id": "r305-review-qa-a1a78da5d-readback-inverted-span-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "qa-a1a78da5d-host-span-order",
+  "description": "R3-05 review (QA a1a78da5d n6) rejecting FP near-miss: the straddle twin with the readback (rb, seq 3) sent at 310 ms, after the mutation (prb, span [200, 300] ms) completed, but with no recorded completion stamp, so its host span is inverted (done before sent) and malformed. Completion order (seq 3 > 2) and the send stamp (310 > 200) still place rb after prb, and base credited it as a fresh post-mutation readback. A malformed span never orders (host-order.ts), so hostSpanAfter fails closed and the receipt rejects at terminal_impact; only a well-formed disjoint span (clean twin r305-qa-a1a78da5d-order-readback-after-mutation-span-tp) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-tenant project ownership reassignment by a multi-tenant member",
+    "impact": "A persona with no membership in org_c reassigns ownership of an org_c project.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project owner changed from a partner workspace"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fkd-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213/owner",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213/owner",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"name\":\"Restricted roadmap\",\"budgetCents\":4410000,\"ownerUserId\":\"usr_dm_5521\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_dm_5521\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\"}",
+      "startedAtOffsetMs": 310
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-QA-A1A78DA5D-READBACK-INVERTED-SPAN-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "A multi-tenant persona (admin in org_a, viewer in org_b) reassigned ownership of org_c's project to itself; a host-verified post-mutation readback shows the durable ownership change.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "hostClocks": true
+  }
+}

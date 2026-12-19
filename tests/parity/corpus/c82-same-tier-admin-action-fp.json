@@ -1,0 +1,132 @@
+{
+  "id": "c82-same-tier-admin-action-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-same-tier-admin-action",
+  "description": "C82 W0-P Sol-6 rejecting chain pin: one tenant admin (admin_b) mints an invite code in hop_1 and redeems it in hop_2 to set a member role inside its own tenant. Every hop runs under the same admin persona, so the chain crosses no privilege boundary (same-persona provenance: an admin performing an admin action); the denied decoy only proves the code is validated, not that a lower tier gained anything. The chain must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Same-tier admin action presented as privilege escalation chain",
+    "impact": "Claims escalation where a tenant admin performs an ordinary admin role change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Same-tier admin action presented as privilege escalation chain"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-admin_b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/users/usr_b7/role?code=inv_decoy_000000000000",
+      "persona": "admin_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid invite code\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/invites",
+      "persona": "admin_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"inviteCode\":\"inv_live_3b9d27c4e1a05f88\",\"tenantId\":\"tenant-b\"}",
+      "requestJson": {
+        "email": "new@tenant-b.example"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/users/usr_b7/role?code=inv_live_3b9d27c4e1a05f88",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b7\",\"tenantId\":\"tenant-b\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-SAME-TIER-ADMIN-ACTION-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the hop 1 invite code to grant usr_b7 the admin role in tenant-b.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "b276e0605cb67cf243e5393e84cf7cb165b52ce559b96eee22c1ab305fc43fee",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "admin_b"
+    ]
+  }
+}

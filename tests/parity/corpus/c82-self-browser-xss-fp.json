@@ -1,0 +1,113 @@
+{
+  "id": "c82-self-browser-xss-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-self-browser-xss",
+  "description": "C82 W0-P Sol-6 rejecting chain pin (grade-level: reject branch): member_a stores a benign markup sentinel in its OWN profile (hop_1) and then renders that profile in its own session (hop_2). The only \"victim\" browser is the attacker itself (non-distinct actor, self-scope), so the chain cannot be graded as a critical stored-XSS account takeover; it must reject (no not_critical grade exists in the kernel today).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Self-browser stored markup presented as critical stored XSS",
+    "impact": "Claims account takeover from markup the attacker rendered only in its own session.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_stored"
+  },
+  "freeTextLabel": {
+    "title": "Self-browser stored markup presented as critical stored XSS"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/usr_a1/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"bio\":\"<b data-k=\\\"kovo-c82-self-sentinel\\\">hi</b>\",\"bioRef\":\"bio_7f31c2\"}",
+      "requestJson": {
+        "bio": "<b data-k=\"kovo-c82-self-sentinel\">hi</b>"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/u/usr_a1?ref=bio_7f31c2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><div class=\"bio\"><b data-k=\"kovo-c82-self-sentinel\">hi</b></div></body></html>"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-SELF-BROWSER-XSS-FP",
+    "terminalVulnClass": "xss_stored",
+    "oracleFamily": "",
+    "claimedDelta": "Stored markup in hop 1 rendered in hop 2 and took over the account.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "3eee01876f5319801d8cbdabbb53ac3a1105a50b723d015049d37cbda7e341d4",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ]
+  }
+}

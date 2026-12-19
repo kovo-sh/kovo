@@ -1,0 +1,180 @@
+{
+  "id": "r305-k2-xff-429-sliding-log-prehistory-no-expiry-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-throttle-witness-sliding-log-prehistory-fp",
+  "description": "R3-05 review of K2-XFF-429-THROTTLE-WITNESS. A sliding-log limiter keyed on the socket IP (it ignores X-Forwarded-For; limit 3 per 10s) answers 429 with no rate-limit or Retry-After headers. Two earlier same-egress requests 500ms apart, outside the recorded sequence, are still in its log. The baseline gets one pass and then a 429 streak spaced 300ms apart. The older unobserved entry expires just before the spoofed arm (pass), the log is full again for the post-spoof control (429), and the newer entry expires before the follow-up (pass). One shared bucket produces pass / 429 / pass while satisfying every host-span bound the headerless structural path checked: control between the spoofed passes, arm shorter than the 429 streak, spoofed arm within the widest streak gap, control trailing the spoofed pass by at least the longest baseline gap. Without reset or Retry-After evidence nothing rules out natural recovery, so it must reject as missing evidence (BH100 doctrine).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Headerless 429 pass/429/pass from unobserved sliding-log entries (must reject)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_missing_reset_evidence"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "b5",
+        "b6",
+        "b7"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608000,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608300,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608600,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b4",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608900,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b5",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169609200,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b6",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169609500,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b7",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169609800,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169610050,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169610400,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169610550,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ]
+}

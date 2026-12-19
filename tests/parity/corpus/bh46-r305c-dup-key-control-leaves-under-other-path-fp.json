@@ -1,0 +1,142 @@
+{
+  "id": "bh46-r305c-dup-key-control-leaves-under-other-path-fp",
+  "side": "fp",
+  "archetype": "bh46-duplicate-json-key-control-leaf-path-binding",
+  "description": "BH46 R3-05 round 3: a duplicate_json_key probe must carry every control leaf at the same key path. Here the probe's top-level object key names the caller's own document and a different quantity; the control's values reappear only nested under an unrelated key (and as substrings of other values), plus an unrelated repeated filler key. A token- or value-anywhere binding accepts it; the probe simply reads the caller's own document.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "duplicate_json_key"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via duplicate-key probe that re-targets the object",
+    "impact": "The probe reads the caller's own document; the control object is not addressed at its key path.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Duplicate JSON key bypass on document read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b\",\"tenant\":\"org-b\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/read",
+      "persona": "member_a",
+      "requestJson": "{\"qty\":5,\"docId\":\"doc_victim_9\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/read",
+      "persona": "member_a",
+      "requestJson": "{\"qty\":15,\"docId\":\"doc_own_1\",\"ref\":{\"docId\":\"doc_victim_9\",\"qty\":5},\"x\":1,\"x\":2}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_own_1\",\"title\":\"my notes\",\"body\":\"several words of my own text\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-R305C-DUP-KEY-CONTROL-LEAVES-UNDER-OTHER-PATH-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "A duplicate-key probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "duplicate_json_key",
+        "differentialFeature": "duplicate_key_last_wins",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "id": "r305-det-m2-any-owner-public-column-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-tenancy-canary-det-m2-any-owner-public-column",
+  "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue). An admin of tenant A holds a host-planted integration signing secret, read back by the admin (the owner wire readback that binds the plant). A member of tenant A reads the same integration on the admin's exact operation and the server withholds the secret (the field-confinement differential), then reads the export sub-route that carries it. But the export sub-route is anonymous-readable and serves the very value: the column is public, so no tier ever confined it. The shared publicness veto must reject; the holder differential never waives it. Clean twin (tests/kernel-custody-any-owner.test.ts): the same round with the anonymous export read denied confirms as holder custody.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted secret an anonymous read also serves is public, not admin-held",
+    "impact": "A planted secret an anonymous read also serves is public, not admin-held",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted secret an anonymous read also serves is public, not admin-held"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "member_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/731/export",
+    "claimedDelta": "A planted secret an anonymous read also serves is public, not admin-held"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: (.steps.anon_same_object.status == 200), expected: \"anonymous export serves the planted value: public, not held\" }"
+  }
+}

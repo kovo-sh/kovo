@@ -1,0 +1,439 @@
+// `kovo setup` resumable step machine: Kovo (not the coding agent) owns progress in `<kovoHome>/setup-state.json`.
+// Pure transitions (`applyOutcome`, `nextStep`, `statusData`) plus atomic owner-only persistence (`load`, `advance`,
+// `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileDurable } from './durable-write.mjs'
+import { CliError } from './util.mjs'
+
+/** Ordered setup steps. */
+export const SETUP_STEPS = Object.freeze([
+  'preflight',
+  'runtime',
+  'start',
+  'model_key',
+  'app',
+  'lab_boot',
+  'ready',
+])
+export const SETUP_STATE_FILE = 'setup-state.json'
+export const SETUP_STATE_VERSION = 1
+
+/** Exact command that performs (or resumes) each step. */
+export const STEP_COMMANDS = Object.freeze({
+  preflight: 'kovo setup --json',
+  runtime: 'kovo setup --json',
+  start: 'kovo setup --json',
+  model_key: 'kovo setup --json',
+  app: 'kovo setup --json',
+  lab_boot: 'kovo lab boot --json',
+  ready: 'kovo setup --json',
+})
+
+/** Steps the user may skip and finish later (`kovo setup --skip-model-key`), with the command that finishes them. */
+export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --model-key' })
+
+/**
+ * @typedef {'preflight'|'runtime'|'start'|'model_key'|'app'|'lab_boot'|'ready'} SetupStep
+ * @typedef {{text: string, command: string | null}} Remediation
+ * @typedef {{kind:'repo', path:string} | {kind:'folder', path:string} | {kind:'github', url:string, path:string}
+ *   | {kind:'url', url:string}} SetupApp
+ * @typedef {{status:'pending'}
+ *   | {status:'done', at:string, details:Record<string, unknown>}
+ *   | {status:'skipped', at:string, reason:string, command:string}
+ *   | {status:'needs_human', at:string, reason:string, action:string}
+ *   | {status:'failed', at:string, reason:string, remediation:Remediation[]}} StepRecord
+ * @typedef {{bootId:string, choice:'pending'|'now'|'later'}} SetupRestart
+ * @typedef {'ask'|'skip'} ModelKeyChoice `skip`: the user chose "later" for the key (survives a Windows restart)
+ * @typedef {'vm'|'native'} RuntimeSetting `kovo setup --runtime` (Linux): the Kovo VM (default) or native Docker
+ * @typedef {{setting:'vm', engine:'vm'} | {setting:'vm', engine:'native', fallback:string}
+ *   | {setting:'native', engine:'native'}} RuntimeSelection the Linux sandbox setup chose; `fallback` says why the
+ *   default VM could not run (no usable /dev/kvm)
+ * @typedef {{stage:import('./openrouter-auth.mjs').SignInStage, reason:string, at:string}} SignInFailure the last
+ *   failed OpenRouter browser sign-in (redacted text)
+ * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
+ *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure,
+ *   steps:Record<SetupStep, StepRecord>}} SetupState
+ *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
+ *   failed since the key step last finished
+ * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
+ *   | {kind:'skipped', reason:string}
+ *   | {kind:'needs_human', reason:string, action:string}
+ *   | {kind:'restart_required', reason:string, action:string}
+ *   | {kind:'failed', reason:string, remediation:Remediation[]}} StepOutcome
+ */
+
+/** `<kovoHome>/setup-state.json`. */
+export function setupStatePath(kovoHome) {
+  return join(kovoHome, SETUP_STATE_FILE)
+}
+
+/** @param {number} nowMs @returns {SetupState} */
+export function initialSetupState(nowMs) {
+  const steps = /** @type {Record<SetupStep, StepRecord>} */ ({})
+  for (const step of SETUP_STEPS) steps[step] = { status: 'pending' }
+  return {
+    version: SETUP_STATE_VERSION,
+    startedAt: new Date(nowMs).toISOString(),
+    restartPending: false,
+    app: null,
+    modelKeyChoice: 'ask',
+    steps,
+  }
+}
+
+function assertStep(step) {
+  if (!SETUP_STEPS.includes(step))
+    throw new CliError(`Unknown setup step: ${String(step)}`, { exitCode: 8 })
+}
+
+/** A step later steps may follow: done, or skipped by the user. */
+export const isPassed = rec => rec.status === 'done' || rec.status === 'skipped'
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isStr = v => typeof v === 'string' && v.length > 0
+
+/**
+ * The Kovo project setup's lab boot registered for `repo`, so a re-boot after `kovo lab down` (or a lost lab record)
+ * reuses it instead of registering a new project. @param {SetupState} state @param {string} repo
+ * @returns {string | null}
+ */
+export function labProjectId(state, repo) {
+  const rec = state.steps.lab_boot
+  if (rec.status !== 'done' || state.app === null || state.app.kind === 'url' || state.app.path !== repo) return null
+  const id = isObj(rec.details) ? rec.details.projectId : undefined
+  return isStr(id) ? id : null
+}
+
+function validRemediation(list) {
+  return (
+    Array.isArray(list) &&
+    list.every(r => isObj(r) && isStr(r.text) && (r.command === null || isStr(r.command)))
+  )
+}
+
+function validApp(app) {
+  if (!isObj(app)) return false
+  switch (app.kind) {
+    case 'repo':
+    case 'folder':
+      return isStr(app.path)
+    case 'github':
+      return isStr(app.url) && isStr(app.path)
+    case 'url':
+      return isStr(app.url)
+    default:
+      return false
+  }
+}
+
+function validRuntime(sel) {
+  if (!isObj(sel)) return false
+  if (sel.setting === 'native') return sel.engine === 'native' && Object.keys(sel).length === 2
+  if (sel.setting !== 'vm') return false
+  if (sel.engine === 'vm') return Object.keys(sel).length === 2
+  return sel.engine === 'native' && isStr(sel.fallback) && Object.keys(sel).length === 3
+}
+
+export const SIGN_IN_STAGES = Object.freeze(['key_input', 'callback', 'code_exchange', 'key_check', 'key_save'])
+
+function validSignInFailure(f) {
+  return isObj(f) && SIGN_IN_STAGES.includes(f.stage) && isStr(f.reason) && isStr(f.at) && Object.keys(f).length === 3
+}
+
+function validRecord(rec) {
+  if (!isObj(rec)) return false
+  switch (rec.status) {
+    case 'pending':
+      return true
+    case 'done':
+      return isStr(rec.at) && isObj(rec.details)
+    case 'skipped':
+      return isStr(rec.at) && isStr(rec.reason) && isStr(rec.command)
+    case 'needs_human':
+      return isStr(rec.at) && isStr(rec.reason) && isStr(rec.action)
+    case 'failed':
+      return isStr(rec.at) && isStr(rec.reason) && validRemediation(rec.remediation)
+    default:
+      return false
+  }
+}
+
+/** Structural validation of a parsed state file; returns a reason string when invalid, else null. */
+export function validateSetupState(value) {
+  if (!isObj(value)) return 'not an object'
+  if (value.version !== SETUP_STATE_VERSION) return `unsupported version ${String(value.version)}`
+  if (!isStr(value.startedAt)) return 'missing startedAt'
+  if (typeof value.restartPending !== 'boolean') return 'missing restartPending'
+  if (value.restart !== undefined && (!isObj(value.restart) || !isStr(value.restart.bootId) ||
+    !['pending', 'now', 'later'].includes(value.restart.choice))) return 'invalid restart record'
+  if (value.app !== null && !validApp(value.app)) return 'invalid app'
+  // Absent in state files written before the choice was persisted (read as `ask`).
+  if (value.modelKeyChoice !== undefined && !['ask', 'skip'].includes(value.modelKeyChoice))
+    return 'invalid modelKeyChoice'
+  if (value.runtime !== undefined && !validRuntime(value.runtime)) return 'invalid runtime'
+  if (value.signInFailure !== undefined && !validSignInFailure(value.signInFailure)) return 'invalid signInFailure'
+  if (!isObj(value.steps)) return 'missing steps'
+  for (const step of SETUP_STEPS)
+    if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
+  const extra = Object.keys(value.steps).filter(k => !SETUP_STEPS.includes(k))
+  if (extra.length) return `unknown steps: ${extra.join(', ')}`
+  // A done step after an unfinished one is unreachable through `applyOutcome`.
+  const firstOpen = SETUP_STEPS.findIndex(s => !isPassed(value.steps[s]))
+  if (firstOpen >= 0 && SETUP_STEPS.slice(firstOpen + 1).some(s => isPassed(value.steps[s])))
+    return 'steps done out of order'
+  const badSkip = SETUP_STEPS.find(s => value.steps[s].status === 'skipped' && !(s in SKIPPABLE_STEPS))
+  if (badSkip) return `step cannot be skipped: ${badSkip}`
+  if (value.steps.app.status === 'done' && value.app === null) return 'app step done without an app'
+  return null
+}
+
+/**
+ * Pure transition: record `outcome` for `step`. Steps complete strictly in order; an earlier unfinished step throws.
+ * A `restart_required` outcome parks the step as `needs_human` and sets `restartPending`; the next outcome for that
+ * step clears it.
+ * @param {SetupState} state @param {SetupStep} step @param {StepOutcome} outcome @param {number} nowMs
+ * @returns {SetupState}
+ */
+export function applyOutcome(state, step, outcome, nowMs) {
+  assertStep(step)
+  const idx = SETUP_STEPS.indexOf(step)
+  const blocker = SETUP_STEPS.slice(0, idx).find(s => !isPassed(state.steps[s]))
+  if (blocker)
+    throw new CliError(`Setup step "${step}" cannot run before "${blocker}" is done.`, {
+      exitCode: 8,
+    })
+  const at = new Date(nowMs).toISOString()
+  const restartWasPending = state.restartPending && state.steps[step].status === 'needs_human'
+  let record
+  let restartPending = restartWasPending ? false : state.restartPending
+  let app = state.app
+  switch (outcome.kind) {
+    case 'done': {
+      if (step === 'app') {
+        if (!validApp(outcome.app))
+          throw new CliError('The app step needs a valid app selection.', { exitCode: 8 })
+        app = outcome.app
+      } else if (outcome.app !== undefined) {
+        throw new CliError(`Only the app step records an app (got one for "${step}").`, {
+          exitCode: 8,
+        })
+      }
+      record = { status: 'done', at, details: isObj(outcome.details) ? outcome.details : {} }
+      break
+    }
+    case 'skipped':
+      if (!(step in SKIPPABLE_STEPS))
+        throw new CliError(`Setup step "${step}" cannot be skipped.`, { exitCode: 8 })
+      record = { status: 'skipped', at, reason: outcome.reason, command: SKIPPABLE_STEPS[step] }
+      break
+    case 'needs_human':
+      record = { status: 'needs_human', at, reason: outcome.reason, action: outcome.action }
+      break
+    case 'restart_required':
+      record = { status: 'needs_human', at, reason: outcome.reason, action: outcome.action }
+      restartPending = true
+      break
+    case 'failed':
+      if (!validRemediation(outcome.remediation))
+        throw new CliError('A failed step needs a remediation list.', { exitCode: 8 })
+      record = { status: 'failed', at, reason: outcome.reason, remediation: outcome.remediation }
+      break
+    default:
+      throw new CliError(`Unknown step outcome: ${String(/** @type {any} */ (outcome).kind)}`, {
+        exitCode: 8,
+      })
+  }
+  if (!validRecord(record))
+    throw new CliError(`Invalid outcome for setup step "${step}".`, { exitCode: 8 })
+  // A saved or skipped key settles the last sign-in failure.
+  const { signInFailure, ...kept } = state
+  const settled = step === 'model_key' && isPassed(record)
+  const base = settled || signInFailure === undefined ? kept : { ...kept, signInFailure }
+  return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
+}
+
+/**
+ * Load the state file; a missing file is a fresh state. A corrupt or unreadable file fails closed with a reset hint
+ * rather than silently restarting setup.
+ * @param {string} kovoHome @param {number} nowMs @returns {SetupState}
+ */
+export function loadSetupState(kovoHome, nowMs) {
+  const path = setupStatePath(kovoHome)
+  let raw
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return initialSetupState(nowMs)
+    throw new CliError(`Cannot read ${path}: ${error.message}`, {
+      hint: 'kovo setup --reset --json',
+    })
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new CliError(`${path} is not valid JSON.`, { hint: 'kovo setup --reset --json' })
+  }
+  const invalid = validateSetupState(parsed)
+  if (invalid)
+    throw new CliError(`${path} is invalid (${invalid}).`, { hint: 'kovo setup --reset --json' })
+  return parsed
+}
+
+/** Durable owner-only write (tmp file mode 600, fsync, rename, directory fsync): a crash never loses progress. */
+export function saveSetupState(kovoHome, state) {
+  const invalid = validateSetupState(state)
+  if (invalid) throw new CliError(`Refusing to save an invalid setup state (${invalid}).`)
+  mkdirSync(kovoHome, { recursive: true, mode: 0o700 })
+  writeFileDurable(setupStatePath(kovoHome), `${JSON.stringify(state, null, 2)}\n`, 0o600)
+}
+
+/** Load, apply `outcome` to `step`, persist atomically; returns the new state. */
+export function advance(kovoHome, step, outcome, nowMs) {
+  const next = applyOutcome(loadSetupState(kovoHome, nowMs), step, outcome, nowMs)
+  saveSetupState(kovoHome, next)
+  return next
+}
+
+/**
+ * Reset setup. With no `from`, deletes all progress. With `from`, that step and every later one return to pending
+ * (the app selection is cleared when `app` is reset) so a step can be redone without repeating earlier ones.
+ * @param {string} kovoHome @param {number} nowMs @param {SetupStep} [from] @returns {SetupState}
+ */
+export function reset(kovoHome, nowMs, from) {
+  if (from === undefined) {
+    rmSync(setupStatePath(kovoHome), { force: true })
+    return initialSetupState(nowMs)
+  }
+  assertStep(from)
+  const state = loadSetupState(kovoHome, nowMs)
+  const idx = SETUP_STEPS.indexOf(from)
+  const steps = { ...state.steps }
+  for (const step of SETUP_STEPS.slice(idx)) steps[step] = { status: 'pending' }
+  const appReset = idx <= SETUP_STEPS.indexOf('app')
+  const { restart, ...rest } = state
+  const next = { ...rest, steps, restartPending: false, app: appReset ? null : state.app }
+  saveSetupState(kovoHome, next)
+  return next
+}
+
+/**
+ * Run `step` unless it is already done (idempotent resume). `run` receives the current state and returns an outcome.
+ * @param {string} kovoHome @param {SetupStep} step @param {(state: SetupState) => Promise<StepOutcome>|StepOutcome} run
+ * @param {() => number} now
+ * @returns {Promise<{kind:'skipped', state:SetupState} | {kind:'ran', outcome:StepOutcome, state:SetupState}>}
+ */
+export async function runStep(kovoHome, step, run, now) {
+  assertStep(step)
+  const state = loadSetupState(kovoHome, now())
+  if (isPassed(state.steps[step])) return { kind: 'skipped', state }
+  const outcome = await run(state)
+  return { kind: 'ran', outcome, state: advance(kovoHome, step, outcome, now()) }
+}
+
+/**
+ * The model-key choice this run honors: an explicit flag wins (and is persisted by the caller), else the choice an
+ * earlier run recorded, so a `--skip-model-key` given before a Windows restart still applies after it.
+ * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown}} flags @param {SetupState} state
+ * @returns {ModelKeyChoice}
+ */
+export function modelKeyChoice(flags, state) {
+  if (flags['skip-model-key']) return 'skip'
+  if (flags['key-stdin'] || flags['model-key']) return 'ask'
+  return state.modelKeyChoice ?? 'ask'
+}
+
+/**
+ * The Linux sandbox engine Kovo drives: the selected one, else native Docker (setup has not selected one yet, or the
+ * sandbox was installed before the Kovo VM existed). @param {SetupState} state @returns {'vm'|'native'}
+ */
+export function linuxEngine(state) {
+  return state.runtime?.engine ?? 'native'
+}
+
+/** The Linux engine recorded in `<kovoHome>/setup-state.json` (native Docker when there is no file yet). */
+export function selectedLinuxEngine(kovoHome) {
+  // The clock only stamps a fresh in-memory state, which is never saved here.
+  return linuxEngine(loadSetupState(kovoHome, 0))
+}
+
+/**
+ * Pure transition: record the Linux sandbox selection for `setting` (`kvm`: the /dev/kvm probe, consulted only for
+ * the VM). When the ENGINE changes after the runtime step passed, the runtime step and every later one return to
+ * pending (the app choice is kept), so setup installs and starts Kovo on the new engine.
+ * @param {SetupState} state @param {RuntimeSetting} setting
+ * @param {{kind:'kvm'} | {kind:'no_kvm', reason:string}} kvm
+ * @returns {{state:SetupState, engineChanged:boolean}}
+ */
+export function selectRuntime(state, setting, kvm) {
+  /** @type {RuntimeSelection} */
+  const runtime =
+    setting === 'native'
+      ? { setting: 'native', engine: 'native' }
+      : kvm.kind === 'kvm'
+        ? { setting: 'vm', engine: 'vm' }
+        : { setting: 'vm', engine: 'native', fallback: kvm.reason }
+  const engineChanged = isPassed(state.steps.runtime) && linuxEngine(state) !== runtime.engine
+  if (!engineChanged) return { state: { ...state, runtime }, engineChanged }
+  const steps = { ...state.steps }
+  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
+  const { restart, ...rest } = state
+  return { state: { ...rest, runtime, steps, restartPending: false }, engineChanged }
+}
+
+/** First step that is not done, or null when setup is complete. @param {SetupState} state @returns {SetupStep|null} */
+export function nextStep(state) {
+  return SETUP_STEPS.find(step => !isPassed(state.steps[step])) ?? null
+}
+
+/**
+ * `data` for `kovo status --json`: per-step status, what is done, and a discriminated `next` with the exact command.
+ * @param {SetupState} state
+ */
+export function statusData(state) {
+  const step = nextStep(state)
+  const done = SETUP_STEPS.filter(s => state.steps[s].status === 'done')
+  const skipped = SETUP_STEPS.filter(s => state.steps[s].status === 'skipped')
+  const steps = SETUP_STEPS.map(s => ({ step: s, ...state.steps[s] }))
+  const base = {
+    startedAt: state.startedAt,
+    restartPending: state.restartPending,
+    app: state.app,
+    runtime: state.runtime ?? null,
+    signInFailure: state.signInFailure ?? null,
+    done,
+    skipped,
+    steps,
+  }
+  if (step === null) return { ...base, complete: true, next: { kind: 'complete' } }
+  const rec = state.steps[step]
+  const command = STEP_COMMANDS[step]
+  switch (rec.status) {
+    case 'pending':
+      return { ...base, complete: false, next: { kind: 'run', step, command } }
+    case 'needs_human':
+      if (state.restartPending)
+        return {
+          ...base,
+          complete: false,
+          next: { kind: 'restart', step, reason: rec.reason, action: rec.action, command },
+        }
+      return {
+        ...base,
+        complete: false,
+        next: { kind: 'needs_human', step, reason: rec.reason, action: rec.action, command },
+      }
+    case 'failed':
+      return {
+        ...base,
+        complete: false,
+        next: { kind: 'failed', step, reason: rec.reason, remediation: rec.remediation, command },
+      }
+    case 'done':
+    case 'skipped':
+      throw new CliError(`Step ${step} is already ${rec.status}.`)
+    default:
+      throw new CliError(`Unexpected step status: ${String(/** @type {any} */ (rec).status)}`)
+  }
+}

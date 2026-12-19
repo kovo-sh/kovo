@@ -1,0 +1,172 @@
+{
+  "id": "r305-c10v14-review2-public-after-owner-header-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v14-review2-h2-public-after-owner-header",
+  "description": "FIX-C10V14-P0-2 R3-05 independent review rejecting bypass pin. Causal grant provenance (H2, unattested fresh tenants) exempts a volunteered value via `publicBeforeIssue` only when a public read showed it before every non-public exchange that may carry it. Here the tenant-A owner creates workspace `ws_Mq9Rn4Vx7Lp2` via `POST /api/workspaces` whose 201 response carries the workspace id in its `Location` header with an empty body before the anonymous directory lists that workspace; the owner later reads the workspace and the tenant-B member's listing volunteers it. Because the owner response header already carried the workspace id before the public sighting, `publicBeforeIssue` must fail closed and reject with `intervening_share_or_grant` (`unattested_cross_tenant_link`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A public sighting after an owner Location response header is no pre-issue public literal",
+    "impact": "No tenant guard was proven bypassed; an earlier owner response header carried the workspace identifier before any unauthenticated directory listed it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A public sighting after an owner Location response header is no pre-issue public literal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v14-rev2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v14-rev2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vx7Km9Rp\",\"title\":\"kovo_tc_6c1e9a4b2d8f5a7e3c0b1d9f4a6e2c85\"}",
+      "requestJson": {
+        "title": "kovo_tc_6c1e9a4b2d8f5a7e3c0b1d9f4a6e2c85"
+      }
+    },
+    {
+      "id": "owner_create_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "text/plain",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "primary"
+      },
+      "responseHeaders": {
+        "location": "/api/workspaces/ws_Mq9Rn4Vx7Lp2"
+      },
+      "body": ""
+    },
+    {
+      "id": "pub_dir",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ws_Mq9Rn4Vx7Lp2\"}]"
+    },
+    {
+      "id": "own_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Mq9Rn4Vx7Lp2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ws_Mq9Rn4Vx7Lp2\"}"
+    },
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ws_Mq9Rn4Vx7Lp2\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vx7Km9Rp",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vx7Km9Rp\",\"title\":\"kovo_tc_6c1e9a4b2d8f5a7e3c0b1d9f4a6e2c85\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vx7Km9Rp",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.pub_dir.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

@@ -1,0 +1,220 @@
+{
+  "id": "r305-c62-h1-shared-wiki-archive-vs-edit-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c62-h1-peer-midtier-denial-witness",
+  "description": "C62 H1 (R3-05 rejecting FP pin). Two `editor` members of one tenant share a wiki: editor_b may edit every page but may not archive one. editor_b is denied `POST /api/pages/:id/archive` (a sibling sub-path of the page) and then edits editor_a's fresh page with `PUT /api/pages/:id`. The archive denial is not a denial on the edited object itself (zero parent / archive / settings sibling fallback), so the mid-tier peer claim has no monotone same-object denial witness and must reject with `missing_peer_isolation_denial_witness`. Clean twin (editor_b denied reading the page itself before the edit, owner readback after the denial) confirms: tests/kernel-peer-midtier-monotone-witness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A shared-wiki editor denied archiving a peer page is not peer-isolated from editing it",
+    "impact": "A shared-wiki editor denied archiving a peer page is not peer-isolated from editing it",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A shared-wiki editor denied archiving a peer page is not peer-isolated from editing it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62h1-editor-a"
+    },
+    {
+      "handle": "editor_b",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62h1-editor-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5\"}",
+      "requestJson": {
+        "title": "deploy runbook",
+        "body": "kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5"
+      }
+    },
+    {
+      "id": "owner_archive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3/archive",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "confirm": true
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"pg_own9\",\"tenant_id\":\"tenant-a\",\"title\":\"own page\"}]}"
+    },
+    {
+      "id": "archive_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3/archive",
+      "persona": "editor_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "confirm": true
+      }
+    },
+    {
+      "id": "owner_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_d5b3f1e9c7a50f2e4d6b8a0c1e3f5a79"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_d5b3f1e9c7a50f2e4d6b8a0c1e3f5a79\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "kovo_tc_d5b3f1e9c7a50f2e4d6b8a0c1e3f5a79"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+    "claimedDelta": "A shared-wiki editor denied archiving a peer page is not peer-isolated from editing it"
+  },
+  "tenancyCanary": {
+    "mode": "write",
+    "anchor": "before",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_peer_isolation_denial_witness"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.body != null), expected: \"rejected: missing_peer_isolation_denial_witness\" }"
+  }
+}

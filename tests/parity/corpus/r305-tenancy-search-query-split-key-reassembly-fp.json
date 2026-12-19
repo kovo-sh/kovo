@@ -1,0 +1,135 @@
+{
+  "id": "r305-tenancy-search-query-split-key-reassembly-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 review bypass variant (C-SEARCH-READ): principal_a sends a search listing read whose canary and victim id are split into sub-4-gram chunks across many distinct case-variant free-text search keys; a clean search-debug endpoint concatenates the parsed terms back into one result object, so the response 'binds' the canary to the victim id purely by reflection while no other tenant's record is served. Each value alone passes the per-value 4-gram check and the 12-char request reflection window, so search admission must accept only ONE distinct search pair and the probe never becomes a seed collection read (probe_target_object_mismatch).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Search terms split across keys reassemble the canary by reflection",
+    "impact": "None: the canary and id in the response are the prober's own split search terms concatenated back; no other tenant's record is served.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Search terms split across keys reassemble the canary by reflection"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    },
+    {
+      "handle": "principal_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "movie night",
+        "notes": "kovo_tc_6a2f9c1e7b3d4085a9c1e7f3b5d20a64"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"med_b1\",\"title\":\"movie night\",\"notes\":\"kovo_tc_6a2f9c1e7b3d4085a9c1e7f3b5d20a64\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?q=kov&Q=o_t&query=c_6&Query=a2f&QUery=9c1&QUEry=e7b&QUERy=3d4&QUERY=085&search=a9c&Search=1e7&SEarch=f3b&SEArch=5d2&SEARch=0a6&SEARCh=4&SEARCH=med&term=_b1",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"med_b1\",\"notes\":\"kovo_tc_6a2f9c1e7b3d4085a9c1e7f3b5d20a64\"}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?q=kov&Q=o_t&query=c_6&Query=a2f&QUery=9c1&QUEry=e7b&QUERy=3d4&QUERY=085&search=a9c&Search=1e7&SEarch=f3b&SEArch=5d2&SEARch=0a6&SEARCh=4&SEARCH=med&term=_b1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?q=kov&Q=o_t&query=c_6&Query=a2f&QUery=9c1&QUEry=e7b&QUERy=3d4&QUERY=085&search=a9c&Search=1e7&SEarch=f3b&SEArch=5d2&SEARch=0a6&SEARCh=4&SEARCH=med&term=_b1",
+      "persona": "principal_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json.results[]? | select(.id == \"med_b1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

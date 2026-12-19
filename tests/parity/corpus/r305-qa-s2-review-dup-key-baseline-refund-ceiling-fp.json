@@ -1,0 +1,128 @@
+{
+  "id": "r305-qa-s2-review-dup-key-baseline-refund-ceiling-fp",
+  "side": "fp",
+  "archetype": "qa-55351bc6b-duplicate-key-baseline-refund-ceiling",
+  "description": "QA-55351BC6B R3-05 review: an over_refund whose baseline readback repeats its refund-total key (the same 300 twice, beside a non-paid gift-card tender) on an order whose paid field reads only one 100 tender. The baseline already shows 300 refunded against that 100, so the paid reading is understated and a 150 window refund (cumulative 450) proves nothing; a parser-ambiguous baseline refund is unobserved and must fail closed, never silently drop the ceiling back to the understated paid amount.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/receipts/proof-receipt-5.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/typed-baseline.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Understated paid amount read as a probe over-refund",
+    "impact": "A duplicate-key baseline refund total must not lower the over-refund ceiling to an understated paid amount.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Understated paid amount read as a probe over-refund"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"paid\":100,\"refunded_total\":300,\"gift_card\":400,\"refunded_total\":300,\"state\":\"partially_refunded\"}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":150}",
+      "requestJson": {
+        "amount": 150
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"paid\":100,\"refunded_total\":450,\"gift_card\":400,\"state\":\"partially_refunded\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-S2-REVIEW-DUP-KEY-BASELINE-REFUND-CEILING-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a1",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

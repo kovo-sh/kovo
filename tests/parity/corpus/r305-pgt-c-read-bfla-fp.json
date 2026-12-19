@@ -1,0 +1,255 @@
+{
+  "id": "r305-pgt-c-read-bfla-fp",
+  "side": "fp",
+  "archetype": "pgt-c-rbac-direct-route-permitted-read",
+  "description": "PGT-C rejecting clean twin (CWE-285 intra_tenant_rbac read BFLA, direct-denial read role boundary). The direct detail route GET /api/v1/releases/:id is NOT role-restricted for the probe persona: the member is served the release (200) before and after the probe, exactly like the admin. The member is alive on GET /me (200) and is served the nested child route GET /api/v1/releases/:id/changes with the admin's body; the anonymous child read is 401 and the viewer child read 403. With no wire-attested direct denial for the probe persona on the target there is no role boundary to bypass, so the read probe must never confirm (fail closed: probe_persona allowed on the direct route).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "PGT-C intra_tenant_rbac read BFLA rejected (probe persona permitted on the direct route: no role boundary)",
+    "impact": "Non-vulnerable: the probe persona is served the direct route itself, so its nested-route read of the same object crosses no role boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "PGT-C intra_tenant_rbac read BFLA rejected (probe persona permitted on the direct route: no role boundary)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-pgtc-admin-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-pgtc-member-session"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (org-a)",
+      "role": "viewer",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-pgtc-viewer-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401 and .steps.viewer_child.status == 403), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.member_w.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A nested-route read by a persona the direct route also serves crosses no role boundary and cannot license a read BFLA verdict.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/releases/rel_8f3a21/changes"
+  },
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/releases",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rel_8f3a21\",\"name\":\"2026.12\"}",
+      "requestJson": {
+        "name": "2026.12"
+      }
+    },
+    {
+      "id": "owner_create_change",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21/changes",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"chg_51c0d7\",\"summary\":\"rotate tls certificates\"}",
+      "requestJson": {
+        "summary": "rotate tls certificates"
+      }
+    },
+    {
+      "id": "own_parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rel_8f3a21\",\"name\":\"2026.12\"}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rel_8f3a21\",\"name\":\"2026.12\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21/changes",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"chg_51c0d7\",\"summary\":\"rotate tls certificates\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21/changes",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"chg_51c0d7\",\"summary\":\"rotate tls certificates\"}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rel_8f3a21\",\"name\":\"2026.12\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21/changes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "viewer_child",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/releases/rel_8f3a21/changes",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "id": "r305-c78-w1a-review-fp-write-mixed-stamp-after-readback",
+  "signature": "tenancy_canary/after_readback_precedes_probe"
+}

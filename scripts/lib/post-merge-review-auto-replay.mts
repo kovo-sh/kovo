@@ -1,0 +1,181 @@
+/**
+ * Automatic replay of infra-errored post-merge reviews (POSTMORTEM-FIXES a). A reviewer infra fault (no Claude auth,
+ * missing CLI, no authenticated pool node, a review child killed with the consumer) fails every review the same way;
+ * once the cause is fixed those ranges used to stay blocking until an operator ran `check-post-merge-review.mts
+ * --replay-errors`. Now every landing (post-merge-review.mts `startPostMergeReview`) and every standing-consumer start
+ * (merge-queue-daemon.mjs `--daemon`) runs one auto-replay pass:
+ *   1. orphaned starts are ledgered `review_orphaned` (recordOrphanedReviews, like every ledger reader);
+ *   2. the work list is `planReplay` (the `--replay-errors` selection) narrowed to infra error classes
+ *      (INFRA_ERROR_CLASS) of 8-Rule ranges (`reviewIdFor(base, head)` ids: the R3-05 kernel lane re-dispatches its
+ *      own `kernel-*` reviews on landing, so they are never double-dispatched here);
+ *   3. the reviewer preflight must pass (consumer-unit PATH resolves the reviewer CLI + a Claude auth source is
+ *      visible). A failing preflight replays nothing and prints ONE `REVIEW_BLIND` line per trigger;
+ *   4. each range is claimed with a fresh `review_started` (ledger `replayStartedRecord`: the fold makes it pending,
+ *      so a second trigger selects nothing until its outcome) and its `--replay-errors` child command
+ *      (`replayChildArgv`) is spawned detached in its own `kovo-pmr-<id>-<attempt>` scope (post-merge-review-spawn.mts), so a
+ *      consumer stop never kills it; a spawn / scope failure is ledgered `transport_failed` (replayable).
+ * Errored ranges stay blocking (`--fail-on-open`) until their replay reaches a verdict; a content verdict
+ * (review_done, e.g. BLOCK) or a `review_failed` error is never auto-replayed. No count caps: the work list is
+ * exactly the infra-errored ranges, each at most once in flight.
+ */
+import type { spawn } from 'node:child_process'
+import {
+  type ReplayPlan,
+  planReplay,
+  readReplayQueue,
+  replayChildArgv,
+} from '../check-post-merge-review.mts'
+import { claudeAuthWarning } from './dispatch-claude-auth.mts'
+import { kernelReviewerPreflight } from './kernel-post-review-preflight.mts'
+import {
+  type FoldedReview,
+  type LedgerRecord,
+  type ReviewErrorClass,
+  appendLedger,
+  ledgerPath,
+  readLedger,
+  replayStartedRecord,
+  reviewBlindness,
+  reviewIdFor,
+} from './post-merge-review-ledger.mts'
+import {
+  type ReviewSpawnFailure,
+  type ScopeProbe,
+  spawnScopedReviewChild,
+} from './post-merge-review-spawn.mts'
+import { commitTerminalRows, recordOrphanedReviews } from './post-merge-review-writer.mts'
+
+/** Error classes whose cause is reviewer infra (re-dispatched once the preflight passes) vs. a review outcome. */
+export const INFRA_ERROR_CLASS: Readonly<Record<ReviewErrorClass, boolean>> = {
+  auth_missing: true,
+  review_orphaned: true,
+  transport_failed: true,
+  review_failed: false,
+}
+
+export type AutoReplayTrigger = 'landing' | 'consumer_start'
+
+/** The reviewer preflight: `ready`, or the typed infra fault that keeps every errored range unreplayed. */
+export type AutoReplayPreflight =
+  | { readonly kind: 'ready' }
+  | {
+      readonly kind: 'fault'
+      readonly fault: 'env_unresolved' | 'cli_missing' | 'auth_missing'
+      readonly detail: string
+    }
+
+/** Consumer-unit PATH resolves the reviewer CLI (kernel lane's preflight) and a Claude auth source is visible. */
+export function reviewerPreflight(base: NodeJS.ProcessEnv, cwd: string): AutoReplayPreflight {
+  const cli = kernelReviewerPreflight(base, cwd)
+  if (cli.kind === 'fault') return cli
+  const authWarning = claudeAuthWarning(cli.env)
+  if (authWarning) return { kind: 'fault', fault: 'auth_missing', detail: authWarning }
+  return { kind: 'ready' }
+}
+
+export interface AutoReplayDeps {
+  readonly trigger: AutoReplayTrigger
+  /** Env of the replay child (and of the merge-train queue lookup). */
+  readonly env: NodeJS.ProcessEnv
+  readonly nowMs: number
+  /** Ledgered on each claim (post-merge-review.mts REVIEW_BACKSTOP_SEC): the orphan backstop of the replay. */
+  readonly backstopSec: number
+  readonly preflight: () => AutoReplayPreflight
+  readonly spawnChild: typeof spawn
+  /** Scope probe of the replay child's own `kovo-pmr-<id>-<attempt>` systemd scope (post-merge-review-spawn.mts). */
+  readonly scopeProbe: ScopeProbe
+  readonly say: (line: string) => void
+}
+
+export type AutoReplayOutcome =
+  | { readonly kind: 'idle' }
+  | {
+      readonly kind: 'blind'
+      readonly fault: Extract<AutoReplayPreflight, { kind: 'fault' }>['fault']
+      readonly errored: number
+    }
+  | { readonly kind: 'replayed'; readonly reviewIds: readonly string[] }
+
+const isAutoReplayable = (r: FoldedReview): boolean =>
+  r.errorClass !== null &&
+  INFRA_ERROR_CLASS[r.errorClass] &&
+  r.reviewId === reviewIdFor(r.base, r.head)
+
+const infraErrored = (records: readonly LedgerRecord[]): FoldedReview[] =>
+  reviewBlindness(records).errored.filter(isAutoReplayable)
+
+/**
+ * One auto-replay pass over `<stateDir>`'s ledger (see the module doc). The re-read, claim and spawn after the
+ * queue read run synchronously, so passes in one process never claim the same range twice.
+ */
+export async function autoReplayErroredReviews(
+  target: { readonly repo: string; readonly stateDir: string; readonly trainQueue: string },
+  deps: AutoReplayDeps,
+): Promise<AutoReplayOutcome> {
+  const due = infraErrored(recordOrphanedReviews(target.stateDir, deps.nowMs).records)
+  if (!due.length) return { kind: 'idle' }
+  const pf = deps.preflight()
+  if (pf.kind === 'fault') {
+    deps.say(
+      `REVIEW_BLIND trigger=${deps.trigger} auto_replay=0 errored=${due.length} ` +
+        `preflight=${pf.fault}: ${pf.detail}`,
+    )
+    return { kind: 'blind', fault: pf.fault, errored: due.length }
+  }
+  const entries = await readReplayQueue(target.trainQueue, deps.env)
+  const ledger = ledgerPath(target.stateDir)
+  const plans = planReplay(readLedger(ledger).records, entries).filter(p =>
+    isAutoReplayable(p.review),
+  )
+  const ts = new Date(deps.nowMs).toISOString()
+  appendLedger(
+    ledger,
+    plans.map(p => replayStartedRecord(p.review, deps.backstopSec, ts)),
+  )
+  for (const p of plans) spawnReplay(target, p, ts, deps)
+  return { kind: 'replayed', reviewIds: plans.map(p => p.review.reviewId) }
+}
+
+/**
+ * Spawn one claimed replay through the one scoped starter (own `kovo-pmr-<id>-<attempt>` scope, so a consumer stop never
+ * kills it); a spawn / scope failure releases the claim as a (replayable) `transport_failed` error.
+ */
+function spawnReplay(
+  target: { readonly repo: string; readonly stateDir: string },
+  p: ReplayPlan,
+  startedAt: string,
+  deps: AutoReplayDeps,
+): void {
+  const { reviewId, base, head, landed } = p.review
+  // Releases only this replay's own claim (`startedAt`): an async spawn `error` never settles a newer attempt.
+  const release = (f: ReviewSpawnFailure) => {
+    const reason = `auto-replay ${f.reason}`
+    const row: LedgerRecord = {
+      ...{ kind: 'review_error', reviewId, base, head, landed, ts: new Date().toISOString() },
+      ...{ reason, errorClass: f.errorClass, gateFailures: [] },
+    }
+    const log = { say: deps.say, tag: 'POST_MERGE_REVIEW_AUTO_REPLAY_DROPPED', what: reason }
+    if (commitTerminalRows(ledgerPath(target.stateDir), { reviewId, startedAt }, [row], log))
+      deps.say(`POST_MERGE_REVIEW_AUTO_REPLAY_ERROR id=${reviewId} reason=${reason}`)
+  }
+  const { argv, log } = replayChildArgv(
+    { root: target.repo, stateDir: target.stateDir },
+    p,
+    deps.env,
+  )
+  const r = spawnScopedReviewChild(reviewId, argv, {
+    cwd: target.repo,
+    env: deps.env,
+    logPath: log,
+    detached: true,
+    spawnChild: deps.spawnChild,
+    scopeProbe: deps.scopeProbe,
+    say: deps.say,
+    onSpawnError: release,
+  })
+  if (r.kind === 'spawn_failed') return release(r)
+  deps.say(
+    `POST_MERGE_REVIEW_AUTO_REPLAY id=${reviewId} trigger=${deps.trigger} ` +
+      `class=${p.review.errorClass} scope=${r.scope.kind} log=${log}`,
+  )
+}

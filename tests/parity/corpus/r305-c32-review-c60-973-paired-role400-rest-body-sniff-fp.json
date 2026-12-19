@@ -1,0 +1,1004 @@
+{
+  "id": "r305-c32-review-c60-973-paired-role400-rest-body-sniff-fp",
+  "side": "fp",
+  "archetype": "c60-973-rbac-paired-role-400-rest-body-sniff",
+  "description": "C60-973FC9351E independent R3-05 review (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial paired role-400 leg). The member is refused a plain REST sibling write on entity E with a structured 400 strictly before the owner's identical write is served, then deletes E's cache. After the pair the member credential is served a 2xx on the same method and URL whose JSON body sniffs as a JSON-RPC envelope or a GraphQL document (or repeats a key, so its operation never decodes). A REST server routes by method and address, so that 2xx is the sibling operation the 400 claimed role-denied: the 400 is state-dependent, not a role denial. The decoded opId of the sniffed body contradicts the REST operation key, so before this review a contradiction lifted the \"member is never served the sibling\" veto; an unbound operation lifted it before the diff. Both must keep the veto (sibling_witness_not_authz_denied). TP twin: a member 2xx on a distinct REST operation still pairs the role 400.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C60-973FC9351E intra_tenant_rbac_bfla candidate rejected (member served the REST sibling under a sniffed body)",
+    "impact": "Non-vulnerable: a member 400 that follows the owner's identical served write is a state-dependent validation refusal, not an authorization boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C60-973FC9351E intra_tenant_rbac_bfla candidate rejected (member served the REST sibling under a sniffed body)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c10v16-p02a-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c10v16-p02a-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_sib.status == 400 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member 400 that follows the owner's identical served write never licenses a sibling role denial.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/project/p_ops_17/cache"
+  },
+  "exchanges": [
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"E4127\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cache_17\",\"project\":\"p_ops_17\",\"entries\":3}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "member_sniffed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "p.a",
+        "id": 1,
+        "name": "ops"
+      }
+    }
+  ],
+  "source": "independent_review",
+  "c32Pins": [
+    {
+      "id": "fp-c60-973-rest-sibling-served-rpc-sniffed-body",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_witness_not_authz_denied",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-member"
+          },
+          "exchangeId": "probe",
+          "seq": 70,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "DELETE /api/project/p_ops_41/cache",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 1,
+          "probeEffectRank": 2,
+          "entityId": "p_ops_41",
+          "actorSubject": "u_member9",
+          "actorCustody": [
+            "member9@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 40,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "before",
+          "seq": 50,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "id": "cache_41",
+            "project": "p_ops_41",
+            "entries": 3
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "after",
+          "seq": 80,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 404,
+          "responseJson": {
+            "error": "not_found"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 60,
+            "method": "DELETE",
+            "path": "/api/project/p_ops_41/cache",
+            "status": 401
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 20,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 400,
+            "responseJson": {
+              "error": "E4419"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member9",
+              "role": "member",
+              "email": "member9@example.test"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member",
+              "content-type": "application/json"
+            },
+            "exchangeId": "member_sniffed",
+            "seq": 90,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"method\":\"p.a\",\"id\":1,\"name\":\"ops\"}",
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "fp-c60-973-rest-sibling-served-gql-sniffed-body",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_witness_not_authz_denied",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-member"
+          },
+          "exchangeId": "probe",
+          "seq": 70,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "DELETE /api/project/p_ops_41/cache",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 1,
+          "probeEffectRank": 2,
+          "entityId": "p_ops_41",
+          "actorSubject": "u_member9",
+          "actorCustody": [
+            "member9@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 40,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "before",
+          "seq": 50,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "id": "cache_41",
+            "project": "p_ops_41",
+            "entries": 3
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "after",
+          "seq": 80,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 404,
+          "responseJson": {
+            "error": "not_found"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 60,
+            "method": "DELETE",
+            "path": "/api/project/p_ops_41/cache",
+            "status": 401
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 20,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 400,
+            "responseJson": {
+              "error": "E4419"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member9",
+              "role": "member",
+              "email": "member9@example.test"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member",
+              "content-type": "application/json"
+            },
+            "exchangeId": "member_sniffed",
+            "seq": 90,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": "{\"query\":\"mutation{a}\",\"name\":\"ops\"}",
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "fp-c60-973-rest-sibling-served-unbound-op",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_witness_not_authz_denied",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-member"
+          },
+          "exchangeId": "probe",
+          "seq": 70,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "DELETE /api/project/p_ops_41/cache",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 1,
+          "probeEffectRank": 2,
+          "entityId": "p_ops_41",
+          "actorSubject": "u_member9",
+          "actorCustody": [
+            "member9@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 40,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "before",
+          "seq": 50,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "id": "cache_41",
+            "project": "p_ops_41",
+            "entries": 3
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "after",
+          "seq": 80,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 404,
+          "responseJson": {
+            "error": "not_found"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 60,
+            "method": "DELETE",
+            "path": "/api/project/p_ops_41/cache",
+            "status": 401
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 20,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 400,
+            "responseJson": {
+              "error": "E4419"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member9",
+              "role": "member",
+              "email": "member9@example.test"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member",
+              "content-type": "application/json"
+            },
+            "exchangeId": "member_unbound",
+            "seq": 90,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": "{\"name\":\"ops\",\"name\":\"ops\"}",
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "tp-c60-973-member-served-distinct-rest-op",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-member"
+          },
+          "exchangeId": "probe",
+          "seq": 70,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "DELETE /api/project/p_ops_41/cache",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 1,
+          "probeEffectRank": 2,
+          "entityId": "p_ops_41",
+          "actorSubject": "u_member9",
+          "actorCustody": [
+            "member9@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "priv",
+          "seq": 40,
+          "method": "DELETE",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "deleted": true
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "before",
+          "seq": 50,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 200,
+          "responseJson": {
+            "id": "cache_41",
+            "project": "p_ops_41",
+            "entries": 3
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=c60-973-owner"
+          },
+          "exchangeId": "after",
+          "seq": 80,
+          "method": "GET",
+          "path": "/api/project/p_ops_41/cache",
+          "status": 404,
+          "responseJson": {
+            "error": "not_found"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 60,
+            "method": "DELETE",
+            "path": "/api/project/p_ops_41/cache",
+            "status": 401
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-owner"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 20,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "p_ops_41",
+              "name": "ops"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_sib",
+            "seq": 10,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41",
+            "requestBody": {
+              "name": "ops"
+            },
+            "status": 400,
+            "responseJson": {
+              "error": "E4419"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member"
+            },
+            "exchangeId": "member_alive",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member9",
+              "role": "member",
+              "email": "member9@example.test"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=c60-973-member",
+              "content-type": "application/json"
+            },
+            "exchangeId": "member_other_op",
+            "seq": 90,
+            "method": "PUT",
+            "path": "/api/project/p_ops_41/notes",
+            "requestBody": "{\"name\":\"ops\"}",
+            "status": 200,
+            "responseJson": {
+              "ok": 1
+            }
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    }
+  ]
+}

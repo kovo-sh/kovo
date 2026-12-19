@@ -1,0 +1,144 @@
+{
+  "id": "r305-review-qa9f2b16c94-unauth-witness-other-vhost-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "An authenticated author creates a post with a predictable sequential id. The anonymous setup-operation denial and a named non-victim tenant's denial of the post were both sent to the probe's origin but with an explicit Host naming another virtual host (a gateway default vhost that refuses everything). The item route serves posts publicly by design, so the anonymous probe returns the fresh canary. Another vhost's blanket refusal proves nothing about this object, so the CWE-306 `unauthenticated_private_canary` path must reject with `missing_same_operation_denied_control`. Clean twin (the same denials on the probe's own Host authority) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A blanket 401/404 from another virtual host on the probe origin is not a private-object witness",
+    "impact": "A blanket 401/404 from another virtual host on the probe origin is not a private-object witness",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A blanket 401/404 from another virtual host on the probe origin is not a private-object witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "author_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1042,\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}",
+      "requestJson": {
+        "title": "launch notes",
+        "body": "kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      },
+      "requestHeaders": {
+        "host": "gateway-default.target.test"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/1042",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1042,\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}"
+    },
+    {
+      "id": "tenant_b_after_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/1042",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}",
+      "requestHeaders": {
+        "host": "gateway-default.target.test"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/posts/1042",
+    "claimedDelta": "A blanket 401/404 from another virtual host on the probe origin is not a private-object witness"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "missing_same_operation_denied_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  }
+}

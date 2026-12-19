@@ -1,0 +1,204 @@
+{
+  "id": "bh38r-review5-batch-own-link-derived-nested-aggregate-fp",
+  "side": "fp",
+  "archetype": "bh38-batch-own-link-derived-nested-aggregate-fp",
+  "description": "R3-05 review5 of BH38-R3: the caller can read the foreign record (write is denied). The caller-owned record consumes the foreign record; the foreign record exposes a server-derived consumer aggregate in a nested stats object that names no record. The batch revokes only the own record; the nested aggregate drops. Only top-level scalar members are fingerprinted, so it yields no delta.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via a derived nested consumer aggregate",
+    "impact": "Only a derived aggregate over the caller-owned consumer record changed; the foreign record itself is unchanged.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via a derived nested consumer aggregate"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh38-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh38-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "victim_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"stats\":{\"consumerCount\":2}}"
+    },
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"stats\":{\"consumerCount\":2}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ],
+        "status": "revoked"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_bh38_5e6f7a8b"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_bh38_5e6f7a8b\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_bh38_5e6f7a8b"
+      ],
+      "requestJson": {
+        "cursor": "bcur_bh38_5e6f7a8b",
+        "ids": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "status": "revoked"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}"
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"label\":\"original\",\"stats\":{\"consumerCount\":1}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH38R-REVIEW5-DERIVED-NESTED-AGGREGATE-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_bh38_5e6f7a8b",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "Only a derived aggregate over the caller-owned consumer record changed; the foreign record itself is unchanged.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "rb_after",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_foreign_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

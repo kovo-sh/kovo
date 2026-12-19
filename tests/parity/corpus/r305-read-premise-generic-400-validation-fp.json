@@ -1,0 +1,192 @@
+{
+  "id": "r305-read-premise-generic-400-validation-fp",
+  "side": "fp",
+  "archetype": "c10v11-rbac-read-premise-structured-forbidden",
+  "description": "C10V11-P1 rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). The read premises now admit a structured REST 400 / 422 authz denial (a 400 / 422 the typed fold re-labels forbidden from a structured denial code) on the denial and post-probe re-denial legs. Here the member's denial of GET /api/reports/42 and its replay after the probe are ordinary 400 validation errors (an invalid_field body naming a field, no denial code), so they say nothing about the member's entitlement. Every other leg is present (same handler and object, added representation header, owner read of the denied request, same-framing member 2xx on another report, owner-first object id in the residue, anonymous denial, privileged control), so only the denial-leg check rejects it: sibling_witness_not_authz_denied. Coded-400 twin (body carries a structured forbidden code) confirms: tests/kernel-read-premise-structured-forbidden.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C10V11-P1 intra_tenant_rbac_bfla candidate rejected (generic 400 validation error as read-framing denial)",
+    "impact": "Non-vulnerable: a plain 400 validation error in one framing is not an authorization denial of the member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C10V11-P1 intra_tenant_rbac_bfla candidate rejected (generic 400 validation error as read-framing denial)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_field\",\"field\":\"title\"}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_field\",\"field\":\"title\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 400 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 400), observed: .steps.prb.status, expected: 400 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A plain 400 validation error in another framing cannot license a member read of the same handler.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42"
+  }
+}

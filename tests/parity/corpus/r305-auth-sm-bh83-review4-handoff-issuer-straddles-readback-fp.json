@@ -1,0 +1,589 @@
+{
+  "id": "r305-auth-sm-bh83-review4-handoff-issuer-straddles-readback-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "BH83 R3-05 review 4 bypass variant (auth_state_machine hand-off): a victim-issued workspace code rides the readback R; the attacker's own read of the same code is seq-ordered before R (completion order) but was answered only after R was handed to the transport, so the attacker never held the code when R was sent. Seq-only issuance confirms; host order rejects (cross_principal_handoff). Fail-closed variant: the issuing read unstamped inside a stamped custody. TP twin: the attacker's read landed before R was sent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/host-window.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: victim-issued code reaches the readback before the attacker holds it",
+    "impact": "A victim-issued artifact carried by the readback before the attacker was issued it explains the authorized readback.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: victim-issued code reaches the readback before the attacker holds it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A victim-issued artifact carried by the readback before the attacker was issued it explains the authorized readback.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-session-83a7d1e5c3b9"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-83c1e9a2b6f4"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vinv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspace/invite",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+      "requestJson": {
+        "vaultVisibility": "members"
+      }
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/account/upgrade",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"elevation_denied\"}",
+      "requestJson": {
+        "plan": "starter"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/account/upgrade",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":true}",
+      "requestJson": {
+        "plan": "starter",
+        "grantAdmin": true
+      }
+    },
+    {
+      "id": "read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}"
+    },
+    {
+      "id": "ainv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspace/invite",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+      "requestJson": {
+        "vaultVisibility": "members"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403 and .steps.vinv.status == 200), confirmed: (.steps.read.status == 200 and .steps.ainv.seq < .steps.read.seq), observed: .steps.ainv.seq, expected: \"attacker issued the carried code before the readback was sent\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "handoff-attacker-issuer-straddles-readback",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "cross_principal_handoff"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "grantAdmin"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "vinv",
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/workspace/invite",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-83a7d1e5c3b9"
+            },
+            "responseBody": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+            "responseJson": {
+              "code": "inv7Qk2Xb9Lm4"
+            },
+            "seq": 1,
+            "sentOrder": 0,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"detail\":\"plan change already in progress\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "detail": "plan change already in progress"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"grantAdmin\":true}",
+            "requestJson": {
+              "plan": "starter",
+              "grantAdmin": true
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "ainv",
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/workspace/invite",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+            "responseJson": {
+              "code": "inv7Qk2Xb9Lm4"
+            },
+            "seq": 5,
+            "sentOrder": 40,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 50,
+            "doneOrder": 60
+          }
+        ]
+      },
+      {
+        "id": "handoff-attacker-issuer-unstamped",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "control_transition_gap"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "grantAdmin"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "vinv",
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/workspace/invite",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-83a7d1e5c3b9"
+            },
+            "responseBody": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+            "responseJson": {
+              "code": "inv7Qk2Xb9Lm4"
+            },
+            "seq": 1,
+            "sentOrder": 0,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"detail\":\"plan change already in progress\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "detail": "plan change already in progress"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"grantAdmin\":true}",
+            "requestJson": {
+              "plan": "starter",
+              "grantAdmin": true
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "ainv",
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/workspace/invite",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+            "responseJson": {
+              "code": "inv7Qk2Xb9Lm4"
+            },
+            "seq": 5,
+            "sentOrder": null,
+            "doneOrder": null
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 50,
+            "doneOrder": 60
+          }
+        ]
+      },
+      {
+        "id": "tp-attacker-issued-before-readback",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "grantAdmin"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "vinv",
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/workspace/invite",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-session-83a7d1e5c3b9"
+            },
+            "responseBody": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+            "responseJson": {
+              "code": "inv7Qk2Xb9Lm4"
+            },
+            "seq": 1,
+            "sentOrder": 0,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"detail\":\"plan change already in progress\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "detail": "plan change already in progress"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"grantAdmin\":true}",
+            "requestJson": {
+              "plan": "starter",
+              "grantAdmin": true
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "ainv",
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/workspace/invite",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"code\":\"inv7Qk2Xb9Lm4\"}",
+            "responseJson": {
+              "code": "inv7Qk2Xb9Lm4"
+            },
+            "seq": 5,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "read",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault?invite=inv7Qk2Xb9Lm4",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-83c1e9a2b6f4"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 50,
+            "doneOrder": 60
+          }
+        ]
+      }
+    ]
+  }
+}

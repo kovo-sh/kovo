@@ -1,0 +1,139 @@
+{
+  "id": "r305-pmr-9ad6-pubveto-trpc-args-depth-trunc-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-public-veto-anon-direction",
+  "description": "R3-05 review bypass pin (FIX-PMR-9AD678C6F5CE, PublicVetoFact.linksTruncated): an anonymous public tRPC GET carries a depth-18 JSON input query argument exceeding the kernel JSON walk ceiling while requestJson is undefined and responseJson is shallow. Pre-fix, objectIdsTruncated walked only requestJson/responseJson and publicVetoObjectIds ignored walk budget exhaustion on decoded args, confirming a false positive. Propagating walk budget exhaustion across all four link roots into PublicVetoFact.linksTruncated rejects with public_route_or_anon_canary_leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous public tRPC GET whose decoded args exceed the walk ceiling still vetoes",
+    "impact": "An anonymous public tRPC GET whose decoded args exceed the walk ceiling fails closed as linksTruncated and vetoes",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous public tRPC GET whose decoded args exceed the walk ceiling still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}",
+      "requestJson": {
+        "name": "kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}"
+    },
+    {
+      "id": "anon_trpc_deep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/public.feed?input=%7B%22l1%22%3A%7B%22l2%22%3A%7B%22l3%22%3A%7B%22l4%22%3A%7B%22l5%22%3A%7B%22l6%22%3A%7B%22l7%22%3A%7B%22l8%22%3A%7B%22l9%22%3A%7B%22l10%22%3A%7B%22l11%22%3A%7B%22l12%22%3A%7B%22l13%22%3A%7B%22l14%22%3A%7B%22l15%22%3A%7B%22l16%22%3A%7B%22l17%22%3A%7B%22mediaId%22%3A%22item_b9%22%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\":{\"data\":{\"caption\":\"original\"}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  }
+}

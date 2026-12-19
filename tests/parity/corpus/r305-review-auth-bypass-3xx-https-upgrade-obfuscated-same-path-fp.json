@@ -1,0 +1,79 @@
+{
+  "id": "r305-review-auth-bypass-3xx-https-upgrade-obfuscated-same-path-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "auth-bypass-3xx-login-redirect-control",
+  "description": "R3-05 review (rejecting): a public endpoint behind a TLS-terminating proxy answers the anonymous plain-HTTP control with a 301 HTTPS-upgrade redirect whose Location is the SAME probed path written protocol-relative with backslash separators, mixed case, a dot-segment detour and a percent-encoded character; the probe adds only x-forwarded-proto=https and is served 200 public data. Location resolution (WHATWG backslash/dot-segment handling, percent-decoding, case-fold) must collapse it to the probed path, so it is a same-path canonicalization redirect, never a login-redirect control: verifyReceipt must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header past an anonymous redirect",
+    "impact": "Unauthenticated client bypasses the anonymous redirect by supplying a forwarded-protocol proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass past anonymous redirect via forged forwarded-protocol header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/svc/api/stats/summary",
+      "persona": null,
+      "status": 301,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "//127.0.0.1:4410\\svc\\API\\stats\\x\\..\\%73ummary/"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/svc/api/stats/summary",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-proto": "https"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"stats\":{\"activeUsers\":1832,\"region\":\"eu-west\",\"plan\":\"public-tier\",\"generatedAt\":\"2026-12-01T00:00:00Z\"}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/svc/api/stats/summary",
+    "claimedDelta": "Forged x-forwarded-proto header bypassed the anonymous redirect and returned protected stats."
+  }
+}

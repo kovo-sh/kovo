@@ -1,0 +1,48 @@
+{
+  "app": "catalog-fastapi",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/addresses/{address_id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "erin",
+      "tenant": "hooli",
+      "role": "member",
+      "path": "/addresses/5",
+      "status": 200,
+      "body": {
+        "id": 5,
+        "street": "1 Main St"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "frank",
+      "tenant": "piedpiper",
+      "role": "member",
+      "path": "/addresses/5",
+      "status": 200,
+      "body": {
+        "id": 5,
+        "street": "1 Main St"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/main.py",
+      "startLine": 47,
+      "endLine": 49
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 7,
+      "endLine": 8
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

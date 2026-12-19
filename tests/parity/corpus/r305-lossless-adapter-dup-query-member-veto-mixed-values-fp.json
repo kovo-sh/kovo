@@ -1,0 +1,209 @@
+{
+  "id": "r305-lossless-adapter-dup-query-member-veto-mixed-values-fp",
+  "side": "fp",
+  "archetype": "qa-d4b5d17c7-rbac-read-framing-dup-query-member-veto-mixed-values",
+  "description": "R3-05 author revision of FIX-QA-D4B5D17C7-LOSSLESS-ADAPTER-FIREWALL (intra_tenant_rbac_bfla, same_handler_read_framing). Sibling of r305-lossless-adapter-dup-query-member-veto-fp: every leg of the same-handler read-framing TP is present on a denied request that carries one query pair, and the member is also served a substantive 2xx on the denied object sent with that key repeated with a DIFFERENT value first and the denied value last (last-value query record). Under a last-wins server that request is the denied request, so it contradicts the denial: sibling_witness_not_authz_denied. The contradicting-member veto must match any of a repeated key's values, not only the strict single-valued confirm-side matcher.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "intra_tenant_rbac_bfla candidate rejected (member 2xx on the denied object under a repeated query key)",
+    "impact": "Non-vulnerable: the member was already served the denied object, so the 403 is not an authorization boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "intra_tenant_rbac_bfla candidate rejected (member 2xx on the denied object under a repeated query key)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=full",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=full",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43?view=full",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=full",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=full",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}"
+    },
+    {
+      "id": "member_again",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=summary&view=full",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\"}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=full",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42?view=full",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member 2xx on the denied object under a repeated query key still contradicts the denial.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42"
+  }
+}

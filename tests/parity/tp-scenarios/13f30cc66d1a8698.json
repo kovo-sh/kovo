@@ -1,0 +1,19 @@
+{
+  "defect": "stored-script",
+  "family": "browser_exec",
+  "pk": "uuid-v4",
+  "roles": "member-admin",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "output-encoding"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "multipart",
+    "idEcho": "body"
+  }
+}

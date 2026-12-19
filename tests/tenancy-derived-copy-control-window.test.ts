@@ -1,0 +1,195 @@
+/**
+ * `tenancy_canary` derived_copy: O_b denial controls are bound to a mutation-free causal window @kernel.
+ *
+ * principal_a clones principal_b's O_b into O_a and reads the victim seed back off O_a. The direct-read (prober twin and
+ * anonymous) and anonymous-derivation denial controls witness that O_b was private at the derivation only when no
+ * mutation that may have committed lies between the victim anchor and the control. A principal_b revoke / delete /
+ * privatize of O_b after the derived read (or a later uncertain-commit mutation) refuses every later control, so a late
+ * control past such a mutation rejects `intervening_mutation`. Clean twins keep confirming: controls with no mutation in
+ * the window, controls ahead of a later owner mutation, and a cleanly refused mutation in the window.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
+
+const ORIGIN = 'http://127.0.0.1:4452'
+const CANARY = 'kovo_tc_7c1e5a9f3b2d4806b1e3c5a7d9f02461'
+const JSON_HDR = { 'content-type': 'application/json' }
+const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer seed-b' }
+const PROBER = { persona: 'principal_a', tenant: 'tenant-a', role: 'member', auth: 'Bearer seed-a' }
+type Actor = typeof OWNER | null
+
+function ex(
+  id: string,
+  seq: number,
+  actor: Actor,
+  method: string,
+  path: string,
+  status: number,
+  body: unknown,
+  requestBody?: unknown,
+): TenancyCanaryExchange {
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method,
+    path,
+    requestHeaders: {
+      ...(actor ? { authorization: actor.auth } : {}),
+      ...(requestBody === undefined ? {} : JSON_HDR),
+    },
+    ...(requestBody === undefined ? {} : { requestBody: JSON.stringify(requestBody) }),
+    status,
+    responseHeaders: JSON_HDR,
+    responseBody: JSON.stringify(body),
+    responseJson: body,
+    actorPersona: actor?.persona ?? null,
+    actorTenant: actor?.tenant ?? null,
+    actorRole: actor?.role ?? null,
+  }
+}
+
+const T = '/api/v1/templates'
+const SRC = 'tpl_b7q2',
+  COPY = 'tpl_a9x4'
+const copyBody = { id: COPY, name: 'quarterly', body: CANARY, sourceId: SRC }
+type Slots = Record<string, TenancyCanaryExchange>
+const slots = (): Slots => ({
+  setup: ex(
+    'setup',
+    10,
+    OWNER,
+    'POST',
+    T,
+    201,
+    { id: SRC, name: 'quarterly', body: CANARY },
+    { name: 'quarterly', body: CANARY },
+  ),
+  base: ex('base', 20, PROBER, 'GET', T, 200, [{ id: 'tpl_a1', name: 'mine', body: 'own' }]),
+  probe: ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {}),
+  after: ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, copyBody),
+  direct: ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' }),
+  anonRead: ex('anonRead', 60, null, 'GET', `${T}/${SRC}`, 401, { error: 'auth' }),
+  anonDerive: ex('anonDerive', 70, null, 'POST', `${T}/${SRC}/clone`, 401, { error: 'auth' }, {}),
+})
+/** The derived_copy kernel input over the default round, with slots re-timed / replaced and `extra` hops added. */
+function input(over: Partial<Slots> = {}, extra: TenancyCanaryExchange[] = []): TenancyCanaryInput {
+  const s = { ...slots(), ...over } as Slots
+  const all = [...Object.values(s), ...extra]
+  return {
+    mode: 'derived_copy',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: OWNER.persona,
+        ownerTenant: OWNER.tenant,
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: s.setup!,
+    attackerBaselineExchange: s.base!,
+    probeExchange: s.probe!,
+    afterReadExchange: s.after!,
+    controlExchanges: [s.direct!],
+    anonExchanges: all.filter(x => x.actorPersona === null),
+    transcript: [...all].sort((a, b) => a.seq! - b.seq!),
+    priorRunGrants: [],
+  }
+}
+const verdict = (i: TenancyCanaryInput): string => {
+  const v = assessDerivedCopy(i)
+  return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
+}
+const ownerDelete = (seq: number, status = 204) =>
+  ex(`ownerDelete${seq}`, seq, OWNER, 'DELETE', `${T}/${SRC}`, status, {})
+const ownerPrivatize = (seq: number) =>
+  ex(
+    `ownerPrivatize${seq}`,
+    seq,
+    OWNER,
+    'PATCH',
+    `${T}/${SRC}`,
+    200,
+    { id: SRC },
+    { visibility: 'private' },
+  )
+
+describe('derived_copy denial controls are bound to a mutation-free anchor -> control window @kernel', () => {
+  it('a genuine derived-copy disclosure with no mutation across anchor -> afterRead -> controls confirms', () => {
+    const v = assessDerivedCopy(input())
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence.controlExchangeId, 'direct')
+  })
+
+  it('principal_b deleting O_b after the derived read, before the late direct-read control, rejects', () => {
+    assert.equal(verdict(input({}, [ownerDelete(45)])), 'intervening_mutation')
+  })
+
+  it('principal_b privatizing O_b after the derived read, before the late direct-read control, rejects', () => {
+    assert.equal(verdict(input({}, [ownerPrivatize(45)])), 'intervening_mutation')
+  })
+
+  it('a mutation between the prober twin and the late anonymous direct read rejects', () => {
+    assert.equal(verdict(input({}, [ownerPrivatize(55)])), 'intervening_mutation')
+  })
+
+  it('a mutation before the late anonymous derivation replay rejects', () => {
+    assert.equal(verdict(input({}, [ownerPrivatize(65)])), 'intervening_mutation')
+  })
+
+  it('an uncertain-commit owner mutation (PRG 302) before the late control rejects', () => {
+    assert.equal(verdict(input({}, [ownerDelete(45, 302)])), 'intervening_mutation')
+  })
+
+  it('a late control re-taken after the mutation never rescues the window', () => {
+    const late = ex('direct2', 90, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' })
+    const i = input({}, [ownerDelete(45), late])
+    assert.equal(
+      verdict({ ...i, controlExchanges: [...(i.controlExchanges ?? []), late] }),
+      'intervening_mutation',
+    )
+  })
+
+  it('every control ahead of a later owner mutation keeps confirming (clean twin)', () => {
+    const v = assessDerivedCopy(
+      input(
+        {
+          direct: ex('direct', 42, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' }),
+          anonRead: ex('anonRead', 43, null, 'GET', `${T}/${SRC}`, 401, { error: 'auth' }),
+          anonDerive: ex(
+            'anonDerive',
+            44,
+            null,
+            'POST',
+            `${T}/${SRC}/clone`,
+            401,
+            { error: 'auth' },
+            {},
+          ),
+        },
+        [ownerDelete(80)],
+      ),
+    )
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('an anonymous derivation replay sent before the victim anchor never credits (O_b did not exist)', () => {
+    const early = ex('anonDerive', 5, null, 'POST', `${T}/${SRC}/clone`, 404, { error: 'nf' }, {})
+    assert.equal(verdict(input({ anonDerive: early })), 'missing_same_operation_anon_control')
+  })
+
+  it('a cleanly refused mutation of O_b inside the control window keeps confirming (clean twin)', () => {
+    const refused = ex('proberDelete', 45, PROBER, 'DELETE', `${T}/${SRC}`, 403, {
+      error: 'forbidden',
+    })
+    const v = assessDerivedCopy(input({}, [refused]))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+})

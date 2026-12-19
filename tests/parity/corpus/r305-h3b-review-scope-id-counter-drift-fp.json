@@ -1,0 +1,144 @@
+{
+  "id": "r305-h3b-review-scope-id-counter-drift-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-unbound-counter-delta",
+  "description": "R3-05 review of H3-B (isAggregateQuantityDelta drift veto vs the record-identifier arm): under broken_access_control an org_a member POSTs a project's settings inside its own org (clean same-request 403 control, then a 2xx {ok:true} no-op). The cited readback is the org usage summary {org, api_calls} on the same route read twice before the terminal and once after. The terminal path names the summary record's own org identifier, so the moved counter is wire-addressed, but the two aligned same-request pre-terminal baselines already disagree on it (40 -> 41) with no recorded 2xx write between them in host order: a counter that moves on its own never binds the no-op terminal. Twin: cbind2c-composite-post-mutation-readback-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Project settings write (drifting org usage counter readback)",
+    "impact": "An org_a member changes the visibility of a project they cannot administer.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project settings changed by a non-admin member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb0a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a7c2/usage",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org_a7c2\",\"api_calls\":40}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_a7c2/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a7c2/usage",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org_a7c2\",\"api_calls\":41}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_a7c2/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a7c2/usage",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org_a7c2\",\"api_calls\":43}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-H3B-REVIEW-SCOPE-ID-COUNTER-DRIFT-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed a project visibility; the cited readback is the org usage counter.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "rb0a",
+      "ctl",
+      "rb0"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  },
+  "source": "independent_review"
+}

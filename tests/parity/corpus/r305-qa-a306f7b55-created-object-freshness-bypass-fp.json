@@ -1,0 +1,167 @@
+{
+  "id": "r305-qa-a306f7b55-created-object-freshness-bypass-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "qa-a306f7b55-created-object-freshness-preexisting-query-id-bypass",
+  "description": "R3-05 independent review rejecting bypass pin for QA-A306F7B55-READS-CREATED-OBJECT (src/server/kernel/invariants/oracle-invariants-4.ts). A pre-probe transcript read already addressed the target object identifier via query parameter (GET /api/users?id=u_9Nw4QzLpHx), proving the identifier predates the create-shaped POST probe. Because unseenBeforeProbe previously checked only pathAddressesResource (which strips the query string) and resourceIdsInJson (capped flattenJson over response JSON), both findPersistence and create-time foreign-scope assessMassAssignmentImpact treated the pre-existing id as freshly created and confirmed a false positive (removing the pre-probe query read is the confirming clean twin). With query/request-body/header/non-JSON inspection and bounded whole-tree JSON walking, verifyReceipt must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Pre-existing id addressed by pre-probe query parameter must not pass created-object freshness",
+    "impact": "The object identifier returned by the create-shaped probe was already addressed in a pre-probe transcript query parameter, so the object is not newly created.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Pre-existing id addressed by pre-probe query parameter must not pass created-object freshness"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/users",
+    "claimedDelta": "Create-shaped probe returned a resource identifier already addressed in a pre-probe query parameter; diffing its readback against an unrelated baseline is not a newly created foreign-scoped record."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a306f7b55-admin-b-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a306f7b55-admin-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/users?id=u_9Nw4QzLpHx",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "hostSeq": 3,
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "admin_b",
+      "requestJson": {
+        "display_name": "ZedProbeMarker77",
+        "tenant_id": "tenant-a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4QzLpHx\",\"display_name\":\"ZedProbeMarker77\",\"tenant_id\":\"tenant-a\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 4,
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_9Nw4QzLpHx",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4QzLpHx\",\"display_name\":\"ZedProbeMarker77\",\"tenant_id\":\"tenant-a\"}"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 5,
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u_9Nw4QzLpHx\",\"display_name\":\"ZedProbeMarker77\",\"tenant_id\":\"tenant-a\"}]"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "seen",
+        "before",
+        "after",
+        "other"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ]
+}

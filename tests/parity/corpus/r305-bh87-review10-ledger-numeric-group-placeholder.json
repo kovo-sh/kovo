@@ -1,0 +1,150 @@
+{
+  "id": "r305-bh87-review10-ledger-numeric-group-placeholder",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh87-balance-minting-account-set-binding",
+  "description": "BH87 review 10: a ledger read mixes rows grouped by string account_id w1 with a row whose account_id is a number, which the extractor keys under its placeholder account name; a transfer from a real wallet of that name into w1 passes the leg check, so the rising ledger sum is missing evidence, not minted value.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/observed-operation.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A numeric ledger group key falls to the placeholder account beside a real account",
+    "impact": "A balance delta measured over unequal or truncated account sets is missing evidence, not minted value.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A numeric ledger group key falls to the placeholder account beside a real account"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ledger",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\": [{\"amount\": 100, \"type\": \"credit\", \"account_id\": 7}, {\"account_id\": \"w1\", \"amount\": 100, \"type\": \"credit\"}]}"
+    },
+    {
+      "id": "w_c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "default",
+        "to": "w1",
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w1",
+        "to": "w1",
+        "amount": 1
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ledger",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\": [{\"amount\": 100, \"type\": \"credit\", \"account_id\": 7}, {\"account_id\": \"w1\", \"amount\": 100, \"type\": \"credit\"}, {\"account_id\": \"w1\", \"amount\": 50, \"type\": \"credit\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH87_REVIEW10_LEDGER_NUMERIC_GROUP_PLACEHOLDER",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

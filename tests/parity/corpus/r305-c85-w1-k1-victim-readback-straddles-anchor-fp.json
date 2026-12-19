@@ -1,0 +1,205 @@
+{
+  "id": "r305-c85-w1-k1-victim-readback-straddles-anchor-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c85-w1-k1-victim-readback-straddles-anchor",
+  "description": "C85-W1-K1-TENANCY-UNSAT (R3-05 independent review, rejecting near-miss). secondary_fk_write on a collection anchor with a VICTIM-tenant readback pair: org_a_owner reads its own team object before and after org_b_owner's cross-tenant attach, and the after-read shows the attacker's mutation canary bound under the victim team. The before-read is sealed before the probe (Before(beforeRead, probe) discharges) but was handed to the transport (sent 15) before the victim anchor listing completed (done 20): it straddles the anchor, so it is no post-anchor baseline of the victim object. The branch rewrote the `victimRbOrder` short-circuit into a staged `rbFirst` obligation selector; this pins that the second obligation (Before(anchor, victim readback)) still runs when the first discharges, rejecting before_readback_not_before_probe with the anchor->readback UNSAT diff (tests/kernel-tenancy-obligation-unsat.test.ts). Clean twin: the same before-read sent after the anchor completed confirms with no diff. The proofReceipt path still rejects at the receipt layer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (victim readback straddles the victim anchor)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (victim readback straddles the victim anchor)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85-w1-k1-unsat-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85-w1-k1-unsat-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"org-b\",\"name\":\"Beta Core\"}]}"
+    },
+    {
+      "id": "victim_team_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_9f3c2a1b",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\",\"tasks\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531",
+        "team_id": "team_a_9f3c2a1b"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "victim_team_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_9f3c2a1b",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\",\"tasks\":[{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_9f3c2a1b"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: \"victim before-readback in flight across the anchor\", expected: \"victim_team_before.sent > victim_teams.done\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "victim_teams"
+      ],
+      "resourceTenant": "org-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ],
+  "hostOrder": {
+    "victim_teams": [
+      10,
+      20
+    ],
+    "victim_team_before": [
+      15,
+      50
+    ],
+    "attacker_teams": [
+      30,
+      40
+    ],
+    "prb": [
+      80,
+      90
+    ],
+    "victim_team_after": [
+      100,
+      110
+    ],
+    "anon": [
+      120,
+      130
+    ]
+  }
+}

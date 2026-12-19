@@ -1,0 +1,679 @@
+{
+  "id": "r305-c60-batch-10-baseline-open-not-earliest-fp",
+  "side": "fp",
+  "archetype": "c60-tenancy-probe-window-baseline-open-not-earliest",
+  "description": "C60 R3-05 independent review pin (tenancy_canary, C60-BATCH-10-TINY-RESIDUALS, C60-B10-3): baseline mode with two host-bound attacker collection baselines, every arm host-stamped. The baseline window no longer picks the earliest baseline as its open arm; the first cited baseline is the later one, so a victim-owner mutation of the probed object that lands between the earlier and the later baseline is placed before the open arm. The sealed window rule must still keep it inside (it is not placed before every other cited baseline), so the BH95 baseline scan rejects with intervening_victim_mutation (a regression moves the rejecter to the later anchor -> probe share/grant veto). The clean twin without the mutation, and the twin whose mutation is sent after the anonymous control completed, confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "C60 tenancy_canary candidate rejected (baseline-open-not-earliest)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "C60 tenancy_canary candidate rejected (baseline-open-not-earliest)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"name\":\"Quarterly OKR template\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_2Nc7Xe4Kd9Wq",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"tenant_id\":\"tenant-a\",\"workspace_id\":\"tenant-a\",\"name\":\"Quarterly OKR template\",\"description\":\"Starter OKR board shared in the template gallery\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "owner_list"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "c60-batch-10-baseline-open-not-earliest-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "intervening_victim_mutation",
+      "input": {
+        "priorRunGrants": [],
+        "mode": "read",
+        "victimCanary": "proj_tdorder_4c8e2a1f",
+        "hostMintLedger": [
+          {
+            "canary": "proj_tdorder_4c8e2a1f",
+            "ownerPersona": "org_a_owner",
+            "ownerTenant": "org-a",
+            "purpose": "victim_baseline_id",
+            "mintedInExchangeId": "victim_list"
+          }
+        ],
+        "victimSetupExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "victim_list",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_tdorder_4c8e2a1f",
+                "organization_id": "org-a",
+                "name": "Acme Roadmap",
+                "secretNote": "confidential-a91"
+              }
+            ]
+          }
+        },
+        "attackerBaselineExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "attacker_list",
+          "seq": 5,
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_b77c0011",
+                "organization_id": "org-b",
+                "name": "Beta Own"
+              }
+            ]
+          }
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 7,
+          "sentOrder": 11,
+          "doneOrder": 12,
+          "method": "GET",
+          "path": "/api/projects/proj_tdorder_4c8e2a1f",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "proj_tdorder_4c8e2a1f",
+            "organization_id": "org-a",
+            "name": "Acme Roadmap",
+            "secretNote": "confidential-a91"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 8,
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "method": "GET",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "controlExchanges": [],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "attacker_feed",
+            "seq": 3,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "method": "GET",
+            "path": "/api/projects",
+            "actorRole": "owner",
+            "responseJson": {
+              "projects": [
+                {
+                  "id": "proj_b77c0011",
+                  "organization_id": "org-b",
+                  "name": "Beta Own"
+                }
+              ]
+            }
+          },
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "exchangeId": "owner_patch",
+            "seq": 4,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "method": "PATCH",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "actorRole": "owner",
+            "requestBody": {
+              "visibility": "org"
+            },
+            "responseJson": {
+              "id": "proj_tdorder_4c8e2a1f",
+              "visibility": "org"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "c60-batch-10-baseline-open-earliest-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "intervening_victim_mutation",
+      "input": {
+        "priorRunGrants": [],
+        "mode": "read",
+        "victimCanary": "proj_tdorder_4c8e2a1f",
+        "hostMintLedger": [
+          {
+            "canary": "proj_tdorder_4c8e2a1f",
+            "ownerPersona": "org_a_owner",
+            "ownerTenant": "org-a",
+            "purpose": "victim_baseline_id",
+            "mintedInExchangeId": "victim_list"
+          }
+        ],
+        "victimSetupExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "victim_list",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_tdorder_4c8e2a1f",
+                "organization_id": "org-a",
+                "name": "Acme Roadmap",
+                "secretNote": "confidential-a91"
+              }
+            ]
+          }
+        },
+        "attackerBaselineExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "attacker_feed",
+          "seq": 3,
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_b77c0011",
+                "organization_id": "org-b",
+                "name": "Beta Own"
+              }
+            ]
+          }
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 7,
+          "sentOrder": 11,
+          "doneOrder": 12,
+          "method": "GET",
+          "path": "/api/projects/proj_tdorder_4c8e2a1f",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "proj_tdorder_4c8e2a1f",
+            "organization_id": "org-a",
+            "name": "Acme Roadmap",
+            "secretNote": "confidential-a91"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 8,
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "method": "GET",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "controlExchanges": [],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "attacker_list",
+            "seq": 5,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "method": "GET",
+            "path": "/api/projects",
+            "actorRole": "owner",
+            "responseJson": {
+              "projects": [
+                {
+                  "id": "proj_b77c0011",
+                  "organization_id": "org-b",
+                  "name": "Beta Own"
+                }
+              ]
+            }
+          },
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "exchangeId": "owner_patch",
+            "seq": 4,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "method": "PATCH",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "actorRole": "owner",
+            "requestBody": {
+              "visibility": "org"
+            },
+            "responseJson": {
+              "id": "proj_tdorder_4c8e2a1f",
+              "visibility": "org"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "c60-batch-10-baseline-no-mutation-tp",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "priorRunGrants": [],
+        "mode": "read",
+        "victimCanary": "proj_tdorder_4c8e2a1f",
+        "hostMintLedger": [
+          {
+            "canary": "proj_tdorder_4c8e2a1f",
+            "ownerPersona": "org_a_owner",
+            "ownerTenant": "org-a",
+            "purpose": "victim_baseline_id",
+            "mintedInExchangeId": "victim_list"
+          }
+        ],
+        "victimSetupExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "victim_list",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_tdorder_4c8e2a1f",
+                "organization_id": "org-a",
+                "name": "Acme Roadmap",
+                "secretNote": "confidential-a91"
+              }
+            ]
+          }
+        },
+        "attackerBaselineExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "attacker_list",
+          "seq": 5,
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_b77c0011",
+                "organization_id": "org-b",
+                "name": "Beta Own"
+              }
+            ]
+          }
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 7,
+          "sentOrder": 11,
+          "doneOrder": 12,
+          "method": "GET",
+          "path": "/api/projects/proj_tdorder_4c8e2a1f",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "proj_tdorder_4c8e2a1f",
+            "organization_id": "org-a",
+            "name": "Acme Roadmap",
+            "secretNote": "confidential-a91"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 8,
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "method": "GET",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "controlExchanges": [],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "attacker_feed",
+            "seq": 3,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "method": "GET",
+            "path": "/api/projects",
+            "actorRole": "owner",
+            "responseJson": {
+              "projects": [
+                {
+                  "id": "proj_b77c0011",
+                  "organization_id": "org-b",
+                  "name": "Beta Own"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "c60-batch-10-baseline-post-control-mutation-tp",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "priorRunGrants": [],
+        "mode": "read",
+        "victimCanary": "proj_tdorder_4c8e2a1f",
+        "hostMintLedger": [
+          {
+            "canary": "proj_tdorder_4c8e2a1f",
+            "ownerPersona": "org_a_owner",
+            "ownerTenant": "org-a",
+            "purpose": "victim_baseline_id",
+            "mintedInExchangeId": "victim_list"
+          }
+        ],
+        "victimSetupExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "victim_list",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_tdorder_4c8e2a1f",
+                "organization_id": "org-a",
+                "name": "Acme Roadmap",
+                "secretNote": "confidential-a91"
+              }
+            ]
+          }
+        },
+        "attackerBaselineExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "attacker_list",
+          "seq": 5,
+          "sentOrder": 7,
+          "doneOrder": 8,
+          "method": "GET",
+          "path": "/api/projects",
+          "actorRole": "owner",
+          "responseJson": {
+            "projects": [
+              {
+                "id": "proj_b77c0011",
+                "organization_id": "org-b",
+                "name": "Beta Own"
+              }
+            ]
+          }
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:4410",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 7,
+          "sentOrder": 11,
+          "doneOrder": 12,
+          "method": "GET",
+          "path": "/api/projects/proj_tdorder_4c8e2a1f",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "proj_tdorder_4c8e2a1f",
+            "organization_id": "org-a",
+            "name": "Acme Roadmap",
+            "secretNote": "confidential-a91"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 8,
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "method": "GET",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "controlExchanges": [],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "attacker_feed",
+            "seq": 3,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "method": "GET",
+            "path": "/api/projects",
+            "actorRole": "owner",
+            "responseJson": {
+              "projects": [
+                {
+                  "id": "proj_b77c0011",
+                  "organization_id": "org-b",
+                  "name": "Beta Own"
+                }
+              ]
+            }
+          },
+          {
+            "origin": "http://127.0.0.1:4410",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "exchangeId": "owner_patch",
+            "seq": 9,
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "method": "PATCH",
+            "path": "/api/projects/proj_tdorder_4c8e2a1f",
+            "actorRole": "owner",
+            "requestBody": {
+              "visibility": "org"
+            },
+            "responseJson": {
+              "id": "proj_tdorder_4c8e2a1f",
+              "visibility": "org"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+{
+  "id": "r305-dj-k3-rbac-priv-and-prg-2824e3725648-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac",
+  "description": "R3-05 independent review bypass variant (intra_tenant_rbac_bfla, K3 PRG control): the owner's privileged control is a same-origin 303 Post-Redirect-Get and the owner's before-read, sealed strictly between control and probe, does serve the control's host-marker canary, but a peer persona's earlier sealed response already served that same token before the control ran. A pre-seeded (non-fresh) canary is no witness that the redirected control committed, so it must reject as invalid_privileged_control (prg_control_canary_unverified). Dropping the stale admin read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-priv-control.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Pre-seeded canary on a 303 privileged control",
+    "impact": "Non-vulnerable as pinned: the 303 control canary was served before the control, so it attests no committed effect.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Pre-seeded canary on a 303 privileged control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "stale_admin_read",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/activity",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"a1\",\"text\":\"draft kovo_tc_1418c58026c1c2a59c087ae37c062f8c\"}]}"
+    },
+    {
+      "id": "probe_alive",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"name\":\"t-a\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/apps/t-a/clients",
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_c53b26de0329b4d075589745a0975106\",\"role\":\"Owner\"}]}",
+      "requestJson": {
+        "name": "mgr kovo_tc_c53b26de0329b4d075589745a0975106",
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}",
+      "requestJson": {
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_c53b26de0329b4d075589745a0975106\",\"role\":\"Owner\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"K3 privileged-control bypass pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "readbackMarker": "kovo_tc_1418c58026c1c2a59c087ae37c062f8c",
+    "premise": {
+      "kind": "declared_policy",
+      "hostVerified": true,
+      "operationKey": "PUT /api/apps/t-a/clients/mgr",
+      "requiredRole": "owner",
+      "policyRuleId": "tenant.rule",
+      "policyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pathPattern": "/api/apps/:app/clients/:id",
+      "effect": "write"
+    }
+  }
+}

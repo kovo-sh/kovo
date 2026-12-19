@@ -1,0 +1,138 @@
+{
+  "id": "r305-qa-61ab3307a-families-3-4-fp",
+  "side": "fp",
+  "archetype": "qa-61ab3307a-cache-primed-clean-control-other-credential-plane",
+  "description": "QA-61AB3307A (R3-05): cache_primed binds the clean control to the attacker probe on the full wire credential plane, never on an actorId label alone. The clean control is recorded for the attacker persona and carries the attacker's bearer, but also another session's cookie, and returns only an own view; the probe, under the attacker's bearer alone, then carries an observed cache hit with the victim's exact bytes. A server that authenticates the cookie first served the control to another principal, so nothing shows this principal lacked the victim data before priming; wireImpactError rejects the mismatched credential plane (clean_control_credential_plane_unbound).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive via a clean control carrying another session credential",
+    "impact": "The clean control was not the attacker principal's own read of the cache key.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed of a victim post"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Your view\"}",
+      "requestHeaders": {
+        "authorization": "Bearer parity-bh46-member-a",
+        "cookie": "sid=parity-qa61-other-session"
+      }
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-61AB3307A-FAMILIES-3-4-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/7",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "source": "kernel_soundness_fix"
+}

@@ -1,0 +1,130 @@
+{
+  "id": "r305-c74-m2-typed-citations-reject-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-c74-m2-reason-shaped-run-wide-grant-id",
+  "description": "R3-05 C74 M2 rejecting FP (tenancy_canary): the typed-citation move must never relax a veto. A sibling worker's owner persona of tenant-a invites tenant-b's owner into tenant-a (2xx org invite) earlier in the run, recorded in the run-wide host fact log under a reason-shaped exchange id (`gx-m2-grant.`: the word grant plus a trailing dot the retired host prose parser stripped). The later cross-tenant read by tenant-b's owner is authorized by that membership, so the kernel must still fail closed with intervening_share_or_grant, its reason byte-identical, and its additive typed citation must name the run_wide grant id verbatim (checked by the kernel-parity-pin typed-citation differential).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Reason-shaped run-wide grant id still vetoes the cross-tenant read",
+    "impact": "Non-vulnerable: the owning tenant granted the reader membership earlier in the run (sibling worker); isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Reason-shaped run-wide grant id still vetoes the cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c74m2-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c74m2-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/5207",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 5207, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_7c40e2b9a15d4f8e3b6a9c0d2e7f1a58\"}"
+    },
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/org/invites",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"User added to organization\", \"userId\": 7}",
+      "requestJson": {
+        "loginOrEmail": "org_b_owner@tenant-b.example.com",
+        "role": "Admin",
+        "sendEmail": false
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/5207",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/5207",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 5207, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_7c40e2b9a15d4f8e3b6a9c0d2e7f1a58\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.invite.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.invite.status != 200), observed: .steps.invite.status, expected: \"no prior owner-issued run-wide grant\" }"
+  }
+}

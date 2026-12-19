@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+// @coord-callable: run pre-R3-05 adversarial clean-twin mutation fuzzer
+/**
+ * Pre-R3-05 adversarial clean-twin mutation fuzzer (`<5s`, `$0`).
+ *
+ * Seeds: every `active` record of the C103 TP scenario registry (`tests/parity/tp-scenarios/*.json`) the twin-cell spine
+ * has a recipe for. Each vuln twin runs once through the real-seam fast lane (`runTwinCell`: in-process seam pool ->
+ * real broker + fact log -> `createCodingProveHost` -> untouched kernel), and every confirmed Kernel-Input Snapshot it
+ * persisted becomes a mutation seed (plus any persisted `KernelInputSnapshotV1` or oracle-input case passed via
+ * `--input <path>`, repeatable). Every applicable adversarial mutator from `scripts/lib/clean-twin-mutator.mts` is
+ * applied and each mutant replays through the untouched kernel (`evaluateSnapshot()` for KIS snapshots,
+ * `createKernel()` for direct oracle inputs).
+ *
+ * Exit 0: every applied mutant rejected (0 FP) and at least one mutator applied.
+ * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample.
+ * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run (no confirming seed or zero applied
+ * mutants).
+ *
+ * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
+ * `--input` subjects), `--json` (full report on stdout).
+ */
+import { readFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
+
+import { createKernel } from '../src/server/kernel/index.ts'
+import type { IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import type { RefusedThenDoneInput } from '../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import {
+  type KernelInputSnapshotV1,
+  readKernelInputSnapshot,
+  sanitizeKernelInputSnapshot,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { applyMatrixEnv } from '../tests/helpers/quirk-kit/matrix-runner.ts'
+import { createSeamPool } from '../tests/helpers/quirk-kit/seam-pool.ts'
+import { loadScenarioCatalog, recipeOf } from '../tests/helpers/tp-scenarios/record-cell.ts'
+import { InvalidTwinCell, runTwinCell } from '../tests/helpers/tp-scenarios/twin-cell.ts'
+import {
+  fuzzCleanTwins,
+  type FuzzFixture,
+  type FuzzSubject,
+  type FuzzVerdict,
+} from './lib/clean-twin-mutator.mts'
+import { assertLocalHeavyAllowed } from './lib/forbid-local-heavy.mts'
+
+const SCENARIOS_REL = 'tests/parity/tp-scenarios'
+
+interface Args {
+  readonly inputs: readonly string[]
+  readonly scenarios: boolean
+  readonly json: boolean
+}
+
+function parseArgs(argv: readonly string[]): Args {
+  const inputs: string[] = []
+  let scenarios = true
+  let json = false
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--input') {
+      const v = argv[++i]
+      if (v === undefined) throw new Error(`${a} needs a value`)
+      inputs.push(resolve(v))
+    } else if (a === '--no-scenarios') scenarios = false
+    else if (a === '--json') json = true
+    else throw new Error(`unknown argument ${a}`)
+  }
+  return { inputs, scenarios, json }
+}
+
+const kernel = createKernel()
+
+function evaluate(subject: FuzzSubject): FuzzVerdict {
+  if (subject.kind === 'kis') {
+    const v = evaluateSnapshot(subject.snapshot as KernelInputSnapshotV1)
+    // A snapshot the replay cannot hydrate fails closed: it never confirms.
+    return v === null
+      ? { confirmed: false, rejectedBy: 'kis_unreplayable' }
+      : { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
+  }
+  // An oracle-input case is the oracle's own input shape; the kernel validates every field (fail closed).
+  switch (subject.oracle) {
+    case 'tenancy_canary':
+      return kernel.evaluateTenancyCanary(subject.input as TenancyCanaryInput)
+    case 'intra_tenant_rbac':
+      return kernel.evaluateIntraTenantRbac(subject.input as IntraTenantRbacInput)
+    case 'same_tenant_refused_then_done':
+      return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
+    default:
+      throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
+  }
+}
+
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** An oracle-input case (`{ oracle, vulnerable: { input } }`) or a persisted KIS snapshot (`{ facts, claims }`). */
+function subjectOf(path: string, raw: unknown): FuzzSubject {
+  if (
+    isRec(raw) &&
+    typeof raw.oracle === 'string' &&
+    isRec(raw.vulnerable) &&
+    'input' in raw.vulnerable
+  )
+    return { kind: 'oracle_input', oracle: raw.oracle, input: raw.vulnerable.input }
+  if (isRec(raw) && Array.isArray(raw.facts) && isRec(raw.claims))
+    return { kind: 'kis', snapshot: raw }
+  throw new Error(
+    `${path}: neither an oracle-input case nor a KernelInputSnapshotV1 (facts + claims)`,
+  )
+}
+
+/** A seed whose vuln twin stopped confirming: reported like a non-confirming baseline (never fuzzed). */
+interface SeedMiss {
+  readonly fixture: string
+  readonly rejectedBy: string | null
+}
+
+/**
+ * The confirmed KIS seeds of every `active`, runnable TP scenario vuln twin. An unscoreable cell (`InvalidTwinCell`:
+ * unreached fixture, unfired axis, unsound ledger, script failure) throws (exit 2); a verdict breach (the active vuln
+ * twin no longer confirms) is a {@link SeedMiss}.
+ */
+async function scenarioFixtures(): Promise<{ fixtures: FuzzFixture[]; misses: SeedMiss[] }> {
+  const seeds = loadScenarioCatalog().filter(
+    e => e.scenario.status.kind === 'active' && recipeOf(e).kind === 'runnable',
+  )
+  applyMatrixEnv()
+  const pool = await createSeamPool()
+  const fixtures: FuzzFixture[] = []
+  const misses: SeedMiss[] = []
+  try {
+    for (const entry of seeds) {
+      const fixture = `${SCENARIOS_REL}/${entry.stem}.json`
+      let cell
+      try {
+        cell = await runTwinCell(pool, entry, 'vuln')
+      } catch (err) {
+        if (err instanceof InvalidTwinCell) throw err
+        misses.push({ fixture, rejectedBy: err instanceof Error ? err.message : String(err) })
+        continue
+      }
+      const { kisRows: rows, kisExchanges: exchanges } = cell
+      const confirmed = rows.filter(r => r.outcome === 'confirmed')
+      if (confirmed.length === 0) {
+        misses.push({ fixture, rejectedBy: rows.at(-1)?.reasonCode ?? 'no_kernel_input_snapshot' })
+        continue
+      }
+      for (const [i, row] of confirmed.entries()) {
+        const read = readKernelInputSnapshot(row.snapshotJson, exchanges)
+        if (!read.ok)
+          throw new Error(`${fixture}: unparseable ${row.oracle} KIS capsule (${read.reason})`)
+        fixtures.push({
+          fixture: `${fixture}#${row.oracle}.${i}`,
+          subject: { kind: 'kis', snapshot: sanitizeKernelInputSnapshot(read.snapshot) },
+        })
+      }
+    }
+  } finally {
+    await pool.dispose()
+  }
+  return { fixtures, misses }
+}
+
+function inputFixtures(args: Args): FuzzFixture[] {
+  return args.inputs.map(p => {
+    const raw: unknown = JSON.parse(readFileSync(p, 'utf8'))
+    return { fixture: relative(process.cwd(), p) || p, subject: subjectOf(p, raw) }
+  })
+}
+
+async function main(): Promise<number> {
+  const started = performance.now()
+  let args: Args
+  let fixtures: FuzzFixture[]
+  let misses: SeedMiss[] = []
+  try {
+    args = parseArgs(process.argv.slice(2))
+    fixtures = inputFixtures(args)
+    if (args.scenarios) {
+      const seeded = await scenarioFixtures()
+      fixtures = [...seeded.fixtures, ...fixtures]
+      misses = seeded.misses
+    }
+  } catch (err) {
+    process.stderr.write(
+      `kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return 2
+  }
+  const fuzzed = fuzzCleanTwins(fixtures, evaluate)
+  const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
+  const ms = Math.round(performance.now() - started)
+  if (args.json) process.stdout.write(`${JSON.stringify({ ...report, elapsedMs: ms }, null, 2)}\n`)
+  for (const b of report.skippedBaselines)
+    process.stderr.write(
+      `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped\n`,
+    )
+  if (report.counterexamples.length > 0) {
+    for (const c of report.counterexamples)
+      process.stderr.write(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
+    process.stderr.write(
+      `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) confirmed ` +
+        `(0.0% FP contract broken) — fix the kernel before R3-05 review\n`,
+    )
+    return 1
+  }
+  if (report.appliedCount === 0) {
+    process.stderr.write(
+      `kernel-clean-twin-fuzzer: VACUOUS ${report.fixtures} fixture(s), 0 applied mutants — nothing was fuzzed\n`,
+    )
+    return 2
+  }
+  const summary =
+    `kernel-clean-twin-fuzzer: OK fixtures=${report.fixtures} applied=${report.appliedCount} ` +
+    `skipped=${report.skipped.length} fp=0 elapsedMs=${ms}\n`
+  if (args.json) process.stderr.write(summary)
+  else process.stdout.write(summary)
+  return 0
+}
+
+assertLocalHeavyAllowed('kernel-clean-twin-fuzzer') // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`
+process.exitCode = await main()

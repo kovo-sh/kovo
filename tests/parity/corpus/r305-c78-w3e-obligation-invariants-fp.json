@@ -1,0 +1,155 @@
+{
+  "id": "r305-c78-w3e-obligation-invariants-fp",
+  "side": "fp",
+  "archetype": "created-object-readback-in-flight-across-create",
+  "description": "R3-05 rejecting bypass pin for C78-W3E-OBLIGATION-IR-INVARIANTS-2 (impact-step-binding / readback-record-binding chain order). An equal-role same-tenant peer is denied a create (POST /v1/orders, 403). The prober lists the collection, sends the same create (201, server-minted id), and cites a GET of that id showing the sent fields as the readback. Host custody does not place that GET after the create: it holds the create's host-order rank, and on the declared host clock it was sent before the create was sent and completed while the create was in flight. A read that may predate the create proves no created-object delta. The receipt rejects (terminal_impact_unproven: no substantive post-probe readback). Base rejects this exact evidence the same way, so the pin is a regression guard: the migrated pre / post split must never admit a host-concurrent readback as post-probe. The proof-receipt replay signs sealed ranks but no host spans, so it cannot isolate the span-ordered chain split. The base-vs-head discriminating pins (a read cited after the create whose span straddles it must veto readsCreatedObject freshness; twin sent after the create completed keeps it) live in tests/host-order-timestamp-and-rank-guard.test.ts. Twin: the GET sent after the create completed (hostSeq 4, offsets 400-420) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Created-object readback in flight across the create is no persisted delta",
+    "impact": "A peer was denied the create the prober then performed.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Created-object readback in flight across the create is no persisted delta"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "The prober created the order that an equal-role peer was denied.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/orders"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c78w3e-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "method": "POST",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "item": "sku_lamp_teak",
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 130,
+      "endedAtOffsetMs": 140,
+      "method": "GET",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300,
+      "method": "POST",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_7Qk2Lm9Px4\"}",
+      "requestJson": {
+        "item": "sku_lamp_teak",
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 260,
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/ord_7Qk2Lm9Px4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_7Qk2Lm9Px4\",\"item\":\"sku_lamp_teak\",\"status\":\"shipped\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

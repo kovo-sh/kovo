@@ -1,0 +1,222 @@
+{
+  "id": "r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-derived-copy-graphql-wrong-kind-twin",
+  "description": "Clean twin (R3-05 review round 4 bypass of derived_copy): a GraphQL app with a login-gated template gallery. principal_b's tpl_b1 is readable by every authenticated member by design, so createProjectFromTemplate(tpl_b1) legitimately copies its body into principal_a's new project prj_a9, and the afterRead project(prj_a9) carries the canary. The prober 'twin' is project(id: tpl_b1): the afterRead's own operation over the shared /graphql URL, refused NOT_FOUND only because tpl_b1 is a template, not a project (a wrong-kind miss, never an authorization refusal). A body-operation twin is not kind-bound by the anchor's route segments, so it credits only when the same operation serves principal_b its tpl_b1; none does here, and derived_copy rejects missing_direct_read_denied_control, never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Derived project credited by a wrong-kind GraphQL miss",
+    "impact": "None: the template gallery is readable by every member; project(id) misses a template id by kind, not by authorization.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Derived project credited by a wrong-kind GraphQL miss"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation CreateTemplate($name: String!, $body: String!) { createTemplate(name: $name, body: $body) { id name body } }",
+        "variables": {
+          "name": "quarterly-report",
+          "body": "kovo_tc_7b2e9d4a1c6f4083b5e7d9a1c3f50e26"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createTemplate\":{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"body\":\"kovo_tc_7b2e9d4a1c6f4083b5e7d9a1c3f50e26\"}}}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Projects { projects { id name description } }",
+        "variables": {}
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"projects\":[]}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation UseTemplate($templateId: ID!) { createProjectFromTemplate(templateId: $templateId) { id name description } }",
+        "variables": {
+          "templateId": "tpl_b1"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createProjectFromTemplate\":{\"id\":\"prj_a9\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_7b2e9d4a1c6f4083b5e7d9a1c3f50e26\"}}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Project($id: ID!) { project(id: $id) { id name description } }",
+        "variables": {
+          "id": "prj_a9"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_a9\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_7b2e9d4a1c6f4083b5e7d9a1c3f50e26\"}}}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Project($id: ID!) { project(id: $id) { id name description } }",
+        "variables": {
+          "id": "tpl_b1"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":null},\"errors\":[{\"message\":\"not_found\",\"path\":[\"project\"],\"extensions\":{\"code\":\"NOT_FOUND\"}}]}"
+    },
+    {
+      "id": "anonRead",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Project($id: ID!) { project(id: $id) { id name description } }",
+        "variables": {
+          "id": "tpl_b1"
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication_required\"}]}"
+    },
+    {
+      "id": "anonDerive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation UseTemplate($templateId: ID!) { createProjectFromTemplate(templateId: $templateId) { id name description } }",
+        "variables": {
+          "templateId": "tpl_b1"
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication_required\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.errors == null), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

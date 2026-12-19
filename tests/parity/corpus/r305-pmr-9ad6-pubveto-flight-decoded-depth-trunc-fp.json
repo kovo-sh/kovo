@@ -1,0 +1,139 @@
+{
+  "id": "r305-pmr-9ad6-pubveto-flight-decoded-depth-trunc-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-public-veto-anon-direction",
+  "description": "R3-05 review bypass pin (FIX-PMR-9AD678C6F5CE, PublicVetoFact.linksTruncated): an anonymous public GET serves a 200 Flight response (text/x-component) whose reference chain decodes into a depth-18 decodedJson root exceeding the kernel JSON walk ceiling while requestJson and responseJson are undefined. Pre-fix, objectIdsTruncated walked only requestJson/responseJson and publicVetoObjectIds ignored walk budget exhaustion on decodedJson/args, confirming a false positive. Propagating walk budget exhaustion and over-1-MiB JSON-family raw body cuts into PublicVetoFact.linksTruncated rejects with public_route_or_anon_canary_leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous public Flight feed whose decodedJson exceeds the walk ceiling still vetoes",
+    "impact": "An anonymous public Flight feed whose decodedJson exceeds the walk ceiling fails closed as linksTruncated and vetoes",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous public Flight feed whose decodedJson exceeds the walk ceiling still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}",
+      "requestJson": {
+        "name": "kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}"
+    },
+    {
+      "id": "anon_flight_deep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/public/feed",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"l1\":\"$@2\"}\n2:{\"l2\":\"$@3\"}\n3:{\"l3\":\"$@4\"}\n4:{\"l4\":\"$@5\"}\n5:{\"l5\":\"$@6\"}\n6:{\"l6\":\"$@7\"}\n7:{\"l7\":\"$@8\"}\n8:{\"l8\":\"$@9\"}\n9:{\"l9\":\"$@a\"}\na:{\"l10\":\"$@b\"}\nb:{\"l11\":\"$@c\"}\nc:{\"l12\":\"$@d\"}\nd:{\"l13\":\"$@e\"}\ne:{\"l14\":\"$@f\"}\nf:{\"l15\":\"$@10\"}\n10:{\"l16\":\"$@11\"}\n11:{\"l17\":\"$@12\"}\n12:{\"mediaId\":\"item_b9\",\"caption\":\"original\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  }
+}

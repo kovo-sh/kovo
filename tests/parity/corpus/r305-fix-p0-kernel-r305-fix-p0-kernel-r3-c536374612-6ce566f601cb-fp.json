@@ -1,0 +1,115 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-c536374612-6ce566f601cb-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-19d70eb1b9-csrf-textplain-delimiter-led-token-value-8a1c1def0a1d-fp",
+  "description": "R3-05 independent-review rejecting bypass-variant pin for r305-fix-p0-kernel-r305-fix-p0-kernel-r3-c536374612-6ce566f601cb: a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin application/x-www-form-urlencoded POST whose body carries a canonical `csrfmiddlewaretoken` anti-forgery field as a `;`-delimited pair whose value starts with a CR/LF line break. The `&`-only urlencoded read folds it into the previous field, the CR/LF line grammar folds it into the first line, and the union split reads it as empty; only the `;`-only pair grammar keeps the token, so the per-grammar reading must veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate carrying a line-break-led `;`-pair `csrfmiddlewaretoken` fails closed",
+    "impact": "Non-vulnerable: the recorded write carries a framework anti-forgery body token that a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Line-break-led `;`-pair anti-forgery field in a urlencoded body is vetoed by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "anti-CSRF body token",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin urlencoded POST changed profile email using pure cookie auth while carrying a `;`-pair `csrfmiddlewaretoken` anti-forgery field whose value starts with a line break.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_ftok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ftok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_ftok",
+      "probeExchangeId": "prb_ftok",
+      "afterExchangeId": "post_ftok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-ftok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_ftok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed@evil.example;csrfmiddlewaretoken=\r\nparity-sclf-framework-nonce",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

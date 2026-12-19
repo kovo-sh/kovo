@@ -1,0 +1,241 @@
+/**
+ * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
+ * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
+ * no threshold, no share cap, no list clipping and no gate. `finish_scan` is held solely by the structural
+ * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
+ * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
+ */
+import { join } from 'node:path'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+  TerminalDisposition,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  mkdirShared,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from '../../core/scratch/shared-plane-files.ts'
+import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
+import { renderHostFacts } from './host-facts.ts'
+import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
+import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
+import type { RunSharedPlane } from './run-artifacts.ts'
+import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import { assertNever } from './seam-contracts.ts'
+
+/** A `finish_scan` disposition argument the tool schema admits. */
+export const isDisposition = (v: unknown): v is TerminalDisposition =>
+  ROOT_TERMINAL_DISPOSITIONS.some(d => d === v)
+
+/** A kernel tally split by the shared non-AuthZ oracle classifier (`isSwarmNonAuthzOracle`). */
+export interface OracleClassSplit {
+  readonly authz: number
+  readonly nonAuthz: number
+}
+
+export const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
+
+/** `N (authz=A non_authz=B)`: the raw footer rendering of one split tally. */
+export const renderSplit = (s: OracleClassSplit): string =>
+  `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
+
+/** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
+export class ProveTransportErrorLedger {
+  private readonly open = new Set<string>()
+
+  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
+    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
+    if (outcome.errorClass === 'http_error') this.open.add(key)
+    else this.open.delete(key)
+  }
+
+  unresolved(): number {
+    return this.open.size
+  }
+}
+
+/** One machine reject code and the settled non-dry-run proves that ended on it. */
+export interface RejectClassCount {
+  readonly code: string
+  readonly count: number
+}
+
+/** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
+export interface RejectSplit {
+  readonly notApplicable: number
+  readonly gap: number
+  readonly transient: number
+}
+
+/** The run's prove rejects as the Root reads them: the disposition split and each worker's latest reject. */
+export interface ProveRejectFacts {
+  readonly split: RejectSplit
+  readonly lastByWorker: ReadonlyMap<string, ProveDisposition>
+}
+
+/** The prove a verdict answered: its oracle / operation and the worker that ran it. */
+export interface ProveRejectAttempt {
+  readonly input: Pick<ProofScriptInput, 'oracle' | 'opId'>
+  readonly workerId: string
+}
+
+/**
+ * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, its
+ * disposition split, and the latest disposition per worker.
+ */
+export class ProveRejectTally {
+  private readonly counts = new Map<string, number>()
+  private readonly split = { notApplicable: 0, gap: 0, transient: 0 }
+  private readonly lastByWorker = new Map<string, ProveDisposition>()
+
+  settle(outcome: ProofScriptOutcome, attempt: ProveRejectAttempt): void {
+    if (outcome.confirmed) return
+    const disposition = proveDispositionOf(attempt.input, outcome)
+    const { reasonCode } = disposition
+    if (reasonCode !== null) this.counts.set(reasonCode, (this.counts.get(reasonCode) ?? 0) + 1)
+    switch (disposition.kind) {
+      // unreachable: a `confirmed` outcome returned above (a receipt-less one classifies as a setup gap)
+      case 'confirmed':
+        return
+      case 'not_applicable':
+        this.split.notApplicable += 1
+        break
+      case 'setup_gap':
+        this.split.gap += 1
+        break
+      case 'transient':
+        this.split.transient += 1
+        break
+      default:
+        assertNever(disposition.kind, 'ProveDispositionKind')
+    }
+    this.lastByWorker.set(attempt.workerId, disposition)
+  }
+
+  /** Codes more than one prove ended on, most frequent first (ties in code order). */
+  repeated(): RejectClassCount[] {
+    return [...this.counts]
+      .filter(([, count]) => count > 1)
+      .map(([code, count]) => ({ code, count }))
+      .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+  }
+
+  facts(): ProveRejectFacts {
+    return { split: { ...this.split }, lastByWorker: new Map(this.lastByWorker) }
+  }
+}
+
+/** ` reject_split(not_applicable=N gap=M transient=K)`; elided (`''`) while no prove was rejected. */
+function renderRejectSplit(s: RejectSplit): string {
+  return s.notApplicable + s.gap + s.transient === 0
+    ? ''
+    : ` reject_split(not_applicable=${s.notApplicable} gap=${s.gap} transient=${s.transient})`
+}
+
+/** The run ledger's brokered explore / floor sends and how many the target answered HTTP 403. */
+export interface ForbiddenShare {
+  readonly forbidden: number
+  readonly sends: number
+}
+
+/** Raw facts of one `[host progress]` footer (read live by the Root orchestrator every turn). */
+export interface RootFooterFacts {
+  readonly budgetUsd: number
+  readonly spendUsd: number
+  /** Seconds to the run deadline (`null`: no deadline). */
+  readonly secondsLeft: number | null
+  readonly activeChildren: number
+  readonly maxChildren: number
+  readonly provesRun: OracleClassSplit
+  readonly confirmed: OracleClassSplit
+  readonly transportErrorUnresolved: number
+  readonly rejectSplit: RejectSplit
+  readonly forbidden: ForbiddenShare
+  readonly personaExchanges: readonly PersonaExchangeCount[]
+  readonly authenticatedSends: readonly PersonaSendTally[]
+  /** The target-surface collapse segment (`targetSurfaceCollapseFact`, `''` when none). */
+  readonly surfaceCollapse: string
+  /** Board leads no `verify` worker covers (`boardLeadClaims`). */
+  readonly boardLeadsUnclaimed: number
+  readonly tier0Open: number
+  readonly sourceModules: { readonly inspected: number; readonly total: number }
+}
+
+/** `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline). */
+function renderRunway(f: RootFooterFacts): string {
+  const time = f.secondsLeft === null ? 'none' : `${f.secondsLeft}s`
+  if (!(f.budgetUsd > 0) || !Number.isFinite(f.budgetUsd)) return `left=unbounded / ${time}`
+  const left = Math.max(0, f.budgetUsd - f.spendUsd)
+  return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
+}
+
+/** Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`) are lossless `0`s. */
+export function renderRootFooter(f: RootFooterFacts): string {
+  const { forbidden: s } = f
+  const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
+  return [
+    renderRunway(f),
+    `active_children=${f.activeChildren} idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)} ` +
+      `max_children=${f.maxChildren}`,
+    `proves_run=${renderSplit(f.provesRun)} confirmed=${renderSplit(f.confirmed)}` +
+      (f.transportErrorUnresolved === 0
+        ? ''
+        : ` transport_error_unresolved=${f.transportErrorUnresolved}`) +
+      renderRejectSplit(f.rejectSplit) +
+      (s.forbidden > 0 && s.sends > 0 ? ` status_403=${s.forbidden}/${s.sends} (${pct}%)` : '') +
+      renderPersonaExchanges(f.personaExchanges) +
+      renderPersonaAuth401Counts(f.authenticatedSends) +
+      f.surfaceCollapse,
+    renderHostFacts(
+      [
+        ...(f.boardLeadsUnclaimed === 0
+          ? []
+          : [{ key: 'board_leads_unclaimed', value: f.boardLeadsUnclaimed }]),
+        { key: 'tier0_open', value: f.tier0Open },
+        { key: 'source_modules', value: `${f.sourceModules.inspected}/${f.sourceModules.total}` },
+      ],
+      'assigned',
+    ),
+  ].join(' ')
+}
+
+/**
+ * One lead uncovered by any `verify` worker (the `board_leads_unclaimed` footer + `wait_for_workers.openLeads` row):
+ * its exact route / oracle anchor and its text (bounded at the board entry ceiling, `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`)
+ * so the Root can re-dispatch it without re-reading the board history.
+ */
+export interface OpenBoardLead {
+  readonly seq: number
+  readonly workerId: string
+  readonly targetArea: string
+  readonly route: string | null
+  readonly oracle: string | null
+  readonly text: string
+}
+
+/** The spill doc on the run-shared plane (`/kovo-shared/finish-facts.json`, the latest `finish_scan` call). */
+export const FINISH_FACTS_FILE = 'finish-facts.json'
+
+/** One `finish_scan` call's raw facts: the model's advisory disposition beside every host list, unclipped. */
+export interface FinishFacts<Lead> {
+  readonly disposition: TerminalDisposition
+  readonly status: 'accepted' | 'held_children_in_flight'
+  /** Host-derived from kernel receipts alone: `confirmed > 0`. */
+  readonly hostVerified: boolean
+  readonly footer: RootFooterFacts
+  readonly elapsedSec: number
+  readonly repeatedRejectClasses: readonly RejectClassCount[]
+  /** Board leads no `verify` worker covers (`boardLeadClaims`: `audit` spawns never clear one). */
+  readonly boardLeadsUnclaimed: readonly OpenBoardLead[]
+  /** The open tier-0 frontier, every row (ledger frontier order). */
+  readonly tier0Open: readonly Lead[]
+}
+
+/** Atomically (re)write the spill; returns the path commands read it at. */
+export function writeFinishFacts<Lead>(plane: RunSharedPlane, facts: FinishFacts<Lead>): string {
+  mkdirShared(plane.hostDir)
+  const json = `${JSON.stringify(facts, null, 2)}\n`
+  writeFileAtomic(join(plane.hostDir, FINISH_FACTS_FILE), json, SHARED_FILE_MODE)
+  return join(plane.mountedAt, FINISH_FACTS_FILE)
+}

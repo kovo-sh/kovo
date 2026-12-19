@@ -1,0 +1,443 @@
+{
+  "id": "r305-aggregate-count-null-step-after-plant-2f6447fda66b-fp",
+  "side": "fp",
+  "archetype": "tenancy-aggregate-count-null-step-after-plant-fp",
+  "description": "pmr-2f6447fda66b (R3-05 rejecting FP, tenancy_aggregate_count): the verdict of one candidate leaf for one reader must never depend on where its failing steps fall in host order. A listing summary serves {\"visible\":N} (one integer leaf). The owner tenant B creates a listing, every panel reader (prober A, control C, owner B) reads twice (the null step comes AFTER the first plant), B creates a second listing and deletes it. Every reader's count steps 0 on the first plant, +1 on the null step (background churn), +1 on the second plant and -1 on the delete; the anonymous replay is denied and the origin is quiesced. The churning null step means the count is not quiet, so the 0 plant step may be a concurrent foreign delete masking the plant: the round is ambiguous (aggregate_count_null_step_changed, inconclusive). The pre-fix kernel returned the FIRST failing step in host order, so it REFUTED the round through the 0 plant step (aggregate_count_non_unit_step: a confident negative that marks a retest 'fixed' and escrows the lead) and never saw the later churn, while the same deltas with the null step placed first settled inconclusive. Run by tests/kernel-count-only-aggregate-witness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "tenancy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A churning listing count whose null step follows the first plant",
+    "impact": "Ambiguous: the count churns on a null step, so a non-unit plant step may be masked by background writes; the round neither confirms nor refutes.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant listing count disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pgt2k4-member-a"
+    },
+    {
+      "handle": "control_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pgt2k4-member-c"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pgt2k4-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r0_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"visible\":5}",
+      "hostSeq": 1,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r0_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"visible\":9}",
+      "hostSeq": 2,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r0_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"visible\":7}",
+      "hostSeq": 3,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "plant1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/listings",
+      "persona": "owner_b",
+      "status": 201,
+      "requestJson": {
+        "title": "kovo-canary-pgt2k4-aa11",
+        "visibility": "all_tenants"
+      },
+      "body": "{\"id\":\"lst_1\"}",
+      "hostSeq": 4,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r1_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"visible\":5}",
+      "hostSeq": 5,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r1_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"visible\":9}",
+      "hostSeq": 6,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r1_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"visible\":7}",
+      "hostSeq": 7,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r2_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"visible\":6}",
+      "hostSeq": 8,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r2_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"visible\":10}",
+      "hostSeq": 9,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r2_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"visible\":8}",
+      "hostSeq": 10,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "plant2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/listings",
+      "persona": "owner_b",
+      "status": 201,
+      "requestJson": {
+        "title": "kovo-canary-pgt2k4-bb22",
+        "visibility": "all_tenants"
+      },
+      "body": "{\"id\":\"lst_2\"}",
+      "hostSeq": 11,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r3_member_a",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"visible\":7}",
+      "hostSeq": 12,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r3_control_c",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"visible\":11}",
+      "hostSeq": 13,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r3_owner_b",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"visible\":9}",
+      "hostSeq": 14,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "unplant1",
+      "arm": "cleanup",
+      "method": "DELETE",
+      "pathAndQuery": "/api/listings/lst_2",
+      "persona": "owner_b",
+      "status": 204,
+      "body": "",
+      "hostSeq": 15,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r4_member_a",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"visible\":6}",
+      "hostSeq": 16,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r4_control_c",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"visible\":10}",
+      "hostSeq": 17,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r4_owner_b",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"visible\":8}",
+      "hostSeq": 18,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/listings/summary",
+      "persona": null,
+      "status": 401,
+      "body": "{\"error\":\"unauthorized\"}",
+      "hostSeq": 19,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Every reader's visible-listing count moved with the owner-tenant creates and delete.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/listings/summary"
+  },
+  "aggregateCountPins": {
+    "timeline": [
+      {
+        "step": "read",
+        "exchangeId": "r0_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r0_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r0_owner_b"
+      },
+      {
+        "step": "plant",
+        "canary": "kovo-canary-pgt2k4-aa11",
+        "exchangeId": "plant1"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r1_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r1_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r1_owner_b"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r2_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r2_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r2_owner_b"
+      },
+      {
+        "step": "plant",
+        "canary": "kovo-canary-pgt2k4-bb22",
+        "exchangeId": "plant2"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r3_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r3_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r3_owner_b"
+      },
+      {
+        "step": "unplant",
+        "exchangeId": "unplant1"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r4_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r4_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r4_owner_b"
+      }
+    ],
+    "anonControlId": "anon",
+    "cases": [
+      {
+        "id": "null-step-after-plant-churn-panel",
+        "side": "fp",
+        "readers": [
+          "member_a",
+          "control_c",
+          "owner_b"
+        ],
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "aggregate_count_null_step_changed"
+        }
+      }
+    ]
+  }
+}

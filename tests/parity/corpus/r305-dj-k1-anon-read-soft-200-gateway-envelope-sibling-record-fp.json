@@ -1,0 +1,121 @@
+{
+  "id": "r305-dj-k1-anon-read-soft-200-gateway-envelope-sibling-record-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-dj-k1-anon-replay-refusal",
+  "description": "DJ-K1 read arm rejecting twin of r305-dj-k1-anon-read-soft-200-gateway-envelope-tp: the same 200 {code: 401, msg, correlation_id} gateway envelope also carries a sibling record member. Envelope-slot scalars keep bareness, but a record beside the code is no bare envelope: the anonymous caller was served the victim object, so the soft-200 is no refusal and the record is public; reject public_route_or_anon_canary_leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymous read answered 200 with a gateway envelope beside a record is no E1 control",
+    "impact": "Anonymous read answered 200 with a gateway envelope beside a record is no E1 control",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous read answered 200 with a gateway envelope beside a record is no E1 control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestJson": {
+        "secret": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":401,\"msg\":\"Unauthorized\",\"correlation_id\":\"0b7e4c1a-9d2f-4e6b-8a3c-5f1d2e9b7a04\",\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"title\":\"public summary\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "prb": 2,
+      "denied": 3
+    }
+  }
+}

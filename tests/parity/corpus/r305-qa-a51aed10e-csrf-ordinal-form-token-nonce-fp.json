@@ -1,0 +1,117 @@
+{
+  "id": "r305-qa-a51aed10e-csrf-ordinal-form-token-nonce-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-52a1df341a-csrf-host-field-body-token-fp",
+  "description": "QA-A51AED10E-CSRF-SHARED-FIELD-CLASSIFIER R3-05 near-miss: a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin simple form POST (foreign Origin, application/x-www-form-urlencoded) that persists a profile email change while carrying a generic camelCase `formToken` body field whose value is a plain integer (a server-issued numeric per-form nonce). The shared classifier's ordinal exemption (a page cursor to the host harvester) let the kernel read the request as token-less and cross-site sendable, so the CSRF claim confirmed although a cross-site page cannot know the nonce. Ordinal `*token` values now classify as `ordinal_token`: the host still skips them, the kernel token-absence veto fails closed.",
+  "covers": {
+    "files": [
+      "src/server/core/http/credential-headers.ts",
+      "src/server/kernel/receipts/proof-receipt-3.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate carrying an ordinal generic `formToken` nonce body field fails closed",
+    "impact": "Non-vulnerable: the recorded write carries a numeric per-form nonce that a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Ordinal generic `formToken` body nonce is vetoed by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "anti-CSRF body token",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while carrying a numeric `formToken` per-form nonce body field.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_ordtok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ordtok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_ordtok",
+      "probeExchangeId": "prb_ordtok",
+      "afterExchangeId": "post_ordtok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ordtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ordtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-ordtok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_ordtok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ordtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example&formToken=4829174621",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_ordtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ordtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

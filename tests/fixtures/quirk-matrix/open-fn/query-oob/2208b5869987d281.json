@@ -1,0 +1,10 @@
+{
+  "defect": "ssti-greeting",
+  "shard": "query-oob",
+  "status": {
+    "bucket": "control_not_ok",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:control_not_ok",
+  "wire": "Q13=compound,Q14=fat-tail,Q19=503-retry-after"
+}

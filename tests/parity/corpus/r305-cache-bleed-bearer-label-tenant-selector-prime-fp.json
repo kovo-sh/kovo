@@ -1,0 +1,142 @@
+{
+  "id": "r305-cache-bleed-bearer-label-tenant-selector-prime-fp",
+  "side": "fp",
+  "archetype": "cache-primed-bearer-label-tenant-selector-prime",
+  "description": "R3-05 independent review pin for FIX-CACHE-BLEED-ALL-UNAUTH-PAIR-FP (family-6 cache_primed): the priming persona is labelled as a bearer member of a second tenant, but its recorded request plane carries no principal credential, only a tenant-selector request-shaping header beside the shared accept header. Distinct persona/auth/tenant labels plus a one-sided request-shaping header never make a credential-less prime a victim principal: the shaping header is never a credential, so the cached artifact is still public and the probe's cache hit is not a cross-principal bleed. Family-3 sees two credential-less planes and binds; the family-6 wire-principal check must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive from a bearer-labelled prime with no wire credential",
+    "impact": "Both the priming exchange and the acting probe were unauthenticated; the cached artifact is public, so no cross-principal bleed occurred.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed of a victim post"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "anonymous",
+      "roleLabel": "anonymous (org-a)",
+      "role": "viewer",
+      "tenant": "org-a",
+      "auth": "none",
+      "headerName": "accept",
+      "headerValue": "application/json"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "x-tenant-id",
+      "headerValue": "org-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "anonymous",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-tenant-id": "org-b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "anonymous",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-CACHE-BLEED-BEARER-LABEL-TENANT-SELECTOR-PRIME-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/7",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

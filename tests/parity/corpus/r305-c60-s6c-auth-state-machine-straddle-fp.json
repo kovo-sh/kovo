@@ -1,0 +1,617 @@
+{
+  "id": "r305-c60-s6c-auth-state-machine-straddle-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "C60-S6C R3-05 rejecting pin (auth_state_machine, closes promoted QA P1 auth-state-machine.ts:413): an attacker-held value (BH65) is never the flawed parameter, and the issuers that make a value attacker-held were the attacker exchanges with completion seq < T.seq. A denied attacker read whose host span straddles T completes after T (seq > T.seq), so its response issuing the attacker's own session CSRF token was dropped and T (which carries the token; N, without it, is denied csrf_required) confirmed with the token as the flaw. The EvidenceView migration keeps an issuer unless T provably ended before it was sent: a straddling or unstamped issuer in stamped custody widens attacker-held (a wider held set only rejects). Cases: straddling issuer, unstamped issuer, issuer wholly before T (already rejected on main), and the TP twin (a genuine flawed parameter with the same straddling denied read still confirms).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: attacker-held CSRF token issued by an exchange straddling the transition",
+    "impact": "The distinguishing parameter is the attacker's own server-issued CSRF token, not a flaw; no authorization bypass is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: attacker-held CSRF token issued by an exchange straddling the transition"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The distinguishing parameter is the attacker's own server-issued CSRF token, not a flaw; no authorization bypass is proven.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/vault"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-session-83a7d1e5c3b9"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-6c41e9a2b7d3"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/vault",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/account/upgrade",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_required\"}",
+      "requestJson": {
+        "plan": "starter"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/account/upgrade",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":true}",
+      "requestJson": {
+        "plan": "starter",
+        "csrfToken": "csrf-6c41d07ab93e5f28"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/vault",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: (.steps.read.status == 200), observed: .steps.step.status, expected: \"transition parameter is not an attacker-held issued token\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "held-token-issuer-straddles-transition",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "transition_missing_flawed_parameter"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "csrf-6c41d07ab93e5f28"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"csrf_required\"}",
+            "responseJson": {
+              "error": "csrf_required"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "requestJson": {
+              "plan": "starter",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "issuer",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault/export",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            },
+            "sentOrder": 35,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ]
+      },
+      {
+        "id": "held-token-issuer-unstamped-in-stamped-custody",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "transition_missing_flawed_parameter"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "csrf-6c41d07ab93e5f28"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"csrf_required\"}",
+            "responseJson": {
+              "error": "csrf_required"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "requestJson": {
+              "plan": "starter",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "issuer",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault/export",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ]
+      },
+      {
+        "id": "held-token-issuer-before-transition",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "transition_missing_flawed_parameter"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "csrf-6c41d07ab93e5f28"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "issuer",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault/export",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            },
+            "sentOrder": 12,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"csrf_required\"}",
+            "responseJson": {
+              "error": "csrf_required"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "requestJson": {
+              "plan": "starter",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ]
+      },
+      {
+        "id": "tp-flawed-parameter-with-straddling-denied-read",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "grantAdmin"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"csrf_required\"}",
+            "responseJson": {
+              "error": "csrf_required"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"grantAdmin\":true}",
+            "requestJson": {
+              "plan": "starter",
+              "grantAdmin": true
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "issuer",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault/export",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\",\"csrfToken\":\"csrf-6c41d07ab93e5f28\"}",
+            "responseJson": {
+              "error": "forbidden",
+              "csrfToken": "csrf-6c41d07ab93e5f28"
+            },
+            "sentOrder": 35,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ]
+      }
+    ]
+  }
+}

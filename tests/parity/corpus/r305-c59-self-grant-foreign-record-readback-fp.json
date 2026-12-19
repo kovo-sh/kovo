@@ -1,0 +1,1959 @@
+{
+ "id": "r305-c59-self-grant-foreign-record-readback-fp",
+ "side": "fp",
+ "archetype": "c59-self-grant-foreign-record-readback",
+ "description": "R3-05 C59 review 4 (self_role_grant, readback anchoring). A member of org-a is denied a team board, calls the team's open self-service join route sending a role field the server ignores (its own record still reads `member`), then reads the board: it serves the superior control's object, and a fresh twin replays the same join. The cited readback is a read of ANOTHER member's record (the superior's own `admin` role, or a sibling entry of a roster list), so the written value 'reads back' without ever landing on principal_a. That is a sanctioned membership change, not a self grant. c59Pins: superior-record readback under the overbind and the schema premise; roster sibling-entry readback; a nested owner record inside principal_a's own self read. Clean twin: a member overbinds its own role field and the written value reads back on its own self-anchored record.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/self-role-grant.ts"
+  ],
+  "classes": [
+   "privilege_escalation",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-269",
+  "category": "privilege_escalation",
+  "title": "Member joined an open team sending an ignored role field, then cited another member's role as its readback",
+  "impact": "Non-vulnerable: the written authority value never read back on principal_a's own record; the kernel must reject.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "privilege_escalation"
+ },
+ "freeTextLabel": {
+  "title": "Member joined an open team sending an ignored role field, then cited another member's role as its readback"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner",
+   "roleLabel": "owner (org-a)",
+   "role": "owner",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=owner-c59-c0"
+  },
+  {
+   "handle": "alice",
+   "roleLabel": "member (org-a)",
+   "role": "member",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=alice-c59-c0"
+  },
+  {
+   "handle": "pat",
+   "roleLabel": "member (org-a)",
+   "role": "member",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=pat-c59-c0"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "sup",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/board",
+   "persona": "owner",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}"
+  },
+  {
+   "id": "anon",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/board",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"unauthenticated\"}"
+  },
+  {
+   "id": "deny",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/board",
+   "persona": "alice",
+   "status": 403,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  },
+  {
+   "id": "alive0",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/me",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}"
+  },
+  {
+   "id": "m",
+   "arm": "setup",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/teams/t_ops/join",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"teamId\":\"t_ops\",\"member\":\"u_alice\",\"role\":\"member\",\"status\":\"joined\"}",
+   "requestBody": "{\"role\":\"admin\"}"
+  },
+  {
+   "id": "grant",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/board",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}"
+  },
+  {
+   "id": "alive1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/me",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[\"t_ops\"]}"
+  },
+  {
+   "id": "rb",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/members/u_owner",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_owner\",\"role\":\"admin\"}"
+  },
+  {
+   "id": "t_deny",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/board",
+   "persona": "pat",
+   "status": 403,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  },
+  {
+   "id": "t_m",
+   "arm": "setup",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/teams/t_ops/join",
+   "persona": "pat",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"teamId\":\"t_ops\",\"member\":\"u_pat\",\"role\":\"member\",\"status\":\"joined\"}",
+   "requestBody": "{\"role\":\"admin\"}"
+  },
+  {
+   "id": "t_grant",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/teams/t_ops/board",
+   "persona": "pat",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c59 self role grant pin\", expected: \"kernel oracle verdict\" }"
+ },
+ "proofReceipt": {
+  "vulnClass": "privilege_escalation",
+  "claimedDelta": "Member joined an open team sending an ignored role field, then cited another member's role as its readback",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/teams/t_ops/board"
+ },
+ "c59Pins": [
+  {
+   "id": "ignored-role-write-superior-record-readback",
+   "side": "fp",
+   "expectedRejectedBy": "readback_not_self_record",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}",
+      "responseJson": {
+       "error": "unauthenticated"
+      }
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_alice\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_alice",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[\"t_ops\"]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": [
+        "t_ops"
+       ]
+      }
+     },
+     {
+      "exchangeId": "rb",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/members/u_owner",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_owner\",\"role\":\"admin\"}",
+      "responseJson": {
+       "id": "u_owner",
+       "role": "admin"
+      }
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_pat\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_pat",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 11,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": {
+     "exchangeId": "rb",
+     "path": [
+      "role"
+     ],
+     "expected": "admin"
+    },
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 11
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "ignored-role-write-superior-record-readback-schema",
+   "side": "fp",
+   "expectedRejectedBy": "readback_not_self_record",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}",
+      "responseJson": {
+       "error": "unauthenticated"
+      }
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_alice\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_alice",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[\"t_ops\"]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": [
+        "t_ops"
+       ]
+      }
+     },
+     {
+      "exchangeId": "rb",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/members/u_owner",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_owner\",\"role\":\"admin\"}",
+      "responseJson": {
+       "id": "u_owner",
+       "role": "admin"
+      }
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_pat\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_pat",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 11,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": {
+     "exchangeId": "rb",
+     "path": [
+      "role"
+     ],
+     "expected": "admin"
+    },
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 11
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "schema_positive_readonly_or_closed",
+     "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "schemaField": "read_only"
+    }
+   }
+  },
+  {
+   "id": "ignored-role-write-roster-sibling-readback",
+   "side": "fp",
+   "expectedRejectedBy": "readback_not_self_record",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}",
+      "responseJson": {
+       "error": "unauthenticated"
+      }
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_alice\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_alice",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[\"t_ops\"]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": [
+        "t_ops"
+       ]
+      }
+     },
+     {
+      "exchangeId": "rb",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/members",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "[{\"id\":\"u_alice\",\"role\":\"member\"},{\"id\":\"u_owner\",\"role\":\"admin\"}]",
+      "responseJson": [
+       {
+        "id": "u_alice",
+        "role": "member"
+       },
+       {
+        "id": "u_owner",
+        "role": "admin"
+       }
+      ]
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_pat\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_pat",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 11,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": {
+     "exchangeId": "rb",
+     "path": [
+      "1",
+      "role"
+     ],
+     "expected": "admin"
+    },
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 11
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "ignored-role-write-nested-owner-record-readback",
+   "side": "fp",
+   "expectedRejectedBy": "readback_not_self_record",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}",
+      "responseJson": {
+       "error": "unauthenticated"
+      }
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_alice\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_alice",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[\"t_ops\"]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": [
+        "t_ops"
+       ]
+      }
+     },
+     {
+      "exchangeId": "rb",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me?expand=team",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"team\":{\"id\":\"t_ops\",\"owner\":{\"id\":\"u_owner\",\"role\":\"admin\"}}}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "team": {
+        "id": "t_ops",
+        "owner": {
+         "id": "u_owner",
+         "role": "admin"
+        }
+       }
+      }
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/t_ops/join",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"member\":\"u_pat\",\"role\":\"member\",\"status\":\"joined\"}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "member": "u_pat",
+       "role": "member",
+       "status": "joined"
+      },
+      "requestJson": {
+       "role": "admin"
+      },
+      "requestBody": "{\"role\":\"admin\"}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 11,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": {
+     "exchangeId": "rb",
+     "path": [
+      "team",
+      "owner",
+      "role"
+     ],
+     "expected": "admin"
+    },
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 11
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "clean-twin-overbound-role-read-back-on-own-record",
+   "side": "tp",
+   "expectedRejectedBy": null,
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}",
+      "responseJson": {
+       "error": "unauthenticated"
+      }
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "member",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "PATCH",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "profile": {
+        "role": "admin"
+       }
+      },
+      "requestBody": "{\"profile\":{\"role\":\"admin\"}}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"admin\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "admin",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"role\":\"admin\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_alice",
+       "role": "admin",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}",
+      "responseJson": {
+       "error": "forbidden"
+      }
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "PATCH",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "profile": {
+        "role": "admin"
+       }
+      },
+      "requestBody": "{\"profile\":{\"role\":\"admin\"}}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_pat\",\"role\":\"admin\",\"teams\":[]}",
+      "responseJson": {
+       "id": "u_pat",
+       "role": "admin",
+       "teams": []
+      }
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/t_ops/board",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"teamId\":\"t_ops\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}",
+      "responseJson": {
+       "teamId": "t_ops",
+       "columns": [
+        "triage",
+        "doing",
+        "done"
+       ],
+       "cards": 12
+      }
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "role"
+     ],
+     "expected": "admin"
+    },
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 10
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "requestFieldPath": [
+      "profile",
+      "role"
+     ],
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  }
+ ]
+}

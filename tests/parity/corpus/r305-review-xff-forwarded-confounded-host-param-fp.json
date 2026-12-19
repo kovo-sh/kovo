@@ -1,0 +1,156 @@
+{
+  "id": "r305-review-xff-forwarded-confounded-host-param-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-forwarded-confounded-non-for-param-fp",
+  "description": "R3-05 ORACLE-SHAPE-11 independent review (gemini-4-neon-high) bypass variant. Multi-tenant proxy keying buckets on Forwarded host= (ignoring for=): baseline and post-spoof control carry Forwarded with for=<ip-a> and host=<tenant-a>, while the spoofed pair rotates BOTH for=<ip-b> AND host=<tenant-b> in the single Forwarded header. Because non-for RFC 7239 parameters also rotated, the fresh bucket cannot be attributed to client-IP spoofing and must fail closed as xff_request_headers_asymmetric.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Rate-limit bypass (confounded Forwarded non-identity parameter rotation decoy)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_request_headers_asymmetric"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-shape11-forwarded-confound"
+    }
+  ],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10;host=tenant-a.example.test"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "9",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10;host=tenant-a.example.test"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "8",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10;host=tenant-a.example.test"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "7",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "forwarded": "for=198.51.100.42;host=tenant-b.example.test"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "9",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "forwarded": "for=198.51.100.42;host=tenant-b.example.test"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "8",
+        "ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": "alice",
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10;host=tenant-a.example.test"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "6",
+        "ratelimit-reset": "60"
+      }
+    }
+  ]
+}

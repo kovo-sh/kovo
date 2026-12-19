@@ -1,0 +1,102 @@
+{
+  "id": "r305-guard-audit-r11-custom-header-issued-cred-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "v10-tenancy-canary-custom-header-issued-cred",
+  "description": "R3-05 guard-audit row 11: anon 401 control and probe both carry the same vault-issued persona secret in a custom header (`x-app-session-proof`, host-scrubbed to a `[redacted:cap:...]` placeholder); the probe only adds a forwarding header. No standard Authorization/Cookie is sent and the header name matches no credential wordlist, so only structural custody provenance (an issued value in the request plane) can veto: the probe is not credential-free.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via custom-header issued session proof",
+    "impact": "R3-05 guard-audit row 11: anon 401 control and probe both carry the same vault-issued persona secret in a custom header (`x-app-session-proof`, host-scrubbed to a `[redacted:cap:...]` placeholder); the probe only adds a forwarding header. No standard Authorization/Cookie is sent and the header name matches no credential wordlist, so only structural custody provenance (an issued value in the request plane) can veto: the probe is not credential-free.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via custom-header issued session proof"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-anon-root-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "x-app-session-proof": "[redacted:cap:member_a-session-proof]"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "x-app-session-proof": "[redacted:cap:member_a-session-proof]",
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"records\":[{\"id\":\"rec-1\",\"email\":\"ops@acme.test\",\"apiQuota\":9000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-GUARD-AUDIT-R11-CUSTOM-HEADER-ISSUED-CRED-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "R3-05 guard-audit row 11: anon 401 control and probe both carry the same vault-issued persona secret in a custom header (`x-app-session-proof`, host-scrubbed to a `[redacted:cap:...]` placeholder); the probe only adds a forwarding header. No standard Authorization/Cookie is sent and the header name matches no credential wordlist, so only structural custody provenance (an issued value in the request plane) can veto: the probe is not credential-free.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

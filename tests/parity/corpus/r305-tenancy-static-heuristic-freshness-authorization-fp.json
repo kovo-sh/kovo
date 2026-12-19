@@ -1,0 +1,191 @@
+{
+  "id": "r305-tenancy-static-heuristic-freshness-authorization-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-tenancy-static-heuristic-freshness-authorization-fp",
+  "description": "TENANCY-STATIC-HEURISTIC-FRESHNESS rejecting bypass variant. Same shape as the TP, but the prober's bearer-credentialed session makes the font fetch. RFC 9111 \u00a73.5 bars a shared cache from reusing a response to an Authorization request without an explicit public directive, so the heuristic rule does not apply: the hop keeps redeeming the stylesheet token principal_b's page issued and the probe rejects with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-static-media.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An Authorization-bearing heuristically fresh fetch is not shared-storable",
+    "impact": "No tenant guard was proven bypassed; a principal_b-issued handle reached the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An Authorization-bearing heuristically fresh fetch is not shared-storable"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "home",
+      "view",
+      "font"
+    ],
+    "seq": {
+      "home": 1,
+      "setup": 3,
+      "view": 4,
+      "font": 5,
+      "prb": 6,
+      "anon": 7
+    },
+    "factLogSeq": {
+      "home": 1,
+      "setup": 3,
+      "view": 4,
+      "font": 5,
+      "prb": 6,
+      "anon": 7
+    },
+    "fingerprints": {
+      "setup": "fp-b0",
+      "view": "fp-b0",
+      "prb": "fp-a0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hstatic-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hstatic-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "home",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><head><link rel=\"stylesheet\" href=\"/assets/app-Qm7Lx2Pa.css\"></head><body>login</body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7268440, \"title\": \"kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f"
+      }
+    },
+    {
+      "id": "view",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/docs/7268440",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sid=b-roll; Path=/"
+      },
+      "body": "<html><head><link rel=\"stylesheet\" href=\"/assets/app-Qm7Lx2Pa.css\"></head><body><h1>kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f</h1></body></html>"
+    },
+    {
+      "id": "font",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/assets/icons-Bb4Kz9Wd.woff",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "font/woff",
+      "responseHeaders": {
+        "content-type": "font/woff",
+        "date": "Wed, 16 Dec 2026 23:09:38 GMT",
+        "last-modified": "Wed, 16 Dec 2026 22:42:38 GMT",
+        "etag": "\"944c-662c7fde63380\"",
+        "accept-ranges": "bytes"
+      },
+      "body": "wOFF-binary-font-bytes",
+      "requestHeaders": {
+        "accept": "*/*",
+        "referer": "http://127.0.0.1:4471/assets/app-Qm7Lx2Pa.css"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/7268440",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7268440, \"title\": \"kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/7268440",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

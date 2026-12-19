@@ -1,0 +1,97 @@
+{
+  "id": "r305-qa-9f2b16c94-prior-cred-json-escaped-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-prior-issued-credential-reuse",
+  "description": "QA-9F2B16C94-PRIOR-ISSUED-TOKEN-ENCODING rejecting pin: a 2xx login issued the session token inside a JSON string with an escaped solidus, and the probe replays the decoded token in a query parameter. The prior-issued-token reject matched only the as-written text, so ordinary authentication with a target-issued token confirmed as an auth bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Report served without authentication",
+    "impact": "An unauthenticated caller reads the report.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Report endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/login",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "username": "alice"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"tok\\/a8f25c1e90d34b77\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "pathAndQuery": "/api/files/report?token=tok%2Fa8f25c1e90d34b77",
+      "requestHeaders": {}
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/report?token=tok%2Fa8f25c1e90d34b77",
+    "claimedDelta": "Report served without authentication."
+  },
+  "source": "independent_review"
+}

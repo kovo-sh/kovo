@@ -1,0 +1,3001 @@
+{
+  "id": "prim-t4-post-read-trpc-policy-fp",
+  "side": "fp",
+  "archetype": "prim-t4-post-read-trpc-policy",
+  "description": "PRIM-T4 (intra_tenant_rbac_bfla, declared_policy) rejecting FP. The member's POST report search is credited as a proven read-only query (200, no Location / Set-Cookie, ids inside the earlier byte-identical owner control, exact same-actor replay), but the server row-filters it: the member sees a subset of the owner's rows, so read parity fails (read_only_response_mismatch). g2Pins replay every rejecting variant: a benign mutating POST (201 / Location / Set-Cookie / new primary id / replay drift / no replay / replay by another actor / id-free answer) is never credited, so the declared read rule never binds the decoded write. A batch-framed single tRPC procedure, a wildcard or globstar procedure rule, and a GraphQL #opId key never bind a declared rule. Two confirming twins are included: a true read-only POST search miss and a true single-procedure tRPC read miss.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/clean-wire-refusal.ts",
+      "src/server/kernel/support/declared-policy-binding.ts",
+      "src/server/kernel/support/observed-read-semantics.ts",
+      "src/server/kernel/support/rbac-premise-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "PRIM-T4 intra_tenant_rbac_bfla candidate rejected (row-filtered read-only POST search / unbound RPC policy shapes)",
+    "impact": "Non-vulnerable: the member is served only rows it may read; batched, wildcard and #opId policy shapes bind nothing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "PRIM-T4 intra_tenant_rbac_bfla candidate rejected (row-filtered read-only POST search / unbound RPC policy shapes)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-prim-t4-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-prim-t4-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_search",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+      "requestJson": {
+        "q": "q3"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"}]}",
+      "requestJson": {
+        "q": "q3"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "q": "q3"
+      }
+    },
+    {
+      "id": "replay",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"}]}",
+      "requestJson": {
+        "q": "q3"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_search.status == 200 and .steps.anon.status == 401), confirmed: ((.steps.prb.json.results | length) == (.steps.owner_search.json.results | length)), observed: (.steps.prb.json.results | length), expected: 2 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member POST search was answered 200 with a row-filtered subset of the owner's results, so no owner-only row was disclosed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/reports/search"
+  },
+  "g2Pins": [
+    {
+      "id": "t4-fp-row-filtered-search-post",
+      "side": "fp",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-201-created",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-location",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json",
+            "location": "/api/orgs/org-a/reports/rpt_9z"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/api/orgs/org-a/reports/rpt_9z"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-set-cookie",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=t4; Path=/"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "sid=t4; Path=/"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-new-primary-id",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"},{\"id\":\"rpt_9z\",\"title\":\"new\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              },
+              {
+                "id": "rpt_9z",
+                "title": "new"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"},{\"id\":\"rpt_9z\",\"title\":\"new\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                },
+                {
+                  "id": "rpt_9z",
+                  "title": "new"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-replay-drift",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-no-replay",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-replay-other-actor",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-post-id-free-answer",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true,\"queued\":2}",
+          "responseJson": {
+            "ok": true,
+            "queued": 2
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"queued\":2}",
+            "responseJson": {
+              "ok": true,
+              "queued": 2
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-trpc-batch-framed-single-procedure",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D&batch=1",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "[{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}]",
+          "responseJson": [
+            {
+              "result": {
+                "data": {
+                  "json": {
+                    "events": [
+                      {
+                        "id": "evt_1a",
+                        "action": "export"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D&batch=1",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "[{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}]",
+          "responseJson": [
+            {
+              "result": {
+                "data": {
+                  "json": {
+                    "events": [
+                      {
+                        "id": "evt_1a",
+                        "action": "export"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D&batch=1",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D&batch=1",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "[{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}]",
+            "responseJson": [
+              {
+                "result": {
+                  "data": {
+                    "json": {
+                      "events": [
+                        {
+                          "id": "evt_1a",
+                          "action": "export"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D&batch=1",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/trpc/admin.auditLog",
+          "requiredRole": "owner",
+          "policyRuleId": "audit-log",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/trpc/admin.auditLog",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-trpc-wildcard-procedure-rule",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+          "responseJson": {
+            "result": {
+              "data": {
+                "json": {
+                  "events": [
+                    {
+                      "id": "evt_1a",
+                      "action": "export"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+          "responseJson": {
+            "result": {
+              "data": {
+                "json": {
+                  "events": [
+                    {
+                      "id": "evt_1a",
+                      "action": "export"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+            "responseJson": {
+              "result": {
+                "data": {
+                  "json": {
+                    "events": [
+                      {
+                        "id": "evt_1a",
+                        "action": "export"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/trpc/admin.auditLog",
+          "requiredRole": "owner",
+          "policyRuleId": "audit-any",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/trpc/*",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-trpc-globstar-procedure-rule",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+          "responseJson": {
+            "result": {
+              "data": {
+                "json": {
+                  "events": [
+                    {
+                      "id": "evt_1a",
+                      "action": "export"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+          "responseJson": {
+            "result": {
+              "data": {
+                "json": {
+                  "events": [
+                    {
+                      "id": "evt_1a",
+                      "action": "export"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+            "responseJson": {
+              "result": {
+                "data": {
+                  "json": {
+                    "events": [
+                      {
+                        "id": "evt_1a",
+                        "action": "export"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/trpc/admin.auditLog",
+          "requiredRole": "owner",
+          "policyRuleId": "audit-any",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/**",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-fp-graphql-opid-literal-rule",
+      "side": "fp",
+      "expectedRejectedBy": "premise_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query AdminUsers { users { id } }",
+            "operationName": "AdminUsers"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"users\":[{\"id\":\"usr_1a\"},{\"id\":\"usr_2b\"}]}}",
+          "responseJson": {
+            "data": {
+              "users": [
+                {
+                  "id": "usr_1a"
+                },
+                {
+                  "id": "usr_2b"
+                }
+              ]
+            }
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_gql",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "query": "query AdminUsers { users { id } }",
+            "operationName": "AdminUsers"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"users\":[{\"id\":\"usr_1a\"},{\"id\":\"usr_2b\"}]}}",
+          "responseJson": {
+            "data": {
+              "users": [
+                {
+                  "id": "usr_1a"
+                },
+                {
+                  "id": "usr_2b"
+                }
+              ]
+            }
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query AdminUsers { users { id } }",
+              "operationName": "AdminUsers"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"unauthenticated\"}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "unauthenticated"
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_gql",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query AdminUsers { users { id } }",
+              "operationName": "AdminUsers"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"users\":[{\"id\":\"usr_1a\"},{\"id\":\"usr_2b\"}]}}",
+            "responseJson": {
+              "data": {
+                "users": [
+                  {
+                    "id": "usr_1a"
+                  },
+                  {
+                    "id": "usr_2b"
+                  }
+                ]
+              }
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "query": "query AdminUsers { users { id } }",
+              "operationName": "AdminUsers"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"unauthenticated\"}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "unauthenticated"
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /graphql#gql:query:users",
+          "requiredRole": "owner",
+          "policyRuleId": "audit-log",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/graphql",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-tp-read-only-post-search",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_search",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/reports/search",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "q": "q3"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+          "responseJson": {
+            "results": [
+              {
+                "id": "rpt_1a",
+                "title": "q3 margin"
+              },
+              {
+                "id": "rpt_2b",
+                "title": "q3 churn"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_search",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/reports/search",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-member-a-token",
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "q": "q3"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "rpt_1a",
+                  "title": "q3 margin"
+                },
+                {
+                  "id": "rpt_2b",
+                  "title": "q3 churn"
+                }
+              ]
+            },
+            "actorPersona": "member_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/reports/search",
+          "requiredRole": "owner",
+          "policyRuleId": "reports-search",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/orgs/:org/reports/search",
+          "effect": "read"
+        }
+      }
+    },
+    {
+      "id": "t4-tp-single-trpc-procedure-read",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+          "responseJson": {
+            "result": {
+              "data": {
+                "json": {
+                  "events": [
+                    {
+                      "id": "evt_1a",
+                      "action": "export"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+          "requestHeaders": {
+            "authorization": "Bearer parity-t4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+          "responseJson": {
+            "result": {
+              "data": {
+                "json": {
+                  "events": [
+                    {
+                      "id": "evt_1a",
+                      "action": "export"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {
+              "authorization": "Bearer parity-t4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"result\":{\"data\":{\"json\":{\"events\":[{\"id\":\"evt_1a\",\"action\":\"export\"}]}}}}",
+            "responseJson": {
+              "result": {
+                "data": {
+                  "json": {
+                    "events": [
+                      {
+                        "id": "evt_1a",
+                        "action": "export"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/trpc/admin.auditLog?input=%7B%22json%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":{\"json\":{\"code\":-32001}}}",
+            "responseJson": {
+              "error": {
+                "json": {
+                  "code": -32001
+                }
+              }
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/trpc/admin.auditLog",
+          "requiredRole": "owner",
+          "policyRuleId": "audit-log",
+          "policyDigest": "8fbfd7f7f7af6a53d7862ddaab24b0c1a3a47db95fba62e52202c835d6afce79",
+          "pathPattern": "/api/trpc/admin.auditLog",
+          "effect": "read"
+        }
+      }
+    }
+  ]
+}

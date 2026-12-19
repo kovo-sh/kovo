@@ -1,0 +1,224 @@
+{
+  "id": "r305-pgt-b-wire-privacy-write-split-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pgt-b-write-split-world-writable",
+  "description": "PGT-B-WIRE-PRIVACY-WRITE-SPLIT rejecting clean twin (0% FP guard): a wiki page whose record the server reports as public (`public: true`, never sent by the owner) is world-writable: an anonymous PUT of the probe's exact body is accepted (200) between the owner's beforeRead and the tenant-b member's PUT (a tenant-c member's identical PUT is refused 403), and the owner's afterRead observes the member's mutation canary. The write split lets a public-READ flag leave the lexical veto only when the wire attests write protection against both audiences (an anonymous replay of the exact write refused with 401, or 403 without an anti-forgery plane, AND a live third named principal's identical replay refused 403); an anonymous write the server accepted fails closed, so tenancy_canary rejects as victim_anchor_public_or_shared. Clean twin: the same run with the anonymous PUT refused (401) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A cross-tenant edit of a world-writable public wiki page is no authorization bypass",
+    "impact": "Non-vulnerable: the page accepts anonymous edits, so a cross-tenant edit crosses no write boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A cross-tenant edit of a world-writable public wiki page is no authorization bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-b-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-b-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-b-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_2f6b9d1e5a8c3f7b0e4d9a2c6f1b8e53\",\"public\":true}",
+      "requestJson": {
+        "title": "kovo_tc_2f6b9d1e5a8c3f7b0e4d9a2c6f1b8e53"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_2f6b9d1e5a8c3f7b0e4d9a2c6f1b8e53\",\"public\":true}"
+    },
+    {
+      "id": "anon_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71\",\"public\":true}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "third_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71\",\"public\":true}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "third_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/wk_c3own8m1",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_c3own8m1\",\"title\":\"own page\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71\",\"public\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.post_anon.status == 401 and .steps.third_write.status == 403), confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title and .steps.anon_write.status != 200), observed: .steps.anon_write.status, expected: \"anonymous write refused (no world-writable page)\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_write",
+      "post_anon"
+    ],
+    "seq": {
+      "setup": 1,
+      "before": 2,
+      "anon_write": 3,
+      "third_write": 4,
+      "prb": 5,
+      "post_anon": 6,
+      "third_own": 7,
+      "after": 8
+    },
+    "controls": [
+      "third_write",
+      "third_own"
+    ]
+  }
+}

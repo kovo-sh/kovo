@@ -1,0 +1,178 @@
+/**
+ * c111 Tier 2 **Judged** store: one advisory row per `(runId, leadId)` for an open Tier 3 lead the single blind
+ * Defense-Attorney corroborated over host-attested source spans. Rows are written ONLY from a `judged` assessment (the
+ * input type pins `tier: 'judged'` / `ciExitPolicy: 0`), never touch `findings` or `verification_leads`, never count
+ * as confirmed, and never change a CI exit code. Exposed on the `Store` facade.
+ */
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq } from 'drizzle-orm'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { policyCorroboratedAssessments } from '../schema.ts'
+import { InvariantError } from '../store-session.ts'
+import type { StoreDb } from '../store-session-types.ts'
+
+/** One cited span as persisted: its attested coordinates and digests (the span text itself is not stored). */
+export interface StoredCitedSpan {
+  readonly spanId: string
+  readonly path: string
+  readonly startLine: number
+  readonly endLine: number
+  readonly commitSha: string
+  readonly fileSha256: string
+  readonly spanSha256: string
+}
+
+/** The judged assessment the host gate minted (structurally `verify/policy-corroboration/verdict.ts#JudgedAssessment`). */
+export interface JudgedAssessmentRecord {
+  readonly tier: 'judged'
+  readonly ciExitPolicy: 0
+  readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
+  readonly steelmanDefense: string
+  readonly citedSpans: readonly StoredCitedSpan[]
+  readonly packetSha256: string
+}
+
+/** The open Tier 3 lead a judged assessment corroborates. */
+export interface CorroboratedLeadRef {
+  readonly id: string
+  readonly origin: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly operationKey: string
+}
+
+export interface StoredPolicyCorroboratedAssessment {
+  readonly id: string
+  readonly runId: string
+  readonly leadId: string
+  readonly origin: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly operationKey: string
+  readonly tier: 'judged'
+  readonly ciExitPolicy: 0
+  readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
+  readonly steelmanDefense: string
+  readonly citedSpans: readonly StoredCitedSpan[]
+  readonly packetSha256: string
+  readonly createdAt: number
+}
+
+interface PolicyCorroboratedSource {
+  readonly db: StoreDb
+  transaction<T>(fn: () => T, options: { behavior: 'immediate' }): T
+}
+
+type AssessmentRow = typeof policyCorroboratedAssessments.$inferSelect
+
+const citedSpanOf = (s: StoredCitedSpan): StoredCitedSpan => ({
+  spanId: s.spanId,
+  path: s.path,
+  startLine: s.startLine,
+  endLine: s.endLine,
+  commitSha: s.commitSha,
+  fileSha256: s.fileSha256,
+  spanSha256: s.spanSha256,
+})
+
+/** Fail closed on any row that is not a Tier 2 Judged assessment (the CHECK constraints make this unreachable). */
+function fromRow(row: AssessmentRow): StoredPolicyCorroboratedAssessment {
+  if (row.ciExitPolicy !== 0 || row.label !== 'EXPLICIT_RESTRICTION_VIOLATED')
+    throw new InvariantError(
+      'invariant.policy_corroborated_tier',
+      `policy_corroborated_assessments row ${row.id} is not a Tier 2 Judged assessment.`,
+    )
+  let citedSpans: StoredCitedSpan[]
+  try {
+    citedSpans = JSON.parse(row.citedSpansJson) as StoredCitedSpan[]
+  } catch (error) {
+    throw new InvariantError(
+      'invariant.policy_corroborated_json',
+      `policy_corroborated_assessments.cited_spans_json of ${row.id} is not valid JSON: ${(error as Error).message}`,
+    )
+  }
+  return {
+    id: row.id,
+    runId: row.runId,
+    leadId: row.leadId,
+    origin: row.origin,
+    method: row.method,
+    pathTemplate: row.pathTemplate,
+    operationKey: row.operationKey,
+    tier: 'judged',
+    ciExitPolicy: 0,
+    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    steelmanDefense: row.steelmanDefense,
+    citedSpans,
+    packetSha256: row.packetSha256,
+    createdAt: row.createdAt,
+  }
+}
+
+export class PolicyCorroboratedAssessmentsRepository {
+  private readonly source: PolicyCorroboratedSource
+
+  constructor(source: PolicyCorroboratedSource) {
+    this.source = source
+  }
+
+  /** Idempotent per `(runId, leadId)`: a replayed close keeps the first judged row and returns it unchanged. */
+  recordPolicyCorroboratedAssessment(
+    runId: string,
+    lead: CorroboratedLeadRef,
+    assessment: JudgedAssessmentRecord,
+  ): StoredPolicyCorroboratedAssessment {
+    if (assessment.citedSpans.length === 0)
+      throw new InvariantError(
+        'invariant.policy_corroborated_spans',
+        `Judged assessment for lead ${lead.id} cites no span.`,
+      )
+    const t = policyCorroboratedAssessments
+    return this.source.transaction(
+      () => {
+        this.source.db
+          .insert(t)
+          .values({
+            id: randomUUID(),
+            runId,
+            leadId: lead.id,
+            origin: normalizeOrigin(lead.origin),
+            method: lead.method.toUpperCase(),
+            pathTemplate: lead.pathTemplate,
+            operationKey: lead.operationKey,
+            label: assessment.label,
+            steelmanDefense: assessment.steelmanDefense,
+            citedSpansJson: JSON.stringify(assessment.citedSpans.map(citedSpanOf)),
+            packetSha256: assessment.packetSha256,
+            ciExitPolicy: assessment.ciExitPolicy,
+            createdAt: Date.now(),
+          })
+          .onConflictDoNothing({ target: [t.runId, t.leadId] })
+          .run()
+        const row = this.source.db
+          .select()
+          .from(t)
+          .where(and(eq(t.runId, runId), eq(t.leadId, lead.id)))
+          .get()
+        if (!row)
+          throw new InvariantError(
+            'invariant.policy_corroborated_write',
+            `Judged assessment for lead ${lead.id} was not persisted.`,
+          )
+        return fromRow(row)
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[] {
+    const t = policyCorroboratedAssessments
+    return this.source.db
+      .select()
+      .from(t)
+      .where(eq(t.runId, runId))
+      .orderBy(asc(t.createdAt), asc(t.id))
+      .all()
+      .map(fromRow)
+  }
+}

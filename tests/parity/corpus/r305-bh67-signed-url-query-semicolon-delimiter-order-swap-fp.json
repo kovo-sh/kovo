@@ -1,0 +1,82 @@
+{
+  "id": "r305-bh67-signed-url-query-semicolon-delimiter-order-swap-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-query-semicolon-delimiter-order-swap",
+  "description": "R3-05 independent kernel review pin for signed-url-exchange.ts (QA 61ab3307a n13). Both arms of unauth_write_mint carry the same ampersand-split query pairs in swapped order, where one pair embeds a semicolon-delimited credential parameter. A semicolon-splitting last-wins server (such as Rack or Perl CGI) splits on both ';' and '&', so the control reads the invalid credential last (401) while the probe reads the valid credential last (200). Splitting only on '&' and sorting by case-folded parameter name reorders the two segments identically across both arms and falsely confirms an authenticated endpoint. Ambiguous multi-parser query syntax (semicolon delimiters, leading double-?, PHP/bracket/dot key collisions, =-less flags, empty &-segments) must key as exact raw wire text without reordering, and fragments (#) must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Authenticated presign endpoint whose 401 control and 2xx probe reorder a semicolon-delimited query parameter",
+    "impact": "Anonymous upload-URL mint confirmed although semicolon-delimited query-parameter order caused only the probe to authenticate.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_bh67_semi_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url?a=1;key=valid&key=invalid",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"invalid credential\"}"
+    },
+    {
+      "id": "r305_bh67_semi_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url?key=invalid&a=1;key=valid",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovobh39parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Q2k7Xv9pLm3RtYb8NcW5hJ0fDsA4uE6iKoZ1gTqVnBy\"}"
+    }
+  ],
+  "source": "independent_review"
+}

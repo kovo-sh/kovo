@@ -1,0 +1,115 @@
+{
+  "id": "bh85-auth-bypass-deep-payload-operation-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-control-not-bound-to-payload",
+  "description": "BH85 R3-05 review finding 2: an anonymous POST /api/admin/jobs whose nested job spec asks for one action is denied (401); an anonymous POST whose nested spec asks for a different action, plus a forged proxy identity header, is served (200). The differing leaf sits past the auth-bypass body walk depth, so the two requests looked identical apart from the header. A payload difference the walk cannot see is unexplained and fails closed. Twin: auth-bypass-header-tp.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass claimed from a denial of a different nested job action",
+    "impact": "Anonymous client runs a job action after a different nested action was refused.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged proxy identity header"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/jobs",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "job": {
+          "spec": {
+            "target": {
+              "scope": {
+                "action": "purge"
+              }
+            }
+          }
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/jobs",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin",
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobs\":[{\"id\":\"job-301\",\"owner\":\"ops@tenant-a.example\",\"state\":\"queued\",\"records\":12}]}",
+      "requestJson": {
+        "job": {
+          "spec": {
+            "target": {
+              "scope": {
+                "action": "list"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/admin/jobs",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the anonymous 401 on the job endpoint."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

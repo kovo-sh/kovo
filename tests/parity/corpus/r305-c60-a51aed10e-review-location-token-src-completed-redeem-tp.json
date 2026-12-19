@@ -1,0 +1,147 @@
+{
+  "id": "r305-c60-a51aed10e-review-location-token-src-completed-redeem-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "c60-hydrate-host-causal-order-location-token-straddle",
+  "description": "Clean twin of r305-c60-a51aed10e-review-location-token-src-straddles-redeem-fp: identical exchanges, but hop 1 completes strictly before the redeeming terminal request is sent, so host causal order (transcript-host-view hostBefore) orders the pair and the host-inferred Location-token value_binding edge completes the chain.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/kernel/support/hydrate-7.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Location token redeemed after its issuing exchange completed",
+    "impact": "Claims a host-inferred token edge from a redirect whose response had not completed when the token was redeemed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Location token redeemed after its issuing exchange completed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_decoy_0000000000000000",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "prior_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feed",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[]}",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 160
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/v1/projects/prj_5521/settings?token=shr_live_7c41e9a2b8d05f36"
+      },
+      "body": "{\"projectId\":\"prj_5521\",\"shared\":true}",
+      "requestJson": {
+        "projectId": "prj_5521"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_live_7c41e9a2b8d05f36",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_5521\",\"name\":\"Roadmap\",\"visibility\":\"public\",\"ownerEmail\":\"owner@tenant-a.example\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-A51AED10E-REVIEW-LOCATION-TOKEN-SRC-COMPLETED-REDEEM-TP",
+    "hostClocks": true,
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the share token redirected from hop 1 to change project settings.",
+    "causalEdges": [],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ]
+  }
+}

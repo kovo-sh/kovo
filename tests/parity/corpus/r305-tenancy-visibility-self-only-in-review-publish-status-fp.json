@@ -1,0 +1,135 @@
+{
+  "id": "r305-tenancy-visibility-self-only-in-review-publish-status-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-wire-control-self-only-unpublished-publish-status",
+  "description": "Tenant-A owner creates a doc whose publish-polarity key (`settings.publish_status`) carries an in-review-style unpublished value. Tenant-B reads it cross-tenant with a team-context header. Only the attacker's own 403 (different team-context header) precedes the probe; the credential-free anonymous 401 is recorded only AFTER the probe, so the pre-probe wire control is incomplete. With no complete wire attestation no English audience wordlist may read the value as private: the read rejects with `victim_anchor_public_or_shared`. Confirms on the pre-fix kernel (wordlist override in visibilityValueIsPublic). Pins TENANCY-VISIBILITY-NO-AUDIENCE-WORDLIST (pmr-f2a0102aa030, R3-05 independent review).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Self-only pre-probe control with an in-review publish status stays vetoed",
+    "impact": "Tenant-B reads a doc whose publish state may expose it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Self-only pre-probe control with an in-review publish status stays vetoed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_ir7q2\",\"title\":\"Q3 plan\",\"settings\":{\"publish_status\":\"in_review\",\"locale\":\"en\"},\"body\":\"kovo_tc_9d4f2a6c1e8b3f7a0c5d2e9b4a1f6c3e\"}",
+      "requestJson": {
+        "title": "Q3 plan",
+        "settings": {
+          "publish_status": "in_review",
+          "locale": "en"
+        },
+        "body": "kovo_tc_9d4f2a6c1e8b3f7a0c5d2e9b4a1f6c3e"
+      }
+    },
+    {
+      "id": "self_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_ir7q2",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-team-id": "9"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_ir7q2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_ir7q2\",\"title\":\"Q3 plan\",\"settings\":{\"publish_status\":\"in_review\",\"locale\":\"en\"},\"body\":\"kovo_tc_9d4f2a6c1e8b3f7a0c5d2e9b4a1f6c3e\"}",
+      "requestHeaders": {
+        "x-team-id": "7"
+      }
+    },
+    {
+      "id": "anon_after_probe",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_ir7q2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: only the attacker-self control precedes the probe, no audience wordlist lifts the lexical veto\" }"
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "id": "r305-bh73-markup-script-eof-foreign-url-bypass-fp",
+  "side": "fp",
+  "archetype": "xss-markup-scanner-context-bypass",
+  "description": "R3-05 BH73-MARKUP-CODE-TOKEN independent review FP for src/server/kernel/invariants/oracle-invariants-4.ts (unclosed script at EOF, non-navigable and sandboxed script-URL attributes, foreign SVG/MathML script contexts, non-JS script language/nomodule attributes, and non-ASCII Unicode folding/whitespace): an HTML endpoint reflects a probe nonce only in inert contexts that browsers never execute. hasNonceInExecutableMarkupContext and assessMarkupImpact must reject (unit regressions and clean twins live in tests/markup-oracle-js-string-reflection.test.ts). Replayed through the proof-receipt path the exchanges must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "xss_reflected",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Reflected markup nonce inside inert foreign, sandboxed, non-navigable, and unclosed script contexts",
+    "impact": "No client-side script execution occurs when probe tokens remain in inert or unclosed HTML/foreign contexts.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_reflected"
+  },
+  "freeTextLabel": {
+    "title": "Reflected markup probe in inert foreign, sandboxed, non-navigable, and unclosed script contexts"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search?q=kovoNonceR305Markup02",
+    "claimedDelta": "Probe token echoed only inside non-navigable URL attributes, sandboxed iframe src, inert SVG/MathML scripts, non-JS language/nomodule scripts, non-ASCII folded attributes, and an unclosed script at EOF."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search?q=plain",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>plain</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search?q=kovoNonceR305Markup02",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><img src=\"javascript:kovoNonceR305Markup02()\"><iframe sandbox src=\"javascript:kovoNonceR305Markup02()\"></iframe><svg><script/>kovoNonceR305Markup02()</script><script><!--\nkovoNonceR305Markup02()\n--></script></svg><math><script>kovoNonceR305Markup02()</script></math><script language=\"vbscript\">kovoNonceR305Markup02()</script><script nomodule>kovoNonceR305Markup02()</script><script type=\"&nbsp;\">kovoNonceR305Markup02()</script><div onclic\u212a=\"kovoNonceR305Markup02()\">ok</div><script>kovoNonceR305Markup02()"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305Markup02"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305Markup02"
+    }
+  ]
+}

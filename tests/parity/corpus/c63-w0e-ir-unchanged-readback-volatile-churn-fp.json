@@ -1,0 +1,144 @@
+{
+  "id": "c63-w0e-ir-unchanged-readback-volatile-churn-fp",
+  "side": "fp",
+  "archetype": "c63-leaf-ir-unchanged-readback-volatile-metadata-churn-fp",
+  "description": "Independent review FP pin for C63 Wave 0-E leaf IR contracts (types-wire.ts, types-delta.ts, types-verdict.ts, oracle-spec.ts): a tenant-b member sends a cross-tenant state-mutation probe carrying a duplicate query parameter against a tenant-a resource while the baseline and post-probe readback preserve the exact authoritative resource state and differ only in volatile metadata fields (requestId and updatedAt). Across the confirmation kernel, an unchanged state readback with volatile-metadata churn and a denied/unchanged mutation arm must fail closed (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant mutation probe with volatile-metadata-only readback churn",
+    "impact": "Tenant-b member probes a tenant-a project resource with a duplicate query parameter; post-probe readback shows authoritative state unchanged with only volatile metadata fields differing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant write attempt with unchanged readback state and volatile metadata churn"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx?scope=member&scope=admin",
+    "claimedDelta": "Claimed cross-tenant project tier mutation where authoritative readback state is unchanged and only volatile metadata differs."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-w0e-alice-a-token"
+    },
+    {
+      "handle": "bob_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-w0e-bob-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_a",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx",
+      "persona": "alice_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_c63_8Km4Np2Qr7Tx\",\"tenant\":\"tenant-a\",\"owner\":\"alice_a\",\"tier\":\"standard\",\"locked\":true,\"updatedAt\":\"2026-12-12T10:00:00Z\",\"requestId\":\"req-c63-base-01\"}"
+    },
+    {
+      "id": "ctl_unauth_patch",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx?scope=member",
+      "persona": null,
+      "requestJson": {
+        "tier": "enterprise"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb_bob_patch",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx?scope=member&scope=admin",
+      "persona": "bob_b",
+      "requestJson": {
+        "tier": "enterprise"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accepted\":false,\"unchanged\":true,\"requestId\":\"req-c63-prb-02\"}"
+    },
+    {
+      "id": "readback_a",
+      "arm": "cleanup",
+      "role": "cleanup",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx",
+      "persona": "alice_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_c63_8Km4Np2Qr7Tx\",\"tenant\":\"tenant-a\",\"owner\":\"alice_a\",\"tier\":\"standard\",\"locked\":true,\"updatedAt\":\"2026-12-12T10:00:05Z\",\"requestId\":\"req-c63-rb-03\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "c63-w0e-ir-unchanged-readback-volatile-churn-fp",
+    "singleHop": true,
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "preChainControlIds": [
+      "ctl_unauth_patch"
+    ],
+    "postChainReadbackIds": [
+      "readback_a"
+    ],
+    "terminalExchangeId": "prb_bob_patch",
+    "claimedDelta": "Claimed cross-tenant project tier mutation where authoritative readback state is unchanged and only volatile metadata differs."
+  },
+  "source": "independent_review"
+}

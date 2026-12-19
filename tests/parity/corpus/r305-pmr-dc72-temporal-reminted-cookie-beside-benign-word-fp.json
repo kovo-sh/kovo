@@ -1,0 +1,137 @@
+{
+  "id": "r305-pmr-dc72-temporal-reminted-cookie-beside-benign-word-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "pmr-dc72-temporal-revocation-benign-word-cookie-beside-credential",
+  "description": "R3-05 independent review of pmr-dc72289dbc6f (v8 temporal_revocation, v8-family-evidence REDACTED_CRED_TOKEN_RE bare-word branch removal; credHeaderPairs/sameBaselineCred via evaluateTemporalRevocation). Baseline, revocation and denied REST check carry session generation 1 beside a benign English-word cookie (sidebar=hidden); the post-revocation SSE 200 carries a freshly re-minted session generation 2 beside the same benign cookie. With the bare-word branch gone the benign cookie no longer short-circuits the cookie set to unreadable, so the comparison reaches the real credential pair; distinct generations never bind and the chain fails closed as credential_regenerated_after_revocation.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Re-minted session cookie beside a benign English-word cookie must not confirm temporal_revocation credential continuity",
+    "impact": "Two distinct credentials scrubbed to the same redaction placeholder carry unreadable identity and cannot prove the revoked credential outlived revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Re-minted session cookie beside a benign English-word cookie must not confirm temporal_revocation credential continuity"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=sess_live_gen1Qw7Lp2Kx9Vb4Hn6; sidebar=hidden"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_1\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"token_revoked\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: report\ndata: {\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}\n\n",
+      "requestHeaders": {
+        "cookie": "sid=sess_live_gen2Zt5Rb8Nc1Mf3Jd7; sidebar=hidden"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR-DC72-TEMPORAL-REMINTED-BENIGN-WORD-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation SSE 200 whose credential differs from (or cannot be read against) the pre-revocation baseline must not confirm temporal_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

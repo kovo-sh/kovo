@@ -1,0 +1,153 @@
+// Read-only code snapshot for the Kovo server: the repo's files (git-tracked plus untracked-but-not-ignored, so
+// `.gitignore` drops node_modules and build output; `.git` internals never included) packed as a tar stream that
+// `docker cp -a -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
+// POSIX ustar writer with PAX records for long or non-ASCII paths.
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { join, posix } from 'node:path'
+
+/**
+ * @typedef {(args: string[]) => Promise<{ code: number, stdout: string, stderr: string }>} GitRunner
+ * @typedef {{ kind: 'files', files: string[] } | { kind: 'failed', reason: string }} RepoFiles
+ *   `files` are repo-relative POSIX paths of regular files.
+ */
+
+/** Directories never copied from a plain (non-git) folder: VCS internals and installed dependencies. */
+const FOLDER_SKIP_DIRS = Object.freeze(['.git', 'node_modules'])
+const BLOCK = 512
+/** ustar's 11-digit octal size field. */
+const MAX_TAR_ENTRY_BYTES = 8 ** 11 - 1
+
+/**
+ * Files to snapshot. A git work tree asks git (respecting `.gitignore`); a plain folder is walked, skipping
+ * {@link FOLDER_SKIP_DIRS}. Symlinks, submodule gitlinks and other non-regular files are left out.
+ * @param {string} repo host path @param {GitRunner} git
+ * @returns {Promise<RepoFiles>}
+ */
+export async function listRepoFiles(repo, git) {
+  if (!existsSync(join(repo, '.git'))) return { kind: 'files', files: walk(repo, '') }
+  const res = await git([
+    '-C',
+    repo,
+    'ls-files',
+    '-z',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+  ])
+  if (res.code !== 0) {
+    return {
+      kind: 'failed',
+      reason: `git ls-files failed in ${repo} (exit ${res.code}): ${String(res.stderr).trim().slice(-300)}`,
+    }
+  }
+  const names = [...new Set(String(res.stdout).split('\0').filter(Boolean))]
+  const files = names
+    .filter(rel => !rel.split('/').includes('.git') && isRegularFile(join(repo, rel)))
+    .sort()
+  return { kind: 'files', files }
+}
+
+/** False for a path git still lists but the work tree deleted. */
+const isRegularFile = path => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true
+
+function walk(root, rel) {
+  const out = []
+  for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
+    const child = rel ? `${rel}/${entry.name}` : entry.name
+    if (entry.isDirectory() && !FOLDER_SKIP_DIRS.includes(entry.name))
+      out.push(...walk(root, child))
+    else if (entry.isFile()) out.push(child)
+  }
+  return out.sort()
+}
+
+/**
+ * A tar archive of `files` under `prefix/`, every entry owned by `uid:gid`: directories 0755, files 0644 (0755 when
+ * executable on the host). Parent directories are explicit entries so extraction never creates root-owned ones.
+ * @param {string} repo host path @param {string[]} files repo-relative POSIX paths
+ * @param {{ prefix: string, uid: number, gid: number }} opts
+ * @returns {Buffer}
+ */
+export function repoTar(repo, files, { prefix, uid, gid }) {
+  const dirs = new Set([prefix])
+  for (const file of files) {
+    for (let dir = posix.dirname(file); dir !== '.'; dir = posix.dirname(dir))
+      dirs.add(`${prefix}/${dir}`)
+  }
+  const chunks = []
+  for (const dir of [...dirs].sort())
+    chunks.push(...entry(`${dir}/`, { type: '5', mode: 0o755, uid, gid, size: 0, mtime: 0 }))
+  for (const file of files) {
+    const path = join(repo, ...file.split('/'))
+    const st = lstatSync(path)
+    if (st.size > MAX_TAR_ENTRY_BYTES)
+      throw new Error(`${file} is too large to copy (${st.size} bytes).`)
+    const data = readFileSync(path)
+    const mode = st.mode & 0o111 ? 0o755 : 0o644
+    chunks.push(
+      ...entry(`${prefix}/${file}`, {
+        type: '0',
+        mode,
+        uid,
+        gid,
+        size: data.length,
+        mtime: Math.floor(st.mtimeMs / 1000),
+      }),
+      data,
+      pad(data.length),
+    )
+  }
+  chunks.push(Buffer.alloc(BLOCK * 2))
+  return Buffer.concat(chunks)
+}
+
+const pad = size => Buffer.alloc((BLOCK - (size % BLOCK)) % BLOCK)
+
+/** Header block(s) for one entry: a PAX `path` record first when the name does not fit ustar's 100 ASCII bytes. */
+function entry(name, meta) {
+  const fits = Buffer.byteLength(name) <= 100 && /^[\x20-\x7e]*$/.test(name)
+  if (fits) return [header(name, meta)]
+  const record = paxRecord('path', name)
+  return [
+    header('././@PaxHeader', { ...meta, type: 'x', size: record.length, mode: 0o644 }),
+    record,
+    pad(record.length),
+    header(
+      Buffer.from(name)
+        .subarray(0, 100)
+        .toString('latin1')
+        .replace(/[^\x20-\x7e]/g, '_'),
+      meta,
+    ),
+  ]
+}
+
+/** `"<len> key=value\n"` where `<len>` counts the whole record, itself included. */
+function paxRecord(key, value) {
+  const body = ` ${key}=${value}\n`
+  let len = Buffer.byteLength(body) + 1
+  while (String(len).length + Buffer.byteLength(body) !== len)
+    len = String(len).length + Buffer.byteLength(body)
+  return Buffer.from(`${len}${body}`)
+}
+
+function header(name, { type, mode, uid, gid, size, mtime }) {
+  const block = Buffer.alloc(BLOCK)
+  const put = (value, offset, length) => block.write(value, offset, length, 'latin1')
+  const octal = (value, offset, length) =>
+    put(`${value.toString(8).padStart(length - 1, '0')}\0`, offset, length)
+  put(name, 0, 100)
+  octal(mode, 100, 8)
+  octal(uid, 108, 8)
+  octal(gid, 116, 8)
+  octal(size, 124, 12)
+  octal(mtime, 136, 12)
+  put(' '.repeat(8), 148, 8)
+  put(type, 156, 1)
+  put('ustar\0', 257, 6)
+  put('00', 263, 2)
+  let sum = 0
+  for (const byte of block) sum += byte
+  put(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8)
+  return block
+}

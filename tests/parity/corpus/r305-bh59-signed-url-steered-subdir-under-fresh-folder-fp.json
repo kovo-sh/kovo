@@ -1,0 +1,81 @@
+{
+  "id": "r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-steered-subdir-under-fresh-folder",
+  "description": "R3-05 review near-miss pin for BH59. The presign endpoint writes every upload under a fresh random folder (a default 21-char nanoid). Its sanitizer drops only the leading traversal construct and keeps the rest of the directory in the input. The probe names a directory, so its mint lands in uploads/<new id>/<named dir>/escape.png. The directory the probe named is in the key, but deeper, inside the server's per-request folder, not in place of a control segment. Matching in place must keep this in-prefix. A check that treats any probe-named segment missing from the control key as an escape would confirm it. Main confirmed it because it read the new folder literally.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Probe-named subdirectory kept under a fresh per-request folder is not a prefix escape",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "r305_bh59_sd_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/V1StGXR8_Z5jdHi6B-myT/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=93880f57f21ae59f192a965aa18fb540e068ff2abbec26cd22cac3714500aada\"}"
+    },
+    {
+      "id": "r305_bh59_sd_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../config/escape.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/Uakgb_J5m9g-0JDMbcJqL/config/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=0ecc3bd72a05ada19b8ddfbe23ac7fbc93a301172a3799bdcfcac90498171593\"}"
+    }
+  ]
+}

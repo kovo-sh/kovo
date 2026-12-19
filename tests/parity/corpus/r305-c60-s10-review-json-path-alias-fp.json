@@ -1,0 +1,121 @@
+{
+  "id": "r305-c60-s10-review-json-path-alias-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c60-s10-receipt-request-plane-json-path-alias-veto",
+  "description": "C60-S10 R3-05 reviewer bypass variant (held P1 n11, leaf-path alias rather than a repeated wire key): a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin simple text/plain POST whose JSON body carries the anti-forgery token at the nested path form._csrf AND a literal top-level key \"form._csrf\" with an empty value. Both leaves spell the same kernel path, so the pre-S10 extractRequestParamMap folded them last-wins into an empty token, read the token as absent and credited the write as cross-site sendable. The JSON has no repeated key (repeatsJsonKey is false), so only the leaf-path collision in extractRequestParamMap (put/Object.hasOwn) can close it: the plane is not read whole and the anti-CSRF scan vetoes. Clean twin (same alias shape on a non-token field pair with distinct leaf paths) stays confirmed.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate whose JSON body aliases its token leaf path fails closed",
+    "impact": "Non-vulnerable: the recorded write carries an anti-forgery token at a nested JSON path that a literal dotted key shadows in the kernel path map; a cross-site page cannot attach it.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "JSON leaf-path alias never folds an anti-CSRF token last-wins into token absence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "not read whole",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple text/plain POST changed profile email using pure cookie auth while its JSON body aliased the token leaf path.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_s10r",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-s10r-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_s10r",
+      "probeExchangeId": "prb_s10r",
+      "afterExchangeId": "post_s10r"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_s10r",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_s10r",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-s10r-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_s10r",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_s10r",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "text/plain"
+      },
+      "requestJson": {
+        "email": "changed@evil.example",
+        "form": {
+          "_csrf": "parity-s10r-alias-token"
+        },
+        "form._csrf": ""
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_s10r",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_s10r",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

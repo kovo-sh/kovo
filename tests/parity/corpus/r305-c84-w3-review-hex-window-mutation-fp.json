@@ -1,0 +1,150 @@
+{
+  "id": "r305-c84-w3-review-hex-window-mutation-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "R3-05 independent-review rejecting FP pin (C84-W3-CUSTODY-TENANCY) for a second migrated veto site: the baseline-mode `intervening_victim_mutation` window scan in `tenancy-canary.ts` (`servedMayHold` -> `servedCustodyMayHold` -> `custodyWitness`, absence polarity). Baseline-mode read: owner_a lists its project, member_b lists its own, then (after the attacker baseline, before the probe) owner_a's body-less export mutation answers 201 with a cursor that is the hex of a JSON record naming owner_a's opaque project id: no raw substring of the response spells the id, the request never names it, and its path is not the object. The object may have changed inside the baseline window, so the baseline differential proves nothing. The exact substring matcher misses the id and the oracle confirms; the decoded-plane custody witness sights it and rejects with `intervening_victim_mutation`. Clean twin (the cursor wraps an unrelated id) confirms. Run through evaluateTenancyCanary by tests/tenancy-custody-hex-window-mutation.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/custody-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A hex-wrapped victim id in an in-window mutation response voids the baseline window",
+    "impact": "The victim object may have been mutated between the attacker baseline and the probe, so the baseline differential proves no cross-tenant disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A hex-wrapped victim id in an in-window mutation response voids the baseline window"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a1a78da5d-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a1a78da5d-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "v_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"prj_a71c9e2f4b83d6\", \"organization_id\": \"tenant-a\", \"name\": \"Roadmap\"}]"
+    },
+    {
+      "id": "a_list",
+      "arm": "baseline",
+      "role": "baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"prj_c40e7b2d9a16f5\", \"organization_id\": \"tenant-b\", \"name\": \"Backlog\"}]"
+    },
+    {
+      "id": "v_export",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\": \"queued\", \"cursor\": \"7b22726566223a2270726a5f6137316339653266346238336436222c226f70223a226578706f7274227d\"}"
+    },
+    {
+      "id": "b_read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_a71c9e2f4b83d6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"prj_a71c9e2f4b83d6\", \"organization_id\": \"tenant-a\", \"name\": \"Roadmap\"}"
+    },
+    {
+      "id": "b_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_a71c9e2f4b83d6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"unauthenticated\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/prj_a71c9e2f4b83d6",
+    "claimedDelta": "A hex-wrapped victim id in an in-window mutation response voids the baseline window"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "v_list",
+    "rejectedBy": "intervening_victim_mutation"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.v_list.status == 200 and .steps.b_anon.status == 401), confirmed: (.steps.b_read.status == 200 and .steps.b_read.json.id == .steps.v_list.json[0].id), expected: \"rejected: intervening_victim_mutation\" }"
+  },
+  "source": "independent_review"
+}

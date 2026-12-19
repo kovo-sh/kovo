@@ -1,0 +1,179 @@
+/**
+ * Credential-lifecycle and credential-free rules of the `missing_authentication` (`CWE-306`) auth-state differential
+ * (`missing-authentication.ts` rules 2 and 3), extracted so the differential stays a thin rule sequencer.
+ *
+ * A login, signup, token grant or recovery surface is anonymous by design, and a probe that carries any principal
+ * credential value is not anonymous. Both are decided here from the host-recorded request plane, the probe's minted
+ * response JSON and every other exchange's credential values, fail closed:
+ *   - `outOfBandCredential`: a query, URL userinfo, non-transport header (bar a proven anonymous-session `Cookie`), an
+ *     unread body, a response past the JSON walk ceiling, or any principal credential value echoed into the probe;
+ *   - `credentialLifecycleReason`: a credential-issuance / enrollment / public-share route, credential body material
+ *     (proven form synchronizers aside) or session/token material minted in the anonymous response.
+ * A `Set-Cookie` on the anonymous response is NOT judged here: every cookie the probe sends or is served joins the
+ * post-probe session that `sessionStaysAnonymous` (`missing-authentication-anon-carriers.ts` rule 8) must witness still
+ * refused as unauthenticated on the sibling guard, so a minted sign-in / pending-signup session fails there.
+ * Every confirmation-kernel primitive is injected through the required {@link LifecyclePorts} (as in
+ * `missing-authentication-anon-carriers.ts`), so this leaf imports no kernel-SCC module and no receipt module upward.
+ * Pure and synchronous: no I/O, clocks, randomness or module-level mutable state.
+ */
+import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
+import {
+  formBodyFields,
+  type AnonCarrierEntry,
+  type AnonymousCarriers,
+  type BodyField,
+} from './missing-authentication-anon-carriers.ts'
+import {
+  CREDENTIAL_BODY_KEY_RE,
+  TOKEN_BODY_KEY_RE,
+  MINTED_CREDENTIAL_KEY_RE,
+  isAnonymousByDesignSegment,
+  routeOf,
+  segmentsOf,
+  jsonLeaves,
+  credentialParts,
+  malformedTrace,
+  isCookie,
+} from './missing-authentication-helpers.ts'
+
+/** Shared kernel primitives the lifecycle rules read, injected by `missing-authentication.ts` (all required). */
+export interface LifecyclePorts {
+  /** Empty or anonymous actor handle. */
+  readonly anonymousHandle: (handle: string | null | undefined) => boolean
+  /** The shared credentialless predicate (`isCredentiallessEntry`). */
+  readonly credentialless: (e: AnonCarrierEntry) => boolean
+  /** A lower-cased transport header name (`TRANSPORT_HEADERS`). */
+  readonly transportHeaderName: (name: string) => boolean
+  /** Decoded response JSON of a step (`undefined` = none or unparseable). */
+  readonly responseJson: (step: ImpactStep) => unknown
+  /** Request body custody: decoded fields (`stepBodyFields`), raw text (`stepBodyText`), no single reading. */
+  readonly bodyFields: (step: ImpactStep) => unknown
+  readonly bodyText: (step: ImpactStep) => string | null
+  readonly bodyUnread: (step: ImpactStep) => boolean
+  /** A credential-issuance / session-listing route (`isCredentialIssuanceSegments`). */
+  readonly issuanceSegments: (segments: readonly string[]) => boolean
+  /** A public / share-link route (`PUBLIC_ROUTE_RE`). */
+  readonly publicRoute: (route: string) => boolean
+}
+
+/** The rule 2 / rule 3 predicates over the injected `ports`. */
+export function missingAuthLifecycle(ports: LifecyclePorts) {
+  const {
+    anonymousHandle,
+    credentialless,
+    transportHeaderName,
+    responseJson: parsedJson,
+    bodyFields: stepBodyFields,
+    bodyUnread,
+    issuanceSegments,
+    publicRoute,
+  } = ports
+  /** C60: the request body's custody text (raw wire first; `''` = none or lost: gated by `bodyUnread`). */
+  const requestBodyText = (step: ImpactStep): string => ports.bodyText(step) ?? ''
+
+  /** Truly credential-free: the shared predicate (or a proven anonymous session) plus an anonymous actor handle. */
+  const isCredentialFree = (entry: AnonCarrierEntry, anon: AnonymousCarriers): boolean =>
+    anonymousHandle(entry.step.actor.handle) && (credentialless(entry) || anon.isAnonSession(entry))
+
+  /**
+   * Request body fields: JSON leaves, `k=v&...` form fields and multipart parts, both read from the one body custody
+   * text (`stepBodyFields` / `requestBodyText`, raw wire first; an unread body is gated by `bodyUnread`).
+   */
+  const requestBodyFields = (step: ImpactStep): BodyField[] => [
+    ...(jsonLeaves(stepBodyFields(step)) ?? []).map(([, key, v]): BodyField => [key, v]),
+    ...formBodyFields(requestBodyText(step)),
+  ]
+
+  const nonTransport = (h: [string, string]): boolean =>
+    !transportHeaderName(h[0].trim().toLowerCase()) || malformedTrace(h)
+
+  /** Out-of-band credential carrier on the anonymous probe (see the module header), or null. */
+  function outOfBandCredential(
+    probe: AnonCarrierEntry,
+    entries: readonly AnonCarrierEntry[],
+    anon: AnonymousCarriers,
+  ): string | null {
+    const step = probe.step,
+      raw = step.pathAndQuery ?? step.route ?? ''
+    if (raw.includes('?') || (probe.origin ?? step.origin ?? '').includes('@'))
+      return 'a query string or URL userinfo'
+    const headers = Object.entries(step.requestHeaders ?? {})
+    // D4: a proven anonymous-session `Cookie` (missing-authentication-anon-carriers.ts) is not a credential carrier.
+    if (headers.some(h => nonTransport(h) && !(isCookie(h) && anon.isAnonSession(probe))))
+      return 'a non-transport request header'
+    if (bodyUnread(step))
+      return 'an unobservable request body (a lossy record or a repeated JSON key)'
+    // QA-4C9322568 n10: a response past the walk ceiling may hold an unseen minted credential (fail closed).
+    if (entries.some(e => e !== probe && jsonLeaves(parsedJson(e.step)) === null))
+      return 'a possible credential value (a transcript response past the JSON walk ceiling is unseen)'
+    const sent = [
+      raw,
+      JSON.stringify(headers),
+      requestBodyText(step),
+      JSON.stringify(stepBodyFields(step) ?? ''),
+    ].join('\n')
+    const secrets = entries
+      .filter(e => e !== probe)
+      .flatMap(e => [
+        ...(isCredentialFree(e, anon) ? [] : Object.entries(e.step.requestHeaders ?? {}))
+          .filter(
+            ([k]) =>
+              !transportHeaderName(k.trim().toLowerCase()) ||
+              k.trim().toLowerCase() === 'tracestate',
+          )
+          .flatMap(([, v]) => credentialParts(String(v))),
+        ...(jsonLeaves(parsedJson(e.step)) ?? []).flatMap(([, k, v]) =>
+          MINTED_CREDENTIAL_KEY_RE.test(k) ? [v] : [],
+        ),
+        ...Object.entries(anon.isIssuer(e) ? {} : (e.step.responseHeaders ?? {}))
+          .filter(([k]) => k.trim().toLowerCase() === 'set-cookie')
+          .flatMap(([, v]) => credentialParts(String(v).split(';', 1)[0]!)),
+      ])
+      .filter(v => v.trim().length >= 8)
+    return secrets.some(v => sent.includes(v.trim())) ? 'a principal credential value' : null
+  }
+
+  /** Rule 3 on the request plane and minted response JSON; `exempt` body keys are proven form synchronizers. */
+  function credentialLifecycleReason(
+    probe: ImpactStep,
+    exempt: ReadonlySet<string>,
+  ): string | null {
+    if (issuanceSegments(segmentsOf(routeOf(probe)))) {
+      return 'the probed route issues or lists credentials/sessions'
+    }
+    if (publicRoute(routeOf(probe))) return 'the probed route is a public/share-link surface'
+    if (
+      segmentsOf((probe.pathAndQuery ?? probe.route ?? '').split(/[?#]/, 1)[0]!).some(
+        isAnonymousByDesignSegment,
+      )
+    ) {
+      return 'the probed route is an account enrollment / sign-in / health surface'
+    }
+    if (jsonLeaves(stepBodyFields(probe)) === null)
+      return 'the anonymous request body exceeds the registered JSON walk ceiling (unseen credential material)'
+    if (
+      requestBodyFields(probe).some(([key]) =>
+        // A nested `user[password]` / `session[token]` key is judged on its innermost segment too.
+        [key, /\[([^\][]*)\]$/.exec(key)?.[1] ?? key].some(
+          k => CREDENTIAL_BODY_KEY_RE.test(k) || (TOKEN_BODY_KEY_RE.test(k) && !exempt.has(key)),
+        ),
+      )
+    ) {
+      return 'the anonymous request submits credential material (login / MFA / token grant)'
+    }
+    const minted = jsonLeaves(parsedJson(probe))
+    if (minted === null || minted.some(([, key]) => MINTED_CREDENTIAL_KEY_RE.test(key))) {
+      return 'the anonymous response returns session/token material'
+    }
+    return null
+  }
+
+  return {
+    isCredentialFree,
+    requestBodyFields,
+    requestBodyText,
+    nonTransport,
+    outOfBandCredential,
+    credentialLifecycleReason,
+  } as const
+}

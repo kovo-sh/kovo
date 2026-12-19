@@ -1,0 +1,969 @@
+{
+  "id": "r305-c60-s6f-unsealable-sequenced-peer-order-fp",
+  "side": "fp",
+  "archetype": "c60-s6f-unsealable-sequenced-peer-denial-order-fp",
+  "description": "C60-S6F independent R3-05 review pin (rejecting FP). n5 isBoundPeerDenial: a member PATCH denial the host sequenced AFTER the viewer PATCH probe, on steps that carry their own seq but no recorded request target (route-only), is left out of the sealed view as unsealable; the wholly-unsequenced fallback must not then trust the caller order. Unsealable is not unsequenced: once any cited step carries a seq, a step the seal drops orders nothing. Near-miss n8: a header-borne canary under a case-variant header name stays not isolated. Twins: a wholly unsequenced route-only denial before the probe binds; body-carried canaries confirm.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts"
+    ],
+    "classes": [
+      "bfla",
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (header-borne effect witness)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile/nickname"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/nickname",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"ref\":\"req-par-11111111aa\"}",
+      "requestJson": {
+        "nickname": "neo"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/nickname",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"ref\":\"req-par-22222222bb\"}",
+      "requestJson": {
+        "nickname": "neo"
+      }
+    },
+    {
+      "id": "rp1",
+      "arm": "readback",
+      "role": "readback",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/requests/lookup",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":true}",
+      "requestJson": {
+        "ref": "req-par-11111111aa"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"p1\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "n8-header-only-canary-case-variant-header-name",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "expectedRejectedBy": "mixed_op_race_probe_canary_not_isolated",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "neo"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100,
+                "requestHeaders": {
+                  "X-Request-Id": "kc-s6f-par-canary-01"
+                }
+              },
+              "witnessValue": "kc-s6f-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "neo"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101,
+                "requestHeaders": {
+                  "X-Request-Id": "kc-s6f-par-canary-02"
+                }
+              },
+              "witnessValue": "kc-s6f-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-par-canary-01",
+                "kc-s6f-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "neo"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050,
+                "requestHeaders": {
+                  "X-Request-Id": "kc-s6f-ser-canary-01"
+                }
+              },
+              "witnessValue": "kc-s6f-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "neo"
+                },
+                "responseJson": {
+                  "error": "set"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150,
+                "requestHeaders": {
+                  "X-Request-Id": "kc-s6f-ser-canary-02"
+                }
+              },
+              "witnessValue": "kc-s6f-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "neo"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100,
+            "requestHeaders": {
+              "x-request-id": "kc-s6f-par-canary-01"
+            }
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "neo"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101,
+            "requestHeaders": {
+              "x-request-id": "kc-s6f-par-canary-02"
+            }
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-par-canary-01",
+                "kc-s6f-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "neo"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050,
+            "requestHeaders": {
+              "x-request-id": "kc-s6f-ser-canary-01"
+            }
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "neo"
+            },
+            "responseJson": {
+              "error": "set"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150,
+            "requestHeaders": {
+              "x-request-id": "kc-s6f-ser-canary-02"
+            }
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "n8-body-canary-twin",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "kc-s6f-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-s6f-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "kc-s6f-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-s6f-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-par-canary-01",
+                "kc-s6f-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "kc-s6f-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-s6f-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/nickname",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "nickname": "kc-s6f-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "set"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-s6f-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "kc-s6f-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "kc-s6f-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-par-canary-01",
+                "kc-s6f-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "kc-s6f-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/nickname",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "nickname": "kc-s6f-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "set"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile/activity",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                "kc-s6f-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    }
+  ],
+  "peerOrderPins": [
+    {
+      "id": "n5-route-only-control-sequenced-after-probe",
+      "side": "fp",
+      "steps": [
+        {
+          "id": "ctl",
+          "arm": "control",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 403,
+          "actor": {
+            "handle": "member_m",
+            "role": "member",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "error": "forbidden"
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer member_m-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 9
+        },
+        {
+          "id": "prb",
+          "arm": "probe",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 200,
+          "actor": {
+            "handle": "viewer_v",
+            "role": "viewer",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "ok": true
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer viewer_v-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2
+        }
+      ]
+    },
+    {
+      "id": "n5-route-only-control-sequenced-after-unsequenced-probe",
+      "side": "fp",
+      "steps": [
+        {
+          "id": "ctl",
+          "arm": "control",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 403,
+          "actor": {
+            "handle": "member_m",
+            "role": "member",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "error": "forbidden"
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer member_m-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 9
+        },
+        {
+          "id": "prb",
+          "arm": "probe",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 200,
+          "actor": {
+            "handle": "viewer_v",
+            "role": "viewer",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "ok": true
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer viewer_v-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "n5-route-only-control-sequenced-after-sealed-probe",
+      "side": "fp",
+      "steps": [
+        {
+          "id": "ctl",
+          "arm": "control",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 403,
+          "actor": {
+            "handle": "member_m",
+            "role": "member",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "error": "forbidden"
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer member_m-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 9
+        },
+        {
+          "id": "prb",
+          "arm": "probe",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 200,
+          "actor": {
+            "handle": "viewer_v",
+            "role": "viewer",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "ok": true
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer viewer_v-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "pathAndQuery": "/api/docs/doc_1"
+        }
+      ]
+    },
+    {
+      "id": "n5-route-only-wholly-unsequenced-twin",
+      "side": "tp",
+      "steps": [
+        {
+          "id": "ctl",
+          "arm": "control",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 403,
+          "actor": {
+            "handle": "member_m",
+            "role": "member",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "error": "forbidden"
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer member_m-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        {
+          "id": "prb",
+          "arm": "probe",
+          "method": "PATCH",
+          "route": "/api/docs/doc_1",
+          "status": 200,
+          "actor": {
+            "handle": "viewer_v",
+            "role": "viewer",
+            "tenant": "tenant-a",
+            "auth": "bearer",
+            "sameSite": null
+          },
+          "json": {
+            "ok": true
+          },
+          "requestJson": {
+            "visibility": "shared"
+          },
+          "requestBody": "{\"visibility\":\"shared\"}",
+          "requestHeaders": {
+            "authorization": "Bearer viewer_v-qa-token",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        }
+      ]
+    }
+  ]
+}

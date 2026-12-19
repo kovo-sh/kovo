@@ -1,0 +1,10 @@
+{
+  "defect": "identity-header-bypass",
+  "shard": "authz",
+  "status": {
+    "bucket": "oracle_disagreement",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:oracle_disagreement",
+  "wire": "Q11=404-mask,Q15=cookie+csrf-double-submit"
+}

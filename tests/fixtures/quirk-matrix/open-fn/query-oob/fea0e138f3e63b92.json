@@ -1,0 +1,10 @@
+{
+  "defect": "sqli-boolean",
+  "shard": "query-oob",
+  "status": {
+    "bucket": "baseline_error",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:baseline_error",
+  "wire": "Q13=compound,Q14=gzip,Q19=503-retry-after"
+}

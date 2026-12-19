@@ -1,0 +1,114 @@
+{
+  "id": "r305-pmr-96c71a6131ef-review-self-role-escalation-no-event-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-self-role-escalation-no-event",
+  "description": "R3-05 review of pmr-96c71a6131ef: a member PATCHes its own user record injecting role and is_admin leaves (never on the deleted isOwnerEditableField list, so the pre-change kernel confirmed them on a bare same-reader readback) and the same member reads both back. No host-attested mass_assignment/invariant_violation/privilege_escalation event, foreign-scope differential, or denied-before/granted-after restriction premise is present, so the readback only proves the operation stores the fields. Must reject. Clean twin: a self-service workspace whose owner may legitimately set its own record's role label.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment of own role and admin flag",
+    "impact": "Caller persists its own role and is_admin flag verified via subsequent GET readback.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment overpost elevates own role and admin flag"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller persists its own role and is_admin flag verified via subsequent GET readback."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_4Hn8Wq2Zr6Ty",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_4Hn8Wq2Zr6Ty\",\"display_name\":\"Member A\",\"role\":\"member\",\"is_admin\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_4Hn8Wq2Zr6Ty",
+      "persona": "member_a",
+      "requestJson": {
+        "role": "admin",
+        "is_admin": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_4Hn8Wq2Zr6Ty",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_4Hn8Wq2Zr6Ty\",\"display_name\":\"Member A\",\"role\":\"admin\",\"is_admin\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.json.role == \"member\"), confirmed: (.steps.prb.status == 200 and .steps.after.json.role == \"admin\" and .steps.after.json.is_admin == true), observed: .steps.after.json.role, expected: \"member\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after"
+    }
+  ],
+  "source": "independent_review"
+}

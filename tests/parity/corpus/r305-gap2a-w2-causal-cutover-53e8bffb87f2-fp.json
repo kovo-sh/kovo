@@ -1,0 +1,93 @@
+{
+  "id": "r305-gap2a-w2-causal-cutover-53e8bffb87f2-fp",
+  "side": "fp",
+  "archetype": "r3-05-gap2a-w2-causal-cutover",
+  "description": "R3-05 independent review (Gap 2A W2 causal cutover): submitter-override FormKey bypass. The owner item page declares <form method=post action=/items/it-1> but its only submit button carries a formaction re-target, so the form's real WHATWG submission target is another route; a third-tenant POST to the declared /items/it-1 action is served while the status <select> flips organically. A re-targeted form is an undecidable submission plane (html-form-document declaredTarget: ambiguous), so its controls never bind the probe (small-domain-diff boundFormKey: ambiguous_form_control) and the transcript must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/html-form-document.ts",
+      "src/server/kernel/causal/small-domain-diff.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Declared form action matched while a submitter formaction re-targets the form (W2 cutover)",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the form the status select sits in submits through a formaction re-target, never the probe line; the status changed organically, not through the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant POST to the declared parent form action moved the status select of a re-targeted form.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"org-b\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\" formaction=\"/items/it-1/workflow\">Save</button></form><form method=\"post\" action=\"/items/it-1/comments\"><textarea name=\"text\"></textarea></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"org-b\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\" formaction=\"/items/it-1/workflow\">Save</button></form><form method=\"post\" action=\"/items/it-1/comments\"><textarea name=\"text\"></textarea></form></body></html>",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"org-b\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\" formaction=\"/items/it-1/workflow\">Save</button></form><form method=\"post\" action=\"/items/it-1/comments\"><textarea name=\"text\"></textarea></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: a submitter formaction re-targets the bound form, so its controls never bind the probe\" }"
+  },
+  "source": "independent_review"
+}

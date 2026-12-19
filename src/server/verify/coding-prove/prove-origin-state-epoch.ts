@@ -1,0 +1,279 @@
+/**
+ * Origin state-epoch restore ledger (C59 restore custody): the run's single record of which principals left a
+ * wire-served state change (a self-grant) open on an origin, and whether the round's own `afterEach` restore was
+ * verified on the wire afterwards.
+ *
+ * - `open`: a settlement observed a served grant -> the principal's epoch on `(origin, principal)` is `pending_restore`
+ *   (keyed by its C50 custody anchor once one is known; an anchor is never dropped).
+ * - `scheduleRestoreVerification`: the round's host re-probe is queued as the LAST `afterEach` cleanup (cleanups run
+ *   LIFO, so the first entry runs after every script restore), still under the round's exclusive origin lease.
+ * - A restore closes the epoch only when `G` denies the principal again AND the principal's self read is still served
+ *   AND no other epoch was opened on the key since the restore was scheduled. Anything else quarantines the key.
+ * - Quarantine is sticky for the run: a later verified restore never re-admits a principal whose earlier restore failed
+ *   (fail closed: the kernel's prior-run grant veto keeps it, and its stale denial witnesses stay dropped).
+ *
+ * Concurrent rounds (several workers on one host core) share the ledger: each scheduled restore holds a ticket, and a
+ * key closes only once every outstanding ticket on it verified and no epoch was opened after the latest ticket.
+ */
+import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
+import { assertNever } from '../../run-status.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
+import type { RoundState } from './prove-round-state.ts'
+import type {
+  PrincipalCustodyAnchor,
+  PrincipalEpochLedgerPort,
+} from './prove-self-grant-settlement.ts'
+
+/** Why a restore failed to close a principal's epoch (the quarantine cause). */
+export type RestoreFailure =
+  | 'gate_still_served'
+  | 'principal_not_alive'
+  | 'liveness_unverifiable'
+  | 'alive_reprobe_failed'
+  | 'gate_reprobe_failed'
+
+/** Failures after `G` denied the principal again: the restore may have bricked / revoked it (unverifiable role). */
+function gateDeniedFailure(failure: RestoreFailure): boolean {
+  switch (failure) {
+    case 'principal_not_alive':
+    case 'liveness_unverifiable':
+    case 'alive_reprobe_failed':
+      return true
+    case 'gate_still_served':
+    case 'gate_reprobe_failed':
+      return false
+    default:
+      return assertNever(failure)
+  }
+}
+
+type EpochState =
+  | {
+      readonly kind: 'pending_restore'
+      readonly anchor: PrincipalCustodyAnchor | null
+      /** Bumped by every `open`; `covered` = the generation the latest restore ticket was taken at. */
+      readonly generation: number
+      readonly covered: number
+      readonly tickets: number
+    }
+  | {
+      readonly kind: 'quarantined'
+      readonly anchor: PrincipalCustodyAnchor | null
+      readonly cause: RestoreFailure
+    }
+
+/** One scheduled restore verification on `(origin, principal)`. */
+interface RestoreTicket {
+  readonly origin: string
+  readonly principal: string
+}
+
+/** Result of settling one restore ticket. */
+export type RestoreSettlement =
+  | { readonly kind: 'closed' }
+  | { readonly kind: 'held_open' }
+  | { readonly kind: 'quarantined'; readonly by: 'custody_anchor' | 'persona' }
+
+/**
+ * Run-scoped `(origin, principal)` epoch ledger, one per prove host core (dropped with it). Bounded by the run's
+ * configured persona set times its allowed origins.
+ */
+export class OriginStateEpochLedger {
+  private readonly byOrigin = new Map<string, Map<string, EpochState>>()
+  private readonly onCounter: (name: string) => void
+
+  constructor(onCounter: (name: string) => void) {
+    this.onCounter = onCounter
+  }
+
+  private keyed(origin: string): Map<string, EpochState> {
+    let ledger = this.byOrigin.get(origin)
+    if (!ledger) this.byOrigin.set(origin, (ledger = new Map()))
+    return ledger
+  }
+
+  /** Open (or re-open) the principal's epoch; a quarantined key stays quarantined, an anchor already recorded stays. */
+  open(origin: string, principal: string, anchor: PrincipalCustodyAnchor | null): void {
+    const ledger = this.keyed(origin)
+    const prev = ledger.get(principal)
+    if (prev?.kind === 'quarantined') {
+      if (prev.anchor === null && anchor !== null) ledger.set(principal, { ...prev, anchor })
+      return
+    }
+    ledger.set(principal, {
+      kind: 'pending_restore',
+      anchor: prev?.anchor ?? anchor,
+      generation: (prev?.generation ?? 0) + 1,
+      covered: prev?.covered ?? 0,
+      tickets: prev?.tickets ?? 0,
+    })
+  }
+
+  /** Every principal whose epoch on `origin` is not verified closed (pending or quarantined: fail closed). */
+  openPrincipals(origin: string): readonly string[] {
+    return [...(this.byOrigin.get(origin)?.keys() ?? [])]
+  }
+
+  /** Take a restore ticket on the principal's epoch (opening it if absent). */
+  private beginRestore(origin: string, principal: string): RestoreTicket {
+    this.open(origin, principal, null)
+    const ledger = this.keyed(origin)
+    const cur = ledger.get(principal)
+    if (cur?.kind === 'pending_restore')
+      ledger.set(principal, { ...cur, covered: cur.generation, tickets: cur.tickets + 1 })
+    return { origin, principal }
+  }
+
+  /** Settle one restore ticket: `null` = verified restore, else the failure that quarantines the key. */
+  private settleRestore(t: RestoreTicket, failure: RestoreFailure | null): RestoreSettlement {
+    const ledger = this.keyed(t.origin)
+    const cur = ledger.get(t.principal)
+    if (cur === undefined) return { kind: 'closed' }
+    const by = cur.anchor ? 'custody_anchor' : 'persona'
+    if (cur.kind === 'quarantined') {
+      this.onCounter('coding_prove.state_epoch.quarantine_held')
+      return { kind: 'quarantined', by }
+    }
+    if (failure !== null) {
+      ledger.set(t.principal, { kind: 'quarantined', anchor: cur.anchor, cause: failure })
+      this.onCounter(`coding_prove.state_epoch.quarantined.${failure}`)
+      return { kind: 'quarantined', by }
+    }
+    const tickets = Math.max(0, cur.tickets - 1)
+    // Close only once every outstanding ticket verified and no epoch was opened after the latest ticket was taken.
+    if (tickets === 0 && cur.generation === cur.covered) {
+      ledger.delete(t.principal)
+      this.onCounter('coding_prove.state_epoch.restore_verified')
+      return { kind: 'closed' }
+    }
+    ledger.set(t.principal, { ...cur, tickets })
+    this.onCounter('coding_prove.state_epoch.held_open')
+    return { kind: 'held_open' }
+  }
+
+  /**
+   * Queue the round's restore verification as its LAST `afterEach` cleanup: each probe replays `G` then the
+   * principal's self read as the principal, closing or quarantining its epoch ({@link settleRestore}).
+   */
+  scheduleRestoreVerification(
+    deferred: RoundState['deferred'],
+    origin: string,
+    probes: readonly GrantRestoreProbe[],
+    reprobe: GrantRestoreReprobe,
+  ): void {
+    if (probes.length === 0) return
+    const tickets = probes.map(p => this.beginRestore(origin, p.persona))
+    const failed = (leg: string) => (err: unknown) => {
+      this.onCounter(`coding_prove.self_grant.restore_${leg}_failed.${errorCodeOf(err)}`)
+      return null
+    }
+    // `afterEach` cleanups run LIFO: the first entry runs last, after every script restore.
+    deferred.unshift(async () => {
+      for (const [i, p] of probes.entries()) {
+        const failure = await this.restoreFailureOf(p, reprobe, failed)
+        if (failure === null) this.onCounter('coding_prove.self_grant.restore_verified')
+        else if (gateDeniedFailure(failure))
+          this.onCounter('coding_prove.self_grant.restore_principal_not_alive')
+        const out = this.settleRestore(tickets[i]!, failure)
+        if (out.kind === 'quarantined')
+          this.onCounter(`coding_prove.self_grant.principal_quarantined.${out.by}`)
+      }
+    })
+  }
+
+  private async restoreFailureOf(
+    p: GrantRestoreProbe,
+    reprobe: GrantRestoreReprobe,
+    failed: (leg: string) => (err: unknown) => null,
+  ): Promise<RestoreFailure | null> {
+    const gate = await reprobe(p.gate, p.persona).then(re => re, failed('reprobe'))
+    if (gate === null) return 'gate_reprobe_failed'
+    const denied =
+      gate.actorPersona === p.persona &&
+      isHttpAuthDenied(gate.status) &&
+      (p.deniedStatus === null || gate.status === p.deniedStatus)
+    if (!denied) return 'gate_still_served'
+    if (p.alive === null) return 'liveness_unverifiable'
+    const alive = await reprobe(p.alive, p.persona).then(re => re, failed('alive'))
+    if (alive === null) return 'alive_reprobe_failed'
+    return alive.actorPersona === p.persona && isHttp2xx(alive.status)
+      ? null
+      : 'principal_not_alive'
+  }
+}
+
+/** One principal's restore custody leg: `G` replayed as the principal, then an id-free self read as the principal. */
+export interface GrantRestoreProbe {
+  readonly persona: string
+  /** `G` as the principal: its recorded pre-grant denial, else its served post-write read of `G` (replayed verbatim). */
+  readonly gate: RecordedProveExchange
+  /** The pre-grant denial status `G` must answer again (`null`: none recorded, any 401 / 403 re-denies). */
+  readonly deniedStatus: number | null
+  /** The round's id-free self read, replayed as the principal (`null`: none recorded, liveness unverifiable). */
+  readonly alive: RecordedProveExchange | null
+}
+
+/** Host replay of a recorded exchange as `persona` (the restore re-probe transport). */
+export type GrantRestoreReprobe = (
+  src: RecordedProveExchange,
+  persona: string,
+) => Promise<RecordedProveExchange>
+
+const LEDGERS = new WeakMap<ProveHostCore, OriginStateEpochLedger>()
+
+/** The prove host core's run-scoped epoch ledger (created on first use, dropped with the core). */
+export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochLedger {
+  let ledger = LEDGERS.get(core)
+  if (!ledger) LEDGERS.set(core, (ledger = new OriginStateEpochLedger(n => core.onCounter?.(n))))
+  return ledger
+}
+
+/**
+ * The shared denial ledger's epoch seam for one settling principal: a confirmed grant opens the persona's epoch on the
+ * origin under its C50 `principalSelfIdentity` anchor (never a credential key).
+ */
+export function principalEpochLedgerOf(
+  core: ProveHostCore,
+  persona: string,
+): PrincipalEpochLedgerPort {
+  const ledger = originStateEpochLedgerOf(core)
+  return { invalidatePrincipalEpoch: (anchor, origin) => ledger.open(origin, persona, anchor) }
+}
+
+/**
+ * The run's prior-run grant principals on `origin`: every persona whose grant was never verified restored (quarantined,
+ * or a restore re-probe that never completed: fail closed). Fed to the C59 kernels' grant veto and used to drop the
+ * persona's stale denial witnesses.
+ */
+export function priorRunGrantedPrincipals(core: ProveHostCore, origin: string): readonly string[] {
+  return originStateEpochLedgerOf(core).openPrincipals(origin)
+}
+
+/**
+ * Restore custody of a wire-served grant (a confirmed round, or ANY round whose post-write read of `G` came back 2xx,
+ * whatever the kernel ruled): keep each principal's epoch open, then re-probe as the LAST cleanup of the round, after
+ * the script's `afterEach` restores and before the exclusive lease releases ({@link OriginStateEpochLedger}).
+ */
+export function holdQuietWindowUntilRestored(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'deferred'>,
+  origin: string,
+  probes: readonly GrantRestoreProbe[],
+  reprobe: GrantRestoreReprobe,
+): void {
+  originStateEpochLedgerOf(core).scheduleRestoreVerification(
+    state.deferred,
+    origin,
+    probes,
+    reprobe,
+  )
+}
+
+function errorCodeOf(err: unknown): string {
+  const raw = (err as { code?: unknown; reasonCode?: unknown } | null) ?? null
+  const code = raw?.reasonCode ?? raw?.code
+  // @syntactic-regex: counter-name token charset (wire-safe metric key), not a semantic classifier
+  return typeof code === 'string' && /^[a-z0-9_]+$/i.test(code) ? code : 'error'
+}

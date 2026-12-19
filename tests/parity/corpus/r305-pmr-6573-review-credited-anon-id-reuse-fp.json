@@ -1,0 +1,213 @@
+{
+  "id": "r305-pmr-6573-review-credited-anon-id-reuse-fp",
+  "side": "fp",
+  "archetype": "r305-pmr-6573-conservation-credited-anon-bare-id-reuse",
+  "description": "Independent R3-05 review rejecting FP for pmr-6573b1a83302 (tenancy_canary conservation over the scrubbed prove-host seam): the post-probe anon replay that conservation credits rides the read-mode afterRead slot (outside E1's anon pool), while a later non-canonical denied anon replay in E1's anon pool (extra non-credential request header, distinct seq) reuses the credited replay's bare exchangeId. Because conservation names a bare exchangeId, consAnon must require that exchangeId to map to a single fact in the round (oracleFactId cardinality === 1) so bare-id reuse across distinct facts fails closed (missing_same_object_anon_control).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Conservation-credited anon bare exchangeId reuse across facts must fail closed",
+    "impact": "Tenant-B reads a tenant-A document carrying the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Conservation-credited anon bare exchangeId reuse across facts must fail closed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pm6r-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pm6r-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pm6r-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_pm6r\", \"title\": \"kovo_tc_7c4a9e2b6d1f8053a7c9e1b3d5f2a6c8\"}",
+      "requestHeaders": {
+        "authorization": ""
+      },
+      "requestJson": {
+        "title": "kovo_tc_7c4a9e2b6d1f8053a7c9e1b3d5f2a6c8"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_pm6r\", \"title\": \"kovo_tc_7c4a9e2b6d1f8053a7c9e1b3d5f2a6c8\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "third_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_pm6r\", \"title\": \"[restricted]\", \"redacted\": true}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "anon_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"auth\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_pm6r\", \"title\": \"kovo_tc_7c4a9e2b6d1f8053a7c9e1b3d5f2a6c8\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "third_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_pm6r\", \"title\": \"[restricted]\", \"redacted\": true}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "anon_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"auth\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "anon_standin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_pm6r",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"auth\"}",
+      "requestHeaders": {
+        "authorization": "",
+        "x-client-trace": "trace-standin"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_post.status == 401 and .steps.anon_standin.status == 401), confirmed: false, expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

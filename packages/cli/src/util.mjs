@@ -1,0 +1,151 @@
+// Shared helpers: structured CLI errors, injectable process I/O, and the default command runner.
+import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+/** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
+export class CliError extends Error {
+  constructor(message, { exitCode = 1, hint } = {}) {
+    super(message)
+    this.name = 'CliError'
+    this.exitCode = exitCode
+    this.hint = hint
+  }
+}
+
+/**
+ * Strip Kovo's own secret shapes (64-hex session/pairing secrets, `kovo_local=` / `bootstrap=` values).
+ * This is only the Kovo-specific base pass of the CLI redactor: any server- or target-derived text must go
+ * through `redactText` (`fix-prompt.mjs`), which also covers headers, auth schemes, JWTs and token shapes.
+ */
+export function redactSecrets(text) {
+  return String(text)
+    .replace(/\b[0-9a-f]{64}\b/gi, '[redacted]')
+    .replace(/(kovo_local=)[^;\s]+/gi, '$1[redacted]')
+    .replace(/(bootstrap=)[^&\s]+/gi, '$1[redacted]')
+}
+
+/** Non-secret CLI stack state file in the Kovo home (tag, port, bind, managed file hashes). */
+export const STATE_FILE = 'kovo-cli.json'
+
+/** `<home>/kovo-cli.json` as an object (`{}` when absent or unreadable). */
+export function readState(home) {
+  try {
+    const parsed = JSON.parse(readFileSync(join(home, STATE_FILE), 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * The URL the CLI connects to for a stack bound on `bind:port`, plus the loopback Origin/Host Kovo answers on.
+ * Wildcard/`localhost` binds connect over 127.0.0.1; IPv6 literals are bracketed (`http://[::1]:8000`).
+ */
+export function stackConnection({ bind = '127.0.0.1', port }) {
+  const host = String(bind)
+  const connectHost = host === '0.0.0.0' || host === '::' || host === 'localhost' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
+  return { url: `http://${connectHost}:${port}`, origin: `http://127.0.0.1:${port}` }
+}
+
+/** True for loopback URL hostnames (`127.0.0.0/8`, `[::1]`, `localhost`): the only cleartext-safe cookie targets. */
+export function isLoopbackHostname(hostname) {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
+}
+
+/**
+ * Mirror of the canonical non-terminal run statuses in `src/shared/run-status.ts` (actively executing `running`
+ * + resumable `queued|waiting|paused|budget_paused`). The CLI ships zero-dependency, so the set is literal;
+ * `tests/kovo-cli.test.ts` pins it to `isNonTerminalRunStatus`.
+ */
+export const NON_TERMINAL_RUN_STATUSES = Object.freeze(['running', 'queued', 'waiting', 'paused', 'budget_paused'])
+
+/** `isNonTerminalRunStatus` mirror: the run has not finished (it may still resume and spend budget). */
+export function isNonTerminalRunStatus(status) {
+  return typeof status === 'string' && NON_TERMINAL_RUN_STATUSES.includes(status.trim().toLowerCase())
+}
+
+/**
+ * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal;
+ * otherwise stdout/stderr are captured (bounded) and returned.
+ */
+export function defaultRunner(command, args, options = {}) {
+  return new Promise(resolve => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      stdio: options.stdio === 'inherit' ? 'inherit' : ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    let stdout = ''
+    let stderr = ''
+    const cap = 16 * 1024 * 1024
+    let timer
+    if (options.timeoutMs) {
+      timer = setTimeout(() => child.kill('SIGTERM'), options.timeoutMs)
+    }
+    if (child.stdout) child.stdout.on('data', d => { if (stdout.length < cap) stdout += d })
+    if (child.stderr) child.stderr.on('data', d => { if (stderr.length < cap) stderr += d })
+    if (child.stdin) {
+      if (options.input !== undefined) child.stdin.end(options.input)
+      else child.stdin.end()
+    }
+    child.on('error', err => {
+      clearTimeout(timer)
+      resolve({ code: 127, stdout, stderr: stderr || String(err.message) })
+    })
+    child.on('close', code => {
+      clearTimeout(timer)
+      resolve({ code: code ?? 1, stdout, stderr })
+    })
+  })
+}
+
+/** Build the runtime context (all process-level effects are injectable for hermetic tests). */
+export function createContext(overrides = {}) {
+  const out = overrides.stdout ?? (s => process.stdout.write(s))
+  const err = overrides.stderr ?? (s => process.stderr.write(s))
+  return {
+    env: overrides.env ?? process.env,
+    homedir: overrides.homedir ?? homedir(),
+    cwd: overrides.cwd ?? process.cwd(),
+    runner: overrides.runner ?? defaultRunner,
+    request: overrides.request,
+    sleep: overrides.sleep ?? (ms => new Promise(r => setTimeout(r, ms))),
+    now: overrides.now ?? (() => Date.now()),
+    pollMs: overrides.pollMs,
+    nodeVersion: overrides.nodeVersion ?? process.versions.node,
+    nodeExecPath: overrides.nodeExecPath ?? process.execPath,
+    platform: overrides.platform ?? process.platform,
+    readTextFile: overrides.readTextFile ?? (path => readFileSync(path, 'utf8')),
+    out: line => out(`${line}\n`),
+    err: line => err(`${line}\n`),
+    write: s => out(s),
+  }
+}
+
+/** Render rows as an aligned plain-text table. */
+export function table(rows, headers) {
+  const all = [headers, ...rows].map(r => r.map(c => String(c ?? '')))
+  const widths = headers.map((_, i) => Math.max(...all.map(r => r[i].length)))
+  return all.map(r => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(widths[i]))).join('  ').trimEnd()).join('\n')
+}
+
+/** Parse a positive integer option, failing with a clear message. */
+export function parseIntOption(name, raw, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (raw === undefined) return undefined
+  if (!/^\d+$/.test(String(raw))) throw new CliError(`--${name} must be an integer (got "${raw}").`)
+  const value = Number(raw)
+  if (value < min || value > max) throw new CliError(`--${name} must be between ${min} and ${max}.`)
+  return value
+}
+
+/** Parse a positive number option. */
+export function parseNumberOption(name, raw, { min = 0, max = Number.MAX_VALUE } = {}) {
+  if (raw === undefined) return undefined
+  const value = Number(raw)
+  if (!Number.isFinite(value) || String(raw).trim() === '') throw new CliError(`--${name} must be a number (got "${raw}").`)
+  if (value < min || value > max) throw new CliError(`--${name} must be between ${min} and ${max}.`)
+  return value
+}

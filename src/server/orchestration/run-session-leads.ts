@@ -1,0 +1,169 @@
+/**
+ * Tier 2 pre-close lead settlement, identical for BOTH turn sources.
+ *
+ *   during the run's `FindingSink` reports every committed Tier 1 confirmation into the session's
+ *          `ConfirmedOperationLedger` (`run-session.ts`); nothing else about leads happens mid-run.
+ *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
+ *          report is written) decodes the run's durable `kernel_input_snapshots`, runs the pure wire selector
+ *          (`verify/leads/lead-admission.ts`, bounded by `TIER2_JUDGED_BUDGET.maxCalls`) and upserts each selected lead
+ *          into the finding-free `verification_leads` store (idempotent: no duplicate row on a repeat close).
+ * One secret-free `v9.lead.settled` event closes the funnel (`evaluated -> admitted -> persisted` + drop reasons), so
+ * "rejected attempts but zero `verification_leads` rows" is attributable from the run DB alone. A lead never becomes a
+ * finding, never changes confirmed counts / exit codes, and nothing here is model-visible.
+ */
+import type { VerificationLead } from '../../lead.ts'
+import type { LiveRunGraph } from '../engine/live-adapters.ts'
+import { resolveTier2JudgedBudget } from '../run-safety-budgets.ts'
+import type { Run } from '../store.ts'
+import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
+import {
+  selectWireLeads,
+  type ConfirmedOperationLedger,
+  type SealedKisRow,
+  type WireLeadSelection,
+} from '../verify/leads/lead-admission.ts'
+import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
+
+/** Durable run event; a closed store is surfaced on the `seam.lead.event_dropped` trace counter, never swallowed. */
+function writeLeadEvent(
+  graph: Pick<LiveRunGraph, 'storage' | 'trace'>,
+  runId: string,
+  kind: string,
+  message: string,
+  detail: Record<string, unknown>,
+): void {
+  try {
+    graph.storage.event(runId, kind, message, detail)
+  } catch {
+    graph.trace.count('seam.lead.event_dropped')
+  }
+}
+
+function splitOperationKey(operationKey: string): { method: string; pathTemplate: string } {
+  const space = operationKey.indexOf(' ')
+  return space > 0
+    ? { method: operationKey.slice(0, space), pathTemplate: operationKey.slice(space + 1) }
+    : { method: '*', pathTemplate: operationKey }
+}
+
+const leadExchangeIds = (lead: VerificationLead): string[] => [
+  ...new Set([lead.probeExchangeId, ...lead.witnesses.flatMap(w => w.exchangeIds)]),
+]
+
+/** The ONE lead -> `verification_leads` row mapping. */
+function leadRowInput(runId: string, lead: VerificationLead): VerificationLeadInput {
+  return {
+    runId,
+    origin: lead.origin,
+    operationKey: lead.operationKey,
+    vulnClass: lead.family,
+    oracle: lead.oracle,
+    ...splitOperationKey(lead.operationKey),
+    rejectCode: lead.reasonCode,
+    admitClass: lead.admitClass,
+    witnessKind: lead.witnesses.map(w => w.kind).join(','),
+    exchangeIds: leadExchangeIds(lead),
+    kisSnapshotId: lead.kisSnapshotId,
+    missingFact: lead.missingFact,
+    evidence: {
+      leadId: lead.leadId,
+      witnesses: lead.witnesses.map(w => ({ kind: w.kind, exchangeIds: [...w.exchangeIds] })),
+    },
+  }
+}
+
+export interface RunSessionLeadSettlement {
+  /** Kernel-rejected attempts the selector evaluated. */
+  readonly evaluated: number
+  /** Selected leads handed to persistence. */
+  readonly admitted: number
+  /** Rejected attempts dropped because a Tier 1 confirmed operation covers them. */
+  readonly suppressedByConfirmed: number
+  /** Persisted KIS rows that failed to decode (any one fails the whole selection closed). */
+  readonly unreadableSnapshots: number
+  readonly persisted: number
+  readonly failed: number
+}
+
+const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, number> =>
+  Object.fromEntries([...counts].sort(([a], [b]) => a.localeCompare(b)))
+
+/** Decode the run's persisted KIS rows (attempt order); `unreadable` counts rows that failed to decode. */
+function sealedRowsOf(
+  storage: LiveRunGraph['storage'],
+  runId: string,
+): { rows: SealedKisRow[]; unreadable: number } {
+  const rows: SealedKisRow[] = []
+  let unreadable = 0
+  for (const row of storage.listKernelInputSnapshots(runId)) {
+    const read = readKernelInputSnapshot(row.snapshotJson, sha256 =>
+      storage.readKisExchange(runId, sha256),
+    )
+    if (read.ok) rows.push({ id: row.id, snapshot: read.snapshot })
+    else unreadable += 1
+  }
+  return { rows, unreadable }
+}
+
+/**
+ * Pre-close settlement: select from sealed facts and upsert every selected lead into `verification_leads`. A
+ * persistence failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or
+ * an anonymous 2xx on an operation, so it fails the selection closed (zero leads, counted on the settled event).
+ */
+export function settleRunSessionLeads(
+  graph: Pick<LiveRunGraph, 'storage' | 'trace'>,
+  run: Pick<Run, 'id'>,
+  confirmed: ConfirmedOperationLedger,
+  runWorkload: number,
+): RunSessionLeadSettlement {
+  const budget = resolveTier2JudgedBudget({ runWorkload })
+  const { rows, unreadable } = sealedRowsOf(graph.storage, run.id)
+  const evaluated = rows.filter(r => r.snapshot.outcome === 'rejected').length
+  const selection: WireLeadSelection =
+    unreadable > 0
+      ? { leads: [], drops: new Map(), refutingCapsules: 0 }
+      : selectWireLeads({ rows, confirmed: confirmed.operations(), maxLeads: budget.maxCalls })
+  if (unreadable > 0) graph.trace.count('seam.lead.kis_unbound', unreadable)
+  graph.trace.count('seam.lead.evaluated', evaluated)
+  graph.trace.count('seam.lead.admitted', selection.leads.length)
+  graph.trace.count('seam.lead.refuted', selection.refutingCapsules)
+  let persisted = 0
+  const failures: string[] = []
+  for (const lead of selection.leads) {
+    try {
+      graph.storage.upsertVerificationLead(leadRowInput(run.id, lead))
+      persisted += 1
+    } catch (err) {
+      failures.push(err instanceof Error ? err.name : typeof err)
+    }
+  }
+  graph.trace.count('seam.lead.persisted', persisted)
+  if (failures.length > 0) {
+    writeLeadEvent(graph, run.id, 'v9.lead.persist_failed', 'Review lead persistence failed.', {
+      failed: failures.length,
+      errorNames: [...new Set(failures)],
+    })
+  }
+  const settlement: RunSessionLeadSettlement = {
+    evaluated,
+    admitted: selection.leads.length,
+    suppressedByConfirmed: selection.drops.get('operation_already_confirmed') ?? 0,
+    unreadableSnapshots: unreadable,
+    persisted,
+    failed: failures.length,
+  }
+  graph.trace.count('seam.lead.settled')
+  writeLeadEvent(
+    graph,
+    run.id,
+    'v9.lead.settled',
+    `Review leads settled: ${evaluated} evaluated, ${settlement.admitted} admitted, ${persisted} persisted.`,
+    {
+      ...settlement,
+      refutingCapsules: selection.refutingCapsules,
+      dropReasons: sortedCounts(selection.drops),
+      budget,
+    },
+  )
+  return settlement
+}

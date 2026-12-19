@@ -1,0 +1,75 @@
+/**
+ * EP-PROBE-ISO P0-2 (layer `verify`): the ONE immutable per-fact credential custody record of the run fact log.
+ *
+ * A hop's credential identity is the custody the broker attested on THAT hop's wire, captured once when its fact lands
+ * (`credentialCustodySnapshotOf`). It is kept beside the frozen fact (never inside it, never a mutable per-persona
+ * latest), so a later persona re-login or jar rotation can never rewrite an earlier exchange's identity: the prove host's
+ * `priorRunGrants` read the snapshot recorded at exchange time, and a fact with no recorded snapshot reads as
+ * `unrecorded` (its consumer fails closed to an unattested credential, never a host-synthesized one).
+ *
+ * Keyed on the frozen fact object (a `WeakMap`): disposed with its run fact log, never an unbounded per-run map.
+ */
+import { responseCredentialAttestationOf } from '../boundary/transport/broker-response-custody.ts'
+import type { CredentialCustodySnapshot } from '../evidence-provenance.ts'
+import type { HostExchangeFact } from '../host-fact-log.ts'
+
+const FACT_CREDENTIAL_CUSTODY = new WeakMap<Readonly<HostExchangeFact>, CredentialCustodySnapshot>()
+
+/** The per-fact custody a consumer reads: `recorded` at exchange time, or `unrecorded` (no writer attested one). */
+export type FactCredentialCustody =
+  | { readonly kind: 'recorded'; readonly snapshot: CredentialCustodySnapshot }
+  | { readonly kind: 'unrecorded' }
+
+const ANONYMOUS: CredentialCustodySnapshot = Object.freeze({ kind: 'anonymous' })
+const UNRECORDED: FactCredentialCustody = Object.freeze({ kind: 'unrecorded' })
+
+/**
+ * The ONE immutable historical snapshot of the credential custody a hop rode (EP-W1 M4c): `attested` carries the
+ * broker's wire fingerprint (`responseCredentialAttestationOf`) and a frozen copy of the vault header names it rode,
+ * captured when the hop lands; `anonymous` otherwise. A later persona re-authentication rotates the jar, never this
+ * snapshot (deep-frozen, never aliasing the broker's provenance arrays).
+ */
+export function credentialCustodySnapshotOf(res: {
+  readonly personaHandle: string | null
+  readonly wireCredentialProvenance?:
+    | { readonly authenticated: boolean; readonly vaultHeaderNames: readonly string[] }
+    | undefined
+  readonly credentialFingerprint?: string | undefined
+}): CredentialCustodySnapshot {
+  const fingerprint = responseCredentialAttestationOf(res).credentialFingerprint
+  if (fingerprint === undefined) return ANONYMOUS
+  return Object.freeze({
+    kind: 'attested',
+    fingerprint,
+    vaultHeaderNames: Object.freeze([...(res.wireCredentialProvenance?.vaultHeaderNames ?? [])]),
+  })
+}
+
+/**
+ * Record `fact`'s custody snapshot, write-once: the first snapshot recorded for a fact is its immutable identity. A
+ * re-record of the same fact object (an idempotent fact-log re-record returns the existing fact) keeps the first one
+ * and reports `false`, so a caller can never overwrite history.
+ */
+export function recordFactCredentialCustody(
+  fact: Readonly<HostExchangeFact>,
+  snapshot: CredentialCustodySnapshot,
+): boolean {
+  if (FACT_CREDENTIAL_CUSTODY.has(fact)) return false
+  FACT_CREDENTIAL_CUSTODY.set(fact, snapshot)
+  return true
+}
+
+/** The custody snapshot recorded for `fact` when it landed, or `unrecorded`. */
+export function factCredentialCustodyOf(fact: Readonly<HostExchangeFact>): FactCredentialCustody {
+  const snapshot = FACT_CREDENTIAL_CUSTODY.get(fact)
+  return snapshot === undefined ? UNRECORDED : Object.freeze({ kind: 'recorded', snapshot })
+}
+
+/**
+ * The kernel `credentialFingerprint` a recorded fact carries: its exchange-time attested fingerprint, `null` when it
+ * rode no attested credential or no snapshot was recorded (fail closed: never the persona's latest mutable state).
+ */
+export function factCredentialFingerprintOf(custody: FactCredentialCustody): string | null {
+  if (custody.kind === 'unrecorded') return null
+  return custody.snapshot.kind === 'attested' ? custody.snapshot.fingerprint : null
+}

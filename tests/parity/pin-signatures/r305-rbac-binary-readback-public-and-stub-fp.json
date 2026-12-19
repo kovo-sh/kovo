@@ -1,0 +1,4 @@
+{
+  "id": "r305-rbac-binary-readback-public-and-stub-fp",
+  "signature": "intra_tenant_rbac_bfla/read_only_response_mismatch"
+}

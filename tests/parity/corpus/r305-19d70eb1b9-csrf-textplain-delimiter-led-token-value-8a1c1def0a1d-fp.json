@@ -1,0 +1,115 @@
+{
+  "id": "r305-19d70eb1b9-csrf-textplain-delimiter-led-token-value-8a1c1def0a1d-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-19d70eb1b9-csrf-textplain-delimiter-led-token-value-8a1c1def0a1d-fp",
+  "description": "R3-05 rejecting bypass pin for kernel-r305-fix-p0-kernel-r3-c53637461273-p0-19d70eb1b9: a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin text/plain POST (simple, preflight-free) whose CRLF-delimited form body carries a canonical `_csrf` anti-forgery field on its second line with a value that starts with a `;` pair delimiter. The union `&`/`;`/CR-LF piece split read that field as empty and dropped the text/plain line reading (name = rest of the line), so the request read as token-less and cross-site sendable. Each delimiter grammar is now read on its own, so the line reading keeps the token and the veto rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate carrying a delimiter-led text/plain `_csrf` line fails closed",
+    "impact": "Non-vulnerable: the recorded write carries a framework anti-forgery body token that a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Delimiter-led text/plain `_csrf` anti-forgery line is vetoed by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "anti-CSRF body token",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin text/plain POST changed profile email using pure cookie auth while carrying a text/plain `_csrf` anti-forgery line whose value starts with a `;` delimiter.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_ftok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ftok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_ftok",
+      "probeExchangeId": "prb_ftok",
+      "afterExchangeId": "post_ftok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-ftok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_ftok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "text/plain"
+      },
+      "requestJson": "email=changed@evil.example\r\n_csrf=;parity-dltok-framework",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

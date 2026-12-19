@@ -1,0 +1,10 @@
+{
+  "defect": "coupon-race",
+  "shard": "state",
+  "status": {
+    "bucket": "serial_twin_race_parallel_within_limit",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:serial_twin_race_parallel_within_limit",
+  "wire": "Q20=cross-round-state,Q17=if-match-412,Q15=cookie,Q19=503-retry-after"
+}

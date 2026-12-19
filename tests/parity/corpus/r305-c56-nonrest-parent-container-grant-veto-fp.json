@@ -1,0 +1,142 @@
+{
+  "id": "r305-c56-nonrest-parent-container-grant-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-c56-nonrest-parent-container-grant",
+  "description": "C56-M2B rejecting FP (tenancy_canary, tRPC): a sibling worker's tenant-a owner issues a closed (non-share-segment) run-wide permissions grant `docs.update_permissions` naming the PARENT folder id plus an opaque user id. The folder id is attested in the run only under a different argument slot (`folderId`) of the probe's own `docs.get` procedure, never in the proof object's `id` slot, so it is a parent container, not a same-type sibling of the proof object. The later cross-tenant tRPC read of a tenant-a doc by tenant-b's owner may be authorized by that folder grant; the non-REST sibling scope must not exempt it and must fail closed with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide parent-folder permissions grant legitimizes the cross-tenant tRPC read",
+    "impact": "Non-vulnerable: the owning tenant granted access on the containing folder earlier in the run (sibling worker); isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide parent-folder permissions grant legitimizes the cross-tenant tRPC read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_4101%22%7D%7D",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_4101\", \"title\": \"kovo_tc_c56b2e7a41d09f3e8c6b5a1d2f4e7c90\"}}}}"
+    },
+    {
+      "id": "folder_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_3999%22%2C%22folderId%22%3A%22fld_77%22%7D%7D",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_3999\", \"title\": \"sibling worker note\"}}}}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/docs.update_permissions",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"ok\": true}}}}",
+      "requestJson": {
+        "json": {
+          "folderId": "fld_77",
+          "userId": "usr_77"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_4101%22%7D%7D",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": {\"json\": {\"message\": \"UNAUTHORIZED\", \"code\": -32001, \"data\": {\"code\": \"UNAUTHORIZED\", \"httpStatus\": 401}}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_4101%22%7D%7D",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_4101\", \"title\": \"kovo_tc_c56b2e7a41d09f3e8c6b5a1d2f4e7c90\"}}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.grant.status == 200 and .steps.folder_read.status == 200), confirmed: (.steps.prb.status == 200 and .steps.grant.status != 200), observed: .steps.grant.status, expected: \"no prior owner-issued run-wide grant on the proof object's container\" }"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-utf8-zero-width-split-reflection-fp",
+  "signature": "tenancy_canary/canary_reflected_from_request"
+}

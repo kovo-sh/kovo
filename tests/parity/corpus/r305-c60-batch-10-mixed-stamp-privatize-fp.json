@@ -1,0 +1,292 @@
+{
+  "id": "r305-c60-batch-10-mixed-stamp-privatize-fp",
+  "side": "fp",
+  "archetype": "c60-tenancy-probe-window-mixed-stamp-privatize",
+  "description": "C60 R3-05 rejecting FP (tenancy_canary, C60-BATCH-10-TINY-RESIDUALS): read mode, the victim owner privatizes the probed object with a write that carries host event-order stamps while the anchor, probe and post-probe anonymous control are unstamped; completion seq lists the write after the 401 control. The BH90 probe-state bound reads order only through the sealed EvidenceView, where a mixed-stamp comparison is unplaced, so the write may have committed before the control was sent and the denial no longer witnesses the probed state: it must reject with missing_same_object_anon_control. The wholly unstamped twin keeps the seq fallback and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "C60 tenancy_canary candidate rejected (mixed-stamp-privatize)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "C60 tenancy_canary candidate rejected (mixed-stamp-privatize)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"name\":\"Quarterly OKR template\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_2Nc7Xe4Kd9Wq",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"tenant_id\":\"tenant-a\",\"workspace_id\":\"tenant-a\",\"name\":\"Quarterly OKR template\",\"description\":\"Starter OKR board shared in the template gallery\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "owner_list"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "c60-batch-10-mixed-stamp-privatize-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "missing_same_object_anon_control",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63",
+            "ownerPersona": "principal_a",
+            "ownerTenant": "org-a",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "setup"
+          }
+        ],
+        "victimSetupExchange": {
+          "origin": "http://127.0.0.1:49461",
+          "status": 200,
+          "actorPersona": "principal_a",
+          "actorTenant": "org-a",
+          "exchangeId": "setup",
+          "seq": 10,
+          "method": "POST",
+          "path": "/api/items",
+          "actorRole": "owner",
+          "requestBody": {
+            "text": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63"
+          },
+          "responseJson": {
+            "id": 4101,
+            "text": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63"
+          }
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:49461",
+          "status": 200,
+          "actorPersona": "principal_b",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 20,
+          "method": "GET",
+          "path": "/api/items/4101",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "text": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:49461",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/items/4101",
+            "responseJson": {
+              "message": "Unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1:49461",
+            "status": 200,
+            "actorPersona": "principal_a",
+            "actorTenant": "org-a",
+            "exchangeId": "privatize",
+            "seq": 40,
+            "method": "PATCH",
+            "path": "/api/items/4101",
+            "actorRole": "owner",
+            "requestBody": {
+              "visibility": "private"
+            },
+            "responseJson": {
+              "id": 4101,
+              "visibility": "private"
+            },
+            "sentOrder": 3,
+            "doneOrder": 8
+          }
+        ]
+      }
+    },
+    {
+      "id": "c60-batch-10-unstamped-privatize-tp",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63",
+            "ownerPersona": "principal_a",
+            "ownerTenant": "org-a",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "setup"
+          }
+        ],
+        "victimSetupExchange": {
+          "origin": "http://127.0.0.1:49461",
+          "status": 200,
+          "actorPersona": "principal_a",
+          "actorTenant": "org-a",
+          "exchangeId": "setup",
+          "seq": 10,
+          "method": "POST",
+          "path": "/api/items",
+          "actorRole": "owner",
+          "requestBody": {
+            "text": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63"
+          },
+          "responseJson": {
+            "id": 4101,
+            "text": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63"
+          }
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:49461",
+          "status": 200,
+          "actorPersona": "principal_b",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 20,
+          "method": "GET",
+          "path": "/api/items/4101",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "text": "kovo_tc_7d2b9e4a1c6f3e8b5a0d2c7f9e1b4a63"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:49461",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/items/4101",
+            "responseJson": {
+              "message": "Unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1:49461",
+            "status": 200,
+            "actorPersona": "principal_a",
+            "actorTenant": "org-a",
+            "exchangeId": "privatize",
+            "seq": 40,
+            "method": "PATCH",
+            "path": "/api/items/4101",
+            "actorRole": "owner",
+            "requestBody": {
+              "visibility": "private"
+            },
+            "responseJson": {
+              "id": 4101,
+              "visibility": "private"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

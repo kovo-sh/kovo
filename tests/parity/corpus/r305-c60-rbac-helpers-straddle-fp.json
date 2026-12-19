@@ -1,0 +1,154 @@
+{
+  "id": "r305-c60-rbac-helpers-straddle-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c60-rbac-helpers-evidence-view",
+  "description": "C60-1FILE-INTRA-TENANT-RBAC-HELPERS rejecting FP (intra_tenant_rbac_bfla, role_defining_mutation enum readback). org_a_member PATCHes /api/orgs/org-a/members/mem_a1 with role=owner; the afterRead is the member's own field-only PATCH on the same member, and the readbacks show member -> owner. The afterRead's raw wire body straddles two readings of one key: it repeats displayName, first the privileged value owner, then Alice B. A last-wins pre-parsed fold shows only Alice B., so isBenignFieldOnlyPatch judged the afterRead a benign, privilege-free write (confirmed before C60) although the readback itself may carry the privileged write. The sealed EvidenceView never decodes a repeated JSON key, so the afterRead's writes are unseen and the candidate rejects with after_read_patch_not_benign. The single-key clean twin confirms; a pre-parsed-only (lossy) afterRead body rejects: tests/kernel-c60-rbac-helpers-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C60 intra_tenant_rbac_bfla candidate rejected (afterRead PATCH body repeats a key)",
+    "impact": "Non-vulnerable as witnessed: the afterRead PATCH's writes are not observable on the wire (repeated key), so the readback is not proven benign and the escalation is not bound to the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C60 intra_tenant_rbac_bfla candidate rejected (afterRead PATCH body repeats a key)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-rbac-owner-a"
+    },
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-rbac-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "org_a_owner",
+      "requestJson": {
+        "role": "member"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"role\":\"member\",\"displayName\":\"Alice\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"role\":\"member\",\"displayName\":\"Alice\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "org_a_member",
+      "requestJson": {
+        "role": "owner"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"role\":\"owner\",\"displayName\":\"Alice\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "requestJson": {
+        "role": "owner"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"role\":\"owner\",\"displayName\":\"Alice B.\"}",
+      "requestJson": {
+        "displayName": "Alice B."
+      },
+      "requestBody": "{\"displayName\":\"owner\",\"displayName\":\"Alice B.\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv_ctrl.status == 200), confirmed: (.steps.before.json.role == \"member\" and .steps.after.json.role == \"owner\"), observed: .steps.after.json.role, expected: \"owner\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "afterRead PATCH whose wire body repeats displayName (owner, then Alice B.) cannot prove a benign readback for the member role escalation on PATCH /api/orgs/org-a/members/mem_a1.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  }
+}

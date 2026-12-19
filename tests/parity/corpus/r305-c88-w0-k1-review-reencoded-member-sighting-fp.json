@@ -1,0 +1,245 @@
+{
+  "id": "r305-c88-w0-k1-review-reencoded-member-sighting-fp",
+  "side": "fp",
+  "archetype": "c68-rbac-parent-entity-read-gate",
+  "description": "C88-W0-K1 R3-05 review rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate, binary exact-byte arm). The owner uploads a PDF under document E (raw body naming E in the path) and the member is denied GET /api/documents/E (403, replayed after the probe), alive in between, then served GET /api/documents/E/file with bytes identical to the owner read; the child route is anonymous-denied. Before the probe the member was already served the same bytes on an unrelated shared-library route, JSON-escaped inside a JSON string leaf (never as the literal byte run). The bytes therefore reached the member outside E: a re-spelled sighting is still a sighting, so the exact-byte parity never licenses the parent gate (parent_read_gate_member_saw_entity). The same class covers a base64 re-spelling and an unrecorded (absent, not zero-framed) member response body.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C88-W0-K1 intra_tenant_rbac_bfla candidate rejected (re-encoded member sighting of the binary child bytes outside the denied parent entity)",
+    "impact": "Non-vulnerable: the member already held the exact child bytes from a shared route, so the child read discloses nothing beyond the member's own view.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C88-W0-K1 intra_tenant_rbac_bfla candidate rejected (re-encoded member sighting of the binary child bytes outside the denied parent entity)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c88w0k1-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c88w0k1-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A binary child whose exact bytes the member already received elsewhere (JSON-escaped) cannot confirm parent_entity_read_gate.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_7c41e9/file"
+  },
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"title\":\"q3\"}",
+      "requestJson": {
+        "title": "q3"
+      }
+    },
+    {
+      "id": "owner_upload",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/pdf"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a onboarding brochure rev 2 shared library asset\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "own_parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7c41e9\",\"title\":\"q3\"}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "member_library",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/library/brochure",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lib_brochure\",\"name\":\"brochure.pdf\",\"content\":\"%PDF-1.7\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\n% org-a onboarding brochure rev 2 shared library asset\\ntrailer << /Root 1 0 R >>\\n%%EOF\\n\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a onboarding brochure rev 2 shared library asset\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a onboarding brochure rev 2 shared library asset\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "source": "independent_review"
+}

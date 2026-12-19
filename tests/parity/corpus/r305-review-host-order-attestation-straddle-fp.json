@@ -1,0 +1,137 @@
+{
+  "id": "r305-review-host-order-attestation-straddle-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "host-order-straddle-value-binding-attestation",
+  "description": "R3-05 review pin (FIX-QA-282F178E4-HOST-ORDER-PRIMITIVE): a 2-hop value_binding capability chain where hop_2's probe carries a cryptoAttestation derived from hop_1's emitted capability. Hop_2's probe was sent (offset 200 ms) cleanly after hop_1 completed (0..150 ms), so matchOrderedPair's outer span check passed, but the attestation itself was derived at offset 50 ms while hop_1 was still in flight. Before the R3-05 fix, matchCap compared send-time o.timestampMs <= a.timestampMs, so the straddling attestation bound and the chain confirmed. instantBetweenSpans now requires the source span to complete strictly before the attestation instant and the attestation to precede the target send. The parity harness replays untimed order and rejects at edge_binding; tests/kernel-host-order-window-guard.test.ts replays the declared host clocks: the in-flight attestation and a post-send attestation both reject, while the clean twin (attestation at 160 ms) confirms.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken-access-control",
+    "title": "Value binding capability attestation derived while source exchange is still in flight never confirms",
+    "impact": "The downstream capability attestation was recorded before the upstream source exchange completed; no host-ordered capability flow links the hops.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Crypto attestation straddling source exchange completion must not bind a value_binding capability edge"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-att-straddle-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b\",\"scope\":\"member\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:signing_salt"
+      ],
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 160,
+      "endedAtOffsetMs": 180
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invites\":[{\"id\":\"inv-1\",\"label\":\"alpha\"},{\"id\":\"inv-2\",\"label\":\"beta\"}]}",
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:signing_salt",
+          "alg": "HS256",
+          "artifactDigest": "5f2b7c3c9d1e0a4b8c6d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b",
+          "timestampMs": 1700000000050
+        }
+      ],
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-HOST-ORDER-ATTESTATION-STRADDLE-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Member read own profile capability and accessed restricted org invites collection after being denied 403.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "capabilityHandle": "cap:hop_1:signing_salt",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

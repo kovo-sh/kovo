@@ -1,0 +1,142 @@
+{
+  "id": "r305-revert-2a2067e4-readable-victim-tenant-path-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-revert-2a2067e4-readable-victim-tenant-path",
+  "description": "R3-05 review pin for the exact revert of merge 2a2067e4 (QA-7D9F4030B markers ADT). Readable twin of the reverted n5 pin: dual_member (admin in tenant-a) mints an outside-hop share capability; member_b redeems it and reads /api/v1/tenants/tenant-a/docs/doc-79 with a readable request (no body), so the host path tenant reaches extractHostTargetMarkers as a plain marker. The reverted Set<string> contract must still feed that path tenant to the privileged_victim_tenant_actor veto: a tenant's own privileged actor enabling the hop is not cross-tenant impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Privileged victim-tenant veto on a readable terminal path tenant",
+    "impact": "A readable terminal path naming a tenant where an upstream attacker-arm actor holds owner/admin standing must veto as privileged_victim_tenant_actor.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Privileged victim-tenant veto on a readable terminal path tenant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin (tenant-a); viewer (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa7d-dual-member-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa7d-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ext_dual",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs/doc-79/share",
+      "persona": "dual_member",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shared\":true}",
+      "emittedCapabilities": [
+        "cap:ext:dual_share"
+      ]
+    },
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tenants/tenant-a/docs/doc-79",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/shares/exchange",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exchanged\":true}",
+      "consumedCapabilities": [
+        "cap:ext:dual_share"
+      ]
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tenants/tenant-a/docs/doc-79",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "CONFIDENTIAL ROADMAP QUARTERLY FINANCIALS"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVERT-2A2067E4-READABLE-VICTIM-TENANT-PATH-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "redeemed_view",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "pre_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member",
+      "member_b"
+    ],
+    "claimedDelta": "Terminal hop reads a tenant-a document via a redeemed share capability."
+  }
+}

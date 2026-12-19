@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/tenancy-window-soundness.ts",
+      "to": "src/server/kernel/support/tenancy-window-soundness.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    }
+  ]
+}

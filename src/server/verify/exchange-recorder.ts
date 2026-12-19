@@ -1,0 +1,89 @@
+/**
+ * ExchangeRecorder — the ONE canonical `broker_exchanges` row shape (layer `verify`).
+ *
+ * Every live broker hop (v9 agentic transport, `run_experiment` / `verify_claim` arms, the `--no-llm` matrix sweep,
+ * orchestration broker callbacks) and every kernel replay-transcript exchange cited by a confirmed receipt persists
+ * through `recordWireExchange`, so the row always carries the same normalized fields: requested-persona fallback,
+ * the C10 alias-invariant `credentialFingerprint` (broker `principalCredentialFingerprint`), copied headers,
+ * finite status / latency, pre-scrub `secretMatches`, write-time body + header redaction (`Store.recordExchange`), and
+ * the broker's redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
+ * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
+ * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`; a broker
+ * exchange's `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
+ */
+import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
+import type { NamedSecret } from '../redact.ts'
+import type { Run, Store } from '../store.ts'
+
+/** A wire exchange as the broker returned it, or a host replay-transcript row projected onto the same fields. */
+export type WireExchange = Pick<
+  BrokerExchangeResult,
+  'origin' | 'method' | 'pathAndQuery' | 'status' | 'body'
+> &
+  Partial<
+    Pick<
+      BrokerExchangeResult,
+      | 'finalOrigin'
+      | 'redirectOrigins'
+      | 'personaHandle'
+      | 'mediaType'
+      | 'reqHeaders'
+      | 'respHeaders'
+      | 'durationMs'
+      | 'secretMatches'
+      | 'principalCredentialFingerprint'
+      | 'originQuiesce'
+      | 'reqBody'
+    >
+  >
+
+interface RecordWireExchangeInput {
+  readonly run: Pick<Run, 'id' | 'scopeRevision'>
+  readonly assignmentId: string
+  readonly exchange: WireExchange
+  readonly secrets: readonly NamedSecret[]
+  /** Principal the caller asked the broker to act as; attributed only when the broker reported no persona. */
+  readonly requestedPersona?: string | null
+  /** C47 attested worker / auth-generation / probe-lease attribution of the hop (persisted beside the run `wireSeq`). */
+  readonly attribution?: Parameters<Store['recordExchange']>[0]['attribution']
+}
+
+/** Persist one wire exchange under the canonical row shape and return its host exchange id. */
+export function recordWireExchange(
+  storage: Pick<Store, 'recordExchange'>,
+  input: RecordWireExchangeInput,
+): { readonly id: string } {
+  const ex = input.exchange
+  const status = Number.isFinite(ex.status) ? ex.status : 0
+  const durationMs = Number.isFinite(ex.durationMs)
+    ? Math.max(0, Math.round(ex.durationMs ?? 0))
+    : 0
+  const saved = storage.recordExchange({
+    runId: input.run.id,
+    assignmentId: input.assignmentId,
+    scopeRevision: input.run.scopeRevision,
+    origin: ex.origin,
+    finalOrigin: ex.finalOrigin ?? ex.origin,
+    redirectOrigins: [...(ex.redirectOrigins ?? [])],
+    method: ex.method.toUpperCase(),
+    pathAndQuery: ex.pathAndQuery,
+    personaHandle: ex.personaHandle ?? input.requestedPersona ?? null,
+    status,
+    mediaType: ex.mediaType ?? '',
+    reqHeaders: { ...ex.reqHeaders },
+    respHeaders: { ...ex.respHeaders },
+    body: ex.body ?? '',
+    durationMs,
+    // C10 principal-disjointness: alias-invariant (the persona-salted `credentialFingerprint` stays on custody meta).
+    credentialFingerprint: ex.principalCredentialFingerprint ?? null,
+    ...(ex.secretMatches ? { secretMatches: ex.secretMatches } : {}),
+    // Redacted request-body projection -> `req_body_artifact_id` (evidence only; never a confirmation-kernel input).
+    reqBody: ex.reqBody ?? null,
+    // The broker's origin quiesce stamp is attested hop attribution; caller-attested fields (worker, auth gen) win.
+    ...(input.attribution || ex.originQuiesce
+      ? { attribution: { ...ex.originQuiesce, ...input.attribution } }
+      : {}),
+    secrets: input.secrets,
+  })
+  return { id: saved.id }
+}

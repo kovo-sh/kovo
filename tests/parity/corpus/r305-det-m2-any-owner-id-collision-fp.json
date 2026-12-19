@@ -1,0 +1,126 @@
+{
+  "id": "r305-det-m2-any-owner-id-collision-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-det-m2-any-owner-id-collision",
+  "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue), R3-05 review bypass. An admin of tenant A holds a host-planted integration signing secret and reads it back on the tenant's integration collection. A member of tenant A reads the same collection operation, but the server scopes the member's collection to the member's own rows: the admin's integration is never served; only an unrelated nested principal record whose id collides with the integration id appears. The member then reads the export sub-route that carries the value (members may legitimately export tenant integrations). No field-confinement differential exists: the colliding record is another entity, not the owner's canary record with its canary-bearing fields withheld, so the holder-custody path must not waive the same-tenant veto. Clean twin (tests/kernel-custody-any-owner.test.ts): the member's collection serving the integration itself minus the secret confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A colliding id in a scoped listing is no field-confinement witness",
+    "impact": "A colliding id in a scoped listing is no field-confinement witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A colliding id in a scoped listing is no field-confinement witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"},{\"id\":12,\"tenant_id\":\"tenant-a\",\"name\":\"ci hook\"}]"
+    },
+    {
+      "id": "member_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":12,\"tenant_id\":\"tenant-a\",\"name\":\"ci hook\",\"created_by\":{\"id\":731,\"name\":\"ops bot\"}}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/731/export",
+    "claimedDelta": "A colliding id in a scoped listing is no field-confinement witness"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: (.steps.member_view.status == 200), expected: \"member collection never serves the held object; a colliding nested id is no withheld view\" }"
+  }
+}

@@ -1,0 +1,1050 @@
+{
+  "id": "r305-qa-36471066e-review-dose-readback-query-sibling-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-request-sealer-id-addressed",
+  "description": "R3-05 review of QA-36471066E n6: the repeated_transition count readback binds to the probe's target by request-path ancestry only, and the query is not part of the path. A counter read on an ancestor collection path whose own query selects a sibling object (collection?id=<sibling>, a deeper ancestor with a sibling selector, the probe's exact target with an extra sibling selector, or a query-scoped baseline paired with an unscoped readback) passed the ancestor rule and confirmed on a clean twin. Each counter read must carry no query of its own or exactly the probe's (dose_readback_object_unbound). The sealed TP twin (counter read on the probe's own object path) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Repeated transition credited from a sibling object's counter readback",
+    "vulnClass": "idor",
+    "impact": "The tally that moved belongs to another poll; the probe's own object was never read, so the removal is not attributed to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A member removed votes from another member's poll; the tally dropped.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/polls/p-7/votes/v-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/polls/p-8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-8\",\"votes\":{\"count\":10}}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/polls/p-7/votes/v-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/polls/p-8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-8\",\"votes\":{\"count\":9}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the counter readback addresses a sibling object (dose_readback_object_unbound)\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "review-repeated-transition-dose-ancestor-tp",
+      "side": "tp",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "review-n6-ancestor-collection-sibling-query",
+      "side": "fp",
+      "description": "Baseline and readback read a sibling counter through the ancestor collection path plus a query selector.",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls?id=p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls?id=p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_readback_object_unbound"
+      }
+    },
+    {
+      "id": "review-n6-deep-ancestor-sibling-query",
+      "side": "fp",
+      "description": "A deeper ancestor path with a sibling selector query.",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api?poll=p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api?poll=p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_readback_object_unbound"
+      }
+    },
+    {
+      "id": "review-n6-exact-target-extra-sibling-query",
+      "side": "fp",
+      "description": "The probe's own object path with an extra query that selects a sibling.",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7?sibling=p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7?sibling=p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_readback_object_unbound"
+      }
+    },
+    {
+      "id": "review-n6-scoped-baseline-unscoped-readback",
+      "side": "fp",
+      "description": "Only the baseline carries a selector query; both counter reads must be bound.",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls?id=p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_readback_object_unbound"
+      }
+    }
+  ]
+}

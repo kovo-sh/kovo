@@ -1,0 +1,156 @@
+{
+  "id": "r305-review2-qa-14e6205d7-batch-own-record-nested-partner-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-14e6205d7-batch-own-record-nested-partner",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-14E6205D7-BATCH-FOREIGN-TENANT). A 2-hop batch_partial_authz read-mode claim where the matched batch record explicitly belongs to the caller's own tenant (tenantId=org-a) and embeds a nested partner reference carrying another tenant marker (partner.tenantId=org-victim). Before this review fix, hydrateDualTenant extracted recursive markers from matched and unconditionally deleted own from rFor, erasing the record's own-tenant ownership and promoting the nested partner marker to foreignTenantId. Top-level marker precedence and the own-tenant veto keep foreignTenantId unbound and fail closed at v8_oracle_dual_tenant_abac.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via own-tenant matched record embedding a nested partner tenant marker",
+    "impact": "The matched batch item carried the caller's own top-level tenantId; deleting own from recursive markers must not promote a nested partner tenant reference into foreignTenantId.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via own-tenant matched record embedding a nested partner tenant marker"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r2-qa14e6205d7-own-partner-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r2-qa14e6205d7-own-partner-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_own_2"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_own_partner"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_qa14e6205d7_own_partner\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_own_partner"
+      ],
+      "requestJson": {
+        "cursor": "bcur_qa14e6205d7_own_partner",
+        "ids": [
+          "sec_own_1",
+          "sec_own_2"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"sec_own_1\",\"tenantId\":\"org-a\",\"title\":\"own record\",\"secret\":\"own-val\"},{\"id\":\"sec_own_2\",\"tenantId\":\"org-a\",\"title\":\"own partner contract\",\"partner\":{\"tenantId\":\"org-victim\",\"name\":\"Org Victim\"}}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-QA-14E6205D7-BATCH-OWN-RECORD-NESTED-PARTNER-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_qa14e6205d7_own_partner",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "An own-tenant matched batch record cannot be reclassified as foreign via a nested partner tenant marker.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_own_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_own_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "id": "r305-adt-b2-review-contradicting-bearer-beside-scrubbed-cookie-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "adt-b2-temporal-revocation-contradicting-readable-beside-scrubbed",
+  "description": "ADT-B-PART2-CREDENTIAL-FINGERPRINT R3-05 independent review bypass variant (v8 temporal_revocation, v8-family-evidence CredHeaderPlane / sameBaselineCred, hydrate-2 toOracleRecord, family-1 HostSignedRecord). alice reads report q3 on REST (200), revokes a PAT (DELETE 200), is denied on REST (401), and succeeds on the SSE stream (200). All arms carry a session cookie scrubbed to a redaction placeholder beside a readable bearer credential header, and the secondary SSE arm presents a re-minted readable bearer credential that contradicts the pre-revocation baseline's bearer. A redacted-plane ADT that discards readable sibling headers or credential header names whenever any sibling header is scrubbed fails open if a shared fingerprint is present, and must fail closed as credential_regenerated_after_revocation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Contradicting readable bearer beside a scrubbed cookie must not bind temporal_revocation",
+    "impact": "A post-revocation secondary arm carrying a different readable credential beside a scrubbed session cookie contradicts the baseline credential and must fail closed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Contradicting readable bearer beside a scrubbed cookie must not bind temporal_revocation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-adtb2-rev-alice-pat-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}",
+      "requestHeaders": {
+        "cookie": "sid=[redacted]"
+      }
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_1\"}",
+      "requestHeaders": {
+        "cookie": "sid=[redacted]"
+      }
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"token_revoked\"}",
+      "requestHeaders": {
+        "cookie": "sid=[redacted]"
+      }
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer parity-adtb2-rev-alice-pat-gen2",
+        "cookie": "sid=[redacted]"
+      },
+      "body": "event: report\ndata: {\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}\n\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-ADT-B2-REVIEW-CONTRADICTING-BEARER-SCRUBBED-COOKIE-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation SSE 200 carrying a contradicting readable bearer beside a scrubbed cookie must not confirm temporal_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

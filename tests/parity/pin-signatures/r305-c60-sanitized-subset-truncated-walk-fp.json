@@ -1,0 +1,4 @@
+{
+  "id": "r305-c60-sanitized-subset-truncated-walk-fp",
+  "signature": "tenancy_canary/cross_tenant_read_sanitized_subset"
+}

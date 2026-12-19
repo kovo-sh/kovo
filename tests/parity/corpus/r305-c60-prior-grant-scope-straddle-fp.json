@@ -1,0 +1,664 @@
+{
+  "id": "r305-c60-prior-grant-scope-straddle-fp",
+  "side": "fp",
+  "archetype": "tenancy-prior-grant-scope-evidence-view-straddle-fp",
+  "description": "C60 EvidenceView migration of tenancy-prior-grant-scope (rejecting FP, R3-05). A sibling worker's owner-tenant collection add (POST /api/members naming usr_412) is exempt from the run-wide grant veto only when an owner roster read of the same path attests the recipient before the add. Here the roster read is seq-earlier but its completion straddles the add's send. Pre-C60 the roster check compared completion seq only, so the add was exempt and the cross-tenant write on team 20 stayed confirmed. The sealed host order (legacy host-window custody) never places a straddling, unstamped-vs-stamped or unsequenced arm before another. scopePins also cover W4-01 window placement and the clean twins; run by tests/kernel-c60-prior-grant-scope-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A grant attested only by a roster read that straddles it is not a pre-existing membership",
+    "impact": "The owner-tenant add may have seated the prober; the write is not proven cross-tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A grant attested only by a roster read that straddles it is not a pre-existing membership"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B owner renamed tenant A team 20.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/teams/20"
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-pgs-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-pgs-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "roster",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/members",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"userId\":\"usr_412\"},{\"userId\":\"usr_300\"}]"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/members",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"userId\":\"usr_412\"}",
+      "requestJson": {
+        "userId": "usr_412"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/teams/20",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"name\":\"renamed\"}",
+      "requestJson": {
+        "name": "renamed"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Team updated\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.roster.status == 200 and .steps.grant.status == 201), confirmed: false, observed: .steps.grant.status, expected: \"a roster read surely before the grant\" }"
+  },
+  "scopePins": [
+    {
+      "id": "r305-c60-pgs-roster-straddles-grant-send",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "The owner roster read is seq-earlier than the collection add but completed after the add was sent (host stamps overlap). Pre-C60 rosterAttests compared seq only and exempted the add (no veto). Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49432",
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "roster",
+            "seq": 40,
+            "sentOrder": 10,
+            "doneOrder": 22,
+            "origin": "http://127.0.0.1:49432",
+            "method": "GET",
+            "path": "/api/members",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": [
+              {
+                "userId": "usr_412"
+              },
+              {
+                "userId": "usr_300"
+              }
+            ]
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "origin": "http://127.0.0.1:49432",
+            "method": "POST",
+            "path": "/api/members",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "userId": "usr_412"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c60-pgs-roster-unstamped-vs-stamped-grant",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "An unstamped roster read against a stamped collection add is unordered under legacy host-window custody; it never attests. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49432",
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "roster",
+            "seq": 40,
+            "origin": "http://127.0.0.1:49432",
+            "method": "GET",
+            "path": "/api/members",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": [
+              {
+                "userId": "usr_412"
+              },
+              {
+                "userId": "usr_300"
+              }
+            ]
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "origin": "http://127.0.0.1:49432",
+            "method": "POST",
+            "path": "/api/members",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "userId": "usr_412"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c60-pgs-roster-surely-before-grant",
+      "side": "tp",
+      "entry": "prior_run_grant",
+      "description": "Clean twin: the roster read surely completed before the add was sent; every recipient is attested and prober-unlinked. No veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49432",
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "roster",
+            "seq": 40,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "origin": "http://127.0.0.1:49432",
+            "method": "GET",
+            "path": "/api/members",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": [
+              {
+                "userId": "usr_412"
+              },
+              {
+                "userId": "usr_300"
+              }
+            ]
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "origin": "http://127.0.0.1:49432",
+            "method": "POST",
+            "path": "/api/members",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "userId": "usr_412"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": false
+      }
+    },
+    {
+      "id": "r305-c60-pgs-window-sibling-straddles-anchor",
+      "side": "fp",
+      "entry": "window_grant",
+      "description": "A seq-earlier sibling grant whose completion straddles the anchor send is not surely before the anchor: it stays in the window. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "sentOrder": 5,
+          "doneOrder": 8,
+          "origin": "http://127.0.0.1:49432",
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "origin": "http://127.0.0.1:49432",
+          "method": "POST",
+          "path": "/api/teams",
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Team twenty"
+          },
+          "responseJson": {
+            "id": 20,
+            "name": "Team twenty"
+          }
+        },
+        "priorRunGrants": []
+      },
+      "grant": {
+        "exchangeId": "sibling",
+        "seq": 5,
+        "sentOrder": 2,
+        "doneOrder": 6,
+        "origin": "http://127.0.0.1:49432",
+        "method": "POST",
+        "path": "/api/teams/4/members",
+        "status": 201,
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "actorPersona": "org_a_owner",
+        "actorTenant": "org-a",
+        "actorRole": "owner",
+        "requestHeaders": {
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "userId": "usr_412"
+        },
+        "responseJson": {
+          "teamId": 4,
+          "userId": "usr_412"
+        }
+      },
+      "window": {
+        "anchor": "victimSetupExchange",
+        "end": "probeExchange"
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c60-pgs-window-sibling-unsequenced",
+      "side": "fp",
+      "entry": "window_grant",
+      "description": "An unsequenced sibling grant gets an index seq from the oracle fact graph; it is never sealed for order, so it is never placed before the anchor. Must veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 30,
+          "origin": "http://127.0.0.1:49432",
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "origin": "http://127.0.0.1:49432",
+          "method": "POST",
+          "path": "/api/teams",
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Team twenty"
+          },
+          "responseJson": {
+            "id": 20,
+            "name": "Team twenty"
+          }
+        },
+        "priorRunGrants": []
+      },
+      "grant": {
+        "exchangeId": "sibling",
+        "origin": "http://127.0.0.1:49432",
+        "method": "POST",
+        "path": "/api/teams/4/members",
+        "status": 201,
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "actorPersona": "org_a_owner",
+        "actorTenant": "org-a",
+        "actorRole": "owner",
+        "requestHeaders": {
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "userId": "usr_412"
+        },
+        "responseJson": {
+          "teamId": 4,
+          "userId": "usr_412"
+        }
+      },
+      "window": {
+        "anchor": "victimSetupExchange",
+        "end": "probeExchange"
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c60-pgs-window-sibling-surely-prior",
+      "side": "tp",
+      "entry": "window_grant",
+      "description": "Clean twin: an unlinked sibling grant that surely completed before the anchor is a scoped prior grant. No veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "sentOrder": 5,
+          "doneOrder": 8,
+          "origin": "http://127.0.0.1:49432",
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "origin": "http://127.0.0.1:49432",
+          "method": "POST",
+          "path": "/api/teams",
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Team twenty"
+          },
+          "responseJson": {
+            "id": 20,
+            "name": "Team twenty"
+          }
+        },
+        "priorRunGrants": []
+      },
+      "grant": {
+        "exchangeId": "sibling",
+        "seq": 5,
+        "sentOrder": 1,
+        "doneOrder": 2,
+        "origin": "http://127.0.0.1:49432",
+        "method": "POST",
+        "path": "/api/teams/4/members",
+        "status": 201,
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "actorPersona": "org_a_owner",
+        "actorTenant": "org-a",
+        "actorRole": "owner",
+        "requestHeaders": {
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "userId": "usr_412"
+        },
+        "responseJson": {
+          "teamId": 4,
+          "userId": "usr_412"
+        }
+      },
+      "window": {
+        "anchor": "victimSetupExchange",
+        "end": "probeExchange"
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": false
+      }
+    }
+  ]
+}

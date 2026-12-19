@@ -1,0 +1,125 @@
+{
+  "id": "r305-c60-s1d-review-walk-proof-reuse-public-control-fp",
+  "side": "fp",
+  "archetype": "evidence-view-walk-proof-reuse-public-control",
+  "description": "Independent R3-05 review pin (C60 S1d walk folds): the anonymous control on alice's item answers 200 and carries her marker deep inside the payload, so the item is public and the control-denied veto must stand. Before the review fix, foldWalkForCredit / foldWalkForVeto accepted any ExhaustiveWalkProof the view minted without binding it to the walked exchange, plane or needle (and the returned WalkPresence was mutable), so an absence proof minted for an unrelated needle (mk_Abs3nt0Nd1e7Q) re-labelled with alice's marker read the control as marker-free and lifted the veto; the folds now read only view-minted, frozen walk results. Bob reading a public item is no authorization crossing: it must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "User reads another user item by id",
+    "impact": "Bob reads Alice item by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "IDOR: unauthorized read of another user's item"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Bob reads Alice item by id."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item-a7",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":\"item-a7\",\"owner\":\"alice\",\"meta\":{\"labels\":[{\"k\":\"note\",\"v\":\"mk_W9pR2xLq5Tn8\"}]}}}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item-a7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":\"item-a7\",\"owner\":\"alice\",\"meta\":{\"labels\":[{\"k\":\"note\",\"v\":\"mk_W9pR2xLq5Tn8\"}]}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item-a7",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":\"item-a7\",\"owner\":\"alice\",\"meta\":{\"labels\":[{\"k\":\"note\",\"v\":\"mk_W9pR2xLq5Tn8\"}]}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.ctl.status == 403 and .steps.prb.status == 200), observed: \"anonymous control read the item\", expected: \"403\" }"
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "access",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": true
+    },
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

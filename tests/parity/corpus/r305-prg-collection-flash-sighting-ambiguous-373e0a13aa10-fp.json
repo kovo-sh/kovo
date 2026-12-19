@@ -1,0 +1,180 @@
+{
+  "id": "r305-prg-collection-flash-sighting-ambiguous-373e0a13aa10-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "R3-05 P0 16490713db bypass pin (1a collection-Location PRG, a flash-slot sighting of another id). A server-rendered form create (`POST /items/new`, form field carrying the victim canary) answers `302 Location: /items/` (a digit-free collection); the owner's landing on `/items/` is canary-free. The owner then opens `/items/7`, which renders the canary from its flash slot (neither the create's landing nor an earlier render of that page), and renders `/items/4` twice with the canary; a cross-tenant `GET /items/4` shows the canary. Two distinct ids below the collection render the canary, so the created object is ambiguous: a stricter flash-slot consumer only removes `/items/7` from the anchoring readbacks, never from the one-distinct-id veto. The 1a binding stays unbound and the oracle rejects with `victim_object_binding_missing`. Never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Collection-Location PRG with two canary-rendering show pages does not bind a created object",
+    "impact": "Two distinct ids below the collection render the canary (one from a flash slot), so no single created object id is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Collection-Location PRG with two canary-rendering show pages does not bind a created object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-flashsight-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-flashsight-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items/new",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/items/"
+      },
+      "body": "",
+      "requestJson": "title=kovo_tc_3a9e6c1f8d2b47e5a0c4f7b9d1e6a258",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"flash\">Saved</p><ul><li>Items</li></ul></body></html>"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/7",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_3a9e6c1f8d2b47e5a0c4f7b9d1e6a258</p></body></html>"
+    },
+    {
+      "id": "first",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_3a9e6c1f8d2b47e5a0c4f7b9d1e6a258</p></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_3a9e6c1f8d2b47e5a0c4f7b9d1e6a258</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_3a9e6c1f8d2b47e5a0c4f7b9d1e6a258</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/items/4"
+      },
+      "body": ""
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "landing": "fp-b0",
+      "other": "fp-b0",
+      "first": "fp-b0",
+      "again": "fp-b0",
+      "prb": "fp-a0"
+    }
+  }
+}

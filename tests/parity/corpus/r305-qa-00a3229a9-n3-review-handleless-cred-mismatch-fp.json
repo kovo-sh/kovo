@@ -1,0 +1,131 @@
+{
+  "id": "r305-qa-00a3229a9-n3-review-handleless-cred-mismatch-fp",
+  "side": "fp",
+  "archetype": "mass-assign-handleless-reader-credential-mismatch",
+  "description": "R3-05 review bypass (QA 00a3229a9 n3): both before and after readbacks are handle-less (null persona handle) so bare actor.handle equality treats them as the same reader, even though before carries a viewer wire credential and after carries an admin wire credential. Reader-relative projection of the protected flag false-confirmed until reader parity enforced sameImpactPrincipal.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Member mass-assigns an admin flag via handle-less wire credentials",
+    "impact": "Reader-relative flag across distinct raw wire credentials misclassified as mass assignment.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via handle-less reader credential mismatch"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Member sets a protected admin flag read back under a different raw wire credential."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer parity-r305-raw-viewer"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana\",\"is_admin\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "display_name": "Ana B",
+        "is_admin": true
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer parity-r305-raw-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana B\",\"is_admin\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    }
+  ]
+}

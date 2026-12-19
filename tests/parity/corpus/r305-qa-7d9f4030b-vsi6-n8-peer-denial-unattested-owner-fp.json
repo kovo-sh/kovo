@@ -1,0 +1,138 @@
+{
+  "id": "r305-qa-7d9f4030b-vsi6-n8-peer-denial-unattested-owner-fp",
+  "side": "fp",
+  "archetype": "business-logic-peer-denial-unattested-owner",
+  "description": "QA-7D9F4030B (n8): a same-role peer's identical POST /api/orders/o1/confirm is refused 403 before member A's request persists an attributable memo change, but nothing host-attests that o1 belongs to anyone but member A. An owner acting on its own record while a peer is refused is owner scoping, not a business-logic boundary, so the peer denial is never credited and the claim rejects. Clean twin: bh68-business-logic-peer-denial-same-object-tp (member_c minted o1).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-6.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order confirmation past a peer refusal",
+    "impact": "A member confirms an order a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order confirmation past a peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order a same-role peer was refused."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

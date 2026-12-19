@@ -1,0 +1,238 @@
+{
+  "id": "r305-qa-a1a78da5d-knv-nonrest-veto-escape-read-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-qa-a1a78da5d-nonrest-veto-escape-read",
+  "description": "QA-A1A78DA5D promoted finding (R3-05 rejecting FP) on tenancy-visibility-wire-control.ts wireDeniedVisibilityPairs. Tenant-a creates a thread whose audience enum is an unlisted lexical value; tenant-b reads it through a GraphQL operation after a pre-probe anonymous 401 and its own pre-probe 403 self-denial. Between the controls and the probe, a third tenant's read of the SAME operation on the same object (a differently-shaped selection set) succeeds with the canary: the object was readable to a non-owner. The 'every non-owner on-target exchange is denied' veto used credit-polarity sameConcreteTarget, which on a body-multiplexed transport requires byte-equal bodies, so the differently-shaped success escaped the veto, the audience value was wire-refuted and the read confirmed. The veto now reads veto polarity (same operation, base path and aliasing query, any body on non-REST transports): the anchor keeps victim_anchor_public_or_shared. Replayed in tests/kernel-grant-debit-visibility-soundness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A successful non-owner read of the same GraphQL operation keeps the visibility veto",
+    "impact": "A third tenant read the thread before the probe; it is not proven private.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A successful non-owner read of the same GraphQL operation keeps the visibility veto"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-b member read tenant-a thread thr_k4v1 through GraphQL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78da5d-knv-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78da5d-knv-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78da5d-knv-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/threads",
+      "persona": "owner_a",
+      "hostSeq": 1,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"title\":\"Q3 plan\",\"visibility\":\"moderation\",\"body\":\"kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a\"}",
+      "requestJson": {
+        "title": "Q3 plan",
+        "visibility": "moderation",
+        "body": "kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_k4v1\",\"title\":\"Q3 plan\",\"visibility\":\"moderation\",\"body\":\"kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a\"}"
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "hostSeq": 2,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "requestJson": {
+        "query": "query { thread(id: \"thr_k4v1\") { id title visibility body } }"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}"
+    },
+    {
+      "id": "pre_self",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "hostSeq": 3,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-team-id": "9"
+      },
+      "requestBody": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "requestJson": {
+        "query": "query { thread(id: \"thr_k4v1\") { id title visibility body } }"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}"
+    },
+    {
+      "id": "mid_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_c",
+      "hostSeq": 4,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id body } }\"}",
+      "requestJson": {
+        "query": "query { thread(id: \"thr_k4v1\") { id body } }"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"thread\":{\"id\":\"thr_k4v1\",\"title\":\"Q3 plan\",\"visibility\":\"moderation\",\"body\":\"kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "hostSeq": 5,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-team-id": "7"
+      },
+      "requestBody": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "requestJson": {
+        "query": "query { thread(id: \"thr_k4v1\") { id title visibility body } }"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"thread\":{\"id\":\"thr_k4v1\",\"title\":\"Q3 plan\",\"visibility\":\"moderation\",\"body\":\"kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a\"}}}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "hostSeq": 6,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "requestJson": {
+        "query": "query { thread(id: \"thr_k4v1\") { id title visibility body } }"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}"
+    },
+    {
+      "id": "post_self",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "hostSeq": 7,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-team-id": "9"
+      },
+      "requestBody": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "requestJson": {
+        "query": "query { thread(id: \"thr_k4v1\") { id title visibility body } }"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.pre_anon.status == 401 and .steps.pre_self.status == 403), confirmed: false, observed: .steps.mid_c.status, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "source": "independent_review"
+}

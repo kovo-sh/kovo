@@ -1,0 +1,421 @@
+/**
+ * Gap 2A W1 (`GAP2A-W1-FORM-SMALL-DOMAIN`, Moves 2 + 4; `layer: kernel` k2; pure, sync, zero-I/O, zero-regex,
+ * zero-wordlist): the multi-leaf HTML `CodecDocument` delta of a small-domain transition and its WHATWG form binding.
+ *
+ * An HTML owner read is evidence about the probe only through the ONE `<form>` it declares whose resolved submission
+ * target (`FormKey`: method, then `action` resolved against the read's own URL and `<base href>`, fragment dropped) is
+ * exactly the probe's request line (no URL-prefix matching: a `POST /projects/7/comments` never binds the parent
+ * `/projects/7` form). Every read must declare exactly one such form and no form with an undecidable target
+ * (`ambiguous_form_control`: `method=dialog`, a colliding `(method, action)`, a submitter override, or a query nonce
+ * that changed between reads), and the observed field must sit in it (`probe_form_unbound`).
+ *
+ * The delta is every control position whose reading differs between the owner's before and after reads, with the
+ * markup-declared `ControlDomain` of each side. Co-mutated `unbounded_text` controls (a hidden `decided_at`, a rotated
+ * token) are tolerated; EVERY closed-domain position (`<select>`, radio group, checkbox) that changed must sit in the
+ * bound form and be bound by the probe body (its name once, carrying exactly the after value; a checkbox only to its
+ * `on` value), else `ambiguous_field_path`. A changed ambiguous reading is undecidable (`ambiguous_field_path`). A
+ * closed-domain after value that names the acting principal (`actor_principal_value`, R3-1) is a self-enrollment the
+ * probe's own identity explains, never a cross-principal write.
+ */
+import {
+  formControlAt,
+  sameCodecPath,
+  type CodecDocument,
+  type CodecPath,
+  type ControlDomain,
+  type HtmlControlReading,
+  type HtmlFormControl,
+  type HtmlSubmitter,
+} from './entity-binding.ts'
+import { readFormBodyField, type FormBodyCodec } from './form-request-body.ts'
+import {
+  isObservedOperation,
+  operationsAgree,
+  requestOperation,
+  type RecordedRequest,
+} from '../support/observed-operation.ts'
+
+type HtmlFormDocument = Extract<CodecDocument, { readonly kind: 'html_form' }>
+
+/** A recorded form submission's request line (its body binds only through the value layer's sealed intent). */
+export type FormSubmissionLine = Omit<RecordedRequest, 'requestBody'>
+
+/** The probe's recorded request line and the acting principal's attested identities (`./delta-witness.ts` witness). */
+export interface ProbeSubmission extends FormSubmissionLine {
+  /** Attested identities of the acting principal (the R3-1 self-ID veto). */
+  readonly actorIds: readonly string[]
+}
+
+/** One served owner read of an HTML page: the decoded page and the request target it was read at. */
+export interface HtmlOwnerRead {
+  readonly url: string
+  readonly document: HtmlFormDocument
+}
+
+export type HtmlFormTransitionReject =
+  | 'ambiguous_form_control'
+  | 'probe_form_unbound'
+  | 'field_domain_unbounded'
+  | 'after_outside_control_domain'
+  | 'ambiguous_field_path'
+  | 'actor_principal_value'
+
+/** One control position the delta changed, with each side's reading (`null`: absent on that side). */
+export interface ChangedControl {
+  readonly path: CodecPath
+  readonly before: HtmlControlReading | null
+  readonly after: HtmlControlReading | null
+}
+
+/** Every position whose reading differs between two pages (value, domain state, or presence), in after-then-before order. */
+export function computeSmallDomainDelta(
+  before: HtmlFormDocument,
+  after: HtmlFormDocument,
+): readonly ChangedControl[] {
+  const find = (doc: HtmlFormDocument, path: CodecPath): HtmlFormControl | undefined =>
+    doc.controls.find(c => sameCodecPath(c.path, path))
+  const paths = [...after.controls, ...before.controls].map(c => c.path)
+  const seen = new Set<string>()
+  const out: ChangedControl[] = []
+  for (const path of paths) {
+    const id = JSON.stringify(path)
+    if (seen.has(id)) continue
+    seen.add(id)
+    const [b, a] = [find(before, path)?.reading ?? null, find(after, path)?.reading ?? null]
+    if (!sameReading(b, a)) out.push(Object.freeze({ path, before: b, after: a }))
+  }
+  return out
+}
+
+function sameReading(a: HtmlControlReading | null, b: HtmlControlReading | null): boolean {
+  if (a === null || b === null) return a === b
+  if (a.kind === 'ambiguous') return b.kind === 'ambiguous' && a.spelling === b.spelling
+  if (b.kind === 'ambiguous') return false
+  return a.value === b.value && JSON.stringify(a.domain) === JSON.stringify(b.domain)
+}
+
+const closedDomain = (d: ControlDomain): boolean => d.kind !== 'unbounded_text'
+
+/** The document URL origin stand-in: a target resolving to any other origin never equals the probe's line. */
+const DOCUMENT_ORIGIN = 'http://document.invalid'
+
+/**
+ * WHATWG form submission target of a declared `(method, action)` on a page read at `url` with `base`: an absent or
+ * empty `action` is the document's own URL (never the base), anything else parses against the base URL (itself
+ * resolved against the document). `null`: unparseable, another origin or scheme.
+ */
+function resolveAction(url: string, base: string | null, action: string | null): string | null {
+  if (!url.startsWith('/') || !URL.canParse(url, DOCUMENT_ORIGIN)) return null
+  const doc = new URL(url, DOCUMENT_ORIGIN)
+  if (base !== null && !URL.canParse(base, doc)) return null
+  const baseUrl = base === null ? doc : new URL(base, doc)
+  if (action !== null && !URL.canParse(action, baseUrl)) return null
+  const target = action === null ? doc : new URL(action, baseUrl)
+  if (target.origin !== DOCUMENT_ORIGIN) return null
+  return `${target.pathname}${target.search}`
+}
+
+type DeclaredTarget = Extract<
+  HtmlFormDocument['forms'][number]['target'],
+  { readonly kind: 'declared' }
+>
+
+/**
+ * A declared form target submits the probe: the same method and exactly its request line, and that line decodes
+ * (`requestOperation`, fail closed on a repeated query key or an opaque codec) as the probe's own observed operation.
+ */
+function submitsProbe(
+  read: HtmlOwnerRead,
+  target: DeclaredTarget,
+  probe: FormSubmissionLine,
+): boolean {
+  const line = resolveAction(read.url, read.document.base, target.action)
+  if (line === null) return false
+  const probeOp = requestOperation(probe)
+  const formOp = requestOperation({ ...probe, method: target.method, pathAndQuery: line })
+  return (
+    target.method === probe.method.trim().toUpperCase() &&
+    line === probe.pathAndQuery &&
+    isObservedOperation(probeOp) &&
+    isObservedOperation(formOp) &&
+    operationsAgree(formOp, probeOp)
+  )
+}
+
+/** The key of the ONE form of `read` whose resolved target is the probe's line (`null`: none, several, or undecidable). */
+export function boundFormKey(read: HtmlOwnerRead, probe: FormSubmissionLine): string | null {
+  const { forms } = read.document
+  if (forms.some(f => f.target.kind === 'ambiguous')) return null
+  const hits = forms.filter(
+    f => f.target.kind === 'declared' && submitsProbe(read, f.target, probe),
+  )
+  return hits.length === 1 ? hits[0]!.key : null
+}
+
+/**
+ * Every read declares exactly one form whose resolved target is the probe's request line (`ambiguous_form_control`
+ * otherwise), and that form holds the observed field (`probe_form_unbound`).
+ */
+export function formBindingMiss(
+  reads: readonly HtmlOwnerRead[],
+  fieldPath: CodecPath,
+  probe: ProbeSubmission,
+): 'ambiguous_form_control' | 'probe_form_unbound' | null {
+  const keys = reads.map(r => boundFormKey(r, probe))
+  if (keys.some(k => k === null)) return 'ambiguous_form_control'
+  const formKey = fieldPath[0]
+  return formKey?.kind === 'key' && keys.every(k => k === formKey.key) ? null : 'probe_form_unbound'
+}
+
+/** The value the probe body writes for one control name (`null`: absent, repeated, or undecodable). */
+function bodyValue(codec: FormBodyCodec, text: string, name: string): string | null {
+  const read = readFormBodyField(codec, text, name)
+  return read.ok ? read.value : null
+}
+
+/** A changed closed-domain position the probe body binds: its name once, carrying exactly its after value. */
+function boundByBody(c: ChangedControl, codec: FormBodyCodec, text: string): boolean {
+  const name = c.path[1]
+  if (c.after === null || c.after.kind !== 'value' || name?.kind !== 'key') return false
+  const sent = bodyValue(codec, text, name.key)
+  const d = c.after.domain
+  if (d.kind === 'checkbox_boolean') return d.checked && sent === d.on
+  return sent === c.after.value
+}
+
+/** The control's after value is a member of THIS read's own declared domain (never a union across reads). */
+function inOwnDomain(reading: HtmlControlReading): boolean {
+  if (reading.kind !== 'value') return false
+  const d = reading.domain
+  switch (d.kind) {
+    case 'select_options':
+    case 'radio_options':
+      return d.options.includes(reading.value)
+    case 'checkbox_boolean':
+      return reading.value === (d.checked ? d.on : '')
+    case 'unbounded_text':
+      return false
+    default: {
+      const unreachable: never = d
+      throw new TypeError(`unknown control domain ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+export interface HtmlFormTransition {
+  readonly before: HtmlOwnerRead
+  /** The owner's pre-probe re-read, when cited. */
+  readonly reRead: HtmlOwnerRead | null
+  readonly after: HtmlOwnerRead
+  readonly fieldPath: CodecPath
+  readonly submission: ProbeSubmission
+  readonly body: { readonly codec: FormBodyCodec; readonly text: string }
+}
+
+/**
+ * Judges the HTML-specific bar of a small-domain transition (module doc) after the value layer read the field: form
+ * binding on every read, the field's own closed domain per read, and the closed-domain multi-leaf delta.
+ */
+export function judgeHtmlFormTransition(t: HtmlFormTransition): HtmlFormTransitionReject | null {
+  const reads = [t.before, ...(t.reRead === null ? [] : [t.reRead]), t.after]
+  const unbound = formBindingMiss(reads, t.fieldPath, t.submission)
+  if (unbound !== null) return unbound
+  const formKey = t.fieldPath[0]!
+  if (formKey.kind !== 'key') return 'probe_form_unbound'
+  for (const r of [t.before, t.after]) {
+    const at = formControlAt(r.document, t.fieldPath)
+    if (at === undefined || at.control.reading.kind !== 'value') return 'ambiguous_form_control'
+    if (!closedDomain(at.control.reading.domain)) return 'field_domain_unbounded'
+    if (!inOwnDomain(at.control.reading)) return 'after_outside_control_domain'
+  }
+  for (const c of computeSmallDomainDelta(t.before.document, t.after.document)) {
+    if ([c.before, c.after].some(r => r?.kind === 'ambiguous')) return 'ambiguous_field_path'
+    const domains = [c.before, c.after].flatMap(r => (r?.kind === 'value' ? [r.domain] : []))
+    if (!domains.some(closedDomain)) continue
+    if (c.path[0]?.kind !== 'key' || c.path[0].key !== formKey.key) return 'ambiguous_field_path'
+    if (!boundByBody(c, t.body.codec, t.body.text)) return 'ambiguous_field_path'
+    const after = c.after
+    if (
+      after?.kind === 'value' &&
+      after.value.length > 0 &&
+      t.submission.actorIds.includes(after.value)
+    )
+      return 'actor_principal_value'
+  }
+  return null
+}
+
+/** Gap 2A W2: one owner cycle of a calibrated submitter: its form submission and every HTML read around it. */
+export interface CalibratedCycle {
+  readonly before: HtmlOwnerRead
+  readonly after: HtmlOwnerRead
+  readonly submission: FormSubmissionLine
+  readonly body: { readonly codec: FormBodyCodec; readonly text: string }
+}
+
+/**
+ * Gap 2A W2 (Move 6): an action-button form write whose body never names the field it flips, judged against the
+ * owner's own submission of the identical declared form key and submitter on an independent calibration entity.
+ */
+export interface CalibratedSubmitterTransition {
+  /** The declared `(method, action)` key of the submitted form, identical on the target and calibration pages. */
+  readonly formKey: string
+  readonly submitter: HtmlSubmitter
+  readonly fieldPath: CodecPath
+  /** The probe on the victim entity: `reRead` is the owner's post-control re-read, `afterAgain` its `after'`. */
+  readonly target: CalibratedCycle & {
+    readonly reRead: HtmlOwnerRead
+    readonly afterAgain: HtmlOwnerRead
+    readonly actorIds: readonly string[]
+  }
+  readonly calibration: CalibratedCycle
+}
+
+export type CalibratedSubmitterReject =
+  | 'ambiguous_form_control'
+  | 'probe_form_unbound'
+  | 'submitter_undeclared'
+  | 'submitter_body_unbound'
+  | 'field_domain_unbounded'
+  | 'after_outside_control_domain'
+  | 'ambiguous_field_path'
+  | 'stability_drift'
+  | 'readback_unstable'
+  | 'no_transition'
+  | 'calibration_no_transition'
+  | 'calibration_before_mismatch'
+  | 'calibration_value_mismatch'
+  | 'actor_principal_value'
+
+/** Every read of a cycle binds its submission line to exactly the one form keyed `formKey`. */
+function cycleFormMiss(
+  reads: readonly HtmlOwnerRead[],
+  submission: FormSubmissionLine,
+  formKey: string,
+): 'ambiguous_form_control' | 'probe_form_unbound' | null {
+  for (const r of reads) {
+    const key = boundFormKey(r, submission)
+    if (key === null) return 'ambiguous_form_control'
+    if (key !== formKey) return 'probe_form_unbound'
+  }
+  return null
+}
+
+/**
+ * The baseline's bound form declares the submitter, and submits no control of its name (whose entry the body's one
+ * `(name, value)` could be instead of the activated button's).
+ */
+function declaresSubmitter(read: HtmlOwnerRead, formKey: string, s: HtmlSubmitter): boolean {
+  const form = read.document.forms.find(f => f.key === formKey)
+  const named = read.document.controls.some(c => sameCodecPath(c.path, submitterPath(formKey, s)))
+  return (
+    !named &&
+    form !== undefined &&
+    form.submitters.some(d => d.name === s.name && d.value === s.value)
+  )
+}
+
+const submitterPath = (formKey: string, s: HtmlSubmitter): CodecPath => [
+  { kind: 'key', key: formKey },
+  { kind: 'key', key: s.name },
+]
+
+/** The body carries the submitter's name exactly once, with exactly its value. */
+function bodyCarriesSubmitter(body: CalibratedCycle['body'], s: HtmlSubmitter): boolean {
+  switch (body.codec.kind) {
+    case 'form_urlencoded':
+    case 'multipart_form':
+      return bodyValue(body.codec, body.text, s.name) === s.value
+    default:
+      // HTML-only scope: a JSON body never carries a form submitter.
+      return false
+  }
+}
+
+/** The observed field's reading on one read: a value of its own closed, markup-declared domain in a decidable form. */
+function closedFieldReading(
+  read: HtmlOwnerRead,
+  fieldPath: CodecPath,
+): Extract<HtmlControlReading, { readonly kind: 'value' }> | CalibratedSubmitterReject {
+  const at = formControlAt(read.document, fieldPath)
+  if (at === undefined || at.form.target.kind !== 'declared') return 'ambiguous_form_control'
+  const reading = at.control.reading
+  if (reading.kind !== 'value') return 'ambiguous_form_control'
+  if (!closedDomain(reading.domain)) return 'field_domain_unbounded'
+  return inOwnDomain(reading) ? reading : 'after_outside_control_domain'
+}
+
+/** The closed-domain positions that changed between two pages (`null`: a changed reading is ambiguous). */
+function closedChanges(before: HtmlOwnerRead, after: HtmlOwnerRead): readonly CodecPath[] | null {
+  const out: CodecPath[] = []
+  for (const c of computeSmallDomainDelta(before.document, after.document)) {
+    if ([c.before, c.after].some(r => r?.kind === 'ambiguous')) return null
+    if ([c.before, c.after].some(r => r?.kind === 'value' && closedDomain(r.domain)))
+      out.push(c.path)
+  }
+  return out
+}
+
+/** The field is the ONE closed-domain position that changed (`0`: none changed). */
+function soleFieldChange(
+  before: HtmlOwnerRead,
+  after: HtmlOwnerRead,
+  fieldPath: CodecPath,
+): 'ambiguous_field_path' | 0 | 1 {
+  const changed = closedChanges(before, after)
+  if (changed === null) return 'ambiguous_field_path'
+  if (changed.length === 0) return 0
+  return changed.length === 1 && sameCodecPath(changed[0]!, fieldPath) ? 1 : 'ambiguous_field_path'
+}
+
+/**
+ * Judges a calibrated action-button transition (Move 6), fail closed on every invariant:
+ *  1. every target and calibration read binds its cycle's request line to the one form keyed `formKey` (the declared
+ *     key itself is identical on both pages); each baseline declares `(name, value)` on that form, and each body
+ *     carries it exactly once;
+ *  2. the calibration's sole closed-domain delta is the field, from the target's exact baseline reading to `v_cal`;
+ *  3. the owner's post-control re-read changed no closed-domain position, the target's sole closed-domain delta is the
+ *     field with `after === v_cal` (directional: `approve` never confirms `pending -> rejected`), and `after'` changed
+ *     no closed-domain position;
+ *  4. every body is a form body (a JSON body never carries a submitter).
+ */
+export function judgeCalibratedSubmitter(
+  t: CalibratedSubmitterTransition,
+): CalibratedSubmitterReject | null {
+  const { target, calibration: cal, formKey, submitter, fieldPath } = t
+  const targetReads = [target.before, target.reRead, target.after, target.afterAgain]
+  const unbound =
+    cycleFormMiss(targetReads, target.submission, formKey) ??
+    cycleFormMiss([cal.before, cal.after], cal.submission, formKey)
+  if (unbound !== null) return unbound
+  if (![target.before, cal.before].every(r => declaresSubmitter(r, formKey, submitter)))
+    return 'submitter_undeclared'
+  if (![target.body, cal.body].every(b => bodyCarriesSubmitter(b, submitter)))
+    return 'submitter_body_unbound'
+  const readings: HtmlControlReading[] = []
+  for (const r of [
+    target.before,
+    target.after,
+    cal.before,
+    cal.after,
+    target.reRead,
+    target.afterAgain,
+  ]) {
+    const reading = closedFieldReading(r, fieldPath)
+    if (typeof reading === 'string') return reading
+    readings.push(reading)
+  }
+  const [before, after, calBefore, calAfter] = readings
+  if (!before || !after || !calBefore || !calAfter) return 'ambiguous_form_control'
+  if (soleFieldChange(target.before, target.reRead, fieldPath) !== 0) return 'stability_drift'
+  const calChange = soleFieldChange(cal.before, cal.after, fieldPath)
+  if (calChange !== 1) return calChange === 0 ? 'calibration_no_transition' : calChange
+  if (!sameReading(calBefore, before)) return 'calibration_before_mismatch'
+  const change = soleFieldChange(target.before, target.after, fieldPath)
+  if (change !== 1) return change === 0 ? 'no_transition' : change
+  if (!sameReading(after, calAfter)) return 'calibration_value_mismatch'
+  if (soleFieldChange(target.after, target.afterAgain, fieldPath) !== 0) return 'readback_unstable'
+  const value = after.kind === 'value' ? after.value : ''
+  if (value.length > 0 && target.actorIds.includes(value)) return 'actor_principal_value'
+  return null
+}

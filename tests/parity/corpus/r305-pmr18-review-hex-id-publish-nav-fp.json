@@ -1,0 +1,150 @@
+{
+  "id": "r305-pmr18-review-hex-id-publish-nav-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-fix-c10v9-visibility-safe-nav",
+  "description": "R3-05 independent review of FIX-P0-PMR-18E52932A036 rejecting bypass variant. Between the tenant-A owner's document creation and the probe, the owner opens a bodyless `GET /projects/<16-char-hex-id>/publish` HTML page (200 `text/html`, no query, no Set-Cookie, no Location, no Refresh). The path normalizer folds the 16-character lowercase hex identifier to `:id` (`GET /projects/:id/publish`), yet splitting `opId` on non-letters stripped `:` and accepted `id` as a clean nav word while `navWord` accepted the lowercase hex segment. A per-object publish route carrying a dynamic hex id is wire-identical to a GET-side publish of that object, so the hop stays a candidate grant: the tenant-B member, refused on the document (403), then reads it by id while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A per-object publish page with a lowercase hex id inside the proof window is a candidate grant, not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the per-object publish page may have opened the document to the prober inside the proof window.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A per-object publish page with a lowercase hex id inside the proof window is a candidate grant, not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v9-nav-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v9-nav-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}",
+      "requestJson": {
+        "title": "kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}"
+    },
+    {
+      "id": "nav",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/projects/deadbeefcafebabe/publish",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><form method=\"post\">Publish</form></body></html>"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hq3mW9z\",\"title\":\"kovo_tc_8e4b1d7a3c9f2e6b0d5a8c1f4e7b2d93\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hq3mW9z",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.deny.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  }
+}

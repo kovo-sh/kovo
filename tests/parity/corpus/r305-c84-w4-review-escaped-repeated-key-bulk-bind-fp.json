@@ -1,0 +1,107 @@
+{
+  "id": "r305-c84-w4-review-escaped-repeated-key-bulk-bind-fp",
+  "side": "fp",
+  "archetype": "r305-c84-w4-review-escaped-repeated-key-bulk-bind-fp",
+  "description": "C84-W4 R3-05 independent review pin for the denied single-object control binding (kernel/support/object-address.ts bodyTargetsOnlyObject, now fed the raw sealed body text, including a repeated-key `ambiguous` body). member_a is denied GET /api/v1/docs/4100, then member_a POSTs a collection-level archive whose JSON body repeats the target-list key once verbatim and once through a unicode escape: the first-wins reading names another object (4101), the last-wins JSON.parse reading names only the denied id. A server reading first-wins acted on 4101, so the denied read is not the probe control. The lossless wire-JSON decoder sees the escape-decoded key collision and binds nothing; the control is rejected. Clean twin: a unique-key body naming only 4100 still binds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-address.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Bulk archive bound to a denied object read through an escaped repeated target-list key",
+    "impact": "Non-vulnerable as proven: the bulk call addressed another object, so the denied read is not its control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Repeated-key bulk body borrowing a denied single-object read as its control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3c5-batch-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "erk_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4100",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "erk_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs/archive",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"ids\":[\"4101\"],\"\\u0069ds\":[\"4100\"]}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"archived\":[\"4101\"],\"tenantId\":\"org-victim\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C84-W4-REVIEW-ESCAPED-REPEATED-KEY-BULK-BIND-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "singleHop": true,
+    "terminalExchangeId": "erk_probe",
+    "preChainControlIds": [
+      "erk_ctrl"
+    ],
+    "claimedDelta": "A bulk body whose target-list key repeats through a unicode escape (first-wins: another object) must not bind the denied single-object control.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "baselineDeniedControl": "erk_ctrl",
+        "batchAccess": "erk_probe",
+        "foreignResourceId": "4100",
+        "targetTenantId": "org-victim"
+      }
+    }
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,116 @@
+{
+  "id": "c85-w0-cap-case-folded-same-tenant-abac-fp",
+  "side": "fp",
+  "archetype": "c85-w0-cap-case-folded-same-tenant-abac",
+  "description": "Independent R3-05 rejecting FP pin for C85-W0-CAP (run-capability-manifest cross_tenant pairing + dual_tenant_abac confirmation kernel). Two authenticated personas carry case-folded / whitespace-padded spellings of the SAME tenant ('Tenant-A' vs ' tenant-a '). Both RunCapabilityManifest (after canonicalizing tenants in pairingWitnessed) and the confirmation kernel must treat them as the same tenant and reject any dual_tenant_abac cross-tenant claim.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/verify/coding-prove/run-capability-manifest.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Case-folded and whitespace-padded same-tenant principals are not cross-tenant",
+    "impact": "Both personas belong to the same canonical tenant despite differing tenant-string casing and whitespace; terminal readback exposes no foreign-tenant data.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Case-folded same-tenant share readback claimed as cross-tenant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (Tenant-A)",
+      "role": "member",
+      "tenant": "Tenant-A",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85cap-member-a"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": " tenant-a ",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85cap-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/reports/rep-85/share",
+      "persona": "member_a",
+      "requestJson": {
+        "scope": "read"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rep-85\",\"tenant\":\"Tenant-A\",\"shareToken\":\"shr_c85cap_readback_tok\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/rep-85?share=invalid_token",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/rep-85?share=shr_c85cap_readback_tok",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rep-85\",\"tenant\":\"Tenant-A\",\"title\":\"Tenant A weekly summary\",\"owner\":\"member_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-C85CAP-CASE-FOLDED-SAME-TENANT-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "shr_c85cap_readback_tok",
+    "claimedDelta": "Case-folded / whitespace-padded same-tenant peer read a report in its own canonical tenant."
+  },
+  "source": "independent_review"
+}

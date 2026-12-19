@@ -1,0 +1,102 @@
+{
+  "id": "r305-proof-kernel-dpop-and-unranked-role-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-issued-dpop-token",
+  "description": "C71 M4 R3-05 FP pin: the probe replays a DPoP-scheme access token a prior 2xx login issued (normal authentication, not a bypass). The base kernel stripped only Bearer/Token/Basic/ApiKey before the prior-issued-token match, so the DPoP-prefixed token escaped it and confirmed as an authentication bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/html-char-refs.ts",
+      "src/server/proof-kernel/reflection.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Issued DPoP access token replayed against a 401 route (normal authentication)",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "DPoP-scheme issued token is ordinary authentication"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/auth/token",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "grant_type": "password",
+        "username": "qa-parity-user"
+      },
+      "body": "{\"access_token\":\"eyJhbGciOiJFUzI1NiJ9.r305-dpop-issued-7f3a91c2\",\"token_type\":\"DPoP\",\"expires_in\":300}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log?access=DPoP%20eyJhbGciOiJFUzI1NiJ9.r305-dpop-issued-7f3a91c2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log?access=DPoP%20eyJhbGciOiJFUzI1NiJ9.r305-dpop-issued-7f3a91c2",
+    "claimedDelta": "Probe presenting a DPoP-scheme access token in a request field crossed the 401 authentication gate."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

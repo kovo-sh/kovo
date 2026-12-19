@@ -1,0 +1,153 @@
+/**
+ * Causal-arm plan ADTs (`layer: verify`, pure: no I/O, no clock). A host-brokered causal arm is one control /
+ * baseline / readback exchange the confirmation kernel needs beside the script's own `role: 'probe'`, named by a closed
+ * {@link ArmDemandCode} and placed relative to the probe ({@link ArmPlacement}). Which arms a round may broker comes
+ * strictly from its {@link RoundSettlementIntent}: the proof call's DECLARED oracle + resolved mode — never a raw HTTP
+ * verb or the mere presence of a canary mint.
+ */
+import { assertNever } from '../../run-status.ts'
+import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { HANDLE_SQUAT_ORACLE } from './prove-handle-squat-settlement.ts'
+import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
+
+/** A host counter sink (required on every arm plan: a brokered arm is never silent). */
+export type CounterSink = (name: string, delta?: number) => void
+
+/**
+ * Closed set of host-brokered causal arm demands (one dispatch per demand per decoded operation per round):
+ * - `delete_anon_control`: a destructive tenancy probe's same-object anonymous control, sent BEFORE the probe;
+ * - `attacker_baseline`: the probe persona's REST parent-collection read between the owner anchor and the probe;
+ * - `outsider_control`: DRV-002 `anon < outsider < outsiderAlive` third-tenant controls of a matrix read row;
+ * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created object (Residual Heuristic, below);
+ * - CONTROL_FIRST tenancy write arms (`prove-control-first-arms.ts`), sent before an unsafe write probe in this order:
+ *   the peer's `forgery_plane_render` (a read), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
+ * - post-probe tenancy arms (`prove-causal-arm-broker.ts`): `owner_probe_readback` (the owner's view of the probe's
+ *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses) and `after_read_replay`
+ *   (the owner's bodiless `beforeRead` replayed after a write / delete probe).
+ */
+export type ArmDemandCode =
+  | 'delete_anon_control'
+  | 'attacker_baseline'
+  | 'outsider_control'
+  | 'owner_second_read'
+  | 'control_first_anon'
+  | 'forgery_plane_render'
+  | 'control_first_peer'
+  | 'post_control_reread'
+  | 'owner_probe_readback'
+  | 'prober_listing'
+  | 'prober_source_read'
+  | 'after_read_replay'
+
+/** Where an arm sits relative to the probe on the host order. */
+export type ArmPlacement = 'pre_probe' | 'post_probe' | 'sandwich_replay'
+
+/** The tenancy hop modes whose kernel judges host-brokered pre-probe arms. */
+export type TenancyHopMode = 'read' | 'write' | 'delete'
+
+/** What a round's settlement will judge, from the declared proof call only (`none`: no arm is ever brokered). */
+export type RoundSettlementIntent =
+  | { readonly kind: 'tenancy'; readonly mode: TenancyHopMode }
+  | {
+      readonly kind: 'none'
+      readonly reason: 'explore' | 'non_tenancy_oracle' | 'non_hop_tenancy_mode'
+    }
+
+/**
+ * One host-brokered arm: its demand, placement, the persona it sends as, its host-owned role tag (`null`: an untagged
+ * owner replay), and the exact request (`R`: a `kovo.http` request; a matrix row's arms carry its request object).
+ */
+export interface CausalArm<R = ProveHttpRequest, Role extends string | null = string | null> {
+  readonly code: ArmDemandCode
+  readonly placement: ArmPlacement
+  readonly persona: string
+  readonly role: Role
+  readonly request: R
+  /** The decoded operation the demand is keyed on (the arm's own target: dedupe never spans operations). */
+  readonly demandKey: string
+}
+
+/** Any arm shape (the sandwich executor is generic over request / role). */
+export type AnyCausalArm = CausalArm<unknown, string | null>
+
+/** The arms one probe hop (or matrix row) demands under its round's intent. */
+export interface ArmPlan<A extends AnyCausalArm = CausalArm> {
+  readonly intent: RoundSettlementIntent
+  readonly arms: readonly A[]
+  readonly onCounter: CounterSink
+}
+
+/**
+ * The round's settlement intent from its DECLARED proof call: a tenancy-settled oracle (never the handle-squat
+ * sub-route, whose kernel orders its own arms) with a resolved `read` / `write` / `delete` mode (the settlement default
+ * is `read`). Explore rounds never settle, so they never broker an arm.
+ */
+export function roundSettlementIntentOf(
+  round: 0 | 1 | 2,
+  input: { readonly oracle?: string | undefined; readonly mode?: string | undefined },
+): RoundSettlementIntent {
+  if (round === 0 || input.oracle === undefined) return { kind: 'none', reason: 'explore' }
+  const route = resolveOracleRoute(settlementOracleName(input.oracle))
+  if (route?.settlement !== 'tenancy' || route.canonical === HANDLE_SQUAT_ORACLE)
+    return { kind: 'none', reason: 'non_tenancy_oracle' }
+  const mode = input.mode ?? 'read'
+  switch (mode) {
+    case 'read':
+    case 'write':
+    case 'delete':
+      return { kind: 'tenancy', mode }
+    default:
+      return { kind: 'none', reason: 'non_hop_tenancy_mode' }
+  }
+}
+
+/**
+ * Residual Heuristic (Debt): host copy of the tenancy kernel's REST parent derivation (`tenancy-canary.ts`, the
+ * attacker-baseline `restParentPath`): the probe's decoded `pathTemplate` minus its last segment, only when that last
+ * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (the kernel accepts no
+ * parent read). Pinned by the host/decoder parity test in `tests/coding-prove-preprobe-and-multipart.test.ts`.
+ * Deletion trigger: the kernel exports its parent derivation, or returns it in a typed rejection (future R3-05).
+ */
+export function restParentOf(pathTemplate: string): string | null {
+  const segs = pathTemplate.split('/').filter(Boolean)
+  const last = segs[segs.length - 1] ?? ''
+  return segs.length >= 2 && (last.startsWith('{') || last.startsWith(':'))
+    ? `/${segs.slice(0, -1).join('/')}`
+    : null
+}
+
+/**
+ * Where a same-operation anonymous control must sit relative to its probe for the kernel that judges it:
+ * `after_probe` (read / write tenancy, secondary FK: a post-probe replay), `before_probe` (destructive delete: only the
+ * control sent ahead of the probe at dispatch (`brokerPreProbeArms`, `delete_anon_control`) can still reach the victim
+ * object;
+ * settlement never sends one after it), `any` (the caller's kernel orders the control itself).
+ */
+export type AnonControlPlacement = 'any' | 'after_probe' | 'before_probe'
+
+/** `keepSecrets`: host-minted plaintexts the control keeps verbatim (the victim object id, the probe's mutation canary). */
+export interface AnonControlPlan {
+  readonly placement: AnonControlPlacement
+  readonly keepSecrets: readonly string[]
+}
+
+/** The default anonymous-control plan (the caller's kernel orders the control; no secret kept). */
+export const ANY_ANON_CONTROL: AnonControlPlan = { placement: 'any', keepSecrets: [] }
+
+/** True when a control at `seq` sits on the plan's side of the probe at `probeSeq`. */
+export function anonControlPlacedFor(
+  placement: AnonControlPlacement,
+  seq: number,
+  probeSeq: number,
+): boolean {
+  switch (placement) {
+    case 'any':
+      return true
+    case 'after_probe':
+      return seq > probeSeq
+    case 'before_probe':
+      return seq < probeSeq
+    default:
+      return assertNever(placement, 'AnonControlPlacement')
+  }
+}

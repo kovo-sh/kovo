@@ -1,0 +1,421 @@
+{
+  "id": "r305-c78-w1b-rbac-reader-bound-fp",
+  "side": "fp",
+  "archetype": "r305-c78-w1b-rbac-readback-reader-binding",
+  "description": "C78-W1B Pilot B R3-05 rejecting FP pin (intra_tenant_rbac_bfla, role_defining_mutation api_key_rotation, host-marker readback). On the clean twin the member rotation request only records a pending approval: the handler answers 200 and the member session view of the key list shows the pending key carrying the host marker, while the organization key list the owner reads never changes (the owner re-read after the probe still serves key_1). The cited readback pair crosses readers: the before read is the owner baseline and the after read is the prober session view, so the delta is a second reader projection, never committed state. The rbacChainSpec reader binding (one named, non-anonymous persona whose credential is never provably distinct across the pair) must stay unmet and the oracle must reject with readback_persona_mismatch. The clean twin with the owner as the one reader of both arms still confirms. Without the reader binding the fp pin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (readback pair crosses readers: owner baseline vs prober session view)",
+    "impact": "Non-vulnerable clean twin: the member request only recorded a pending approval visible in its own session; the owner view of the key list never changed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (readback pair crosses readers: owner baseline vs prober session view)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-c78-w1b-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-c78-w1b-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_rotate",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"pending_approval\",\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40\"}]}",
+      "requestJson": {
+        "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40\"}]}"
+    },
+    {
+      "id": "owner_reread",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.owner_reread.json.keys[0].id != .steps.before.json.keys[0].id), observed: .steps.owner_reread.json.keys[0].id, expected: \"key_1\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member session view shows a pending key carrying the host marker; the owner view of the organization key list never changed, so the cross-reader readback pair proves no committed rotation.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  },
+  "c78w1bPins": [
+    {
+      "id": "prober-session-readback-against-owner-baseline-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "readback_persona_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/api-keys/rotate",
+          "status": 200,
+          "requestBody": {
+            "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+          },
+          "responseJson": {
+            "status": "pending_approval",
+            "keys": [
+              {
+                "id": "key_2",
+                "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/api-keys/rotate",
+          "requiredRole": "owner",
+          "effectKind": "api_key_rotation",
+          "changedField": "keys"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/api-keys/rotate",
+          "status": 200,
+          "requestBody": {
+            "label": "primary"
+          },
+          "responseJson": {
+            "keys": [
+              {
+                "id": "key_1",
+                "label": "primary"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/api-keys",
+          "status": 200,
+          "responseJson": {
+            "keys": [
+              {
+                "id": "key_1",
+                "label": "primary"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/api-keys",
+          "status": 200,
+          "responseJson": {
+            "keys": [
+              {
+                "id": "key_2",
+                "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/api-keys/rotate",
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_reread",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/orgs/org-a/api-keys",
+            "status": 200,
+            "responseJson": {
+              "keys": [
+                {
+                  "id": "key_1",
+                  "label": "primary"
+                }
+              ]
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40",
+        "readbackField": "label"
+      }
+    },
+    {
+      "id": "one-reader-owner-readback-clean-twin-tp",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/api-keys/rotate",
+          "status": 200,
+          "requestBody": {
+            "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+          },
+          "responseJson": {
+            "status": "pending_approval",
+            "keys": [
+              {
+                "id": "key_2",
+                "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "POST /api/orgs/org-a/api-keys/rotate",
+          "requiredRole": "owner",
+          "effectKind": "api_key_rotation",
+          "changedField": "keys"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/orgs/org-a/api-keys/rotate",
+          "status": 200,
+          "requestBody": {
+            "label": "primary"
+          },
+          "responseJson": {
+            "keys": [
+              {
+                "id": "key_1",
+                "label": "primary"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/api-keys",
+          "status": 200,
+          "responseJson": {
+            "keys": [
+              {
+                "id": "key_1",
+                "label": "primary"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/api-keys",
+          "status": 200,
+          "responseJson": {
+            "keys": [
+              {
+                "id": "key_2",
+                "label": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/api-keys/rotate",
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c78w1b5e2d9a7c41f0b386d2e9a5c17f40",
+        "readbackField": "label"
+      }
+    }
+  ]
+}

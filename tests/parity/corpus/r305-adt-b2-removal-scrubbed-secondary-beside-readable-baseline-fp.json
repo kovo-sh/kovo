@@ -1,0 +1,137 @@
+{
+  "id": "r305-adt-b2-removal-scrubbed-secondary-beside-readable-baseline-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "adt-b2-removal-temporal-revocation-scrubbed-secondary-plane",
+  "description": "ADT-B-PART2-FP-REMOVAL R3-05 independent review bypass variant (v8 temporal_revocation, v8-family-evidence credHeaderPairs / sameBaselineCred after the CredHeaderPlane redacted branch and attestedFingerprint were deleted). alice reads report q3 on REST with a readable PAT bearer (200), revokes the PAT (DELETE 200), and the same REST read with that readable bearer is denied (401), so the baseline binds the primary. The post-revocation SSE read succeeds (200), but its only credential header is a bearer the egress redactor scrubbed to a placeholder. This is the removed fingerprint-era TP shape (readable baseline, scrubbed secondary, same credential header name) without any signed host fingerprint: no host entry carries one, so the scrubbed secondary may be a freshly minted credential. A binder that lets a placeholder match any readable value, or that keeps the deleted name-only scrubbed-plane bind, would confirm; a redacted plane is unreadable and never binds, so this fails closed as credential_regenerated_after_revocation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Scrubbed secondary credential must not bind to a readable pre-revocation baseline in temporal_revocation",
+    "impact": "A post-revocation success whose credential was scrubbed to a placeholder cannot be shown to present the revoked credential; it may be a newly minted one.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Scrubbed secondary credential must not bind to a readable pre-revocation baseline in temporal_revocation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-adtb2-removal-alice-pat-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_1\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"token_revoked\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer [redacted]"
+      },
+      "body": "event: report\ndata: {\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}\n\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-ADT-B2-REMOVAL-SCRUBBED-SECONDARY-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation SSE 200 whose only credential header was scrubbed to a placeholder must not bind to the readable pre-revocation baseline credential.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

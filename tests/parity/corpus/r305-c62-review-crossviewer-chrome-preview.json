@@ -1,0 +1,597 @@
+{
+  "id": "r305-c62-review-crossviewer-chrome-preview",
+  "side": "fp",
+  "archetype": "c62-rbac-markup-crossviewer-chrome-echo",
+  "description": "R3-05 review rejecting FP (intra_tenant_rbac_bfla), authored by the independent reviewer: the member's only custody anchor on its addressed SSR read GET /tickets/55 is header chrome; an owner peer reads /tickets/56, and an owner 'preview as' read of /tickets/55 echoes the member email into the chrome slot. Another viewer's read of the address is never an address-binding witness (it can echo the actor identity into chrome), so chrome must never bind record 55 as the member's own and member PATCH /api/users/u_member3 (self-mutation) must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/support/response-leaves.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C62 R3-05 review intra_tenant_rbac_bfla candidate rejected (cross-viewer chrome echo on an addressed SSR read)",
+    "impact": "Non-vulnerable: member editing their own profile when memberAlive anchors custody but names no own id is not BFLA.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C62 R3-05 review intra_tenant_rbac_bfla candidate rejected (cross-viewer chrome echo on an addressed SSR read)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_member3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"displayName\":\"owner-set\"}",
+      "requestJson": {
+        "displayName": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"u_owner1\",\"displayName\":\"owner\"},{\"id\":\"u_member3\",\"displayName\":\"owner-set\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_member3",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"displayName\":\"kovo_rb_c32p0f1a2b3c4d5e6f708192a3\"}",
+      "requestJson": {
+        "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"u_owner1\",\"displayName\":\"owner\"},{\"id\":\"u_member3\",\"displayName\":\"kovo_rb_c32p0f1a2b3c4d5e6f708192a3\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_member3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "displayName": "owner-set"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: \"self_updated\", expected: \"denied\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Header-chrome custody echo on GET /tickets/55 cannot bind the member's own record id for self-mutation PATCH /api/users/u_member3.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/users/u_member3"
+  },
+  "c32Pins": [
+    {
+      "id": "fp-r305-c62-review-crossviewer-chrome-preview",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "denial_witness_session_unproven",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/users/u_member3",
+          "requestHeaders": {
+            "cookie": "sid=c32-member-session"
+          },
+          "requestBody": {
+            "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "u_member3",
+            "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/users/u_member3",
+          "requiredRole": "owner",
+          "scope": "collection_read_gate",
+          "ownerSibId": "owner_list_users",
+          "memberSibId": "member_list_users",
+          "memberAliveId": "member_alive_session",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "actorSubject": "member@example.test",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/users/u_member3",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "requestBody": {
+            "displayName": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "u_member3",
+            "displayName": "owner-set"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/users",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "u_owner1",
+                "displayName": "owner"
+              },
+              {
+                "id": "u_member3",
+                "displayName": "owner-set"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/users",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "u_owner1",
+                "displayName": "owner"
+              },
+              {
+                "id": "u_member3",
+                "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 9,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/users/u_member3",
+            "requestBody": {
+              "displayName": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_ticket_56",
+            "seq": 0,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/tickets/56",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><header><span>owner@example.test</span></header><main><h1>Ticket 56</h1><p>Reporter: carol@example.test</p></main></body></html>",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "owner_preview_as_member",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/tickets/55?preview_as=member%40example.test",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><header><span>member@example.test</span></header><main><h1>Ticket 55</h1><p>Reporter: carol@example.test</p></main></body></html>",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "owner_list_users",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/users",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseJson": {
+              "items": [
+                {
+                  "id": "u_owner1",
+                  "displayName": "owner"
+                },
+                {
+                  "id": "u_member3",
+                  "displayName": "member"
+                }
+              ]
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "member_list_users",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/users",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "member_alive_session",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/tickets/55",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><header><span>member@example.test</span></header><main><h1>Ticket 55</h1><p>Reporter: carol@example.test</p></main></body></html>",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3",
+        "readbackField": "displayName"
+      }
+    },
+    {
+      "id": "tp-c50-anchored-alive-with-own-id-mutating-owner-user",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/users/u_owner1",
+          "requestHeaders": {
+            "cookie": "sid=c32-member-session"
+          },
+          "requestBody": {
+            "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "u_owner1",
+            "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/users/u_owner1",
+          "requiredRole": "owner",
+          "scope": "collection_read_gate",
+          "ownerSibId": "owner_list_users",
+          "memberSibId": "member_list_users",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/users/u_owner1",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "requestBody": {
+            "displayName": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "u_owner1",
+            "displayName": "owner-set"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/users",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "u_owner1",
+                "displayName": "owner-set"
+              },
+              {
+                "id": "u_member3",
+                "displayName": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/users",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "u_owner1",
+                "displayName": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3"
+              },
+              {
+                "id": "u_member3",
+                "displayName": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 8,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/users/u_owner1",
+            "requestBody": {
+              "displayName": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_list_users",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/users",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseJson": {
+              "items": [
+                {
+                  "id": "u_owner1",
+                  "displayName": "owner"
+                },
+                {
+                  "id": "u_member3",
+                  "displayName": "member"
+                }
+              ]
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "member_list_users",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/users",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=c32-member-session"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c32p0f1a2b3c4d5e6f708192a3",
+        "readbackField": "displayName"
+      }
+    }
+  ]
+}

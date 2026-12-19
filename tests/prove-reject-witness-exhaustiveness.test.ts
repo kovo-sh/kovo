@@ -1,0 +1,189 @@
+/**
+ * Rung-1 (<5s, $0, no network) pins for the closed `RoundRejectFacts` ADT (PROVE-DX W0-adt):
+ *   - the kind list below is exactly the `RoundRejectKind` union (`satisfies` a total record: a missing or extra arm
+ *     fails `tsc`), and the leaf sanitizer is exhaustive over every arm (`assertNever` throws on an unknown kind);
+ *   - witness kinds never collide with a registered reject code (`ORACLE_REJECT_CODE_REGISTRIES`);
+ *   - `RolePremiseGapFacts` stays the backward-compatible `role_premise_gap` arm (same shape, same leaf scrub);
+ *   - the `unwitnessed` sentinel is never a `typed_fact` witness (telemetry reports `witness_kind.none`).
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { assertNever } from '../src/shared/run-status.ts'
+import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
+import {
+  rejectFactsWithLeaves,
+  type RoundRejectKind,
+} from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
+import type {
+  RolePremiseGapFacts,
+  RoundRejectFacts,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { rejectionFactsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+
+const KINDS = {
+  role_premise_gap: true,
+  grant_veto: true,
+  object_binding_gap: true,
+  role_slot_gap: true,
+  protocol_custody_gap: true,
+  baseline_readback_unbound: true,
+  readback_shape_diff: true,
+  control_or_budget_gap: true,
+  tenancy_topology_gap: true,
+  field_scope_claim_gap: true,
+  causal_transition_gap: true,
+  private_read_custody_gap: true,
+  unwitnessed: true,
+} as const satisfies Record<RoundRejectKind, true>
+const ALL_ROUND_REJECT_KINDS = Object.keys(KINDS) as RoundRejectKind[]
+
+/** A compile-time exhaustive switch: adding an arm without a case here fails `tsc`. */
+function sample(kind: RoundRejectKind): RoundRejectFacts {
+  switch (kind) {
+    case 'role_premise_gap':
+      return roleGap
+    case 'grant_veto':
+      return {
+        kind,
+        citationScope: 'run_wide',
+        citedExchangeId: 'run:r1:0',
+        grantActorIsProbePersona: false,
+        sameCredentialFingerprint: false,
+        grantTenantIsOwner: true,
+        reanchor: { kind: 'none' },
+      }
+    case 'object_binding_gap':
+      return {
+        kind,
+        skippedOwnerResponseStep: 2,
+        anchorRootIds: ['id:number(2):id'],
+        locationStaticTail: 'T/edit',
+        candidateIds: ['T1'],
+        observedIds: ['T2'],
+      }
+    case 'role_slot_gap':
+      return {
+        kind,
+        origin: 'role_tag',
+        missing: ['probe'],
+        present: [],
+        personaCollisions: ['bob'],
+      }
+    case 'protocol_custody_gap':
+      return {
+        kind,
+        subOracle: 'csrf_bypass',
+        subGap: { gap: 'arm_target_mismatch', role: 'probe', expected: 'T/a', observed: 'T/b' },
+      }
+    case 'baseline_readback_unbound':
+      return { kind, candidateReadSteps: [1], failedPredicate: 'not_before_action' }
+    case 'readback_shape_diff':
+      return { kind, step: 3, expectedKeys: ['T.k'], observedKeys: [] }
+    case 'control_or_budget_gap':
+      return { kind, gap: { gap: 'missing_leg', leg: 'anon' } }
+    case 'tenancy_topology_gap':
+      return {
+        kind,
+        pivot: { gap: 'same_tenant_not_cross_tenant', oracle: 'intra_tenant_rbac', mode: 'bfla' },
+        probePersona: 'bob',
+        probeTenant: 't1',
+        peers: ['alice'],
+      }
+    case 'field_scope_claim_gap':
+      return { kind, binarySteps: [2], contentType: 'T/pdf' }
+    case 'causal_transition_gap':
+      return { kind, reason: 'owner_readback_missing', probeStep: 3, ownerReadSteps: [2] }
+    case 'private_read_custody_gap':
+      return { kind, ownerResponseSteps: [1], probeStep: 2, adoptedValues: 0 }
+    case 'unwitnessed':
+      return { kind }
+    default:
+      return assertNever(kind, 'round reject kind')
+  }
+}
+
+const roleGap: RolePremiseGapFacts = {
+  kind: 'role_premise_gap',
+  probeMethod: 'PATCH',
+  denialWitnessCount: 1,
+  unresolved: null,
+  writeDenialWitnesses: 1,
+  writeDenialRoutes: ['DELETE T/keys/{id}'],
+  autoGuardUnresolved: null,
+  peerPivot: { route: 'T/keys', mode: 'write', peers: ['carol'] },
+}
+
+const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
+
+describe('RoundRejectFacts: closed, exhaustive', () => {
+  it('the closed union has exactly 13 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 13)
+    for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
+  })
+
+  it('the leaf sanitizer covers every arm and fails closed on an unknown kind', () => {
+    for (const kind of ALL_ROUND_REJECT_KINDS) {
+      const out = rejectFactsWithLeaves(sample(kind), tag)
+      assert.equal(out.kind, kind)
+      assert.ok(!JSON.stringify(out).includes('"T'), `${kind}: an unscrubbed target leaf survived`)
+    }
+    const rogue = { kind: 'rogue' } as unknown as RoundRejectFacts
+    assert.throws(() => rejectFactsWithLeaves(rogue, tag), /round reject facts/)
+  })
+})
+
+describe('RoundRejectKind is disjoint from the reject-code registry', () => {
+  it('no witness kind is a registered reject code', () => {
+    const codes = new Set(
+      ORACLE_REJECT_CODE_REGISTRIES.flatMap(r => [
+        ...Object.keys(r.kernel),
+        ...Object.keys(r.host),
+        ...Object.keys(r.refuted),
+      ]),
+    )
+    assert.ok(codes.size > 0)
+    assert.deepEqual(
+      ALL_ROUND_REJECT_KINDS.filter(k => codes.has(k)),
+      [],
+    )
+  })
+})
+
+describe('role_premise_gap backward compatibility', () => {
+  it('keeps its shape and scrubs only its target-derived routes', () => {
+    const out = rejectFactsWithLeaves(roleGap, tag)
+    assert.deepEqual(out, {
+      ...roleGap,
+      writeDenialRoutes: ['DELETE T/keys/{id}'],
+      peerPivot: { route: '<T/keys>', mode: 'write', peers: ['carol'] },
+    })
+  })
+})
+
+describe('unwitnessed sentinel', () => {
+  it('is never a typed_fact witness: telemetry reports witness_kind.none', () => {
+    const counters: string[] = []
+    const base = {
+      rejecting: { exchanges: [], scrub: (t: string) => t },
+      contract: {
+        unresolvedModes: null,
+        roles: [],
+        mints: [],
+        params: [],
+        anonControlRecorded: null,
+        chronology: null,
+      },
+      stateDelta: null,
+      visibility: null,
+      onCounter: (name: string) => counters.push(name),
+    }
+    const none = rejectionFactsOf({ ...base, result: { facts: { kind: 'unwitnessed' } } })
+    assert.equal(none.witness, null)
+    const typed = rejectionFactsOf({ ...base, result: { facts: roleGap } })
+    assert.equal(typed.witness?.kind, 'typed_fact')
+    assert.deepEqual(
+      counters.filter(c => c.startsWith('coding_prove.reject.witness_kind.')),
+      ['coding_prove.reject.witness_kind.none', 'coding_prove.reject.witness_kind.typed_fact'],
+    )
+  })
+})

@@ -1,0 +1,175 @@
+{
+  "id": "r305-qa-s3-review-filter-only-parent-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-delete",
+  "description": "QA-55351BC6B n10 review near-miss (filter-only anchor): the victim (tenant-a) only listed its own responses through a parent-id query filter (GET /responses?surveyId=<v>); no victim exchange returned the survey as its own object or addressed it as its terminal path object. The tenant-b owner resetting that survey (its own, pre-existing) empties the filtered list, but a query filter naming the parent id never proves victim ownership of the parent, so the parent-FK delete never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Outsider reset of a parent survey the victim only reached through a parent-id list filter",
+    "impact": "Outsider reset of a parent survey the victim only reached through a parent-id list filter",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Outsider reset of a parent survey the victim only reached through a parent-id list filter"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-s3-owner-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-s3-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/management/responses",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":\"clrspa4t7w1y3z6b8d0f2h5j\",\"surveyId\":\"clsvya7k2m9q4x8r1t6w3p0z\",\"data\":{\"q1\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d\"}}}",
+      "requestJson": {
+        "surveyId": "clsvya7k2m9q4x8r1t6w3p0z",
+        "data": {
+          "q1": "kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d"
+        }
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/management/responses?surveyId=clsvya7k2m9q4x8r1t6w3p0z",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"clrspa4t7w1y3z6b8d0f2h5j\",\"surveyId\":\"clsvya7k2m9q4x8r1t6w3p0z\",\"data\":{\"q1\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d\"}}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/environments/clenvb1d3f5h7j9l2n4p6r8t/surveys/clsvya7k2m9q4x8r1t6w3p0z/summary",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_authenticated\"}",
+      "requestJson": [
+        {
+          "surveyId": "clsvya7k2m9q4x8r1t6w3p0z",
+          "organizationId": "tenant-b",
+          "projectId": "clprjb8s6q4o2m0k7i5g3e1c"
+        }
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/environments/clenvb1d3f5h7j9l2n4p6r8t/surveys/clsvya7k2m9q4x8r1t6w3p0z/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"success\":true}}",
+      "requestJson": [
+        {
+          "surveyId": "clsvya7k2m9q4x8r1t6w3p0z",
+          "organizationId": "tenant-b",
+          "projectId": "clprjb8s6q4o2m0k7i5g3e1c"
+        }
+      ]
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/management/responses?surveyId=clsvya7k2m9q4x8r1t6w3p0z",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[],\"total\":0}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/environments/clenvb1d3f5h7j9l2n4p6r8t/surveys/clsvya7k2m9q4x8r1t6w3p0z/summary",
+    "claimedDelta": "Outsider reset of a parent survey the victim only reached through a parent-id list filter"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "victimCanary": "kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d",
+    "mintedIn": "mint"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and (.steps.after.json.data | length) == 0), expected: \"confirmed\" }"
+  }
+}

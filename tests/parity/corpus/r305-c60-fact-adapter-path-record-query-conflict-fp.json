@@ -1,0 +1,147 @@
+{
+  "id": "r305-c60-fact-adapter-path-record-query-conflict-fp",
+  "side": "fp",
+  "archetype": "c60-final-fact-adapter-path-record-query-conflict-fp",
+  "description": "FIX-D4B5D17C7-FACT-ADAPTER-DUP-QUERY R3-05 rejecting FP pin for the oracle fact adapter query merge (`kernel/fact-graph/oracle-fact-adapter.ts` `mergePathAndQuery`). Outer case: a cross-tenant member reads the victim-seeded note through a query-carrying target and the anon replay is denied, but the victim granted the member tenant on the note before the probe, so the read is explained (never a leak). `pathRecordQueryPins` drive the adapter seam directly: when an exchange's raw path query and its single-value `query` record disagree on a key (an inconsistent producer: which value was on the wire is unknowable), the merged fact target keeps BOTH values as a repeated key so the sealed view contradicts and `hasQueryConflict` / `sameRequestPlane` veto (a path-wins merge silently dropped the record value and disabled that veto); a record value the path already carries appends nothing, so ordered duplicate pairs keep their wire order and a consistent single-key target stays conflict-free. Run by tests/kernel-c60-pre-seal-allowlist.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim share grant to the prober tenant precedes the probe (not a cross-tenant leak)",
+    "impact": "A grant to the prober that took effect before the probe explains the cross-tenant read; it proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim share grant to the prober tenant precedes the probe (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the victim-seeded canary, but the victim added the member tenant to the note in a structured PATCH that completed before the probe.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1?view=full"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_tc_5b2e8d4f1a7c3e9b6d0f2a8c4e1b7d3f\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_tc_5b2e8d4f1a7c3e9b6d0f2a8c4e1b7d3f"
+      }
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "members": [
+          "tenant-b"
+        ]
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1?view=full",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_tc_5b2e8d4f1a7c3e9b6d0f2a8c4e1b7d3f\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1?view=full",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "pathRecordQueryPins": {
+    "origin": "http://127.0.0.1:4400",
+    "pathname": "/api/notes/note_a1",
+    "key": "view",
+    "pathValue": "full",
+    "recordValue": "mine",
+    "repeatedPathValues": [
+      "mine",
+      "full"
+    ],
+    "expectedConflictTarget": "/api/notes/note_a1?view=full&view=mine"
+  }
+}

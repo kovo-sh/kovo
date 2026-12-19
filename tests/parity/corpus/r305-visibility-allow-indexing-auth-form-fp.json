@@ -1,0 +1,150 @@
+{
+  "id": "r305-visibility-allow-indexing-auth-form-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-visibility-allow-indexing-auth-form",
+  "description": "FIX-C10V8-VISIBILITY-INDEX-LOGIN-ANCHOR R3-05 rejecting FP pin (tenancy_canary read, HTML created-id anchor): `auth` in LOGIN_HTML_RE is now boundary-anchored, so an authenticated page whose form posts to an embedded `-oauth` import route is no longer a login shell. The prober's page here posts to a boundary-anchored `/auth/session` endpoint (no `login`/`signin` token, no password input): it is still an auth shell, its text is not substantive data, and the read must keep rejecting. Its `/import/trakt-oauth` twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A page whose form posts to a boundary-anchored /auth/ endpoint is an auth shell, not leaked data",
+    "impact": "Tenant-A member reads tenant-B's submission page that echoes the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A page whose form posts to a boundary-anchored /auth/ endpoint is an auth shell, not leaked data"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/submissions/start/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/dashboard/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Dashboard</body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/7/\">own submission</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p><form method=\"post\" action=\"/auth/session\"><button>Continue</button></form></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": null,
+      "status": 302,
+      "responseHeaders": {
+        "location": "/login/?next=/submissions/42/"
+      },
+      "body": ""
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

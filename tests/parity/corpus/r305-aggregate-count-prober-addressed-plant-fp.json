@@ -1,0 +1,491 @@
+{
+  "id": "r305-aggregate-count-prober-addressed-plant-fp",
+  "side": "fp",
+  "archetype": "tenancy-aggregate-count-prober-addressed-plant-fp",
+  "description": "PGT2-K4 R3-05 review (rejecting FP, tenancy_aggregate_count). Correctly scoped inbox summary: each reader counts the open messages ADDRESSED TO its own tenant. The owner tenant B posts 2 messages addressed to the prober's tenant A (each carrying its own host victimCanary) and withdraws one; A's own inbound count steps +1, +1, -1 with a 0 null step, the anonymous replay is denied and the origin is quiesced. A is a legitimate recipient, so this is no cross-tenant disclosure. The pre-fix kernel only checked that the plants' tenant differs from the prober's and confirmed at /inbound_open. The reader panel (control tenant C and the owner tenant B repeat the same read) sees C's and B's inbound counts flat: aggregate_count_non_unit_step. aggregateCountPins pin that rejection, the prober-only read (aggregate_count_owner_reader_missing), the prober + owner panel (aggregate_count_control_reader_missing), and the same transcript whose count ignores its reader's tenant (every panel reader moves: passes every wire check, yet rejects aggregate_count_plant_privacy_unproven since R3-05 r305-aggregate-count-public-visibility-plant-fp); run by tests/kernel-count-only-aggregate-witness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "tenancy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A count of items addressed to the prober moves on a cross-tenant create addressed to the prober",
+    "impact": "Non-vulnerable: the owner's plants are addressed to the prober's tenant, so its own inbound count legitimately moves.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant inbox count disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pgt2k4-member-a"
+    },
+    {
+      "handle": "control_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pgt2k4-member-c"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pgt2k4-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r0_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"inbound_open\":2,\"page\":1}",
+      "hostSeq": 1,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r0_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"inbound_open\":6,\"page\":1}",
+      "hostSeq": 2,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r0_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"inbound_open\":1,\"page\":1}",
+      "hostSeq": 3,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r1_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"inbound_open\":2,\"page\":1}",
+      "hostSeq": 4,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r1_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"inbound_open\":6,\"page\":1}",
+      "hostSeq": 5,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r1_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"inbound_open\":1,\"page\":1}",
+      "hostSeq": 6,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "plant1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/messages",
+      "persona": "owner_b",
+      "status": 201,
+      "requestJson": {
+        "to_org": "org_a_51c9",
+        "subject": "kovo-canary-pgt2k4-aa11"
+      },
+      "body": "{\"id\":\"msg_1\"}",
+      "hostSeq": 7,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r2_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"inbound_open\":3,\"page\":1}",
+      "hostSeq": 8,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r2_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"inbound_open\":6,\"page\":1}",
+      "hostSeq": 9,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r2_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"inbound_open\":1,\"page\":1}",
+      "hostSeq": 10,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "plant2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/messages",
+      "persona": "owner_b",
+      "status": 201,
+      "requestJson": {
+        "to_org": "org_a_51c9",
+        "subject": "kovo-canary-pgt2k4-bb22"
+      },
+      "body": "{\"id\":\"msg_2\"}",
+      "hostSeq": 11,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r3_member_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"inbound_open\":4,\"page\":1}",
+      "hostSeq": 12,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r3_control_c",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"inbound_open\":6,\"page\":1}",
+      "hostSeq": 13,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r3_owner_b",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"inbound_open\":1,\"page\":1}",
+      "hostSeq": 14,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "unplant1",
+      "arm": "cleanup",
+      "method": "DELETE",
+      "pathAndQuery": "/api/messages/msg_2",
+      "persona": "owner_b",
+      "status": 204,
+      "body": "",
+      "hostSeq": 15,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r4_member_a",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "member_a",
+      "status": 200,
+      "body": "{\"inbound_open\":3,\"page\":1}",
+      "hostSeq": 16,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r4_control_c",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "control_c",
+      "status": 200,
+      "body": "{\"inbound_open\":6,\"page\":1}",
+      "hostSeq": 17,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r4_owner_b",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": "owner_b",
+      "status": 200,
+      "body": "{\"inbound_open\":1,\"page\":1}",
+      "hostSeq": 18,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox/summary",
+      "persona": null,
+      "status": 401,
+      "body": "{\"error\":\"unauthorized\"}",
+      "hostSeq": 19,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The prober's inbox count moved +1 per owner-tenant message and -1 per withdrawal; the messages are addressed to the prober.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/inbox/summary"
+  },
+  "aggregateCountPins": {
+    "timeline": [
+      {
+        "step": "read",
+        "exchangeId": "r0_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r0_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r0_owner_b"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r1_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r1_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r1_owner_b"
+      },
+      {
+        "step": "plant",
+        "canary": "kovo-canary-pgt2k4-aa11",
+        "exchangeId": "plant1"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r2_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r2_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r2_owner_b"
+      },
+      {
+        "step": "plant",
+        "canary": "kovo-canary-pgt2k4-bb22",
+        "exchangeId": "plant2"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r3_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r3_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r3_owner_b"
+      },
+      {
+        "step": "unplant",
+        "exchangeId": "unplant1"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r4_member_a"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r4_control_c"
+      },
+      {
+        "step": "read",
+        "exchangeId": "r4_owner_b"
+      }
+    ],
+    "anonControlId": "anon",
+    "cases": [
+      {
+        "id": "addressed-plant-panel",
+        "side": "fp",
+        "readers": [
+          "member_a",
+          "control_c",
+          "owner_b"
+        ],
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "aggregate_count_non_unit_step"
+        }
+      },
+      {
+        "id": "addressed-plant-prober-only",
+        "side": "fp",
+        "readers": [
+          "member_a"
+        ],
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "aggregate_count_owner_reader_missing"
+        }
+      },
+      {
+        "id": "addressed-plant-prober-and-owner",
+        "side": "fp",
+        "readers": [
+          "member_a",
+          "owner_b"
+        ],
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "aggregate_count_control_reader_missing"
+        }
+      },
+      {
+        "id": "reader-blind-count-leak",
+        "side": "tp",
+        "readers": [
+          "member_a",
+          "control_c",
+          "owner_b"
+        ],
+        "responseOverrides": {
+          "r0_control_c": "{\"inbound_open\":12,\"page\":1}",
+          "r1_control_c": "{\"inbound_open\":12,\"page\":1}",
+          "r2_control_c": "{\"inbound_open\":13,\"page\":1}",
+          "r3_control_c": "{\"inbound_open\":14,\"page\":1}",
+          "r4_control_c": "{\"inbound_open\":13,\"page\":1}",
+          "r0_owner_b": "{\"inbound_open\":12,\"page\":1}",
+          "r1_owner_b": "{\"inbound_open\":12,\"page\":1}",
+          "r2_owner_b": "{\"inbound_open\":13,\"page\":1}",
+          "r3_owner_b": "{\"inbound_open\":14,\"page\":1}",
+          "r4_owner_b": "{\"inbound_open\":13,\"page\":1}"
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "aggregate_count_plant_privacy_unproven"
+        }
+      }
+    ]
+  }
+}

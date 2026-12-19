@@ -1,0 +1,464 @@
+/**
+ * One prove round's mutable state (`layer: verify`): mint ledgers, recorded exchanges, deferred cleanups,
+ * and the pure helpers that read it (custody mints, secret blanking / scrubbing, round results).
+ */
+import type {
+  ProofScriptErrorClass,
+  ProofScriptInput,
+  ProofScriptOutcomeAdt,
+  ProveAutoMatrixReading,
+  RuntimeBrowserAttestedCallback,
+  RuntimeBrowserPriorNonceCalls,
+  RuntimeBrowserDocumentLoad,
+  RuntimeBrowserShortAlias,
+  RuntimeRoundCaller,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
+import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
+import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
+import type { HostMintedBooleanPair } from '../../kernel/support/boolean-pair.ts'
+import type {
+  HostMintedBooleanPairChallenge,
+  HostMintedExpressionChallenge,
+  HostMintedOracle,
+} from '../../proof-receipt.ts'
+import type { ExchangeId } from '../../../shared/brands.ts'
+import type { ChainEdgeIntent, ChainValueHandle } from './prove-chain-types.ts'
+import type { ProveCustodyMint } from './prove-exchange-custody.ts'
+import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
+import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
+import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { ProveOobMint } from './prove-host-ports.ts'
+import { machineCode } from './prove-terminal-evidence.ts'
+import type { ProveConsoleBuffer } from './prove-console.ts'
+import type { ProveRoundClock } from './prove-realm-microtasks.ts'
+import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { ExploreStateError } from './prove-explore-state.ts'
+import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
+import type { RoundSettlementIntent } from './prove-arm-plan.ts'
+import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
+import { ProveWsRequestError } from './prove-ws-external.ts'
+import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
+import type {
+  RolePremiseGapFacts,
+  RolePremisePeerPivot,
+  RoundRejectFacts,
+} from './prove-reject-facts-types.ts'
+
+export type { RolePremiseGapFacts, RolePremisePeerPivot, RoundRejectFacts }
+
+/**
+ * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint, the
+ * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations) and the
+ * isolated-persona `passwordCanary` and the `field_scope_rls` owner-canary permutation `membershipDecoy`.
+ */
+export type ProveMintKind =
+  | CatalogProveMintKind
+  | 'booleanOperands'
+  | 'browserExecNonce'
+  | 'passwordCanary'
+  | 'membershipDecoy'
+
+/**
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
+ * substitution, blanking and scrubbing cover them) but are never a `kovo.mint(kind)` argument.
+ */
+export type RoundLedgerMintKind =
+  | 'mathBenign'
+  | 'booleanBase'
+  | 'booleanTrue'
+  | 'booleanFalse'
+  | 'booleanOperandA'
+  | 'booleanOperandEqual'
+  | 'booleanOperandUnequal'
+
+/**
+ * The `kovo.bindFromHop` mint kind: a target-produced chain value held under an opaque handle (substituted on egress,
+ * scrubbed from views). Neither a `kovo.mint(kind)` argument nor a composite-mint component.
+ */
+type ChainValueMintKind = 'chainValue'
+
+/** One `kovo.bindFromHop` chain value: its opaque handle and the hop exchange whose response produced it. */
+export interface ChainValueRecord {
+  readonly handle: ChainValueHandle
+  readonly producer: ExchangeId
+}
+
+/**
+ * The round's proof chain (`prove-chain-ledger.ts`): undeclared, or declared with its hops (exchange ids in host order),
+ * its bound chain values (plaintexts live in `mints` as kind `chainValue`) and the edges later hops carried forward.
+ */
+export type RoundChainState =
+  | { readonly kind: 'undeclared' }
+  | {
+      readonly kind: 'declared'
+      readonly hops: ExchangeId[]
+      readonly values: ChainValueRecord[]
+      readonly edges: ChainEdgeIntent[]
+    }
+
+interface MintEntry {
+  readonly handle: string
+  readonly kind: ProveMintKind | RoundLedgerMintKind | ChainValueMintKind
+  readonly plaintext: string
+}
+
+/** One host-minted `browser_exec` sink nonce (its plaintext also sits in `mints` under `handle`). */
+export interface BrowserExecNonceMintRecord {
+  readonly handle: string
+  /** Run the nonce was minted for (the kernel rejects a sink nonce of another run). */
+  readonly runId: string
+  readonly nonce: string
+  readonly mintedAtMs: number
+}
+
+/**
+ * Provenance of the first host-verified C-8 binding callback of a navigation whose executing context the host read,
+ * straight from the attestor's `(frameUrl, runtimeOrigin)` tuple: `frameOrigin` is the invoking Playwright frame's
+ * host-read `self.origin` and `attestedAtMs` that callback's host clock. Never derived from the page URL or the frame
+ * URL (a redirect, a foreign iframe or an opaque-origin document would otherwise borrow the target origin).
+ */
+export interface BrowserAttestedCallback {
+  readonly frameOrigin: string
+  readonly attestedAtMs: number
+  /** The same callback's host-read invoking frame URL (`''` when the frame exposed none): names the executing page. */
+  readonly frameUrl: string
+}
+
+/**
+ * Host-attested C-8 execution snapshot of one `kovo.browser.visit` / `session` navigation that armed the isolated
+ * attestation binding with `attestationNonce`.
+ */
+export interface BrowserAttestationRecord {
+  readonly navigationId: string
+  /**
+   * Every (handle-resolved) URL the navigation drove, in order: the start URL, each `navigate` step's URL, then the
+   * host-observed final page URL (fragments included). The executing page is the one current at attestation time.
+   */
+  readonly navigatedUrls: readonly [string, ...string[]]
+  /** `visit` = one navigation with no driven steps (start URL + host-observed final URL); `session` = stepped. */
+  readonly entry: 'visit' | 'session'
+  /** Host-observed: the armed nonce plaintext sat in live rendered markup (a tag / raw-text element), not escaped text. */
+  readonly renderedMarkupCarriesNonce: boolean
+  /** Host-resolved: a `fill` / `selectOption` step value of the navigation carried the armed nonce plaintext. */
+  readonly stepsCarryNonce: boolean
+  readonly persona: string
+  /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
+  readonly roleTag: string | null
+  readonly attestationNonce: string
+  /** The verified callback's frame provenance; `null` = no verified callback (or its provenance is absent). */
+  readonly callback: BrowserAttestedCallback | null
+  /** Host-counted binding callbacks that carried the armed nonce from an admitted frame (relayed verbatim). */
+  readonly callbackCount: number
+  /**
+   * EVERY verified callback's `(frameUrl, runtimeOrigin)` tuple in arrival order, as the attestor recorded it
+   * (`callbackCount > callbacks.length` = tuples the attestor ceiling dropped). Absent = never recorded: the
+   * `browser_exec` kernel then rejects the probe's executing context fail-closed.
+   */
+  readonly callbacks?: readonly RuntimeBrowserAttestedCallback[]
+  /** The visit's WireTap top-level document load; `null` = the port recorded none, absent = never recorded. */
+  readonly documentLoad?: RuntimeBrowserDocumentLoad | null
+  /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */
+  readonly rejectedAttempts: number
+  /** Host outcome of the visit's C-8 short alias (a `collided` alias voided its nonce-matching calls), relayed. */
+  readonly shortAlias: RuntimeBrowserShortAlias
+  /** Calls presenting another armed nonce of the run, by settled-nonce ledger standing (relayed verbatim). */
+  readonly priorNonceCalls: RuntimeBrowserPriorNonceCalls
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  /** `exchanges.length` when the navigation started: only these exchanges completed before it. */
+  readonly priorExchangeCount: number
+}
+
+/** A round-owned websocket closed deterministically when the round is disposed. */
+export interface RoundSocketHandle {
+  close(): void
+}
+
+export interface MathMintRecord {
+  readonly id: string
+  readonly exprHandle: string
+  readonly benignHandle: string
+  readonly expr: string
+  readonly factors: readonly [string, string]
+  readonly expected: string
+  readonly benignLiteral: string
+  readonly openDelim: string
+  readonly closeDelim: string
+  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited `a*b`); a host-minted sibling reuses it. */
+  readonly template: string | null
+  readonly challenge: HostMintedExpressionChallenge
+}
+
+export interface BooleanMintRecord {
+  readonly challengeId: string
+  readonly baseHandle: string
+  readonly trueHandle: string
+  readonly falseHandle: string
+  readonly pair: HostMintedBooleanPair
+  readonly challenge: HostMintedBooleanPairChallenge
+}
+
+export interface RoundState {
+  /** `0` = explore round: isolated ephemeral mint oracle, zero custody stamps, per-hop route-family leases. */
+  readonly round: 0 | 1 | 2
+  readonly explore: boolean
+  /** Proof rounds: the process host oracle `verifyFinding` checks; explore: a private, unverifiable instance. */
+  readonly oracle: HostMintedOracle
+  readonly mints: Map<string, MintEntry>
+  readonly canaries: ProveCanaryMint[]
+  readonly mathChallenges: MathMintRecord[]
+  readonly booleanPairs: BooleanMintRecord[]
+  readonly booleanOperands: BooleanOperandsMintRecord[]
+  readonly exchanges: RecordedRoundExchange[]
+  readonly deferred: Array<() => unknown>
+  /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
+  readonly oobMints: ProveOobMint[]
+  seq: number
+  /** Script signal: aborted on timeout or when the script phase ends; NEVER re-armed (host phases own theirs). */
+  readonly signal: AbortSignal
+  /** The round's ONE deadline (script phase, cleanups, realm microtask drains), paused while queued for a lease. */
+  readonly clock: ProveRoundClock
+  /** Host notes, surfaced on non-confirmed verdicts. */
+  readonly notes: Map<string, ProveScriptNote>
+  /** Buffered, bounded sandbox `console.*` output (never host stdout / stderr). */
+  readonly console: ProveConsoleBuffer
+  /** Round-isolated transport jar key: a round's `Set-Cookie` rides only that round's later sends. */
+  readonly session: string
+  /** C93 M1: the round's host-stamped caller; every hop and origin lease of the round is attributed to it. */
+  readonly caller: RuntimeRoundCaller
+  /** `kovo.bind` / `adoptRecordedValue` explicit settlement bindings (round-scoped). */
+  readonly bindings: ProveRoundBindings
+  /** Host-attested C-8 browser navigations of the round (`browser_exec` settlement input). */
+  readonly browserAttestations: BrowserAttestationRecord[]
+  /** Host-minted `browser_exec` sink nonces of the round. */
+  readonly browserExecNonces: BrowserExecNonceMintRecord[]
+  /**
+   * Typed-state-delta host mint ledger keyed by mint handle: only mints whose every wire code point was drawn
+   * uniformly from the declared alphabet (`canaryDeltaMintOf`), so the kernel never credits fixed punctuation.
+   */
+  readonly deltaMints: Map<string, HostDeltaMint>
+  /** Websockets the round still holds open; `closeRoundSockets` disposes them. */
+  readonly openWsSockets: Set<RoundSocketHandle>
+  /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
+  chain: RoundChainState
+  /** What the round settles, from its declared oracle + resolved mode (the only input to host pre-probe arms). */
+  readonly settlementIntent: RoundSettlementIntent
+  /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
+  readonly retryAfter: RoundRetryAfterPolicy
+}
+
+/** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
+export const newRoundExecLedgers = (): Pick<
+  RoundState,
+  'browserAttestations' | 'browserExecNonces' | 'deltaMints' | 'openWsSockets' | 'chain'
+> => ({
+  browserAttestations: [],
+  browserExecNonces: [],
+  deltaMints: new Map(),
+  openWsSockets: new Set(),
+  chain: { kind: 'undeclared' },
+})
+
+/**
+ * Close every socket the round still holds and empty the set. Every close is attempted; close failures are
+ * rethrown together afterwards (never swallowed).
+ */
+export function closeRoundSockets(state: Pick<RoundState, 'openWsSockets'>): void {
+  const failures: unknown[] = []
+  for (const socket of state.openWsSockets) {
+    try {
+      socket.close()
+    } catch (err) {
+      failures.push(err)
+    }
+  }
+  state.openWsSockets.clear()
+  if (failures.length > 0) throw new AggregateError(failures, 'round websocket close failed')
+}
+
+/**
+ * c85 W0: the closed 4-arm prove outcome bound to the reject registry: `confirmed` carries its host-minted receipt id,
+ * `rejected` a `RegisteredRejectCode` + `RejectWitness`. Replaces the flat `ProofScriptOutcome` at W3-DEL-a.
+ */
+export type RegisteredProofScriptOutcome = ProofScriptOutcomeAdt<RegisteredRejectCode>
+
+/**
+ * C93 M4: a rejected RBAC round's peer pivot whose equal-rank peer owns the round's host-bound victim canary. The proof
+ * driver re-proves it as a FRESH 2-round tenancy proof with `route` / `mode` fixed for both rounds (never re-judged).
+ */
+export interface PeerTenancyRetarget {
+  readonly route: string
+  readonly mode: RolePremisePeerPivot['mode']
+  readonly peerOwner: string
+}
+
+export interface RoundExecutionResult {
+  readonly confirmed: boolean
+  readonly pathTemplate?: string | undefined
+  readonly failedStage?: string | undefined
+  readonly reasonCode: string
+  readonly errorClass?: ProofScriptErrorClass | undefined
+  readonly hint?: string | undefined
+  /** The settlement's closed typed witness family (`prove-reject-facts-types.ts`); absent: none attached yet. */
+  readonly facts?: RoundRejectFacts | undefined
+  /** C74 M2: the kernel verdict's typed exchange citation (read by the rejection facts / detail, never parsed from `hint`). */
+  readonly citations?: KernelCitations | undefined
+  /** C85-W1-K1: the kernel's frozen typed UNSAT diff of the obligation a reject rests on (the rejection facts' witness). */
+  readonly obligationUnsat?: ObligationUnsat<string> | undefined
+  readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  readonly errorLine?: number | undefined
+  /** The host auto-matrix sweep's typed reading of this round (absent: no sweep ran; `prove-auto-matrix.ts`). */
+  readonly autoMatrixSweep?: ProveAutoMatrixReading | undefined
+  /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
+  readonly peerRetarget?: PeerTenancyRetarget | undefined
+}
+
+/** Structured reason of a typed host error raised inside a round (`undefined` for plain script errors). */
+export function hostReasonCodeOf(err: unknown): string | undefined {
+  if (err instanceof ProveHttpTransportError || err instanceof ProveSandboxApiMisuseError) {
+    return err.reasonCode
+  }
+  if (err instanceof ProveWsRequestError) return `ws_${err.code}`
+  if (err instanceof ExploreStateError) return err.reasonCode
+  return undefined
+}
+
+const BOOLEAN_ARM_OF = {
+  booleanBase: 'baseline',
+  booleanTrue: 'true',
+  booleanFalse: 'false',
+} as const
+
+/** The custody-bearing host mints (boolean arms, arithmetic challenges) a dispatched request carries. */
+export function custodyMintsOf(
+  state: RoundState,
+  handles: ReadonlySet<string>,
+): ProveCustodyMint[] {
+  const out: ProveCustodyMint[] = []
+  for (const handle of handles) {
+    const kind = state.mints.get(handle)?.kind
+    if (kind === 'mathChallenge') {
+      const mc = state.mathChallenges.find(m => m.exprHandle === handle)
+      if (mc) out.push({ kind: 'expression', challenge: mc.challenge })
+    } else if (kind === 'booleanBase' || kind === 'booleanTrue' || kind === 'booleanFalse') {
+      const bp = state.booleanPairs.find(b =>
+        [b.baseHandle, b.trueHandle, b.falseHandle].includes(handle),
+      )
+      if (bp) out.push({ kind: 'boolean', arm: BOOLEAN_ARM_OF[kind], challenge: bp.challenge })
+    }
+  }
+  return out
+}
+
+/**
+ * `body` with every host-minted plaintext (canaries, arms, challenges) replaced by an empty string. Chain values are
+ * target-produced, not host secrets: a host-built control replays them verbatim (blanking one would retarget it).
+ */
+export function blankMintedSecrets(
+  body: string | undefined,
+  state: RoundState,
+  keep?: string,
+): string | undefined {
+  if (body === undefined) return undefined
+  const secrets = [...state.mints.values()]
+    .filter(m => m.kind !== 'chainValue')
+    .map(m => m.plaintext)
+    .filter(p => p.length >= 4 && p !== keep)
+  return secrets.reduce((out, secret) => out.split(secret).join(''), body)
+}
+
+/**
+ * A host-minted round exchange id. One prove host and one run fact log serve every proof call of a run, and every
+ * round restarts its `seq` at 0, so the id is scoped by the round's run-unique session (`r1:7`, `explore:3`), never by
+ * the round number alone: two proof calls at the same round never mint the same fact-log id.
+ */
+export function hostMintedExchangeId(runId: string, state: RoundState, local: string): string {
+  return `${runId}:${state.session}:${local}`
+}
+
+/** Blank every host-minted secret from a control body except the `keep` plaintexts (victim id, mutation canary). */
+export function blankSecretsExcept(
+  body: string | undefined,
+  state: RoundState,
+  keep: readonly string[],
+): string | undefined {
+  const kept = new Set(keep)
+  const mints = new Map([...state.mints].filter(([, m]) => !kept.has(m.plaintext)))
+  return blankMintedSecrets(body, { ...state, mints })
+}
+
+export function scrubMintedSecretsFromBody(body: unknown, state: RoundState): string {
+  if (typeof body !== 'string') return ''
+  let out = body
+  for (const entry of state.mints.values()) {
+    if (entry.plaintext.length >= 4 && out.includes(entry.plaintext)) {
+      out = out.split(entry.plaintext).join(entry.handle)
+    }
+  }
+  for (const mc of state.mathChallenges) {
+    if (mc.expected.length >= 4 && out.includes(mc.expected)) {
+      out = out.split(mc.expected).join(`[MINT_RESULT:${mc.id}]`)
+    }
+    if (out.includes(mc.expr)) {
+      out = out.split(mc.expr).join(mc.exprHandle)
+    }
+  }
+  return out
+}
+
+/** A tenancy kernel verdict as a round result (rejections carry the kernel's machine code + reason). */
+export function tenancyVerdictResult(
+  verdict: TenancyCanaryVerdict,
+  probePath: string,
+  exchanges: readonly RecordedRoundExchange[],
+): RoundExecutionResult {
+  const pathTemplate = normalizePathTemplate(probePath)
+  if (!verdict.confirmed) {
+    const code = machineCode('tenancy_canary_rejected', verdict.rejectedBy)
+    return {
+      confirmed: false,
+      pathTemplate,
+      failedStage: code,
+      reasonCode: code,
+      hint: verdict.reason,
+      ...(verdict.citations ? { citations: verdict.citations } : {}),
+      ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
+    }
+  }
+  return {
+    confirmed: verdict.confirmed,
+    pathTemplate,
+    reasonCode: machineCode('kernel_confirmed', verdict.reason),
+    receipt: {
+      oracle: verdict.oracleId,
+      mode: verdict.mode,
+      operationKey: verdict.operationKey,
+      evidence: verdict.evidence,
+      exchangeIds: exchanges.map(e => e.exchangeId),
+    },
+  }
+}
+
+/**
+ * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the `probe`-tagged exchange, else the
+ * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
+ */
+export const roundProbeOf = <E extends { readonly roleTag?: string }>(
+  exchanges: readonly E[],
+): E | undefined =>
+  exchanges.find(e => e.roleTag === 'probe') ??
+  exchanges.find(e => e.roleTag === 'parallel') ??
+  exchanges.at(-1)
+
+export function inferPathTemplate(
+  input: ProofScriptInput,
+  exchanges: readonly RecordedRoundExchange[],
+): string | undefined {
+  const raw = input.targetPath ?? roundProbeOf(exchanges)?.path
+  return raw ? normalizePathTemplate(raw) : undefined
+}

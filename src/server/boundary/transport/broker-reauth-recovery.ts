@@ -1,0 +1,170 @@
+/**
+ * C99 M2 typed persona recovery: every broker-triggered re-auth, isolated re-mint, and custody heal settles ONE
+ * exhaustive {@link PersonaRecoveryOutcome}. A thrown re-auth handler is surfaced
+ * (`broker.persona_reauth.failed_surfaced`) and settles `failed` with its secret-free error class, never an erased
+ * `false`; a `KillSwitchTrippedError` propagates immediately (an operator halt is never a recovery failure).
+ */
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import {
+  BROKER_REAUTH_DEADLINE_MS,
+  type IsolatedSessionCache,
+  type MintIsolatedSessionHandler,
+} from '../../broker-session-isolation.ts'
+import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
+import type { BrokerReauthHandler } from './broker-types.ts'
+import type { SecondOrderStore } from './canary-broker-types.ts'
+
+/**
+ * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential). `unconfigured`: the
+ * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal or re-auth deadline
+ * fired first. `failed`: declined (`errorClass` null) or threw (`errorClass` = its secret-free class).
+ */
+export type PersonaRecoveryOutcome =
+  | { readonly kind: 'recovered'; readonly rebuilt: Record<string, string> | null }
+  | { readonly kind: 'unconfigured' }
+  | { readonly kind: 'aborted' }
+  | { readonly kind: 'failed'; readonly errorClass: string | null }
+
+/** A recovery path declined without an error (no liveness template, paced, not dead, no credential to adopt). */
+export const NOT_RECOVERED: PersonaRecoveryOutcome = { kind: 'failed', errorClass: null }
+
+/** A recovery retrying with `rebuilt` persona headers (`null` = the persona's current credential). */
+export const recoveredWith = (rebuilt: Record<string, string> | null): PersonaRecoveryOutcome => ({
+  kind: 'recovered',
+  rebuilt,
+})
+
+/** The handler's typed {@link ReauthOutcome} as a recovery (a refreshed credential is rebuilt by the caller). */
+function reauthRecovery(outcome: ReauthOutcome): PersonaRecoveryOutcome {
+  switch (outcome.kind) {
+    case 'refreshed':
+    case 'already_fresh':
+      return recoveredWith(null)
+    case 'skipped':
+      if (outcome.reason === 'no_handler') return { kind: 'unconfigured' }
+      return outcome.reason === 'aborted' ? { kind: 'aborted' } : NOT_RECOVERED
+    case 'failed':
+      return { kind: 'failed', errorClass: outcome.errorClass ?? outcome.reason }
+    default: {
+      const unhandled: never = outcome
+      throw new Error(`unhandled re-auth outcome: ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+/** Run event sink of a surfaced re-auth throw (`null` run key = the broker's default scope). */
+export interface PersonaReauthSurface {
+  readonly store: Pick<SecondOrderStore, 'event'> | undefined
+  readonly runKey: string | null
+}
+
+/** The broker's surface for one run scope key (`default` = no run). */
+export const reauthSurface = (
+  store: PersonaReauthSurface['store'],
+  runKey: string,
+): PersonaReauthSurface => ({ store, runKey: runKey === 'default' ? null : runKey })
+
+/** One broker-triggered persona re-auth call (`signal` bounds it; `surface` receives a thrown handler's class). */
+export interface BrokerReauthCall {
+  readonly handler: BrokerReauthHandler
+  readonly personaHandle: string
+  readonly runId: string | undefined
+  readonly origin: string | undefined
+  readonly signal: AbortSignal | undefined
+  readonly surface: PersonaReauthSurface
+}
+
+/** Invoke the re-auth handler once: typed outcome, surfaced throw, or a propagated kill-switch trip. */
+export async function invokeBrokerReauth(call: BrokerReauthCall): Promise<PersonaRecoveryOutcome> {
+  const { handler, personaHandle, runId, origin, signal, surface } = call
+  let outcome: ReauthOutcome
+  try {
+    outcome = await handler(personaHandle, runId, origin, signal ? { signal } : {})
+  } catch (err) {
+    if (err instanceof KillSwitchTrippedError) throw err
+    const errorClass = reauthErrorClass(err)
+    surface.store?.event(
+      surface.runKey,
+      'broker.persona_reauth.failed_surfaced',
+      `Re-auth of persona "${personaHandle}" threw (${errorClass}); the exchange is not retried.`,
+      { persona: personaHandle, errorClass, ...(origin !== undefined ? { origin } : {}) },
+    )
+    return { kind: 'failed', errorClass }
+  }
+  return reauthRecovery(outcome)
+}
+
+export async function refreshBrokerPersonaHeadersForRetry(params: {
+  runId: string
+  reauthRunId?: string
+  initialOrigin: string
+  urlOrigin: string
+  personaHandle: string
+  isolatedKey: string | null
+  isolatedSessions: IsolatedSessionCache
+  mintIsolatedSession?: MintIsolatedSessionHandler
+  reauthHandler?: BrokerReauthHandler
+  /** Caller-bound exchange signal: the re-auth settles `aborted` once it (or the re-auth deadline) aborts. */
+  callerSignal?: AbortSignal | undefined
+  surface: PersonaReauthSurface
+  rebuildSharedHeaders: () => Record<string, string> | null
+  clearJarCookies: (rebuilt: Record<string, string> | null) => void
+}): Promise<PersonaRecoveryOutcome> {
+  const {
+    runId,
+    initialOrigin,
+    personaHandle,
+    isolatedKey,
+    isolatedSessions,
+    mintIsolatedSession,
+  } = params
+  const { reauthHandler, callerSignal } = params
+  if (isolatedKey && mintIsolatedSession) {
+    isolatedSessions.evictEntry(runId, isolatedKey, personaHandle, initialOrigin)
+    const reminted = await isolatedSessions.getOrMint(
+      { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
+      mintIsolatedSession,
+    )
+    // A thrown re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
+    if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
+    if (reminted.kind !== 'session') return NOT_RECOVERED
+    params.clearJarCookies(reminted.lookup.headers)
+    return { kind: 'recovered', rebuilt: reminted.lookup.headers }
+  }
+  if (!reauthHandler) return NOT_RECOVERED
+  if (callerSignal?.aborted) return { kind: 'aborted' }
+  const signal = brokerReauthSignal(callerSignal)
+  const call = {
+    handler: reauthHandler,
+    personaHandle,
+    runId: params.reauthRunId,
+    origin: params.urlOrigin,
+  }
+  const settled = await settleBeforeAbort(
+    invokeBrokerReauth({ ...call, signal, surface: params.surface }),
+    signal,
+  )
+  if (signal.aborted || settled.kind !== 'recovered')
+    return signal.aborted ? { kind: 'aborted' } : settled
+  const rebuilt = params.rebuildSharedHeaders()
+  params.clearJarCookies(rebuilt)
+  return { kind: 'recovered', rebuilt }
+}
+
+/** Abort signal bounding one broker-triggered re-auth: the caller's signal (when bound) plus the re-auth deadline. */
+function brokerReauthSignal(callerSignal?: AbortSignal): AbortSignal {
+  const deadline = AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS)
+  return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline
+}
+
+/** Settle with `pending` (a rejection propagates), or `aborted` once `signal` fires first (listener always removed). */
+function settleBeforeAbort(
+  pending: Promise<PersonaRecoveryOutcome>,
+  signal: AbortSignal,
+): Promise<PersonaRecoveryOutcome> {
+  return new Promise<PersonaRecoveryOutcome>((resolve, reject) => {
+    const onAbort = (): void => resolve({ kind: 'aborted' })
+    signal.addEventListener('abort', onAbort, { once: true })
+    void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}

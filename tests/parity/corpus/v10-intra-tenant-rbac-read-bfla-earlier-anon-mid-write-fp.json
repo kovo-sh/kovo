@@ -1,0 +1,152 @@
+{
+  "id": "v10-intra-tenant-rbac-read-bfla-earlier-anon-mid-write-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac",
+  "description": "PEEL-ITR-ANON-ORDER clean twin: same as the read-BFLA TP (byte-identical admin and member reads) but an owner settings write sits inside the sealed anon -> probe window. The earlier anonymous denial is never credited (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/support/read-bfla-affordance.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Read probe whose earlier anon denial is separated by a write",
+    "impact": "A tenant write lands between the anonymous denial and the member read, so the denial no longer describes the probed state.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Read probe whose earlier anon denial is separated by a write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/content/t-a/articles",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}",
+      "requestJson": {
+        "title": "x"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":1,\"items\":[{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}],\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles\",\"method\":\"GET\"}}}"
+    },
+    {
+      "id": "mid",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "open": true
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":1,\"items\":[{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}],\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles\",\"method\":\"GET\"}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 200), confirmed: (.steps.probe.status == 200), observed: .steps.probe.status, expected: \"rejected\" }"
+  }
+}

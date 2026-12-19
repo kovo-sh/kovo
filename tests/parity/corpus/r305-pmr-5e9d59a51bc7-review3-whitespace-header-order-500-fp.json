@@ -1,0 +1,190 @@
+{
+  "id": "r305-pmr-5e9d59a51bc7-review3-whitespace-header-order-500-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-7-status-receipt-whitespace-header-plane",
+  "description": "Oracle Shape #7 FP on the header plane: every arm of two independent host-minted pairs carries both x-request-id and a whitespace-padded duplicate header name, listed in opposite order on the contradiction arms. requestShape drops the volatile unpadded header and matches the padded one identically, while samePlane folded header names without trimming so the collision went undetected and sorting erased wire order. Trimming header names before duplicate detection in samePlane fails closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean status differential with a 500 contradiction arm",
+    "impact": "Apparent 200 vs 500 contrast driven by whitespace-variant duplicate request-id header ordering on the contradiction arms.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection status differential (server error) on item lookup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}",
+      "requestHeaders": {
+        "x-request-id": "7d0c1f3a-5b2e-4c11-9a8f-000000000000",
+        " x-request-id": "req-000000000000000000000000000000000000000000000000000000000000-0"
+      }
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}",
+      "requestHeaders": {
+        "x-request-id": "7d0c1f3a-5b2e-4c11-9a8f-000000000000",
+        " x-request-id": "req-000000000000000000000000000000000000000000000000000000000000-0"
+      }
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Internal Server Error\",\"code\":\"ERR_UNHANDLED\"}",
+      "requestHeaders": {
+        " x-request-id": "req-000000000000000000000000000000000000000000000000000000000000-0",
+        "x-request-id": "7d0c1f3a-5b2e-4c11-9a8f-000000000000"
+      }
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}",
+      "requestHeaders": {
+        "x-request-id": "7d0c1f3a-5b2e-4c11-9a8f-000000000000",
+        " x-request-id": "req-000000000000000000000000000000000000000000000000000000000000-0"
+      }
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}",
+      "requestHeaders": {
+        "x-request-id": "7d0c1f3a-5b2e-4c11-9a8f-000000000000",
+        " x-request-id": "req-000000000000000000000000000000000000000000000000000000000000-0"
+      }
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Internal Server Error\",\"code\":\"ERR_UNHANDLED\"}",
+      "requestHeaders": {
+        " x-request-id": "req-000000000000000000000000000000000000000000000000000000000000-0",
+        "x-request-id": "7d0c1f3a-5b2e-4c11-9a8f-000000000000"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items?id=42",
+    "mintBooleanPair": {
+      "baseValue": "42",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Two independent host pairs whose contradiction arms reorder whitespace-variant duplicate x-request-id headers must fail closed; samePlane must trim header names before duplicate detection."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "injection",
+      "probeExchangeId": "f1",
+      "controlExchangeIds": [
+        "b1",
+        "t1"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

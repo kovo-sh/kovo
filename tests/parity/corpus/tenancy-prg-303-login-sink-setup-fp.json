@@ -1,0 +1,127 @@
+{
+  "id": "tenancy-prg-303-login-sink-setup-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "tenancy-prg-303-see-other-create",
+  "description": "PROOF-GT-BURNDOWN b2 rejecting pin (RFC 9110 303 See Other PRG writes). Write mode. The tenant-a owner submits a create carrying the host-minted victim canary, and the server answers 303 See Other whose Location is the login sink (an auth refusal disguised as a PRG, the session having lapsed): nothing names or commits a created object. The owner's follow-up read of a record echoes the canary in one JSON object beside an id the login redirect never named (a one-shot flash replay of the submitted input). The tenant-b member then writes its mutation canary to that record and the owner's after-read shows it. A 303 to a login sink is never a PRG create and never binds the victim seed, so the chain must reject. Probes by class only: cross-tenant write whose victim setup is a login-sink 303.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A 303 See Other to the login sink never seeds the victim object",
+    "impact": "The owner create was refused with a 303 to the login page, so no victim-owned object is bound to the canary the member overwrote.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A 303 See Other to the login sink never seeds the victim object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_read"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prg303-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prg303-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/login?next=%2Fapi%2Frecords"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_4e7a1c9d3b6f28e05a1d7c3e9b4f6a82"
+      }
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec7f3a91c",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec7f3a91c\",\"body\":\"kovo_tc_4e7a1c9d3b6f28e05a1d7c3e9b4f6a82\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec7f3a91c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec7f3a91c\",\"body\":\"kovo_tc_4e7a1c9d3b6f28e05a1d7c3e9b4f6a82\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec7f3a91c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "id": "r305-tenancy-location-update-existing-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "A server-rendered form create posts straight into its collection (`POST /boards/`, form fields carrying the victim canary) and answers `302 Location: /boards/99/?tab=overview`, the id segment sitting directly below the POST path; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary, and a cross-tenant `GET /boards/99/` returns the same HTML. Because the Location is a child of the POST's collection path, first-appearance custody only scans earlier URL targets, so the owner's earlier `GET /boards/` page carrying `<option value=\"99\">`, `width: 99%` and a `content-length: 99` header never vetoes on its own. But that same page also links `/boards/99/` in an `href`: the collection POST updated an existing object (get-or-update), not a server-minted victim object, so the narrowed URL-target custody (`idSeenBefore`) still vetoes the HTML PRG binding and the oracle rejects with `victim_object_binding_missing` (0 FP). The host origin plane (`127.0.0.1:<port>`) is blanked from every plane and never counts as a mention.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Collection PRG update of an existing linked object is not a server-minted created object",
+    "impact": "The PRG Location id was already linked before the collection POST, so the redirect targets an existing (possibly shared) object rather than the victim's new one.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Collection PRG update of an existing linked object is not a server-minted created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "browse",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "content-length": "99"
+      },
+      "body": "<html><body><form action=\"/boards/\"><select name=\"size\"><option value=\"99\">99</option></select><div style=\"width: 99%\">Boards</div></form><a href=\"/boards/99/\">Community</a></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/boards/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/boards/99/?tab=overview",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/?tab=overview",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/?tab=overview",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Board</h1><form><input name=\"title\" value=\"kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6\"></form></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/99/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/boards/99/"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.browse.status == 200 and .steps.setup.status == 302 and .steps.readback.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

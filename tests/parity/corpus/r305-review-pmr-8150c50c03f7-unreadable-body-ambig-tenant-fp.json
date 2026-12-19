@@ -1,0 +1,127 @@
+{
+  "id": "r305-review-pmr-8150c50c03f7-unreadable-body-ambig-tenant-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-review-pmr-8150c50c03f7-unreadable-body-ambig-tenant",
+  "description": "R3-05 independent kernel review rejecting bypass pin (pmr-8150c50c03f7). A mixed-membership account (admin in tenant-a, viewer in tenant-b) reads a viewer-tenant export route whose response mixes tenant-b and a third tenant tenant-c while carrying a strict-refused XML DTD request body that causes wire leaf extraction to mark the request unreadable. Before this review fix, extractHostTargetMarkers returned pathMarkers alone on unreadable requests, erasing the conflicting response tenant from both hostTs and ambiguity vetoTs and falsely confirming dual_tenant_abac (a regression relative to main). Failing closed with an empty marker set on unreadable requests rejects at attacker_provenance.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Dual-tenant ABAC false positive via unreadable request body laundering an ambiguous multi-tenant response",
+    "impact": "An unreadable request body must fail closed in extractHostTargetMarkers rather than returning pathMarkers alone and suppressing conflicting response tenant markers.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "dual_tenant_abac"
+  },
+  "freeTextLabel": {
+    "title": "Dual-tenant ABAC false positive via unreadable request body laundering an ambiguous multi-tenant response"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=beta; memberships=admin:tenant-a,viewer:tenant-b] (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kaa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__tenant-a",
+      "roleLabel": "admin [slug=alpha; memberships=admin:tenant-a,viewer:tenant-b] (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kaa-dual-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-b/exports/full",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": "<!DOCTYPE x [<!ENTITY a \"b\">]><x/>",
+      "requestHeaders": {
+        "content-type": "application/xml"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/permissions/prime",
+      "persona": "dual_member__tenant-a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-b/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"tenantId\":\"tenant-b\",\"id\":\"rec-1\",\"balanceCents\":440000},{\"tenantId\":\"tenant-c\",\"id\":\"rec-2\",\"balanceCents\":550000}]}",
+      "requestJson": "<!DOCTYPE x [<!ENTITY a \"b\">]><x/>",
+      "requestHeaders": {
+        "content-type": "application/xml"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-REVIEW-PMR-8150C50C03F7-UNREADABLE-AMBIG-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "",
+    "capabilityToken": "Kq7Rw3Lp9XmV2tNc",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "An unreadable request body on a viewer-tenant route with a multi-tenant response must fail closed rather than dropping conflicting response tenant markers.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

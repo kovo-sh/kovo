@@ -1,0 +1,350 @@
+/**
+ * C39-W0-A — pure, fail-closed classifier from a host prove verdict (`kernel.prove` / `kernel.runProofScript`)
+ * to the earned-completion obligation outcome, plus the exact-signature obligation key.
+ *
+ * Classification is an exact lookup over host-minted reason codes and the typed `errorClass` union — never
+ * substring / prefix / regex matching (the one namespace read, the host `guard_anchor_` stage, only demotes to
+ * `open`). Anything not in the closed table, or reason codes that disagree, stays
+ * `open`: an unrecognised rejection can never retire an obligation. `confirmed` additionally requires a
+ * host-minted `receiptId` (a bare `confirmed: true` is not trusted).
+ *
+ * Pure, synchronous, zero I/O, zero module-level mutable state.
+ */
+import {
+  PROVE_DRY_RUN_STAGE,
+  type CoverageObligationSignature,
+  type ObligationOutcome,
+  type ProofScriptErrorClass,
+} from '../ports/kovo-scan-runtime.ts'
+import {
+  isRejectReasonCode,
+  type HostRolePremiseGapKind,
+  type RejectReasonCode,
+  type RolePremiseGap,
+} from '../ports/reject-reason-codes.ts'
+
+/** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
+export interface ProveOutcomeEvidence {
+  readonly confirmed: boolean
+  readonly receiptId?: string | undefined
+  readonly reasonCode?: string | undefined
+  readonly failedStage?: string | undefined
+  readonly errorClass?: ProofScriptErrorClass | undefined
+  /** The prove host's preflight refusal: no round ran and zero requests were sent. */
+  readonly preflightRefused?: true | undefined
+}
+
+/**
+ * Structural codes of a brokered send the run's broker refused because the target ORIGIN was out (breaker open /
+ * timeout quarantine, as the seam refusal or the raw broker error carries them; `ws_` = the same over `kovo.ws`):
+ * a transport outage, never a target answer the kernel could judge.
+ */
+const ORIGIN_OUTAGE_REASON_CODES: ReadonlySet<string> = new Set([
+  'BROKER_CIRCUIT_OPEN',
+  'HOST_QUARANTINED',
+  'ws_BROKER_CIRCUIT_OPEN',
+  'ws_HOST_QUARANTINED',
+])
+
+/**
+ * `node:sqlite`'s structural error `code`: a brokered send failed because the HOST's own store faulted mid-hop (disk
+ * full, database locked, I/O error) and `transportReasonCodeOf` carried that code through. The target never answered
+ * the kernel, so the round is host-indeterminate, never a proof rejection.
+ */
+const HOST_STORE_FAULT_CODE = 'ERR_SQLITE_ERROR'
+
+/** A brokered-send `code` without its `kovo.ws` channel prefix (`ws_` = the same failure over `kovo.ws`). */
+const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
+
+/**
+ * Wire phase of a socket loss, keyed by the structural `code` the node / undici transport raised (never message
+ * text): `unconnected` = the connect was refused, so zero bytes of the exchange reached the target; `mid_flight` =
+ * the connection dropped (reset, broken pipe, socket closed) after the request may already have been written. Both
+ * are transport-indeterminate (a target restart cut the exchange), never a target answer the kernel could judge.
+ */
+export type SocketLossPhase = 'unconnected' | 'mid_flight'
+
+const SOCKET_LOSS_PHASE: ReadonlyMap<string, SocketLossPhase> = new Map([
+  ['ECONNREFUSED', 'unconnected'],
+  ['ECONNRESET', 'mid_flight'],
+  ['EPIPE', 'mid_flight'],
+  ['UND_ERR_SOCKET', 'mid_flight'],
+])
+
+/** Socket-loss phase of a transport `code` (`ws_` prefix = the same over `kovo.ws`), else `null`. */
+export function socketLossPhaseOf(code: string): SocketLossPhase | null {
+  return SOCKET_LOSS_PHASE.get(sendCodeOf(code)) ?? null
+}
+
+/**
+ * The error's own non-empty string `code`, else the first one on its `cause` chain (cycle-guarded): `fetch`'s
+ * `TypeError('fetch failed', { cause })` carries the socket code on its cause. `null` when none carries one.
+ */
+export function errorCodeOf(err: unknown): string | null {
+  const seen = new Set<unknown>()
+  for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
+    const { code, cause } = cur as { code?: unknown; cause?: unknown }
+    if (typeof code === 'string' && code.length > 0) return code
+    seen.add(cur)
+    cur = cause
+  }
+  return null
+}
+
+/** Socket-loss phase of a raw transport error (its own or its cause chain's `code`), else `null`. */
+export function socketLossOf(err: unknown): SocketLossPhase | null {
+  const code = errorCodeOf(err)
+  return code === null ? null : socketLossPhaseOf(code)
+}
+
+/**
+ * A verdict no kernel round produced — a `dryRun` contract checklist (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
+ * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage, a socket loss (a
+ * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) or a host store fault on
+ * a brokered send (host-indeterminate) — is never an
+ * obligation attempt: settling one would count an `attempts` the kernel never ran and retire the obligation from the
+ * unattempted tier-0 frontier.
+ */
+export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
+  if (evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE)
+    return true
+  const code = evidence.reasonCode
+  return (
+    evidence.errorClass === 'http_error' &&
+    typeof code === 'string' &&
+    (ORIGIN_OUTAGE_REASON_CODES.has(code) ||
+      sendCodeOf(code) === HOST_STORE_FAULT_CODE ||
+      socketLossPhaseOf(code) !== null)
+  )
+}
+
+type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
+
+/**
+ * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
+ * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
+ * the kernel only reaches AFTER its control stage passed (tenancy: victim anchor / setup verified; RBAC: host-verified
+ * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
+ * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor shares the victim's
+ * tenant, actor already holds the required role, no role restriction exists on the operation). `missing_host_*`
+ * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
+ * script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes
+ * map to an explicit `open` (they contribute no settled class), and a new code fails to compile until classified.
+ */
+export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'open'>> =
+  Object.freeze({
+    invariant_enforced_hardened: 'enforced_control',
+    control_blocked_cleanly: 'enforced_control',
+    decoy_guard_verified: 'enforced_control',
+    control_denied_or_enforced: 'enforced_control',
+    enforced_control: 'enforced_control',
+    probe_not_ok_or_empty_data: 'enforced_control',
+    probe_not_ok: 'enforced_control',
+    probe_not_2xx: 'enforced_control',
+    probe_empty_data: 'enforced_control',
+    capability_unlock_after_not_ok: 'enforced_control',
+    cross_tenant_denial_not_role_premise: 'enforced_control',
+
+    not_applicable: 'not_applicable',
+    same_tenant_not_cross_tenant: 'not_applicable',
+    // The kernel-settled `premise_absent` arm; retryable host gaps are demoted to `open` first (`rolePremiseGapOf`).
+    missing_role_restriction_premise: 'not_applicable',
+    actor_role_not_below_required: 'not_applicable',
+    oracle_not_routable: 'not_applicable',
+    counterfactual_unsupported: 'not_applicable',
+    protocol_not_allowed: 'not_applicable',
+    origin_out_of_scope: 'not_applicable',
+    out_of_scope: 'not_applicable',
+
+    no_attacker_tenant: 'blocked_missing_prereq',
+    entity_factory_unavailable: 'blocked_missing_prereq',
+    binding_unavailable: 'blocked_missing_prereq',
+    no_isolated_id: 'blocked_missing_prereq',
+    tier_insufficient: 'blocked_missing_prereq',
+
+    sandbox_timeout: 'transient_error',
+    http_error: 'transient_error',
+    transport_timeout: 'transient_error',
+    timeout: 'transient_error',
+    rate_limited: 'transient_error',
+    verify_backend_unavailable: 'transient_error',
+    script_verifier_unavailable: 'transient_error',
+
+    kernel_confirmed: 'open',
+    evidence_not_in_fact_log: 'open',
+    fact_log_unbound: 'open',
+    terminal_oracle_rejected: 'open',
+    tenancy_canary_rejected: 'open',
+    intra_tenant_rbac_rejected: 'open',
+    custody_oracle_rejected: 'open',
+  })
+
+/** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
+const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = Object.freeze({
+  sandbox_timeout: 'transient_error',
+  http_error: 'transient_error',
+  script_error: 'open',
+})
+
+function codeClass(code: unknown): SettledClass | null {
+  if (typeof code !== 'string' || !isRejectReasonCode(code)) return null
+  const cls = REASON_CLASS[code]
+  return cls === 'open' ? null : cls
+}
+
+/**
+ * The prove host's guard-anchor binding stage namespace (`guard_anchor_<verifier reason>`, an open-ended verifier
+ * suffix; the same namespace `verify/leads/reject-lattice.ts` classifies as a premise gap). Read ONLY to demote a
+ * missing-premise `not_applicable` to `open`, so this one namespace read can never retire an obligation.
+ */
+const GUARD_ANCHOR_STAGE_NAMESPACE = 'guard_anchor_'
+const ROLE_PREMISE_GAP_CODE: RejectReasonCode = 'missing_role_restriction_premise'
+
+/**
+ * A white-box guard-anchor premise candidate the host rejected (`failedStage` = `guard_anchor_<reason>`, the advisory
+ * stage the RBAC settlement keeps after falling through): the route's role restriction is unresolved, not absent.
+ * Kept until W2-A1 deletes the advisory stage's producer.
+ */
+function anchorCandidateRejected(outcome: ProveOutcomeEvidence): boolean {
+  return (
+    outcome.reasonCode === ROLE_PREMISE_GAP_CODE &&
+    typeof outcome.failedStage === 'string' &&
+    outcome.failedStage.startsWith(GUARD_ANCHOR_STAGE_NAMESPACE)
+  )
+}
+
+/**
+ * c88 W0-A: the host settlement stages that refuse a round BEFORE the kernel with the overloaded
+ * `missing_role_restriction_premise` code, keyed by the exact `failedStage` the settlement mints (`<settlement>.<stage>`;
+ * exact-match tokens, never a prefix) -> the gap's typed `RolePremiseGap` kind. The kernel's own verdict never carries
+ * one of these stages.
+ */
+const ROLE_PREMISE_GAP_STAGES = Object.freeze({
+  'resource_scoped_rbac.resource_scope_ambiguous': 'slot_unbound',
+  'resource_scoped_rbac.resource_custody_unbound': 'slot_unbound',
+  'resource_scoped_rbac.readback_unbound': 'slot_unbound',
+  'resource_scoped_rbac.premise_unbound': 'slot_unbound',
+  'self_role_grant.premise_unbound': 'slot_unbound',
+  'self_role_grant.premise_twin_not_host_minted': 'slot_unbound',
+  'self_role_grant.premise_writer_unverified': 'slot_unbound',
+  'self_role_grant.premise_whitebox_malformed': 'citation_unresolved',
+  'self_role_grant.premise_restriction_unresolved': 'citation_unresolved',
+  'self_role_grant.premise_kind_mismatch': 'citation_unresolved',
+  'self_role_grant.premise_subject_not_writer': 'citation_unresolved',
+  'self_role_grant.premise_restriction_not_authority': 'citation_unresolved',
+  'self_role_grant.premise_writer_elevated': 'writer_elevated',
+} as const satisfies Readonly<Record<string, HostRolePremiseGapKind>>)
+
+type RolePremiseGapStage = keyof typeof ROLE_PREMISE_GAP_STAGES
+
+/** The `<stage>` suffixes one settlement (`resource_scoped_rbac`, `self_role_grant`) may mint a premise gap under. */
+export type RolePremiseGapStageOf<S extends string> = RolePremiseGapStage extends infer K
+  ? K extends `${S}.${infer T}`
+    ? T
+    : never
+  : never
+
+/**
+ * c88 W0-A: the typed split of a `missing_role_restriction_premise` verdict (`null` for any other verdict). Host
+ * pre-kernel stages resolve by exact `failedStage` lookup; any other stage is the kernel's own settled absence.
+ */
+function rolePremiseGapOf(outcome: ProveOutcomeEvidence): RolePremiseGap | null {
+  if (outcome.confirmed !== false || outcome.reasonCode !== ROLE_PREMISE_GAP_CODE) return null
+  const stage = outcome.failedStage
+  if (typeof stage !== 'string') return { kind: 'premise_absent' }
+  if (anchorCandidateRejected(outcome)) return { kind: 'anchor_candidate_rejected', stage }
+  if (!Object.hasOwn(ROLE_PREMISE_GAP_STAGES, stage)) return { kind: 'premise_absent' }
+  return { kind: ROLE_PREMISE_GAP_STAGES[stage as RolePremiseGapStage], stage }
+}
+
+/**
+ * Total class of each role-premise gap kind. `premise_absent` is `not_applicable` only for a genuinely unguarded route
+ * (the kernel judged it); an elevated writer has nothing to grant. A retryable slot gap or an unresolved citation
+ * leaves the restriction unresolved, not absent: the obligation stays `open` for a re-supplied slot, a corrected
+ * citation or a live denial witness.
+ */
+const ROLE_PREMISE_GAP_CLASS: Readonly<Record<RolePremiseGap['kind'], 'not_applicable' | 'open'>> =
+  Object.freeze({
+    premise_absent: 'not_applicable',
+    writer_elevated: 'not_applicable',
+    anchor_candidate_rejected: 'open',
+    slot_unbound: 'open',
+    citation_unresolved: 'open',
+  })
+
+/** Telemetry counter: a role-premise gap verdict the classifier keeps `open` (never retired as `not_applicable`). */
+export const PREMISE_GAP_KEPT_OPEN_COUNTER = 'coverage.rbac.premise_gap_kept_open'
+
+/** Whether a verdict is a role-premise gap the classifier keeps `open` (the settlements' counter tap). */
+export function rolePremiseGapKeptOpen(outcome: ProveOutcomeEvidence): boolean {
+  const gap = rolePremiseGapOf(outcome)
+  return gap !== null && ROLE_PREMISE_GAP_CLASS[gap.kind] === 'open'
+}
+
+/** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
+export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationOutcome {
+  if (typeof outcome !== 'object' || outcome === null) return 'open'
+  if (outcome.confirmed === true) {
+    return typeof outcome.receiptId === 'string' && outcome.receiptId.length > 0
+      ? 'confirmed'
+      : 'open'
+  }
+  if (outcome.confirmed !== false || rolePremiseGapKeptOpen(outcome)) return 'open'
+  const classes = new Set<ObligationOutcome>()
+  if (outcome.errorClass !== undefined) {
+    classes.add(
+      Object.hasOwn(ERROR_CLASS, outcome.errorClass) ? ERROR_CLASS[outcome.errorClass] : 'open',
+    )
+  }
+  for (const code of [outcome.reasonCode, outcome.failedStage]) {
+    const cls = codeClass(code)
+    if (cls !== null) classes.add(cls)
+  }
+  if (classes.size !== 1) return 'open'
+  const [only] = classes
+  return only ?? 'open'
+}
+
+/** One verdict's ledger settlement: outcome, recorded machine reason, and the receipt only when confirmed. */
+export interface ProveSettlement {
+  readonly outcome: ObligationOutcome
+  readonly reasonCode: string | null
+  readonly receiptId: string | null
+}
+
+/**
+ * Classify one verdict and pick the machine reason the ledger records, reading each namespace explicitly in
+ * precedence order: the kernel / host `reasonCode`, else the failed kernel `failedStage`, else the script-outcome
+ * `errorClass`. Only a `confirmed` outcome carries the host receipt id.
+ */
+export function classifyProveSettlement(evidence: ProveOutcomeEvidence): ProveSettlement {
+  const outcome = classifyProveOutcome(evidence)
+  return {
+    outcome,
+    reasonCode: evidence.reasonCode ?? evidence.failedStage ?? evidence.errorClass ?? null,
+    receiptId: outcome === 'confirmed' ? (evidence.receiptId ?? null) : null,
+  }
+}
+
+/**
+ * Exact-signature obligation key over `(origin, method, pathTemplate, actorRole, oracleFamily,
+ * paramOrBodyShapeHash)`. Only the origin (URL-canonical) and method (upper-case) are normalised; every other
+ * component is kept verbatim so distinct attempts never collapse. Returns `null` (no key, so no short-circuit)
+ * when a component is empty or the origin does not parse.
+ */
+export function coverageObligationKey(sig: CoverageObligationSignature): string | null {
+  const parts = [
+    sig.origin,
+    sig.method,
+    sig.pathTemplate,
+    sig.actorRole,
+    sig.oracleFamily,
+    sig.paramOrBodyShapeHash,
+  ]
+  if (parts.some(p => typeof p !== 'string' || p.trim().length === 0)) return null
+  if (!URL.canParse(sig.origin)) return null
+  const origin = new URL(sig.origin).origin
+  if (origin === 'null') return null
+  const method = sig.method.trim().toUpperCase()
+  return `cov1:${JSON.stringify([origin, method, sig.pathTemplate, sig.actorRole, sig.oracleFamily, sig.paramOrBodyShapeHash])}`
+}

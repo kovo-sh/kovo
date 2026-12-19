@@ -1,0 +1,190 @@
+/**
+ * Enqueue refusal of an unchanged head whose last merge gate failed on a deterministic test.
+ *
+ * A failed ticket keeps its gate log (`failure.logPath`) in a failure record stamped with the head it failed on
+ * (`failure.sha`). Only that head's OWN record is evidence: a re-enqueued repair head carries its earlier head's
+ * record (merge-train-batch-size.mts `earlierGateFailure`) until its own gate verdict overwrites it, and a reclaim-
+ * exhausted claim fails the ticket without one. Re-enqueueing the SAME head re-runs a gate whose verdict is
+ * already known when a failing test file failed deterministically: the runner's FAIL verdict line names the file
+ * (`gateFailFile`) and the shard that ran it shows no timing / CPU evidence ANYWHERE in its log section (a wall-cap
+ * or case timeout, an open-handle hang, or an isolated retry that passed): on a starved node every failure is a
+ * timing flake, whatever its own message says (`spawnSync … ETIMEDOUT`, `test did not finish before its parent`).
+ * Shards are the `==== shard <spec> @ <node> (exit …)` sections of a sharded gate log (sharded-gate-run.mts); an
+ * unsharded log is one run, so one section. A failing file no shard section names is not refused (the gate decides
+ * again). Timing flakes are never refused. The refusal lifts when main changed a
+ * failing test since the failure (the fix may have landed there); a new head always passes through.
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { gateFailFile } from './merge-train-red-lock.mts'
+
+const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
+/** Runner tokens of timing / CPU evidence in a shard's log (run-fast-tests.sh + fast-test-hang-classifier.mts). */
+const TIMING_TOKENS: readonly string[] = [
+  'TEST_TIMEOUT',
+  'OPEN_HANDLE_HANG',
+  'FLAKY_PASS:',
+  '<timeout>',
+  'TIMEOUT (>',
+  'timed out after',
+]
+/** A shard section's header line (sharded-gate-run.mts `section`, sharded-gate-cross-host-retry.mts). */
+const SHARD_SPLIT_RE = /^(?===== shard \S+ @ \S+ \(exit )/m
+
+/**
+ * The runs of a gate log, each as its lines: the `==== shard` sections of a sharded gate (its pre-header preamble is
+ * no shard's run, so it is dropped), or the whole log of an unsharded gate. Pure.
+ */
+function shardRuns(log: string): string[][] {
+  const parts = log.replace(ANSI_RE, '').split(SHARD_SPLIT_RE)
+  const runs = parts.length > 1 ? parts.slice(1) : parts
+  return runs.map(r => r.split('\n'))
+}
+
+/** Failing test files of a gate log that failed deterministically (sorted; see module doc). Pure. */
+function deterministicGateFailures(log: string): string[] {
+  const runs = shardRuns(log).map(lines => ({
+    failing: new Set(lines.map(gateFailFile).filter((f): f is string => f !== null)),
+    starved: lines.some(l => TIMING_TOKENS.some(t => l.includes(t))),
+  }))
+  const failing = new Set(runs.flatMap(r => [...r.failing]))
+  // A file only the preamble names is in no run's `failing`, so never refused; one that failed in any starved
+  // shard (an original or its cross-host retry) is a timing flake.
+  const deterministic = (file: string) => runs.every(r => !r.failing.has(file) || !r.starved)
+  return [...failing].filter(deterministic).sort()
+}
+
+/** The queue-entry fields the refusal reads (merge-train-queue.mjs ticket). */
+export interface FailedTicketView {
+  readonly branch: string
+  readonly sha: string
+  readonly state: string
+  readonly failure?: {
+    /** The head this verdict was recorded on (merge-train-queue.mjs `failureRecord`). */
+    readonly sha?: string | null
+    readonly logPath?: string | null
+    readonly failedMainSha?: string | null
+  } | null
+}
+
+export interface HeadRefusalIo {
+  /** The gate log's text, null when it cannot be read. */
+  readonly readLog: (path: string) => string | null
+  /** Did main change any of `files` since `fromSha`? (false when unknown) */
+  readonly mainTouched: (fromSha: string, files: readonly string[]) => boolean
+}
+
+/** The IO of a checkout at `repo`: the gate log off disk, and `git diff <from> main -- <files>`. */
+export function repoRefusalIo(repo: string): HeadRefusalIo {
+  return {
+    // A pruned log names no test: the gate decides again.
+    readLog: path => (existsSync(path) ? readFileSync(path, 'utf8') : null),
+    mainTouched: (fromSha, files) => {
+      const args = ['-C', repo, 'diff', '--name-only', fromSha, 'refs/heads/main', '--', ...files]
+      const r = spawnSync('git', args, { encoding: 'utf8' })
+      return r.status === 0 && r.stdout.trim() !== ''
+    },
+  }
+}
+
+export type HeadRefusal =
+  | { readonly kind: 'admitted' }
+  | { readonly kind: 'refused'; readonly tests: readonly string[]; readonly line: string }
+
+const ADMITTED: HeadRefusal = Object.freeze({ kind: 'admitted' })
+const SHA_RE = /^[0-9a-f]{40}$/
+
+/** Refusal of enqueueing `sha` over `ticket` (see module doc). */
+export function sameHeadRefusal(
+  ticket: FailedTicketView | null,
+  sha: string,
+  io: HeadRefusalIo,
+): HeadRefusal {
+  if (!ticket || ticket.state !== 'failed' || ticket.sha !== sha) return ADMITTED
+  // Another head's (or no) verdict says nothing about `sha`: the gate decides again.
+  const own = ticket.failure
+  if (!own || own.sha !== sha) return ADMITTED
+  const logPath = own.logPath
+  const log = logPath ? io.readLog(logPath) : null
+  const tests = log === null ? [] : deterministicGateFailures(log)
+  if (tests.length === 0) return ADMITTED
+  const failedMain = own.failedMainSha || ''
+  if (SHA_RE.test(failedMain) && io.mainTouched(failedMain, tests)) return ADMITTED
+  const line =
+    `ENQUEUE_REFUSED_SAME_HEAD branch=${ticket.branch} sha=${sha.slice(0, 12)} tests=${tests.join(',')} ` +
+    `reason="head unchanged since its merge gate failed deterministically on ${tests.join(', ')}; ` +
+    `push a fix (or land the test's fix on main) before re-enqueueing" log=${logPath}`
+  return { kind: 'refused', tests, line }
+}
+
+/** The queue-entry fields the re-arm refusal reads (merge-train-queue.mjs ticket). */
+export interface RearmTicketView {
+  readonly branch: string
+  readonly sha: string
+  readonly state: string
+  readonly failedMainSha: string | null
+  /** The head that already spent its one flake re-arm (null: none; a legacy ticket without the field: none). */
+  readonly flakeRearmSha: string | null
+}
+
+/**
+ * Why an unchanged head is enqueued: `main-moved` (operator / discovery / repair re-merge: re-arms only once main
+ * moves) or `flake-retry` (kernel-branch-flake-retry.mts: a failed head whose only failures were non-kernel tests that
+ * passed a cross-host retry re-arms ONCE despite an unmoved main; the head records it in `flakeRearmSha`).
+ */
+export type RearmRequest = { readonly kind: 'main-moved' } | { readonly kind: 'flake-retry' }
+export const MAIN_MOVED_REARM: RearmRequest = Object.freeze({ kind: 'main-moved' })
+export const FLAKE_RETRY_REARM: RearmRequest = Object.freeze({ kind: 'flake-retry' })
+
+/** A `flake-retry` request re-arms a failed `sha` that has not spent its one flake re-arm yet. Pure. */
+export function flakeRetryRearms(
+  ticket: Pick<RearmTicketView, 'sha' | 'state' | 'flakeRearmSha'> | null,
+  sha: string,
+  request: RearmRequest,
+): boolean {
+  switch (request.kind) {
+    case 'main-moved':
+      return false
+    case 'flake-retry':
+      return (
+        !!ticket && ticket.sha === sha && ticket.state === 'failed' && ticket.flakeRearmSha !== sha
+      )
+    default:
+      return assertNever(request)
+  }
+}
+
+function assertNever(x: never): never {
+  throw new Error(`unexpected rearm request: ${JSON.stringify(x)}`)
+}
+
+/**
+ * Refusal of enqueueing an unchanged head that `enqueueBranch` would leave as is (`enqueued:false`): a retired head
+ * (operator drop or a newer slice: `superseded`, `dropped`) never re-arms, and a failed head re-arms only once main
+ * moves past the main it failed on (`failedMainSha`), or once per head on a `flake-retry` request (`flakeRetryRearms`).
+ * Saying so before the pre-enqueue check keeps the operator from waiting minutes for a silent no-op. An unknown main or
+ * failure main admits (`enqueueBranch` anchors it); a new head always passes through.
+ */
+export function rearmRefusal(
+  ticket: RearmTicketView | null,
+  sha: string,
+  mainSha: string,
+  request: RearmRequest,
+): HeadRefusal {
+  if (!ticket || ticket.sha !== sha) return ADMITTED
+  const retired = ticket.state === 'superseded' || ticket.state === 'dropped'
+  const failedMain = ticket.failedMainSha || ''
+  const mainUnmoved =
+    ticket.state === 'failed' &&
+    SHA_RE.test(mainSha) &&
+    failedMain === mainSha &&
+    !flakeRetryRearms(ticket, sha, request)
+  if (!retired && !mainUnmoved) return ADMITTED
+  const why = retired
+    ? `head is ${ticket.state} and a retired head never re-arms`
+    : `main has not moved since this head failed (main ${mainSha.slice(0, 12)})`
+  const line =
+    `ENQUEUE_REFUSED_NOT_REARMED branch=${ticket.branch} sha=${sha.slice(0, 12)} state=${ticket.state} ` +
+    `reason="${why}; push a new head or enqueue the commit under a new branch name"`
+  return { kind: 'refused', tests: [], line }
+}

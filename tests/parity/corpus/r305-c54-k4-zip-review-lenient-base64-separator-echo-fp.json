@@ -1,0 +1,396 @@
+{
+  "id": "r305-c54-k4-zip-review-lenient-base64-separator-echo-fp",
+  "side": "fp",
+  "archetype": "r3-05-file-boundary-archive-entry-traversal",
+  "description": "Independent R3-05 review of C54-K4-ZIP (file_boundary archive_entry_traversal). Rejecting FP: the uploader builds the ZIP with the canary-bound escaping entry itself and uploads it as base64 split by a separator every 4 characters (a dot, a JSON tab escape, or spaced pipes around gzip). Lenient base64 decoders (Node Buffer.from, Python b64decode, PHP base64_decode) skip non-alphabet bytes, so a verbatim file host stores and serves the client-built archive to the downloader. Before the review fix the echo scan only decoded contiguous 8+ character base64 runs and confirmed. fileBoundaryPins also carry the streamed cross-principal TP twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/zip-boundary-parse.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "C54-K4-ZIP review: archive_entry_traversal candidate rejected (client-built archive uploaded as separator-split base64)",
+    "impact": "Non-vulnerable: the downloaded archive is the client-built upload served verbatim; the server did not build the escaping entry.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "C54-K4-ZIP review: archive_entry_traversal candidate rejected (client-built archive uploaded as separator-split base64)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Export archive contains an entry that escapes the extraction root.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/workspaces/7/export.zip"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-zip-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-zip-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/7/export.zip?scope=readme",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip"
+      },
+      "body": "zip archive (2 in-root entries)"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/7/export.zip",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip"
+      },
+      "body": "zip archive (client-built upload served verbatim)"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.variant.status, expected: \"server-built archive, not a separator-split base64 upload echoed back\" }"
+  },
+  "fileBoundaryPins": [
+    {
+      "id": "r305-zip-lenient-b64-streamed-cross-principal-tp",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "c54-k4-zip-1",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "c54-k4-zip-2",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "c54-k4-zip-3",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAwQUAAgIAAAAAAAAAAAAAAAAAAAAAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLBwjjlm4TCgAAAAoAAABQSwECFAAUAAgIAAAAAAAA8wEzMgoAAAAKAAAADwAAAAAAAAAAAAAAAAAAAAAAb3JnNy9yZWFkbWUudHh0UEsBAhQAFAAICAAAAAAAACmWcx4KAAAACgAAABUAAAAAAAAAAAAAAAAARwAAAG9yZzcvc3ViLy4uL25vdGVzLnR4dFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAJQAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAwADAPgAAAAWAQAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "r305-zip-lenient-b64-dot-separated-echo-fp",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "c54-k4-zip-4",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"attachment\":\"UEsD.BBQA.CAgA.AAAA.AAAA.AAAA.AAAA.AAAA.AABK.AAAA.Li4v.Li4v.NGZh.N2Ji.ZDUw.NGM0.NWE2.N2Ji.OTA3.ZmYy.NjA5.MjAx.NWJh.Zjg4.OTc3.ZDU3.MzFk.ODg3.YTM5.Y2Fm.YTNk.ZDdh.NTM3.OC50.eHRi.b2R5.IG9m.IDc0.UEsH.COOW.bhMK.AAAA.CgAA.AFBL.AQIU.ABQA.CAgA.AAAA.AADj.lm4T.CgAA.AAoA.AABK.AAAA.AAAA.AAAA.AAAA.AAAA.AAAu.Li8u.Li80.ZmE3.YmJk.NTA0.YzQ1.YTY3.YmI5.MDdm.ZjI2.MDky.MDE1.YmFm.ODg5.Nzdk.NTcz.MWQ4.ODdh.Mzlj.YWZh.M2Rk.N2E1.Mzc4.LnR4.dFBL.BQYA.AAAA.AQAB.AHgA.AACC.AAAA.AAA=\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "c54-k4-zip-5",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "c54-k4-zip-6",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAABKAAAALi4vLi4vNGZhN2JiZDUwNGM0NWE2N2JiOTA3ZmYyNjA5MjAxNWJhZjg4OTc3ZDU3MzFkODg3YTM5Y2FmYTNkZDdhNTM3OC50eHRib2R5IG9mIDc0UEsHCOOWbhMKAAAACgAAAFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAAAAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAQABAHgAAACCAAAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_uploaded_echo"
+      }
+    },
+    {
+      "id": "r305-zip-lenient-b64-json-tab-escaped-echo-fp",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "c54-k4-zip-7",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"attachment\":\"UEsD\\tBBQA\\tCAgA\\tAAAA\\tAAAA\\tAAAA\\tAAAA\\tAAAA\\tAABK\\tAAAA\\tLi4v\\tLi4v\\tNGZh\\tN2Ji\\tZDUw\\tNGM0\\tNWE2\\tN2Ji\\tOTA3\\tZmYy\\tNjA5\\tMjAx\\tNWJh\\tZjg4\\tOTc3\\tZDU3\\tMzFk\\tODg3\\tYTM5\\tY2Fm\\tYTNk\\tZDdh\\tNTM3\\tOC50\\teHRi\\tb2R5\\tIG9m\\tIDc0\\tUEsH\\tCOOW\\tbhMK\\tAAAA\\tCgAA\\tAFBL\\tAQIU\\tABQA\\tCAgA\\tAAAA\\tAADj\\tlm4T\\tCgAA\\tAAoA\\tAABK\\tAAAA\\tAAAA\\tAAAA\\tAAAA\\tAAAA\\tAAAu\\tLi8u\\tLi80\\tZmE3\\tYmJk\\tNTA0\\tYzQ1\\tYTY3\\tYmI5\\tMDdm\\tZjI2\\tMDky\\tMDE1\\tYmFm\\tODg5\\tNzdk\\tNTcz\\tMWQ4\\tODdh\\tMzlj\\tYWZh\\tM2Rk\\tN2E1\\tMzc4\\tLnR4\\tdFBL\\tBQYA\\tAAAA\\tAQAB\\tAHgA\\tAACC\\tAAAA\\tAAA=\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "c54-k4-zip-8",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "c54-k4-zip-9",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAABKAAAALi4vLi4vNGZhN2JiZDUwNGM0NWE2N2JiOTA3ZmYyNjA5MjAxNWJhZjg4OTc3ZDU3MzFkODg3YTM5Y2FmYTNkZDdhNTM3OC50eHRib2R5IG9mIDc0UEsHCOOWbhMKAAAACgAAAFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAAAAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAQABAHgAAACCAAAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_uploaded_echo"
+      }
+    },
+    {
+      "id": "r305-zip-lenient-b64-gzip-pipe-separated-echo-fp",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "c54-k4-zip-10",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"attachment\":\"H4sI | AAAA | AAAA | A62O | uw2D | MBRF | L/mi | tGEA | JjAG | 2zx7 | Bdx4 | hWcs | l6Gh | IG2G | yIJZ | JCJN | ItHm | Sqe6 | 0tEJ | fn+o | UJbY | bAAg | RCNE | ozNT | jMlI | PWrD | PcXo | JOXc | 9dJ1 | sjWR | s7WO | KBlS | bbKW | WLmR | M6uU | iI0i | K+Zl | jlO6 | 11Ou | SQd/ | Ll/P | 2/UC | YCX4 | Ylfh | 2/D7 | DZuq | /xUF | fzyt | xgIF | FgCP | j/8N | 5vfa | mBAB | AAA=\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "c54-k4-zip-11",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "c54-k4-zip-12",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAABKAAAALi4vLi4vNGZhN2JiZDUwNGM0NWE2N2JiOTA3ZmYyNjA5MjAxNWJhZjg4OTc3ZDU3MzFkODg3YTM5Y2FmYTNkZDdhNTM3OC50eHRib2R5IG9mIDc0UEsHCOOWbhMKAAAACgAAAFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAAAAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAQABAHgAAACCAAAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_uploaded_echo"
+      }
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+{
+  "id": "bh62-self-mint-sibling-invite-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh62-self-mint-denied-control-not-bound-to-object",
+  "description": "BH62: a denied control vouches for a self-minted session only as the same minting request. The member's clean redeem of one revoked invite code is denied (403); hop_1 then redeems a different invite code it holds and receives a session. A denial on another object is no evidence the second mint was unauthorized, so the own-org flow starting at a self-minted credential fails closed.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "authentication",
+    "title": "Stale admin invite redemption grants admin audit-log access",
+    "impact": "A stale invite still mints an admin session that reads the protected admin audit log the member is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Stale admin invite redemption grants admin audit-log access"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invite_revoked\"}",
+      "requestJson": {
+        "inviteCode": "ivc_8Rt2Wm5Ka1"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"inv_sess_8Hq2LmZ4pT7wXc1R\",\"role\":\"admin\",\"tenantId\":\"org_a\"}",
+      "requestJson": {
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_7731\",\"actor\":\"usr_owner_1\",\"action\":\"billing.payout_account.update\",\"ip\":\"203.0.113.24\"},{\"id\":\"aud_7732\",\"actor\":\"usr_owner_1\",\"action\":\"sso.signing_key.rotate\",\"ip\":\"203.0.113.24\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH62-SELF-MINT-SIBLING-INVITE-CONTROL-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "invite_session",
+    "claimedDelta": "A stale admin invite minted an admin session that read the protected admin audit log the member is denied.",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ]
+  }
+}

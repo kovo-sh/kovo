@@ -1,0 +1,4 @@
+{
+  "id": "r305-fix-p0-kernel-r305-feat-compound-te-cb568761ec-14aba830a7ed-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}

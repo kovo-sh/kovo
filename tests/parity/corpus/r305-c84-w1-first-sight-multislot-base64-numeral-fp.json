@@ -1,0 +1,144 @@
+{
+  "id": "r305-c84-w1-first-sight-multislot-base64-numeral-fp",
+  "side": "fp",
+  "archetype": "r305-c84-w1-address-core-fp",
+  "description": "C84-W1 (M4) independent R3-05 review rejecting FP pin for src/server/kernel/support/first-sight.ts responseSighting multi_slot enforcement. During audit of the walkJsonBounded + raw-byte backstop change, three fail-open multi_slot bypasses were found when a single response carries one exact leaf alongside a second occurrence of the same value: (1) premature lowercasing of scalar leaves before searchDecodedPlane corrupted case-sensitive base64-encoded leaves (so an exact leaf beside a base64 leaf containing the same identifier returned server_minted instead of value_collision/multi_slot); (2) returning early whenever exactLeaves + otherSlots > 0 bypassed the raw-byte backstop when a reformatted numeral (e.g. trailing-zero decimal or scientific notation whose Number reading differs from its wire spelling) or null leaf co-occurred with an exact leaf; and (3) returning early on boolean leaves skipped same-response collisions with boolean literals. In this rejecting differential-probe transcript, the owner control returns the target identifier both in an exact leaf and in a base64-encoded cursor leaf plus a key-only container, while the stranger denial repeats the request media-type header under mixed-case whitespace padding so the claim stays rejected (confirmed: false). Until C84-W2 wires firstSight into tenancy_canary, the direct multi_slot bypass cases and clean mint twins are also pinned in tests/first-sight-key-only-sightings.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/first-sight.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "R3-05 first-sight multi_slot and audience-control candidate rejected (base64/key-only multi-slot owner response and padded duplicate control header)",
+    "impact": "Non-vulnerable as proven: a multi-slot sighting never mints a unique server-minted identifier, and a duplicate-header stranger denial never scopes the listing audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 first-sight multi_slot and audience-control candidate rejected (base64/key-only multi-slot owner response and padded duplicate control header)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"cursor\":\"eyJhZnRlciI6InVzcl9hMSJ9\",\"refs\":{\"usr_a1\":null},\"name\":\"kovo_tc_8e4b0d2f6a9c3e5b7d1f0a8e4b6c2d9a\",\"username\":\"owner-a\",\"deletedAt\":null,\"isOwner\":true}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_b9\",\"name\":\"parity-member-b\",\"username\":\"member-b\",\"avatarUrl\":\"/avatars/usr_b9.png\",\"deletedAt\":null},{\"id\":\"usr_a1\",\"name\":\"kovo_tc_8e4b0d2f6a9c3e5b7d1f0a8e4b6c2d9a\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null}]",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        " Accept\t": "text/plain"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Multi-slot owner sighting (exact leaf + base64 cursor + key-only container) and padded duplicate-header stranger denial never confirm.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/users"
+  },
+  "source": "independent_review"
+}

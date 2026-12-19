@@ -1,0 +1,100 @@
+{
+  "id": "r305-w3b3-compute-expr-additive-app-arithmetic-fp",
+  "side": "fp",
+  "archetype": "r305-w3b3-compute-expr-additive-app-arithmetic",
+  "description": "R3-05 rejecting FP (independent review of W3B3-COMPUTE-EXPR-ADDITIVE-KERNEL): the additive (`+`) operator carries less entropy than a product, so a clean app doing its own addition must never confirm. Pins (real evaluateComputeExprOracle, tests/compute-expr-additive-template.test.ts additivePins): a notes preview that sums plain numeric sibling fields beside a filter-syntax expression (operand_outside_expr); a product-grade 3-digit addend whose sum clears 1_000_000 (challenge_trivial: the 6-digit operand floor, not the sum floor, decides); a host sum stamped without its `+` operator (challenge_product_mismatch: absent operator never widens to `+`); and a `+`/`*` operator mix across the twins (operand_outside_expr skeleton split).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Additive arithmetic answer computed by the application, not a template engine",
+    "impact": "Application-level addition over request operands does not prove server-side expression evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Additive arithmetic answer computed by the application, not a template engine"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Notes preview rendered the host-minted arithmetic sums.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/notes/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div class=\"preview\">kovo_ctl_q7mz</div>"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div class=\"preview\">1100167</div>"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div class=\"preview\">1125590</div>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"application addition over sibling operands is not template evaluation\" }"
+  },
+  "source": "independent_review"
+}

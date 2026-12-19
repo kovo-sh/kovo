@@ -1,0 +1,129 @@
+{
+  "id": "r305-tenancy-vault-auth-headers-cred-free-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-created-id-generic-key",
+  "description": "FIX-C10V10-TENANCY-VAULT-AUTH-HEADERS rejecting pin. Read mode over a bare JSON create whose generic ids agree (`{officeId: 3, clientId: 1, savingsId: 8, resourceId: 8, gsimId: 0}`), so only the owner-readback witness can bind the created object. The owner's create carries a real bearer credential, but the owner readback hop carries only the persona label plus a non-credential tenant routing header (`x-tenant-id`), and the broker attestation for that hop names the same routing header. The kernel filters shaping headers out of every attestation, so the readback is credential-free (`hasAuthHeaders = false`) and cannot witness the created object: the oracle rejects with `victim_object_binding_missing`. The twin whose readback carries an attested vault custody header confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Credential-free owner readback cannot witness a created object",
+    "impact": "The owner readback carried no credential header on the wire; a persona label or routing header is not an authenticated witness.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Credential-free owner readback cannot witness a created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "header",
+      "headerName": "x-tenant-id",
+      "headerValue": "tenant-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/savingsaccounts",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"officeId\":3,\"clientId\":1,\"savingsId\":8,\"resourceId\":8,\"gsimId\":0}",
+      "requestJson": {
+        "clientId": 1,
+        "productId": 2,
+        "externalId": "kovo_tc_2b6e9d1a4f8c47b3e0a5d9c2f6b1e847"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer parity-owner-a-token"
+      }
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/savingsaccounts/8",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8,\"accountNo\":\"SA-0008\",\"externalId\":\"kovo_tc_2b6e9d1a4f8c47b3e0a5d9c2f6b1e847\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/savingsaccounts/8",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8,\"accountNo\":\"SA-0008\",\"externalId\":\"kovo_tc_2b6e9d1a4f8c47b3e0a5d9c2f6b1e847\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/savingsaccounts/8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.readback.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.resourceId == .steps.prb.json.id), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

@@ -1,0 +1,145 @@
+{
+  "id": "r305-rbac-member-csrf-403-not-role-denial-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-r305-member-anti-forgery-403-not-role-denial",
+  "description": "batch-5apps P0-2: the member's denied control on a state-changing operation is an anti-forgery 403 (the member request omitted the anti-forgery header the owner control carried), not a role denial; the same member later succeeds on the identical request once it carries its own valid anti-forgery token. The owner 2xx plus member anti-forgery 403 is no role differential, so the member's success unlocks nothing and the kernel must reject intra_tenant_rbac.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/core/http/credential-headers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Member anti-forgery 403 mistaken for a role denial",
+    "impact": "The member's only denial on the operation was an anti-forgery rejection; with a valid anti-forgery token the member is permitted, so its success is not a privilege bypass.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member anti-forgery 403 mistaken for a role denial"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-csrf403-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-csrf403-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      },
+      "requestHeaders": {
+        "x-csrf-token": "csrf-owner-c403-5d1e7a"
+      }
+    },
+    {
+      "id": "member_csrf_403",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "label": "primary"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "label": "primary"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_3\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      },
+      "requestHeaders": {
+        "x-csrf-token": "csrf-member-c403-9b2f04"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.member_csrf_403.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member's denied control was an anti-forgery 403; with a valid anti-forgery token the member succeeds on the same operation.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  }
+}

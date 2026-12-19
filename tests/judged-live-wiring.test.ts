@@ -1,0 +1,232 @@
+/**
+ * Rung-1 (<3s, no network): the live Tier 2 Judged wiring at run close, end to end against the REAL `Store`.
+ *
+ * A sealed premise-gap capsule settles one open `verification_leads` row; `startTier2JudgedPass` projects its blind
+ * case file, hands it to the attorney port, resolves the citation at the pinned intake commit and persists ONLY a
+ * `judged` verdict. The SARIF export emits it under `tierSection: 'policy_corroborated'` (`kind: 'review'`,
+ * `level: 'none'`); the CLI exit stays `0` (an incomplete run stays `1`); the Tier 1 Proven count is unchanged. The live
+ * binder never binds without an LLM turn source, a sandbox backend, or a resolvable attorney profile.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
+import { buildTier2AttorneyConfig } from '../src/server/core/config/schema.ts'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
+import {
+  bindLiveAttorney,
+  startTier2JudgedPass,
+  type Tier2AttorneyBinder,
+  type Tier2JudgedSession,
+} from '../src/server/orchestration/run-session-judged.ts'
+import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
+import { exportReportSarif } from '../src/server/sarif-export.ts'
+import { Store } from '../src/server/store.ts'
+import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
+import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  pinRepoIntake,
+  type SpanCitation,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { withEnv } from './helpers/with-env.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const KEYS_JS = [
+  'export function rotateKeys(req, res) {',
+  '  // owners only',
+  "  if (req.user.role !== 'owner') return res.status(403).end()",
+  '  return res.json(rotate(req.params.org))',
+  '}',
+  '',
+].join('\n')
+
+async function fixture(t: TestContext) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-judged-live-'))
+  const repo = join(dir, 'repo')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  writeFileSync(join(repo, 'src/keys.js'), KEYS_JS)
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      {
+        stdio: 'ignore',
+      },
+    )
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  const storage = new Store(join(dir, 'store'))
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+    env[Symbol.dispose]()
+  })
+  const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
+  assert.ok(
+    saveKernelInputSnapshot(storage, JSON.parse(strippedSnapshotRow().snapshotJson), {
+      runId: run.id,
+    }).saved,
+  )
+  settleRunSessionLeads(
+    { storage, trace: createSeamTrace() },
+    { id: run.id },
+    createConfirmedOperationLedger(),
+    0,
+  )
+  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+  const recording = new Proxy(storage, {
+    get(target, prop) {
+      if (prop === 'event')
+        return (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
+          events.push({ kind, detail: detail ?? {} })
+          return target.event(id, kind, message, detail)
+        }
+      const value: unknown = Reflect.get(target, prop, target)
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value
+    },
+  })
+  const session: Tier2JudgedSession = {
+    run: storage.run(run.id),
+    assignment: { id: 'w-judged' } as Tier2JudgedSession['assignment'],
+    repoDir: repo,
+    repoIntake: pinRepoIntake(repo, join(dir, 'intake-pins')),
+    secrets: [],
+    turnSource: 'llm',
+    routes: [],
+    maxDurationMs: 60_000,
+    graph: {
+      storage: recording,
+      signal: new AbortController().signal,
+      backend: null,
+      profiles: [],
+    },
+  }
+  return { storage, runId: run.id, session, events }
+}
+
+const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2AttorneyBinder => {
+  const port: AttorneyPort = {
+    argue: async brief => {
+      cases.push(brief.caseFile)
+      return {
+        kind: 'submitted',
+        args: {
+          steelmanDefense: 'Members may rotate.',
+          label: 'EXPLICIT_RESTRICTION_VIOLATED',
+          citations,
+        },
+      }
+    },
+  }
+  return () => ({ kind: 'bound', port, close: async () => undefined, spendUsd: () => 0 })
+}
+
+const sarif = (storage: Store, runId: string) => {
+  const { log } = exportReportSarif(storage, runId, undefined, [], { includeLeads: true })
+  const results = log.runs[0]!.results
+  return {
+    log,
+    confirmedCount: log.runs[0]!.properties.confirmedCount as number,
+    failRows: results.filter(r => r.kind === 'fail').length,
+    judged: results.filter(r => r.properties.kovo.tierSection === 'policy_corroborated'),
+  }
+}
+
+test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_corroborated (exit 0)', async t => {
+  const { storage, runId, session, events } = await fixture(t)
+  const before = sarif(storage, runId)
+  assert.equal(before.judged.length, 0)
+  const cases: string[] = []
+  await startTier2JudgedPass(
+    session,
+    stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }], cases),
+  )
+  assert.equal(cases.length, 1)
+  assert.ok(
+    !cases[0]!.includes(strippedSnapshotRow().reasonCode!),
+    'the reject code never reaches the attorney',
+  )
+  const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
+  assert.deepEqual(settled.detail.outcomes, { judged: 1 })
+  assert.equal(settled.detail.ciExitPolicy, 0)
+  assert.equal(
+    settled.detail.intakeHeadSha,
+    (session.repoIntake as { repo: { intakeHeadSha: string } }).repo.intakeHeadSha,
+  )
+
+  const after = sarif(storage, runId)
+  assert.equal(after.judged.length, 1)
+  const row = after.judged[0]!
+  assert.equal(row.kind, 'review')
+  assert.equal(row.level, 'none')
+  assert.equal(row.properties.kovo.ciExitPolicy, 0)
+  assert.equal(row.properties.kovo.runtimeConfirmed, false)
+  assert.equal(after.confirmedCount - before.confirmedCount, 0)
+  assert.equal(after.failRows - before.failRows, 0)
+  assert.equal(determineExitCodeFromSarif(after.log, 'low', 'complete'), 0)
+  assert.equal(determineExitCodeFromSarif(after.log, 'low', 'failed'), 1)
+
+  // A replayed close is idempotent per (run, lead); a comment-line citation abstains and persists nothing new.
+  await startTier2JudgedPass(session, stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }]))
+  await startTier2JudgedPass(session, stub([{ path: 'src/keys.js', startLine: 2, endLine: 2 }]))
+  assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 1)
+  assert.deepEqual(events.at(-1)!.detail.outcomes, { 'abstain.span_unverified': 1 })
+})
+
+test('skips are recorded synchronously; the live binder never binds without LLM, sandbox, or profile', async t => {
+  const { session, events } = await fixture(t)
+  assert.equal(startTier2JudgedPass({ ...session, repoDir: null }, stub([])), null)
+  assert.equal(
+    startTier2JudgedPass(
+      { ...session, repoIntake: { kind: 'unpinned', detail: 'no HEAD' } },
+      stub([]),
+    ),
+    null,
+  )
+  const bindInput = {
+    session,
+    leadCount: 1,
+    signal: new AbortController().signal,
+    deadlineMs: 0,
+    maxWallMs: 1,
+  }
+  const reasonOf = (s: Tier2JudgedSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
+    const b = bindLiveAttorney({ ...bindInput, session: s, config })
+    return b.kind === 'unavailable' ? b.reason : 'bound'
+  }
+  assert.equal(reasonOf(session, { kind: 'off' }), 'attorney_off')
+  assert.equal(reasonOf({ ...session, turnSource: 'null' }, { kind: 'run_pool' }), 'llm_disabled')
+  assert.equal(reasonOf(session, { kind: 'run_pool' }), 'no_sandbox_backend')
+  const withBackend = { ...session, graph: { ...session.graph, backend: {} as never } }
+  assert.equal(
+    reasonOf(withBackend, { kind: 'profile', profileId: 'absent' }),
+    'attorney_profile_unavailable',
+  )
+  assert.deepEqual(
+    events.filter(e => e.kind === 'policy.tier2_judged.skipped').map(e => e.detail.reason),
+    ['no_mounted_repo', 'repo_unpinned'],
+  )
+})
+
+test('attorney config: unset is the run pool, `off` skips, anything else pins a profile of any family', () => {
+  assert.deepEqual(buildTier2AttorneyConfig({}), { kind: 'run_pool' })
+  assert.deepEqual(buildTier2AttorneyConfig({ KOVO_TIER2_ATTORNEY_PROFILE: '  ' }), {
+    kind: 'run_pool',
+  })
+  assert.deepEqual(buildTier2AttorneyConfig({ KOVO_TIER2_ATTORNEY_PROFILE: 'off' }), {
+    kind: 'off',
+  })
+  assert.deepEqual(buildTier2AttorneyConfig({ KOVO_TIER2_ATTORNEY_PROFILE: 'flash-v4' }), {
+    kind: 'profile',
+    profileId: 'flash-v4',
+  })
+})

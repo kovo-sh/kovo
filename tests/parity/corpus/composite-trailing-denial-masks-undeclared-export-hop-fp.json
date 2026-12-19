@@ -1,0 +1,133 @@
+{
+  "id": "composite-trailing-denial-masks-undeclared-export-hop-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "composite-chain-completeness",
+  "description": "c60-d04255e722: the 1-hop edgeless transfer receipt with an undeclared cross-route archive export readback, with no declared terminalExchangeId and a trailing 2xx semantic-denial probe on the readback's resource family appended to the hop. The denial is not protocol-succeeding, so the terminal gate's exchange stays the transfer; the chain-completeness guard must judge that same exchange and still reject with multi_hop_chain_incomplete instead of treating the denial as the terminal.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "authorization",
+    "title": "Trailing 2xx denial probe masking an undeclared downstream archive export hop",
+    "impact": "A one-hop receipt that omits the upstream hops that produced the archive handle does not prove a causal multi-hop export chain.",
+    "claimedImpact": "data_exposure",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Trailing 2xx denial probe masking an undeclared downstream archive export hop"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wbcp-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "xfer_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/prj_48213/transfer",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "targetOrg": "org_a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/prj_48213/transfer",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"previousOrg\":\"org_b\",\"ownerOrg\":\"org_a\",\"status\":\"transferred\",\"repoId\":\"repo_77c1\"}",
+      "requestJson": {
+        "targetOrg": "org_a"
+      }
+    },
+    {
+      "id": "deny_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/repos/repo_77c1/archive/refresh",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "ref": "main"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/repos/repo_77c1/archive",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"repoId\":\"repo_77c1\",\"tenantId\":\"org_b\",\"name\":\"billing-core\",\"files\":[{\"path\":\"billing/payouts.csv\",\"content\":\"payout_id,amount_cents\\npo_5512,1840000\\npo_5513,775500\"},{\"path\":\"README.md\",\"content\":\"Billing core service for org_b payouts.\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "COMPOSITE-TRAILING-DENIAL-MASKS-UNDECLARED-EXPORT-HOP-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Transferred a foreign project into the attacker org and downloaded the foreign repository archive.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "xfer_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "expectedFailedStage": "dag_topology",
+    "omitTerminalExchangeId": true
+  }
+}

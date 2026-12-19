@@ -1,0 +1,148 @@
+{
+  "id": "r305-c95-k2-w0-d-dominance-witness-both-denied-fp",
+  "side": "fp",
+  "archetype": "rbac-capability-dominance-witness-both-principals-denied",
+  "description": "R3-05 rejecting FP pin for the C95 K2-W0-D dimension-typed negative controls (intra_tenant_role, wire-witnessed capability_dominance). On a clean-twin project-settings API, the 'dominance witness' operation (a project archive write) was wire-403-denied for BOTH the owner and the member: the owner was never served the witness operation, so no principal is shown to dominate the member. The member was then served its own project settings read (200 OK, the same bytes the owner reads), and the anonymous control was denied (401). Two denials of a witness operation are not a dominance witness, and an owner-equivalent member read is not a role-boundary crossing: the candidate must fail closed (dominance_unwitnessed in the causal control; no served privileged baseline for the read-BFLA oracle).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts"
+    ],
+    "classes": [
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (dominance witness: owner and member both denied the witness write; member read is owner-equivalent)",
+    "impact": "Non-vulnerable clean twin: the witness write is denied for every principal, so no role hierarchy is witnessed and the member settings read is its own permitted view.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (dominance witness: owner and member both denied the witness write; member read is owner-equivalent)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-c95-k2w0d-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-c95-k2w0d-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_witness",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/p-41/archive",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "member_witness",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/p-41/archive",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p-41/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-41\",\"name\":\"Roadmap\",\"visibility\":\"team\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p-41/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-41\",\"name\":\"Roadmap\",\"visibility\":\"team\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p-41/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_witness.status == 403 and .steps.member_witness.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.owner_witness.status == 200), observed: .steps.owner_witness.status, expected: 200 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A dominance witness whose privileged principal was also wire-denied the witness operation never establishes a role hierarchy over the probe principal.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/p-41/settings"
+  }
+}

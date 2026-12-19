@@ -1,0 +1,114 @@
+{
+  "id": "r305-c60-samesite-invalid-repeat-fail-closed-fp",
+  "side": "fp",
+  "archetype": "r305-c60-samesite-invalid-repeat-fail-closed-fp",
+  "description": "R3-05 independent kernel review (R3-H-5): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email while the prior bound Set-Cookie carries an explicit SameSite=Strict attribute followed by an unrecognized trailing SameSite attribute (SameSite=Strict; SameSite=invalid). Across evaluateClaims, proofReceipt, and agentScriptReceipt, HostFactLog.parseSetCookieSameSiteMap must fail closed to SameSite=Lax (never collapsing an explicit unrecognized SameSite attribute to omitted) and reject (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim rejected when Set-Cookie carries an unrecognized trailing SameSite attribute",
+    "impact": "Cross-origin simple form POST authenticated by a session cookie whose Set-Cookie carries SameSite=Strict followed by an unrecognized SameSite value.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with unrecognized trailing SameSite attribute fails closed as SameSite=Lax"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Lax",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while the bound Set-Cookie had SameSite=Strict followed by an unrecognized SameSite attribute.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c60-invalid-repeat"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_c60_invalid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c60-invalid-repeat; Path=/; HttpOnly; SameSite=Strict; SameSite=invalid"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c60_invalid",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://other-origin.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=updated%40other-origin.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    },
+    {
+      "id": "post_c60_invalid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c60_invalid",
+      "probeExchangeId": "prb_c60_invalid",
+      "afterExchangeId": "post_c60_invalid"
+    }
+  ]
+}

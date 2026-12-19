@@ -1,0 +1,156 @@
+/**
+ * RPC handlers for project sources: mounted GitHub repos (list / unlink / re-sync) and spec editing
+ * (`src/actions-sources.ts`). Repo-derived specs are named `<owner>/<repo>:<path>` and purged on unlink.
+ */
+import { and, eq, ne } from 'drizzle-orm'
+import { assetOriginForEnvironment } from '../../../domain.ts'
+import { redact } from '../../redact.ts'
+import {
+  listProjectMountedRepos,
+  unlinkProjectMountedRepo,
+  unlinkProjectMountedRepoLocked,
+} from '../../remediation/github-repo-sync.ts'
+import type { GithubSyncOptions, UnlinkMountedRepoResult } from '../../remediation/github-repo-sync.ts'
+import { purgeRepoDerivedSpecs, resyncProjectRepo as resyncLinkedRepo } from '../../remediation/project-repo-resync.ts'
+import * as tables from '../../storage/schema.ts'
+import { redactProjectSpecContent } from '../../storage/store-projects-core.ts'
+import type { Store } from '../../store.ts'
+import type { ActionContext } from '../action-context.ts'
+
+export { actionContext } from '../action-context.ts'
+export { readProjectSpec } from './projects.ts'
+
+interface UpdateProjectSpecInput {
+  requestId: string
+  projectId: string
+  specId: string
+  name: string
+  kind: 'openapi' | 'graphql' | 'routes' | 'notes'
+  origin?: string | null
+  content: string
+}
+
+/**
+ * Unlink a mounted repo and purge its repo-derived specs, emitting `repo.unlinked` when anything changed.
+ * `unlinked` carries the outcome of an already-performed, lock-serialized unlink (the async RPC path);
+ * omitted, this performs the synchronous unlocked unlink, which fails busy while a sync holds the lock.
+ */
+export function unlinkProjectRepoInStore(
+  db: Store,
+  projectId: string,
+  repoSlug: string,
+  unlinked?: UnlinkMountedRepoResult,
+) {
+  let result = unlinked
+  if (!result) {
+    db.project(projectId)
+    result = unlinkProjectMountedRepo(db.directory, projectId, repoSlug)
+  }
+  const removedSpecsCount = purgeRepoDerivedSpecs(db, projectId, result.fullName)
+  if (result.unlinked || removedSpecsCount > 0) {
+    db.event(null, 'repo.unlinked', `Unlinked repository ${result.fullName}.`, {
+      projectId,
+      repoSlug: result.fullName,
+      removedSpecsCount,
+    })
+  }
+  return result
+}
+
+/** Manual per-repo Re-sync: delegates to the single authoritative `resyncProjectRepo` primitive (remediation layer). */
+export async function resyncProjectRepoInStore(
+  db: Store,
+  projectId: string,
+  repoSlug: string,
+  options: GithubSyncOptions = {},
+) {
+  const { specsUnchanged: _specsUnchanged, ...result } = await resyncLinkedRepo(db, projectId, repoSlug, options)
+  return result
+}
+
+export function updateProjectSpecInStore(
+  db: Store,
+  input: UpdateProjectSpecInput,
+) {
+  return db.operate(input, () => {
+    const project = db.project(input.projectId)
+    const existing = db.getProjectSpec(project.id, input.specId)
+    const rawOrigin = input.origin?.trim() ?? ''
+    const normalizedOrigin = rawOrigin
+      ? assetOriginForEnvironment(project.environment).parse(rawOrigin)
+      : null
+    const cleanName = redact(input.name.trim())
+    if (!cleanName) {
+      throw new Error('Spec name is required.')
+    }
+    const cleanContent = redactProjectSpecContent(input.content)
+
+    const collision = db.db
+      .select({ id: tables.projectSpecs.id })
+      .from(tables.projectSpecs)
+      .where(and(
+        eq(tables.projectSpecs.projectId, project.id),
+        eq(tables.projectSpecs.name, cleanName),
+        ne(tables.projectSpecs.id, existing.id),
+      ))
+      .get()
+    if (collision) {
+      throw new Error(`Another spec named "${cleanName}" already exists in this project.`)
+    }
+
+    const updated = db.db
+      .update(tables.projectSpecs)
+      .set({
+        name: cleanName,
+        kind: input.kind,
+        origin: normalizedOrigin,
+        content: cleanContent,
+      })
+      .where(and(
+        eq(tables.projectSpecs.id, existing.id),
+        eq(tables.projectSpecs.projectId, project.id),
+      ))
+      .returning()
+      .get()
+    if (!updated) {
+      throw new Error('Project spec not found.')
+    }
+
+    db.event(null, 'spec.updated', `Updated project spec ${updated.name}.`, {
+      projectId: project.id,
+      specId: updated.id,
+      kind: updated.kind,
+    })
+
+    return {
+      id: updated.id,
+      projectId: updated.projectId,
+      name: updated.name,
+      kind: updated.kind,
+      origin: updated.origin,
+      bytes: Buffer.byteLength(updated.content, 'utf8'),
+      createdAt: updated.createdAt,
+    }
+  })
+}
+
+export async function listProjectRepos({ store }: ActionContext, data: { projectId: string }) {
+  const db = store()
+  db.project(data.projectId)
+  return listProjectMountedRepos(db.directory, data.projectId)
+}
+
+export async function unlinkProjectRepo({ store }: ActionContext, data: { projectId: string; repoSlug: string }) {
+  const db = store()
+  db.project(data.projectId)
+  const result = await unlinkProjectMountedRepoLocked(db.directory, data.projectId, data.repoSlug)
+  return unlinkProjectRepoInStore(db, data.projectId, data.repoSlug, result)
+}
+
+export async function resyncProjectRepo({ store }: ActionContext, data: { projectId: string; repoSlug: string }) {
+  return resyncProjectRepoInStore(store(), data.projectId, data.repoSlug)
+}
+
+export async function updateProjectSpec({ store }: ActionContext, data: UpdateProjectSpecInput) {
+  return updateProjectSpecInStore(store(), data)
+}

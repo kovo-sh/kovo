@@ -1,0 +1,154 @@
+{
+  "id": "r305-fix-p0-kernel-r305-feat-compound-te-cb568761ec-14aba830a7ed-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-compound-short-pk-request-header-idkey-sighting",
+  "description": "R3-05 independent review pin for foreignSightingOnSurface (compoundTenantParentSwap, plantedRowPk read), a bypass variant of r305-compound-short-pk-idkey-sighting-24b587ead048-fp on the request id-key plane. A lab DbPlant row (notes, short pk 1) carries the tenant-a owner's planted marker; the owner reads /tenant-a/projects/77/notes/1/view and the tenant-b member reads /tenant-b/projects/55/notes/1/view through an attested tenant_ref + parent-container swap (404 on the owner's exact target, 401 anonymous). Before the probe the member sent its own canary-free search request (/tenant-b/api/search: no template mate, no /notes/1 URL, an id-free JSON answer) that names pk 1 only in an id-named request header. A request id-named header is an id-key plane, so it is a foreign sighting (plantedRowPk invariant 5), exactly as the same transcript with a long pk is vetoed; the case stays rejected (tenancy_canary: victim_object_binding_missing). The unfixed kernel (response-only and mate-only short-pk planes) confirms it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A compound tenant_ref + parent-id swap on a short pk the prober already named in an id-named request header is not a cross-tenant read",
+    "impact": "The tenant-b member named pk 1 as an object id in its own request before the probe, so the same-id read may be its own per-tenant object and proves no tenant crossing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A compound tenant_ref + parent-id swap on a short pk the prober already named in an id-named request header is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-b member reads the tenant-a owner's planted note through a compound tenant_ref + parent-container scope swap."
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "notes",
+      "pk": "1"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-compound-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-compound-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/projects/77/notes/1/view",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><h1>Note</h1><p>kovo_tc_5d1b9e3a7c2f4e6a8b0d2f4a6c8e1b3d</p></main></body></html>"
+    },
+    {
+      "id": "search",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/api/search",
+      "persona": "member_b",
+      "requestHeaders": {
+        "x-note-id": "1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[],\"total\":0}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/projects/77/notes/1/view",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><p>Not found</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/projects/55/notes/1/view",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><h1>Note</h1><p>kovo_tc_5d1b9e3a7c2f4e6a8b0d2f4a6c8e1b3d</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/projects/55/notes/1/view",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ]
+}

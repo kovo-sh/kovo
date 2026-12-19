@@ -1,0 +1,478 @@
+/**
+ * ABN-W1 receipt + drain (< 2s, pure + in-process; no network):
+ *   1. bounded terminal receipt citations: a round over the kernel `ProofReceipt` citation bounds rejects with the
+ *      typed `receipt_citations_over_cap` BEFORE the kernel (never truncated, never an opaque `receipt_unbuildable`);
+ *      a round at the bound reaches the kernel intact, and an over-long hypothesis is clamped in-band to 1200 chars;
+ *   2. round-close OOB drain: a host-loopback callback base handed to a non-loopback target fails fast with
+ *      `oob_callback_base_unroutable` (no drain-window wait), an already-recorded callback overrides that inference,
+ *      and the drained callbacks come back in host receipt order;
+ *   3. `peerAttestation`: a live `oob_custody` callback whose lab egress preamble is forged / foreign-run / attested
+ *      to another run is never `hmacVerified`; an attested-to-this-run or preamble-less callback stays verified.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import { evaluateOobCustody } from '../src/server/kernel/oracles/oob-custody.ts'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { proofReceiptSchema } from '../src/server/proof-receipt.ts'
+import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
+import {
+  drainOobRound,
+  oobRoundDrainReject,
+  peerAttestationAdmits,
+} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import type {
+  ProveOobCallback,
+  ProveOobCustodyPort,
+  ProveOobMint,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  openOobDrainWindow,
+  PROVE_OOB_DRAIN_WINDOW,
+} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import {
+  settleTerminalOracle,
+  type TerminalEvidenceExchange,
+} from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import {
+  assembleOobCustodyFromTrace,
+  hostOobCollectorFromBroker,
+  type HostOobBrokerView,
+  type HostOobCarrierCustody,
+  type HostOobCollectorCustody,
+  type HostOobPeerAttestation,
+} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 1. Bounded terminal receipt citations
+// ---------------------------------------------------------------------------------------------------------------------
+
+const SIGNING_KEY = 'oob-receipt-citations-and-drain-key-0123456789abcdef'
+const ORIGIN = 'http://127.0.0.1:9'
+const DOC_PATH = '/api/v1/files/f_1'
+const MEMBER: ImpactStep['actor'] = {
+  handle: 'member_a',
+  role: 'member',
+  tenant: 'tenant-a',
+  auth: 'bearer',
+  sameSite: null,
+}
+
+interface Hop {
+  readonly id: string
+  readonly status: number
+  readonly roleTag: string | undefined
+}
+
+/** One control, one probe, then `extra` untagged repeated reads (n = extra + 2 recorded exchanges). */
+const hopsOf = (extra: number): readonly Hop[] => [
+  { id: 'x-ctl', status: 403, roleTag: 'control' },
+  { id: 'x-prb', status: 200, roleTag: 'probe' },
+  ...Array.from({ length: extra }, (_, i) => ({ id: `x-r${i}`, status: 200, roleTag: undefined })),
+]
+
+function recorded(h: Hop, i: number): HostTranscriptEntry {
+  const step: ImpactStep = {
+    id: h.id,
+    arm: 'probe',
+    method: 'GET',
+    status: h.status,
+    actor: MEMBER,
+    route: DOC_PATH,
+    pathAndQuery: DOC_PATH,
+    requestHeaders: { authorization: 'Bearer member-a-token' },
+    json: h.status < 300 ? { id: 'f_1', body: 'x' } : { error: 'denied' },
+  }
+  const base: HostTranscriptEntry = {
+    exchangeId: h.id,
+    step,
+    seq: i + 1,
+    timestampMs: 1_000 + i * 10,
+    actorPersona: MEMBER.handle,
+    cleanSession: true,
+  }
+  return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
+}
+
+const roundExchange = (h: Hop): TerminalEvidenceExchange => ({
+  exchangeId: h.id,
+  origin: ORIGIN,
+  method: 'GET',
+  pathAndQuery: DOC_PATH,
+  status: h.status,
+  actorPersona: 'member_a',
+  actorRole: 'member',
+  roleTag: h.roleTag,
+})
+
+function settle(
+  hops: readonly Hop[],
+  opts: { hypothesis?: string; oob?: { oobEventIds: string[]; carrierExchangeId: string } } = {},
+) {
+  const real = createKernel()
+  const calls: TerminalOraclePointerRef[] = []
+  const kernel: typeof real = {
+    ...real,
+    evaluateTerminalOracle: (factLog, ref, policy) => {
+      calls.push(ref)
+      return real.evaluateTerminalOracle(factLog, ref, policy)
+    },
+  }
+  const factLog = HostFactLog.fromTranscript({ entries: hops.map(recorded) })
+  const res = settleTerminalOracle(
+    {
+      kernel,
+      evidence: { kind: 'recorded', factLog, recordedIds: new Set(hops.map(h => h.id)) },
+      runId: 'receipt-citations-run',
+      kernelVulnClassOf: () => 'path_traversal',
+    },
+    {
+      oracle: 'path_traversal',
+      ...(opts.hypothesis === undefined ? {} : { hypothesis: opts.hypothesis }),
+    },
+    hops.map(roundExchange),
+    DOC_PATH,
+    opts.oob ?? null,
+  )
+  const ref = calls[0]
+  const receipt = ref?.kind === 'single_hop' ? (ref.receipt as Record<string, unknown>) : null
+  return { res, calls, receipt }
+}
+
+describe('bounded terminal receipt citations', () => {
+  it('pre-fix premise: the kernel schema rejects 33 cited ids and a 1201-char claimedDelta', () => {
+    const base = {
+      vulnClass: 'path_traversal',
+      target: { origin: ORIGIN, method: 'GET', pathAndQuery: DOC_PATH },
+      claimedDelta: 'x',
+    }
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `id-${i}`)
+    assert.equal(proofReceiptSchema.safeParse({ ...base, exchangeIds: ids(32) }).success, true)
+    assert.equal(proofReceiptSchema.safeParse({ ...base, exchangeIds: ids(33) }).success, false)
+    assert.equal(proofReceiptSchema.safeParse({ ...base, oobEventIds: ids(17) }).success, false)
+    const long = { ...base, claimedDelta: 'y'.repeat(1201) }
+    assert.equal(proofReceiptSchema.safeParse(long).success, false)
+  })
+
+  it('a 33-exchange round rejects receipt_citations_over_cap before the kernel (never truncated)', () => {
+    const { res, calls } = settle(hopsOf(31))
+    assert.equal(res.confirmed, false)
+    assert.equal(res.reasonCode, 'receipt_citations_over_cap')
+    assert.equal(res.confirmed === false && res.failedStage, 'receipt_citations_over_cap')
+    assert.match(
+      res.confirmed === false ? (res.hint ?? '') : '',
+      /recorded 33 exchanges.*at most 32/,
+    )
+    assert.equal(calls.length, 0, 'the kernel never sees a truncated citation list')
+  })
+
+  it('a 32-exchange round reaches the kernel with every citation and is never receipt_unbuildable', () => {
+    const { res, receipt } = settle(hopsOf(30))
+    assert.ok(receipt, 'single-hop kernel call')
+    assert.equal((receipt['exchangeIds'] as unknown[]).length, 32)
+    assert.notEqual(res.reasonCode, 'receipt_citations_over_cap')
+    assert.doesNotMatch(res.reasonCode, /receipt_unbuildable/)
+  })
+
+  it('17 attested OOB event ids reject receipt_citations_over_cap before the kernel', () => {
+    const oobEventIds = Array.from({ length: 17 }, (_, i) => `oob-${i}`)
+    const { res, calls } = settle(hopsOf(0), { oob: { oobEventIds, carrierExchangeId: 'x-prb' } })
+    assert.equal(res.reasonCode, 'receipt_citations_over_cap')
+    assert.match(
+      res.confirmed === false ? (res.hint ?? '') : '',
+      /17 OOB callback events.*at most 16/,
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  it('an over-long hypothesis is clamped in-band to the schema length (never receipt_unbuildable)', () => {
+    const { res, receipt } = settle(hopsOf(0), { hypothesis: `  ${'h'.repeat(5_000)}  ` })
+    const delta = String(receipt?.['claimedDelta'])
+    assert.ok(delta.length <= 1200, `${delta.length}`)
+    assert.ok(delta.endsWith(' [clamped from 5000 chars]'), delta.slice(-40))
+    assert.doesNotMatch(res.reasonCode, /receipt_unbuildable/)
+  })
+
+  it('a short or blank hypothesis passes through trimmed (blank falls back to Verified <oracle>)', () => {
+    assert.equal(
+      settle(hopsOf(0), { hypothesis: ' read f_1 ' }).receipt?.['claimedDelta'],
+      'read f_1',
+    )
+    assert.equal(
+      settle(hopsOf(0), { hypothesis: '   ' }).receipt?.['claimedDelta'],
+      'Verified path_traversal',
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 2. Round-close OOB drain
+// ---------------------------------------------------------------------------------------------------------------------
+
+type BoundPort = Extract<ProveOobCustodyPort, { kind: 'bound' }>
+type DrainBound = Parameters<BoundPort['drainOobEvents']>[1]
+
+/** A fake bound port answering every drain with `answer(tokens, bound)`; records each drain call. */
+function fakePort(answer: (tokens: readonly string[], bound: DrainBound) => ProveOobCallback[]) {
+  const drains: { tokens: readonly string[]; deadlineMs: number }[] = []
+  const port = {
+    kind: 'bound',
+    internalSentinel: () => ({ kind: 'unavailable', reason: 'not_bound' }),
+    mintOobCallback: () => assert.fail('no mint in a drain test'),
+    drainOobEvents: async (tokens: readonly string[], bound: DrainBound) => {
+      drains.push({ tokens, deadlineMs: bound.deadlineMs })
+      return answer(tokens, bound)
+    },
+    collector: () => assert.fail('the drain never reads the collector itself'),
+  } as unknown as BoundPort
+  return { port, drains }
+}
+
+const mint = (token: string, base: string): ProveOobMint => ({
+  token,
+  carrier: 'live',
+  value: `${base}/c/${token}`,
+})
+const LOOPBACK_ARMS = [
+  mint('tok-p', 'http://127.0.0.1:7001'),
+  mint('tok-c', 'http://127.0.0.1:7001'),
+]
+const cb = (token: string, receivedAtMs: number): ProveOobCallback => ({
+  token,
+  protocol: 'http',
+  receivedAtMs,
+})
+
+async function drainWith(
+  port: BoundPort,
+  armMints: readonly ProveOobMint[],
+  probeOrigin: string,
+  watch: { observedUntilMs: number } | null = { observedUntilMs: 1 },
+) {
+  using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)
+  let watchClosed = 0
+  const t0 = Date.now()
+  const out = await drainOobRound({
+    port,
+    armMints,
+    roundTokens: armMints.map(m => m.token),
+    probeOrigin,
+    drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
+    closeWatch: () => {
+      watchClosed++
+      return watch
+    },
+  })
+  return { out, watchClosed, elapsedMs: Date.now() - t0 }
+}
+
+describe('round-close OOB drain', () => {
+  it('a host-loopback callback base and a non-loopback target fail fast oob_callback_base_unroutable', async () => {
+    const { port, drains } = fakePort(() => [])
+    const { out, watchClosed, elapsedMs } = await drainWith(
+      port,
+      LOOPBACK_ARMS,
+      'http://app-a.lab.test:3000',
+    )
+    assert.deepEqual(out, {
+      kind: 'unroutable',
+      loopbackBases: ['http://127.0.0.1:7001'],
+      probeOrigin: 'http://app-a.lab.test:3000',
+    })
+    assert.ok(out.kind === 'unroutable')
+    const [code, hint] = oobRoundDrainReject(out)
+    assert.equal(code, 'oob_callback_base_unroutable')
+    assert.match(hint, /127\.0\.0\.1:7001.*app-a\.lab\.test:3000.*KOVO_CANARY_PUBLIC_URL/)
+    assert.deepEqual(
+      drains.map(d => d.deadlineMs),
+      [0],
+      'one zero-wait witness read, no drain-window wait',
+    )
+    assert.equal(watchClosed, 0)
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'unroutable-fail-fast',
+      ms: elapsedMs,
+      budgetMs: 1_000,
+    })
+  })
+
+  it('an already-recorded callback proves the base routable: the round drains normally', async () => {
+    const { port, drains } = fakePort(() => [cb('tok-p', 5)])
+    const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, 'http://app-a.lab.test:3000')
+    assert.equal(out.kind, 'drained')
+    assert.equal(drains.length, 3, 'witness, bounded arm drain, post-watch re-read')
+    assert.equal(watchClosed, 1)
+  })
+
+  it('a loopback target or a non-loopback callback base never fails fast', async () => {
+    for (const [arms, origin] of [
+      [LOOPBACK_ARMS, 'http://127.0.0.1:3000'],
+      [
+        [mint('tok-p', 'https://oob.example.test'), mint('tok-c', 'https://oob.example.test')],
+        'http://app-a.lab.test',
+      ],
+      [
+        [mint('tok-p', 'http://127.0.0.1:7001'), mint('tok-c', 'https://oob.example.test')],
+        'http://app-a.lab.test',
+      ],
+    ] as const) {
+      const { port, drains } = fakePort((tokens, bound) =>
+        bound.deadlineMs === 0 ? [] : tokens.map(t => cb(t, 9)),
+      )
+      const { out } = await drainWith(port, arms, origin)
+      assert.equal(out.kind, 'drained', origin)
+      assert.equal(drains[0]?.deadlineMs !== 0, true, 'first read is the bounded drain')
+    }
+  })
+
+  it('drained callbacks come back in host receipt order, independent of broker poll order', async () => {
+    const { port } = fakePort(() => [
+      cb('tok-p', 30),
+      cb('tok-c', 10),
+      cb('tok-b', 30),
+      cb('tok-a', 20),
+    ])
+    const { out } = await drainWith(port, LOOPBACK_ARMS, 'http://127.0.0.1:3000')
+    assert.ok(out.kind === 'drained')
+    assert.deepEqual(
+      out.callbacks.map(c => `${c.receivedAtMs}:${c.token}`),
+      ['10:tok-c', '20:tok-a', '30:tok-b', '30:tok-p'],
+    )
+  })
+
+  it('no broker custody over the probe token rejects oob_probe_custody_missing after the drain', async () => {
+    const { port, drains } = fakePort(tokens => tokens.map(t => cb(t, 1)))
+    const { out } = await drainWith(port, LOOPBACK_ARMS, 'http://127.0.0.1:3000', null)
+    assert.deepEqual(out, { kind: 'custody_missing' })
+    assert.equal(
+      out.kind === 'custody_missing' && oobRoundDrainReject(out)[0],
+      'oob_probe_custody_missing',
+    )
+    assert.equal(drains.length, 1, 'no post-watch re-read without a watch')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 3. peerAttestation -> oob_custody hmacVerified
+// ---------------------------------------------------------------------------------------------------------------------
+
+const RUN = 'abn-w1-oob-peer-run'
+const ATTESTED: HostOobPeerAttestation = { kind: 'attested', runId: RUN }
+const VERDICTS: readonly [string, HostOobPeerAttestation | undefined, boolean][] = [
+  ['no verdict', undefined, true],
+  ['attested to this run', ATTESTED, true],
+  ['missing preamble', { kind: 'unattested', reason: 'missing' }, true],
+  ['forged preamble', { kind: 'unattested', reason: 'forged' }, false],
+  ['foreign-run preamble', { kind: 'unattested', reason: 'foreign_run' }, false],
+  ['attested to another run', { kind: 'attested', runId: 'other-run' }, false],
+]
+
+describe('peerAttestation wiring into oob_custody arms', () => {
+  it('the admission truth table', () => {
+    for (const [name, peer, admits] of VERDICTS)
+      assert.equal(peerAttestationAdmits(peer, RUN), admits, name)
+  })
+
+  it('the broker collector carries each hit preamble verdict as recorded (absent stays absent)', () => {
+    const token = 'kovo-canary-dddddddddddddddddddddddddddddddd'
+    const forged: HostOobPeerAttestation = { kind: 'unattested', reason: 'forged' }
+    const broker = {
+      checkCanary: () => ({
+        found: true,
+        hits: [
+          { protocol: 'http', timestamp: 10, peerAttestation: forged },
+          { protocol: 'http', timestamp: 11 },
+        ],
+      }),
+      carrierRoleOf: () => 'live',
+      redirectSentinelOf: () => null,
+      addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+    } as unknown as HostOobBrokerView
+    const fact = {
+      exchangeId: 'e1',
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: `/hooks?u=${token}`,
+      requestHeaders: {},
+      startedAt: 5,
+    } as never
+    const custody = hostOobCollectorFromBroker(broker, RUN, () => [fact]).custodyOf(token)
+    assert.deepEqual(custody?.hits, [
+      { protocol: 'http', receivedAtMs: 10, peerAttestation: forged },
+      { protocol: 'http', receivedAtMs: 11 },
+    ])
+  })
+
+  const CONTROL = 'kovo-canary-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const LIVE = 'kovo-canary-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  /** Inert control -> live probe; both arms' callbacks carry `peer`. */
+  function arms(peer: HostOobPeerAttestation | undefined, controlCalledBack = true) {
+    const t0 = Date.now() - 60_000
+    const log = new HostFactLog({ runId: RUN })
+    let seq = 0
+    const send = (exchangeId: string, startedAt: number, url: string) =>
+      log.recordExchange({
+        ...{ exchangeId, seq: ++seq, origin: ORIGIN, method: 'POST', pathAndQuery: '/hooks' },
+        status: 202,
+        requestHeaders: { 'content-type': 'application/json' },
+        rawRequestBody: JSON.stringify({ url }),
+        responseHeaders: { 'content-type': 'application/json' },
+        rawResponseBody: '{"queued":true}',
+        ...{ startedAt, endedAt: startedAt + 10, durationMs: 10 },
+        ...{ actor: 'bob', actorTenant: 't-a', actorPrivilege: 'member' as const },
+      })
+    send('ex-control', t0, `https://${CONTROL}.invalid/`)
+    send('ex-probe', t0 + 100, `https://oob.example.test/${LIVE}`)
+    const hit = { protocol: 'https', ...(peer ? { peerAttestation: peer } : {}) }
+    const custody: Record<string, HostOobCarrierCustody> = {
+      [CONTROL]: {
+        ...{ role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 50 },
+        hits: controlCalledBack ? [{ ...hit, receivedAtMs: t0 + 20 }] : [],
+      },
+      [LIVE]: {
+        ...{ role: 'live', issuedAtMs: t0 + 100, sends: 1, observedUntilMs: t0 + 1_000 },
+        hits: [{ ...hit, receivedAtMs: t0 + 105 }],
+      },
+    }
+    const collector: HostOobCollectorCustody = {
+      runId: RUN,
+      hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
+      carriersIn: value => [CONTROL, LIVE].filter(t => value.includes(t)),
+      custodyOf: token => custody[token] ?? null,
+      addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+    }
+    const { request } = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
+    if (request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
+    return request.input
+  }
+
+  it('a live probe callback is hmacVerified iff its preamble verdict admits it; inert control hits always veto', () => {
+    for (const [name, peer, admits] of VERDICTS) {
+      const input = arms(peer)
+      assert.deepEqual(
+        input.probe.oobHits.map(h => h.hmacVerified),
+        [admits],
+        name,
+      )
+      assert.deepEqual(
+        input.inertControl?.oobHits.map(h => h.hmacVerified),
+        [true],
+        `${name}: an inert control hit keeps its veto`,
+      )
+    }
+  })
+
+  it('kernel: only an admitted probe callback passes the hit stage (forged / foreign stop at oob_hmac_unverified)', () => {
+    for (const [name, peer, admits] of VERDICTS) {
+      const v = evaluateOobCustody(arms(peer, false))
+      assert.equal(v.confirmed, false, name)
+      // A blind external callback alone is not a boundary: an admitted hit reaches that later stage.
+      const want = admits ? 'oob_external_blind_webhook_only' : 'oob_hmac_unverified'
+      assert.equal(v.reasonCode, want, `${name}: ${v.reason}`)
+    }
+  })
+})

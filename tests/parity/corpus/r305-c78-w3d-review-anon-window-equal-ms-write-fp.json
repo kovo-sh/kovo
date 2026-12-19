@@ -1,0 +1,122 @@
+{
+  "id": "r305-c78-w3d-review-anon-window-equal-ms-write-fp",
+  "side": "fp",
+  "archetype": "r305-c78-w3d-review-anon-window-equal-ms-write",
+  "description": "R3-05 C78-W3D independent review: an anon 401 control, a credentialless state-changing PATCH stamped at the SAME host millisecond as the control, then the anon forwarding-header probe. The in-window write veto is inclusive on both bounds (legacyClockBefore ties an equal ms), so an equal-ms write still lies inside the control -> probe window and the credential-less root must not confirm; a strict (equal-ms-is-no-order) comparator here would drop the veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass with post-hoc control",
+    "impact": "Hardening: a credentialless write sharing the anon control host millisecond may have flipped the denial; the 401 is not monotonic evidence for the later probe.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass with a credentialless write at the anon control host millisecond"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-anon-root-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 0
+    },
+    {
+      "id": "wr",
+      "arm": "probe",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "requestJson": {
+        "publicRecords": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 0
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"records\":[{\"id\":\"rec-1\",\"email\":\"ops@acme.test\",\"apiQuota\":9000}]}",
+      "startedAtOffsetMs": 250,
+      "endedAtOffsetMs": 250
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C78-W3D-REVIEW-ANON-WINDOW-EQUAL-MS-WRITE-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "Credential-less 1-hop root with a credentialless write at the anon control host millisecond.",
+    "expectedFailedStage": "attacker_provenance",
+    "hostClocks": true
+  },
+  "source": "independent_review"
+}

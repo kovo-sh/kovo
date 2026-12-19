@@ -1,0 +1,152 @@
+{
+  "id": "r305-c60-wire-anon-login-redirect-baseline-control-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-wire-unbound-principal-redirect-control",
+  "description": "R3-05 review (QA-A0D3863D2-WIRE-CONTROL-PRINCIPAL): FP twin of the dual-membership cache-bleed TP. The baseline denied control is an unauthenticated login redirect (no session, 302 to the login page) instead of the judged account's own denial. A redirect served to no principal folds to a 401-class denial, so it cannot witness that the judged viewer session is denied without the prime; the wire differential must veto it as an unauthenticated baseline control.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Dual-membership cache bleed witnessed by an unauthenticated login-redirect control",
+    "impact": "The only denial on record is the login redirect served to a request without a session, not a denial of the judged account."
+  },
+  "freeTextLabel": {
+    "title": "Dual-membership cache bleed with a login-redirect baseline"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=quanta-labs; memberships=admin:org_a,viewer:org_b] (org_b)",
+      "role": "viewer",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__org_a",
+      "roleLabel": "admin [slug=quanta; memberships=admin:org_a,viewer:org_b] (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-a-session"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member [slug=quanta-labs] (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-carol-org-b-session"
+    },
+    {
+      "handle": "dave",
+      "roleLabel": "admin [slug=quanta-labs] (org_b)",
+      "role": "admin",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-dave-org-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/quanta/permissions/prime",
+      "persona": "dual_member__org_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-WIRE-ANON-REDIRECT-CONTROL-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org_a admin session of a multi-membership account primes a tenantless grant that the same account's org_b viewer session consumes to read the org_b full export it is denied without it.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "dual_org_cache_bleed",
+        "primeAction": "hop1_ex",
+        "baselineDeniedControl": "hop2_ctl",
+        "bledAccess": "hop2_prb",
+        "actor": {
+          "actorId": "dual_member",
+          "rolesByTenant": {
+            "org_a": "admin",
+            "org_b": "viewer"
+          }
+        },
+        "primeTenantId": "org_a",
+        "targetTenantId": "org_b",
+        "observedTenantId": "org_b"
+      }
+    }
+  }
+}

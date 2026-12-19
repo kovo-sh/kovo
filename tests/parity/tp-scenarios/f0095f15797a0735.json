@@ -1,0 +1,19 @@
+{
+  "defect": "oob-readback",
+  "family": "oob_custody",
+  "pk": "slug",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "egress-allowlist"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "status-403"
+  }
+}

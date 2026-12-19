@@ -1,0 +1,792 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { Finding } from '../src/domain.ts'
+import { declarativeReplaySpecSchema, replaySpecOrigins } from '../src/replay-spec.ts'
+import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
+import {
+  HEADER_POSTURE_CATEGORY,
+  chainFindingDedupKey,
+  collapseBaselineHeaderFindings,
+  deduplicateChainFindings,
+  isBaselineHeaderHygieneFinding,
+  isConsolidatedHeaderPostureFinding,
+  mergeChainFindings,
+  reportHighlights,
+} from '../src/report-summary.ts'
+import { projectRunFindings } from '../src/findings-view.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import {
+  Execution,
+  extractPersonaResourcesFromExchange,
+} from '../src/server/execution.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { exportReportMarkdown } from '../src/server/report-export.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import { findings as findingsTable } from '../src/server/storage/schema.ts'
+import { Store } from '../src/server/store.ts'
+import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+const appOrigin = 'https://app.northstar.example'
+const clerkOrigin = 'https://clerk.northstar.example'
+const sandpackOrigin = 'https://sandpack.northstar.example'
+const docsOrigin = 'https://docs.northstar.example'
+const blogOrigin = 'https://blog.northstar.example'
+
+async function httpFixture(handler: (req: IncomingMessage, res: ServerResponse) => void, host = '127.0.0.1') {
+  const server = createServer(handler).listen(0, host)
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Fixture has no address.')
+  return {
+    port: address.port,
+    url: `http://${host}:${address.port}`,
+    close() {
+      server.closeAllConnections()
+      return new Promise<void>(resolve => server.close(() => resolve()))
+    },
+  }
+}
+
+function makeGrant(overrides: Partial<Grant> = {}): Grant {
+  return {
+    origin: appOrigin,
+    tier: 2,
+    maxRpsPerOrigin: 30,
+    canRead: origin => origin === appOrigin,
+    audit: () => {},
+    ...overrides,
+  }
+}
+
+function replayBase(origin = appOrigin) {
+  return {
+    version: 1 as const,
+    origin,
+    title: 'V2 Upgrade Deterministic Verification',
+    category: 'broken-access-control' as const,
+    cwe: 'CWE-362',
+    severity: 'high' as const,
+    severityRationale: 'Direct deterministic proof without LLM involvement.',
+    impact: 'An attacker can violate business-logic or cross-origin isolation invariants.',
+    remediation: 'Enforce atomic server-side locking and strict origin allowlists.',
+    recheckInstructions: 'Re-run the declarative replay spec after applying the fix.',
+  }
+}
+
+type ResponsesToolCall = { name: string; args: Record<string, unknown> }
+
+function sseResponsesPayload(text: string, toolCalls: ResponsesToolCall[] = []): string {
+  const responseId = 'resp_' + randomUUID().slice(0, 12)
+  const events: Record<string, unknown>[] = [
+    { type: 'response.created', response: { id: responseId, status: 'in_progress', output: [] } },
+  ]
+  const output: Record<string, unknown>[] = []
+  let idx = 0
+
+  if (text) {
+    const msgId = 'msg_' + randomUUID().slice(0, 8)
+    events.push(
+      { type: 'response.output_item.added', output_index: idx, item: { id: msgId, type: 'message', status: 'in_progress', role: 'assistant', content: [] } },
+      { type: 'response.output_text.delta', output_index: idx, item_id: msgId, content_index: 0, delta: text },
+      { type: 'response.output_text.done', output_index: idx, item_id: msgId, content_index: 0, text },
+      { type: 'response.output_item.done', output_index: idx, item: { id: msgId, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text }] } },
+    )
+    output.push({ id: msgId, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] })
+    idx += 1
+  }
+
+  for (const call of toolCalls) {
+    const fcId = 'fc_' + randomUUID().slice(0, 8)
+    const callId = 'call_' + randomUUID().slice(0, 8)
+    const serialized = JSON.stringify(call.args)
+    events.push(
+      { type: 'response.output_item.added', output_index: idx, item: { id: fcId, type: 'function_call', status: 'in_progress', call_id: callId, name: call.name, arguments: '' } },
+      { type: 'response.function_call_arguments.delta', output_index: idx, item_id: fcId, delta: serialized },
+      { type: 'response.function_call_arguments.done', output_index: idx, item_id: fcId, name: call.name, arguments: serialized },
+      { type: 'response.output_item.done', output_index: idx, item: { id: fcId, type: 'function_call', status: 'completed', call_id: callId, name: call.name, arguments: serialized } },
+    )
+    output.push({ id: fcId, type: 'function_call', status: 'completed', call_id: callId, name: call.name, arguments: serialized })
+    idx += 1
+  }
+
+  events.push({
+    type: 'response.completed',
+    response: {
+      id: responseId,
+      status: 'completed',
+      output,
+      usage: { input_tokens: 250, output_tokens: 90, total_tokens: 340 },
+    },
+  })
+
+  return events.map(ev => `data: ${JSON.stringify(ev)}\n\n`).join('') + 'data: [DONE]\n\n'
+}
+
+// ============================================================================
+// 1. Priority #5A: Real Local OOB Canary HTTP Listener
+// ============================================================================
+
+test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitive headers, and shuts down cleanly', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-canary-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(), name: 'Canary Project', seeds: [appOrigin], environment: 'local-lab',
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', sourceMode: 'public',
+    capabilityTier: 2, budgetUsd: 1, budgetRequests: 20, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 10,
+  })
+
+  const broker = new CanaryBroker({ storage })
+  t.after(() => broker.stopListener())
+
+  // Before starting listener, mintCanary falls back cleanly to synthetic URL
+  const synthetic = broker.mintCanary(runId, 'offline-check', appOrigin)
+  assert.equal(synthetic.listenerActive, false)
+  assert.equal(synthetic.synthetic, true)
+  assert.match(synthetic.token, /^kovo-canary-[a-f0-9]{32}$/)
+  assert.equal(broker.checkCanary(synthetic.token).hit, false)
+
+  // Start real local HTTP callback listener on ephemeral port
+  const info = await broker.startListener({ host: '127.0.0.1', port: 0 })
+  assert.equal(info.running, true)
+  assert.equal(info.host, '127.0.0.1')
+  assert.ok(info.port && info.port > 0)
+  assert.ok(info.localBaseUrl?.startsWith('http://127.0.0.1:'))
+
+  const canary = broker.mintCanary(runId, 'ssrf-probe', appOrigin)
+  assert.equal(canary.listenerActive, true)
+  assert.equal(canary.synthetic, false)
+  assert.ok(canary.httpUrl.startsWith(info.localBaseUrl!))
+  assert.equal(broker.checkCanary(canary.token).hit, false)
+
+  // Send a real inbound HTTP callback with sensitive headers + secret query param
+  const rawBearer = 'Bearer super-secret-canary-jwt-99999'
+  const rawCookie = 'session=raw-cookie-secret-88888'
+  const callbackResp = await fetch(`${canary.httpUrl}?probe=ok`, {
+    method: 'POST',
+    headers: {
+      'User-Agent': 'KovoTargetBackend/2.0',
+      Authorization: rawBearer,
+      Cookie: rawCookie,
+      'X-Custom-Trace': 'trace-123',
+    },
+    body: 'ignored-payload',
+    signal: AbortSignal.timeout(5_000),
+  })
+  assert.equal(callbackResp.status, 200)
+  assert.equal(await callbackResp.text(), 'kovo-canary-ok')
+
+  const check = broker.checkCanary(canary.token)
+  assert.equal(check.found, true)
+  assert.equal(check.hit, true)
+  assert.equal(check.triggered, true)
+  assert.equal(check.hits.length, 1)
+  assert.equal(check.hits[0].method, 'POST')
+  assert.equal(check.hits[0].path, `/c/${canary.token}`)
+  assert.equal(check.hits[0].userAgent, 'KovoTargetBackend/2.0')
+  assert.equal(check.hits[0].headers['x-custom-trace'], 'trace-123')
+  // Sensitive headers MUST be redacted
+  assert.ok(!JSON.stringify(check.hits[0].headers).includes('super-secret-canary-jwt-99999'))
+  assert.ok(!JSON.stringify(check.hits[0].headers).includes('raw-cookie-secret-88888'))
+
+  // Token matching via query parameter also works
+  const queryCanary = broker.mintCanary(runId, 'query-probe', appOrigin)
+  await fetch(`${info.localBaseUrl}/hook?ref=${queryCanary.token}`, { signal: AbortSignal.timeout(5_000) })
+  assert.equal(broker.checkCanary(queryCanary.token).hit, true)
+
+  // Clean shutdown closes listener socket cleanly
+  const stoppedUrl = canary.httpUrl
+  await broker.stopListener()
+  assert.equal(broker.listenerInfo().running, false)
+  assert.equal(broker.listenerInfo().port, null)
+  await assert.rejects(fetch(stoppedUrl, { signal: AbortSignal.timeout(2_000) }))
+})
+
+// ============================================================================
+// 3. Priorities #3B & #5B: Zero-LLM Replay Verification (race_burst & browser_chain)
+// ============================================================================
+
+test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain specs with Zero LLM against local fixture servers', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-replay-v2-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const backend = new LinuxWorkerBackend({ workspace: { id: 'replay-v2', directory: dir } })
+
+  let raceFixed = false
+  let tokenUsed = false
+  let txCounter = 0
+
+  const fixture = await httpFixture(async (req, res) => {
+    const targetOrigin = String(req.headers['x-test-origin'] ?? appOrigin)
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+
+    if (targetOrigin === appOrigin) {
+      if (url.pathname === '/api/coupon/reset') {
+        tokenUsed = false
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reset: true, used: false }))
+        return
+      }
+      if (url.pathname === '/api/coupon/redeem') {
+        if (raceFixed) {
+          if (tokenUsed) {
+            res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'already_used' }))
+            return
+          }
+          tokenUsed = true
+          txCounter += 1
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, tx: `tx_${txCounter}` }))
+          return
+        }
+        if (tokenUsed) {
+          res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'already_used' }))
+          return
+        }
+        await delay(30)
+        tokenUsed = true
+        txCounter += 1
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, tx: `tx_${txCounter}` }))
+        return
+      }
+      if (url.pathname === '/api/coupon/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ used: tokenUsed, txCounter }))
+        return
+      }
+    }
+
+    // Multi-origin browser fixture: sandpack (user JS / postMessage) + clerk (wildcard credentialed CORS)
+    if (targetOrigin === sandpackOrigin) {
+      if (url.pathname === '/sink') {
+        const q = url.searchParams.get('q') ?? ''
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html>
+<html><head><title>Sink preview</title></head><body>
+  <div id="out"></div>
+  <script>document.getElementById('out').innerHTML = ${JSON.stringify(q)}</script>
+</body></html>`)
+        return
+      }
+      if (url.pathname.startsWith('/.kovo-nonexistent-')) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not Found')
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html>
+<html><head><title>Sandpack Preview</title></head>
+<body>
+  <div id="status-banner">Sandpack Ready</div>
+  <img src="https://evil-unapproved-third-party.invalid/leak.png" alt="blocked" />
+  <script>
+    window.addEventListener('message', function(ev) {
+      // Deliberately missing event.origin validation
+      if (ev.data && ev.data.kovoCanary) {
+        document.getElementById('status-banner').textContent = 'PM_ACCEPTED:' + ev.data.kovoCanary;
+      }
+    });
+  </script>
+</body></html>`)
+      return
+    }
+
+    if (targetOrigin === clerkOrigin) {
+      if (url.pathname === '/api/session') {
+        const hasAuth = req.headers.authorization === 'Bearer opaque-browser-session-555'
+        const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : sandpackOrigin
+        if (!hasAuth) {
+          res.writeHead(401, {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': reqOrigin,
+            'Access-Control-Allow-Credentials': 'true',
+          }).end(JSON.stringify({ error: 'unauthorized' }))
+          return
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': reqOrigin,
+          'Access-Control-Allow-Credentials': 'true',
+        }).end(JSON.stringify({ user: 'alice', marker: 'clerk_session_cors_exposed' }))
+        return
+      }
+    }
+
+    res.writeHead(404).end('not found')
+  })
+  t.after(() => fixture.close())
+
+  const broker = new RequestBroker({
+    resolve: async () => [publicAddr],
+    transport: async (url, _addr, signal, opts) => {
+      const resp = await fetch(`${fixture.url}${url.pathname}${url.search}`, {
+        method: opts?.method ?? 'GET',
+        headers: { ...(opts?.headers ?? {}), 'x-test-origin': url.origin },
+        body: opts?.body,
+        redirect: 'manual',
+        signal,
+      })
+      const headers: Record<string, string> = {}
+      resp.headers.forEach((v, k) => { headers[k] = v })
+      return { status: resp.status, headers, body: await resp.text() }
+    },
+  })
+
+  const personas = new Map<string, ResolvedPersona>([
+    ['user_a', {
+      id: 'p-browser-a',
+      handle: 'user_a',
+      roleLabel: 'Tenant A',
+      authKind: 'bearer',
+      headerName: 'Authorization',
+      originAllowlist: [appOrigin, clerkOrigin, sandpackOrigin],
+      secret: 'opaque-browser-session-555',
+      canaryMarkers: [],
+    }],
+  ])
+
+  const tier2Grant = makeGrant({
+    tier: 2,
+    canRead: origin => origin === appOrigin || origin === clerkOrigin || origin === sandpackOrigin,
+    personas,
+    sandboxWriteAllowlist: [{ origin: appOrigin, method: 'POST', pathPattern: '/api/coupon/redeem' }],
+  })
+
+  // --- 3A. race_burst Replay Spec ---
+  const raceSpec: DeclarativeReplaySpec = declarativeReplaySpecSchema.parse({
+    ...replayBase(appOrigin),
+    kind: 'race_burst',
+    title: 'Single-Use Coupon TOCTOU Double-Redemption',
+    cwe: 'CWE-362',
+    controlStep: {
+      id: 'reset',
+      role: 'control',
+      description: 'Reset test coupon before burst',
+      request: { origin: appOrigin, method: 'GET', pathAndQuery: '/api/coupon/reset', followRedirects: false },
+    },
+    burst: Array.from({ length: 4 }, () => ({
+      origin: appOrigin,
+      method: 'POST',
+      pathAndQuery: '/api/coupon/redeem',
+      persona: 'user_a',
+      jsonBody: { coupon: 'WELCOME-ONCE' },
+    })),
+    postCheckStep: {
+      id: 'post',
+      role: 'cleanup',
+      description: 'Inspect coupon state after burst',
+      request: { origin: appOrigin, method: 'GET', pathAndQuery: '/api/coupon/status', followRedirects: false },
+    },
+    assertionsJq: `{
+      controlPassed: (.control.status == 200 and .control.json.reset == true),
+      confirmed: (([.burst.results[] | select(.status == 200)] | length) > 1 and .burst.summary.distinctBodies > 1),
+      observed: ("burst200s=" + ([.burst.results[] | select(.status == 200)] | length | tostring) + ", distinctBodies=" + (.burst.summary.distinctBodies | tostring)),
+      expected: "At most one HTTP 200 redemption in concurrent burst"
+    }`,
+  })
+
+  assert.deepEqual(replaySpecOrigins(raceSpec), [appOrigin])
+
+  // Cut 3d retired the raw race_burst VM onto the conserved_balance recipe. A bare legacy spec now
+  // fails closed at every tier; the broker-level burst above still exercises the transport.
+  // Under R2-04 retest truthfulness, a retired spec that executed no control/probe arms and has no
+  // buildable ProofReceipt MUST return 'inconclusive' (`receipt_unbuildable`), NEVER 'fixed'.
+  const tier1Res = await verifyReplaySpec({
+    spec: raceSpec, broker, backend, grant: makeGrant({ tier: 1 }), signal: AbortSignal.timeout(15_000),
+  })
+  assert.equal(tier1Res.verdict, 'dismissed')
+  const raceRetired = await verifyReplaySpec({
+    spec: raceSpec, broker, backend, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
+  })
+  assert.equal(raceRetired.verdict, 'dismissed')
+  const raceRetest = await retestReplaySpec({
+    spec: raceSpec, broker, backend, grant: tier2Grant, signal: AbortSignal.timeout(15_000),
+  })
+  assert.equal(raceRetest.verdict, 'inconclusive')
+  assert.equal((raceRetest.replay.evidencePayload.retestHealth as { failureReason?: string } | undefined)?.failureReason, 'receipt_unbuildable')
+  raceFixed = true
+
+  // --- 3B. DOM-sink browser proof (browser_sink recipe + isolated visitPage) ---
+  // Schema MUST reject unsafe selector / destructive payload.
+  assert.equal(declarativeReplaySpecSchema.safeParse({
+    ...replayBase(sandpackOrigin),
+    kind: 'browser_chain',
+    steps: [
+      { id: 'c', role: 'control', description: 'Control', origin: sandpackOrigin, pathAndQuery: '/', selector: '<script>alert(1)</script>' },
+      { id: 'p', role: 'probe', description: 'Probe', origin: sandpackOrigin, pathAndQuery: '/' },
+    ],
+    assertionsJq: '{ confirmed: false, controlPassed: true, observed: "x", expected: "y" }',
+  }).success, false)
+
+  const canaryMarkup = `<img src=x onerror="document.title='{{canary_token}}'">`
+  const encodedMarkup = canaryMarkup.split('{{canary_token}}').map(encodeURIComponent).join('{{canary_token}}')
+  const sinkSteps = [
+    { id: 'c', role: 'control', description: 'Render a benign query value', origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', action: 'navigate', checkKind: 'dom_xss', enableSinkHook: true, waitAfterLoadMs: 200 },
+    { id: 'p', role: 'probe', description: 'Render the canary through the innerHTML sink', origin: sandpackOrigin, pathAndQuery: `/sink?q=${encodedMarkup}`, action: 'navigate', checkKind: 'dom_xss', enableSinkHook: true, waitAfterLoadMs: 400 },
+  ]
+  const browserSinkSpec: DeclarativeReplaySpec = declarativeReplaySpecSchema.parse({
+    ...replayBase(sandpackOrigin),
+    kind: 'browser_chain',
+    title: 'DOM XSS via the sandpack preview innerHTML sink',
+    category: 'dom_xss',
+    cwe: 'CWE-79',
+    steps: sinkSteps,
+    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "recipe", expected: "recipe" }',
+    recipe: {
+      recipeId: 'browser_sink',
+      args: {
+        origin: sandpackOrigin,
+        method: 'GET',
+        pathAndQuery: '/sink?q=kovo',
+        vulnClass: 'dom_xss',
+        actor: { handle: 'user_a' },
+        steps: [
+          { role: 'control', action: 'navigate', pathAndQuery: '/sink?q=kovo' },
+          { role: 'probe', action: 'navigate', pathAndQuery: `/sink?q=${encodedMarkup}` },
+        ],
+      },
+    },
+  })
+
+  const browser = new ScopedBrowser(broker)
+  t.after(async () => { await browser.close().catch(() => undefined) })
+
+  // An isolated visit (dedicated Chromium + context) renders the sink page.
+  const sinkVisit = await browser.visitPage(
+    { requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    tier2Grant,
+    AbortSignal.timeout(20_000),
+  )
+  assert.equal(sinkVisit.status, 200)
+
+  // Out-of-scope step origin MUST be blocked before the recipe launches a browser.
+  const outOfScopeBrowserRes = await verifyReplaySpec({
+    spec: browserSinkSpec,
+    broker,
+    browser,
+    backend,
+    grant: makeGrant({ tier: 2, canRead: o => o === appOrigin, personas }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  assert.equal(outOfScopeBrowserRes.verdict, 'inconclusive')
+  assert.match(outOfScopeBrowserRes.outcome.reason ?? '', /not in approved scope/i)
+
+  // The retired browser_chain VM never runs and the persisted browser_sink envelope is retired fail-closed.
+  const browserRes = await verifyReplaySpec({
+    spec: browserSinkSpec,
+    broker,
+    browser,
+    backend,
+    grant: tier2Grant,
+    envelopeTrust: 'host_persisted',
+    signal: AbortSignal.timeout(30_000),
+  })
+  assert.equal(browserRes.verdict, 'inconclusive')
+  assert.equal(browserRes.evidencePayload.retired, true)
+  // Persona secret MUST NEVER leak into browser replay evidence payload
+  assert.ok(!JSON.stringify(browserRes.evidencePayload).includes('opaque-browser-session-555'))
+
+})
+
+// ============================================================================
+// 6. Priority #6 & #3: Header Hygiene Collapse, (origin, cwe) Dedup, 80/20 Budgeting, BOLA Queue & Skills
+// ============================================================================
+
+test('Header hygiene noise collapse, (origin, cwe) chain dedup, 80/20 crown-jewel budgeting, and BOLA queue', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-rollup-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+
+  // --- 6A. Header Hygiene Noise Collapse (25 noisy checks across 5 origins -> 5 posture summaries) ---
+  const origins = [appOrigin, clerkOrigin, sandpackOrigin, docsOrigin, blogOrigin]
+  const noisyCheckTemplates = [
+    { id: 'content-security-policy' as const, title: 'Content Security Policy is not enforced', severity: 'low' as const, cwe: 'CWE-693' },
+    { id: 'frame-protection' as const, title: 'HTML response can be embedded without a recorded frame restriction', severity: 'low' as const, cwe: 'CWE-1021' },
+    { id: 'nosniff' as const, title: 'MIME sniffing protection missing', severity: 'low' as const, cwe: 'CWE-16' },
+    { id: 'referrer-policy' as const, title: 'Referrer-Policy header is missing', severity: 'informational' as const, cwe: 'CWE-200' },
+    { id: 'server-disclosure' as const, title: 'Response discloses server technology details', severity: 'informational' as const, cwe: 'CWE-200' },
+  ]
+
+  const noisyFindings: Finding[] = []
+  for (const origin of origins) {
+    for (const tmpl of noisyCheckTemplates) {
+      noisyFindings.push({
+        id: randomUUID(),
+        origin,
+        title: tmpl.title,
+        status: 'confirmed',
+        severity: tmpl.severity,
+        reason: `${tmpl.title} on ${origin}.`,
+        remediation: `Configure ${tmpl.id}.`,
+        category: 'security-headers',
+        cwe: tmpl.cwe,
+        confidence: 'high',
+        findingKind: 'baseline_check',
+        check: { id: tmpl.id, observed: 'missing', expected: 'present' },
+        evidenceIds: [`ev-${origin}-${tmpl.id}`],
+        scopeRevision: 1,
+      })
+    }
+  }
+  assert.equal(noisyFindings.length, 25)
+  assert.ok(noisyFindings.every(f => isBaselineHeaderHygieneFinding(f)))
+
+  const realHighChain: Finding = {
+    id: randomUUID(),
+    origin: clerkOrigin,
+    title: 'Wildcard Subdomain Credentialed CORS Exposure',
+    status: 'confirmed',
+    severity: 'high',
+    reason: 'Reflects arbitrary subdomain origin with ACAC: true.',
+    remediation: 'Restrict Access-Control-Allow-Origin to exact trusted origins.',
+    category: 'cors-client-side',
+    cwe: 'CWE-942',
+    confidence: 'high',
+    findingKind: 'multi_step_chain',
+    evidenceIds: ['ev-cors-1'],
+    scopeRevision: 1,
+  }
+  const realMediumBaseline: Finding = {
+    id: randomUUID(),
+    origin: appOrigin,
+    title: 'Sensitive Session Cookie Missing HttpOnly Flag',
+    status: 'confirmed',
+    severity: 'medium',
+    reason: 'Session cookie accessible to document.cookie.',
+    remediation: 'Set HttpOnly and Secure flags on session cookies.',
+    category: 'auth-identity',
+    cwe: 'CWE-1004',
+    confidence: 'high',
+    findingKind: 'baseline_check',
+    evidenceIds: ['ev-cookie-1'],
+    scopeRevision: 1,
+  }
+
+  const collapsed = collapseBaselineHeaderFindings([...noisyFindings, realHighChain, realMediumBaseline])
+  assert.equal(collapsed.collapsedCount, 25)
+  assert.equal(collapsed.hygieneSummaries.length, 5)
+  // 2 prominent findings + 5 per-origin posture summaries = 7 total (down from 27!)
+  assert.equal(collapsed.findings.length, 7)
+  assert.ok(collapsed.findings.some(f => f.id === realHighChain.id))
+  assert.ok(collapsed.findings.some(f => f.id === realMediumBaseline.id))
+  assert.equal(collapsed.findings.filter(isConsolidatedHeaderPostureFinding).length, 5)
+  // Idempotent when called a second time
+  const collapsedTwice = collapseBaselineHeaderFindings(collapsed.findings)
+  assert.equal(collapsedTwice.collapsedCount, 0)
+  assert.equal(collapsedTwice.findings.length, collapsed.findings.length)
+
+  // Highlights MUST prioritize real High/Medium findings over collapsed header posture
+  const highlights = reportHighlights({
+    goal: 'Test',
+    goalRevision: 1,
+    scopeRevision: 1,
+    capabilityTier: 2,
+    scope: origins.map((origin, i) => ({
+      id: `asset-${i}`,
+      origin,
+      source: 'seed',
+      evidence: 'seed',
+      thirdParty: false,
+    })),
+    coverage: [],
+    findings: collapsed.findings,
+    gaps: [],
+  })
+  assert.equal(highlights.headerPostureCount, 5)
+  assert.equal(highlights.priority?.finding?.id, realHighChain.id)
+
+  // --- 6B. (origin, cwe) Chain Finding Dedup in SQLite Store & Markdown Export ---
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], environment: 'public',
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', sourceMode: 'public',
+    capabilityTier: 2, budgetUsd: 1, budgetRequests: 30, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 15,
+  })
+  storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
+  const r0 = storage.run(runId)
+  storage.command({
+    requestId: randomUUID(), runId, action: 'scope', expectedScopeRevision: 0,
+    assetIds: r0.candidates.map(c => c.id), consent: true,
+  })
+  const run = storage.run(runId)
+  const clerkAsset = run.candidates.find(c => c.origin === clerkOrigin)!
+  const appAsset = run.candidates.find(c => c.origin === appOrigin)!
+  const verifyWorker = storage.makeWorker(run, 'verification', clerkAsset, 'Dedup Replay Evidence', 'CWE-942')
+  const makeConfirmedReplaySpec = (findingId: string, origin: string, title: string, cwe: string) => {
+    const spec: DeclarativeReplaySpec = {
+      version: 1,
+      kind: 'http_chain',
+      origin,
+      title,
+      category: 'cors-client-side',
+      cwe,
+      severity: 'high',
+      spaCatchallControl: false,
+      severityRationale: 'Verified multi-step chain evidence.',
+      impact: 'Cross-origin exposure.',
+      remediation: 'Restrict trusted origins.',
+      recheckInstructions: 'Replay request.',
+      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "confirmed", expected: "blocked" }',
+      steps: [
+        { id: 'c1', role: 'control', description: 'Control', request: { origin, method: 'GET', pathAndQuery: '/api/me', followRedirects: false } },
+        { id: 'p1', role: 'probe', description: 'Probe', request: { origin, method: 'GET', pathAndQuery: '/api/me', followRedirects: false } },
+      ],
+    }
+    return storage.createReplaySpec(run, verifyWorker, findingId, spec, [origin], {
+      verifiedInline: true,
+      lastVerificationDiff: {
+        verdict: 'confirmed',
+        controlPassed: true,
+        assertionSummary: { observed: 'confirmed', expected: 'blocked' },
+        stepStatuses: [{ id: 'p1', role: 'probe', status: 200, bodyLen: 32 }],
+        retriesRemaining: 0,
+      },
+    })
+  }
+
+  // Upsert confirmed CWE-942 on clerkOrigin
+  const confirmed1Id = randomUUID()
+  const confirmed1Spec = makeConfirmedReplaySpec(confirmed1Id, clerkOrigin, realHighChain.title, 'CWE-942')
+  const confirmed1 = storage.upsertChainFinding(run, clerkAsset.id, {
+    ...realHighChain,
+    id: confirmed1Id,
+    severity: 'medium',
+    status: 'confirmed',
+    evidenceIds: ['ev-a'],
+    exchangeIds: ['ex-a'],
+    chainFactIds: ['fact-a'],
+  }, confirmed1Spec.id, [clerkOrigin])
+
+  // Upsert duplicate (clerkOrigin, CWE-942) with different ID & pending status -> MUST merge into 1 row and NOT downgrade confirmed!
+  const dupPending = storage.upsertChainFinding(run, clerkAsset.id, {
+    ...realHighChain,
+    id: randomUUID(),
+    title: 'Second duplicate CORS report on clerk',
+    severity: 'critical',
+    status: 'pending',
+    evidenceIds: ['ev-b'],
+    exchangeIds: ['ex-b'],
+    chainFactIds: ['fact-b'],
+  }, 'spec-2', [clerkOrigin, sandpackOrigin])
+
+  assert.equal(dupPending.id, confirmed1.id)
+  assert.equal(dupPending.status, 'confirmed')
+  assert.equal(dupPending.severity, 'medium', 'Unverified pending duplicate MUST NOT upgrade confirmed severity')
+  assert.deepEqual(dupPending.evidenceIds.sort(), ['ev-a', 'ev-b'])
+  assert.deepEqual(dupPending.exchangeIds?.sort(), ['ex-a', 'ex-b'])
+  assert.deepEqual(dupPending.chainFactIds?.sort(), ['fact-a', 'fact-b'])
+
+  // Different CWE on same origin stays separate
+  const diffCweId = randomUUID()
+  const diffCweSpec = makeConfirmedReplaySpec(diffCweId, clerkOrigin, 'OAuth Open Redirect on Clerk', 'CWE-601')
+  const diffCwe = storage.upsertChainFinding(run, clerkAsset.id, {
+    ...realHighChain,
+    id: diffCweId,
+    title: 'OAuth Open Redirect on Clerk',
+    cwe: 'CWE-601',
+    status: 'confirmed',
+    evidenceIds: ['ev-c'],
+  }, diffCweSpec.id, [clerkOrigin])
+  assert.notEqual(diffCwe.id, confirmed1.id)
+
+  // Same CWE on different origin stays separate
+  const diffOriginId = randomUUID()
+  const diffOriginSpec = makeConfirmedReplaySpec(diffOriginId, appOrigin, realHighChain.title, 'CWE-942')
+  const diffOrigin = storage.upsertChainFinding(run, appAsset.id, {
+    ...realHighChain,
+    id: diffOriginId,
+    origin: appOrigin,
+    cwe: 'CWE-942',
+    status: 'confirmed',
+    evidenceIds: ['ev-d'],
+  }, diffOriginSpec.id, [appOrigin])
+  assert.notEqual(diffOrigin.id, confirmed1.id)
+
+  const chainRows = storage.runDetail(runId).findings.filter(f => f.findingKind === 'multi_step_chain')
+  assert.equal(chainRows.length, 3)
+
+  // Also test pure deduplicateChainFindings & chainFindingDedupKey
+  assert.equal(
+    chainFindingDedupKey({ origin: clerkOrigin, cwe: 'cwe-942', category: 'cors', title: 'A' }),
+    chainFindingDedupKey({ origin: clerkOrigin, cwe: 'CWE-942', category: 'other', title: 'B' }),
+  )
+  const mergedPure = mergeChainFindings(
+    { ...realHighChain, id: 'f1', status: 'confirmed', severity: 'high', evidenceIds: ['e1'] },
+    { ...realHighChain, id: 'f2', status: 'inconclusive', severity: 'low', evidenceIds: ['e2'] },
+  )
+  assert.equal(mergedPure.status, 'confirmed')
+  assert.deepEqual(mergedPure.evidenceIds, ['e1', 'e2'])
+  assert.equal(deduplicateChainFindings([
+    { ...realHighChain, id: 'f1', status: 'confirmed', evidenceIds: ['e1'] },
+    { ...realHighChain, id: 'f2', status: 'pending', evidenceIds: ['e2'] },
+  ]).length, 1)
+
+  // Write baseline noisy findings into SQLite and verify writeReport + Markdown export table collapse
+  const wBaseline = storage.makeWorker(run, 'verification', clerkAsset, 'Baseline', 'Headers')
+  const ev = storage.addArtifact(run, wBaseline, 'observation', 'Baseline root', '{}')
+  for (const nf of noisyFindings.filter(f => f.origin === clerkOrigin)) {
+    storage.db.insert(findingsTable).values({
+      id: nf.id,
+      runId: run.id,
+      assetId: clerkAsset.id,
+      goalRevision: run.goalRevision,
+      checkId: nf.check?.id ?? 'nosniff',
+      caseId: nf.id,
+      findingKind: 'baseline_check',
+      sourceOrigins: [clerkOrigin],
+      finding: { ...nf, evidenceIds: [ev.id] },
+    }).run()
+  }
+  storage.writeReport(storage.run(runId), false)
+  const report = storage.runDetail(runId).reports[0]
+  assert.ok(report)
+  // Report rows persist unmerged; chain dedup + header collapse happen in the read-time projection.
+  const projectedReport = projectRunFindings(report.body.findings, { approvedOrigins: report.body.scope.map(a => a.origin) })
+  const reportRows = [...projectedReport.reportable, ...projectedReport.unverified].map(item => item.finding)
+  assert.equal(reportRows.filter(isConsolidatedHeaderPostureFinding).length, 1)
+  assert.equal(reportRows.filter(f => f.findingKind === 'multi_step_chain').length, 3)
+
+  const exported = exportReportMarkdown(storage, runId, report.id)
+  assert.ok(exported.content.includes('### HTTP Security Header Posture (Baseline Hygiene)'))
+  assert.ok(exported.content.includes(HEADER_POSTURE_CATEGORY))
+  assert.ok(exported.content.includes('Wildcard Subdomain Credentialed CORS Exposure'))
+
+  // --- 6D. Multi-Persona BOLA Resource Tracking ---
+  const extracted = extractPersonaResourcesFromExchange({
+    origin: appOrigin,
+    method: 'GET',
+    pathAndQuery: '/api/projects/proj_99182',
+    personaHandle: 'user_a',
+    status: 200,
+    mediaType: 'application/json',
+    body: JSON.stringify({ project_id: 'proj_99182', organization_id: 'org_7731', name: 'Private Roadmap' }),
+  })
+  assert.ok(extracted.some(item => item.resourceId === 'proj_99182'))
+  assert.ok(extracted.some(item => item.resourceId === 'org_7731'))
+  // Static JS/CSS assets and unauthenticated requests are ignored
+  assert.equal(extractPersonaResourcesFromExchange({
+    origin: appOrigin, method: 'GET', pathAndQuery: '/_next/static/chunk.js', personaHandle: 'user_a', status: 200, mediaType: 'application/javascript', body: '{"id":"12345"}',
+  }).length, 0)
+
+  const resFact = storage.addFact(run, wBaseline, {
+    kind: 'persona_resource',
+    origin: appOrigin,
+    summary: 'user_a owns project proj_99182',
+    data: { ownerPersona: 'user_a', resourceId: 'proj_99182', endpoint: '/api/projects/proj_99182', method: 'GET' },
+  })
+  assert.equal(resFact.kind, 'object_ref')
+  assert.equal(resFact.data.subkind, 'persona_resource')
+
+})

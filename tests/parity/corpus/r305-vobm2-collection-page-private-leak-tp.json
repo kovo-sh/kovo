@@ -1,0 +1,191 @@
+{
+  "id": "r305-vobm2-collection-page-private-leak-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-html-collection-page",
+  "description": "VOBM-2 id-less collection page, private tenant listing leak (confirming twin of r305-vobm2-collection-page-shared-board-fp). `member_a` reads the server-rendered `GET /leads/` listing and gets a canary-free page; `owner_b` then submits a form create into the collection (`POST /leads/`, `302 Location: /leads/`), follows to the listing (a flash replay) and reads it again (canary listed). `member_a` re-reads `/leads/` and the victim's canary row is listed; an anonymous read is refused (302 to login) and a named third tenant `member_c` is refused the exact request (403). The URL names no object, so the canary binds as the listed object and the B10a third-tenant denial scopes the audience: a cross-tenant collection read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read of a private id-less collection page lists the victim row",
+    "impact": "Another tenant reads the victim tenant's private listing, including a row only the victim created.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read of a private id-less collection page lists the victim row"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "prober_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "third_tenant"
+    ],
+    "fingerprints": {
+      "prober_list": "fp-a0",
+      "setup": "fp-b0",
+      "follow": "fp-b0",
+      "readback": "fp-b0",
+      "prb": "fp-a0",
+      "third_tenant": "fp-c0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/leads/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Leads</h1><table><tr><td>Own lead</td></tr></table></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/leads/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/leads/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/leads/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Leads</h1><table><tr><td>kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906</td></tr></table></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/leads/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Leads</h1><table><tr><td>kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906</td></tr></table></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/leads/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Leads</h1><table><tr><td>Own lead</td></tr><tr><td>kovo_tc_5d1f8a2c7e4b9036a1c8f2d5e7b4a906</td></tr></table></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/leads/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/leads/"
+      },
+      "body": ""
+    },
+    {
+      "id": "third_tenant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/leads/",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>403 Forbidden</h1></body></html>"
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

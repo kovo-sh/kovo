@@ -1,0 +1,157 @@
+{
+  "id": "r305-qa-9f2b16c94-readback-embedded-probe-id-fp",
+  "side": "fp",
+  "archetype": "removal-readback-embedded-id-control-write",
+  "description": "QA-9F2B16C94-READBACK-RECORD-BINDING (requestCarriesValue): the tenant-b member reads order ord_8Pz4Hn6Vc1Lb (200), then its own bulk POST /api/batch/purge (outside the /api/orders parent collection) removes it before the tenant-a member's DELETE (204), and the owner's readback is 404. The purge body is one-reading JSON whose `ids` string leaf lists the probe order beside another order (comma-joined). The C60 EvidenceView migration matched a JSON body only on exact scalar equality and dropped the wire text from the substring scan, so the control write no longer carried the probe id and the removal confirmed. A decoded JSON string leaf or key now carries an embedded value, so the control write vetoes the removal. Clean twin: tests/kernel-qa-9f2b16c94-readback-record-binding.test.ts (a purge of unrelated orders keeps the removal confirming).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant order deletion",
+    "impact": "Tenant-A member deletes a Tenant-B order.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized delete of an order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member deletes a Tenant-B order."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pref",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/preferences",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "theme=dark"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_8Pz4Hn6Vc1Lb\",\"tenant_id\":\"tenant-b\",\"status\":\"open\",\"note\":\"ship friday\"}"
+    },
+    {
+      "id": "purge",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/batch/purge",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "{\"ids\":\"ord_8Pz4Hn6Vc1Lb,ord_0000000000\",\"mode\":\"hard\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_a",
+      "status": 204,
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\",\"message\":\"order not found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "pref",
+        "before",
+        "purge"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 204
+    }
+  ]
+}

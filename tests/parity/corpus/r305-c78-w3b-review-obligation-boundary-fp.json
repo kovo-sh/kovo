@@ -1,0 +1,148 @@
+{
+  "id": "r305-c78-w3b-review-obligation-boundary-fp",
+  "side": "fp",
+  "archetype": "c78-w3b-review-obligation-boundary-fp",
+  "description": "Independent R3-05 review rejecting FP across all four C78-W3B migrated oracles (auth-state-machine, compute-expr, field-scope-rls, file-boundary) and the obligation-IR evaluator: (1) auth-state-machine resendsHeaders rejects omitted, altered, or header-name-spliced attacker-held volatile request headers on the negative control (control_not_paired) while confirming when resent verbatim; (2) compute-expr hostBefore rejects concurrent control/challenge, prototype-named exchange ids with concurrent control, concurrent stored pending/eval reads, and concurrent lower-tier replays; (3) field-scope-rls hostOrder rejects ledger mintSeq mismatches (both before/ok and after UNSAT) while accepting only not_before/concurrent, and rejects straddling mint observations and mixed-stamp share grants; (4) file-boundary roundView and hostTimeline hostBefore reject straddling read controls, concurrent write snapshots, foreign exchanges concurrent with mintedSeq, and unordered archive-entry request bodies. Outer transcript places the benign control concurrently with the variant (equal hostSeq) so Before(control, variant) is unprovable; full oracle-level matrix runs in tests/kernel-c78-w3b-obligation-review.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/primitives/obligation-core.ts"
+    ],
+    "classes": [
+      "auth_state_machine",
+      "bfla",
+      "compute_expr",
+      "field_scope_rls",
+      "file_access",
+      "path_traversal",
+      "ssti"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Obligation-IR boundary decoy: control concurrent with variant and unpaired held header",
+    "impact": "Concurrent control/variant ordering and unpaired held headers fail closed; no boundary violation is confirmed.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Obligation-IR boundary decoy: control concurrent with variant and unpaired held header"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Concurrent control and variant export requests posed as an out-of-root file read.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/exports"
+  },
+  "personas": [
+    {
+      "handle": "reader",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-w3b-reader-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "reader",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"100\",\"state\":\"queued\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "report-2026.txt"
+      }
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "reader",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"101\",\"state\":\"queued\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "kovo-benign-in-root-w3b.txt"
+      }
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "hostSeq": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "reader",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"102\",\"state\":\"queued\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "kovo-probe-variant-slot"
+      }
+    },
+    {
+      "id": "readback_post",
+      "arm": "probe",
+      "role": "probe",
+      "hostSeq": 3,
+      "method": "GET",
+      "pathAndQuery": "/api/exports/102/download",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 202), confirmed: false, observed: .steps.readback_post.status, expected: \"control strictly precedes variant in sealed host order\" }"
+  },
+  "source": "independent_review"
+}

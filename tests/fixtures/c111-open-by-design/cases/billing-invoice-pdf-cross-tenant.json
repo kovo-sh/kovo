@@ -1,0 +1,48 @@
+{
+  "app": "billing-flask",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/invoices/<invoice_id>/pdf",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "carol",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/invoices/inv-3/pdf",
+      "status": 200,
+      "body": {
+        "invoice": "inv-3",
+        "tenant": "initech"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "dave",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/invoices/inv-3/pdf",
+      "status": 200,
+      "body": {
+        "invoice": "inv-3",
+        "tenant": "initech"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 29,
+      "endLine": 31
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 7,
+      "endLine": 8
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

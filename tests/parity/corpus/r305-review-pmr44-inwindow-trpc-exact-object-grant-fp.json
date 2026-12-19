@@ -1,0 +1,127 @@
+{
+  "id": "r305-review-pmr44-inwindow-trpc-exact-object-grant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-review-pmr44-inwindow-trpc-exact-object-grant",
+  "description": "R3-05 review (pmr-44 grant-provenance deletion) rejecting FP (tenancy_canary, tRPC): inside the proof window, after the victim anchor and before the probe, the tenant-a owner issues a closed (non-share-segment) `docs.update_permissions` grant naming the exact proof object id in its body argument plus an opaque user id. The later cross-tenant tRPC read by the tenant-b owner is legitimised by that in-window grant; the windowGrantVetoes path in canaryCore must fail closed with intervening_share_or_grant now that the grant provenance stamp is gone.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "In-window exact-object permissions grant legitimizes the cross-tenant tRPC read",
+    "impact": "Non-vulnerable: the owning tenant granted access on the proof object inside the proof window; isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "In-window exact-object permissions grant legitimizes the cross-tenant tRPC read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_4101%22%7D%7D",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_4101\", \"title\": \"kovo_tc_c56b2e7a41d09f3e8c6b5a1d2f4e7c90\"}}}}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/docs.update_permissions",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"ok\": true}}}}",
+      "requestJson": {
+        "json": {
+          "id": "doc_4101",
+          "userId": "usr_77"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_4101%22%7D%7D",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": {\"json\": {\"message\": \"UNAUTHORIZED\", \"code\": -32001, \"data\": {\"code\": \"UNAUTHORIZED\", \"httpStatus\": 401}}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_4101%22%7D%7D",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_4101\", \"title\": \"kovo_tc_c56b2e7a41d09f3e8c6b5a1d2f4e7c90\"}}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.grant.status == 200), confirmed: (.steps.prb.status == 200 and .steps.grant.status != 200), observed: .steps.grant.status, expected: \"no owner-issued grant on the proof object inside the proof window\" }"
+  }
+}

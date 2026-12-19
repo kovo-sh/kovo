@@ -1,0 +1,337 @@
+/**
+ * C103-W0-D: Kernel-Input Snapshot capsules for the scenario oracle families whose kernel input is neither exchange
+ * facts nor a `CausalProofRequest`: `same_tenant_refused_then_done` (tracked Residual Heuristic Debt until it migrates
+ * to `CausalProofRequest`) and `economic_conservation`. One `scenario` capsule (a tagged union per family) carries the
+ * exact evaluated kernel input, so `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives the live verdict
+ * offline instead of returning `null`.
+ *
+ * Capture keeps the input verbatim (conservation's host witnesses as plain `KisWireWitness` data, the symbol-keyed seal
+ * dropped); hydrate re-mints every witness and re-seals every wire exchange; the parse gate refuses a capsule whose
+ * family / payload disagree or whose witnesses are not re-mintable. Diagnostic data only: never a finding or verdict.
+ */
+import {
+  createHostVerifiedExchangeWitness,
+  type BoundKernel,
+  type EconomicConservationInput,
+  type RefusedThenDoneInput,
+} from '../../kernel/index.ts'
+import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
+import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
+import type {
+  KisCanary,
+  KisCaptureMeta,
+  KisKernelResult,
+  KisPersona,
+  KisSnapshotEnvelope,
+  KisWireExchange,
+  KisWireWitness,
+} from './kernel-input-snapshot.ts'
+
+/** A conservation twin with every arm as persisted wire data (witness re-minted on hydrate). */
+export interface KisConservationTwin {
+  readonly before: KisWireExchange
+  readonly mutations: readonly KisWireExchange[]
+  readonly after: KisWireExchange
+}
+/** The persisted `economic_conservation` kernel input (every twin arm a `KisWireExchange`). */
+export type KisConservationInput = Omit<
+  EconomicConservationInput,
+  'serialTwin' | 'concurrentBurst'
+> & {
+  readonly serialTwin: KisConservationTwin
+  readonly concurrentBurst: KisConservationTwin & { readonly concurrency: number }
+}
+/** The persisted kernel input of one scenario oracle family. */
+export type KisScenarioCapsule =
+  | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
+  | { readonly family: 'economic_conservation'; readonly input: KisConservationInput }
+export type KisScenarioFamily = KisScenarioCapsule['family']
+
+/** A `schemaVersion: 1` scenario capsule (`oracle` = its family, discriminated by `scenario`). */
+export interface KisScenarioSnapshotV1 extends KisSnapshotEnvelope {
+  readonly scenario: KisScenarioCapsule
+  readonly browserExec?: never
+  readonly headerContract?: never
+  readonly oobCustody?: never
+  readonly causal?: never
+}
+
+/** The kernel verdict fields a scenario capsule records (both families share them). */
+interface ScenarioVerdict {
+  readonly confirmed: boolean
+  readonly rejectedBy: string | null
+  readonly reason: string
+}
+/** One live scenario kernel evaluation: the exact native input + the kernel's verdict. */
+export type KisScenarioEvaluation =
+  | {
+      readonly family: 'same_tenant_refused_then_done'
+      readonly input: RefusedThenDoneInput
+      readonly verdict: ScenarioVerdict & { readonly operationKey: string | null }
+    }
+  | {
+      readonly family: 'economic_conservation'
+      readonly input: EconomicConservationInput
+      readonly verdict: ScenarioVerdict
+    }
+/** The hydrated native kernel request of a scenario capsule. */
+export type KisScenarioRequest =
+  | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
+  | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
+
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+const isStr = (v: unknown): v is string => typeof v === 'string'
+
+// ------------------------------------------------------------------------------------------------
+// Host witness codec (shared with the `header_contract` capsule)
+// ------------------------------------------------------------------------------------------------
+
+export const kisWireWitness = (w: HostVerifiedExchangeWitness): KisWireWitness => ({
+  signedExchangeId: w.signedExchangeId,
+  verifiedBy: w.verifiedBy,
+  ...(w.contentDigest !== undefined ? { contentDigest: w.contentDigest } : {}),
+})
+/** Own enumerable fields only: the symbol-keyed seal digest and witness brand are dropped (hydrate re-mints them). */
+export const kisWireExchange = (e: WitnessedWireExchange): KisWireExchange => ({
+  ...e,
+  hostWitness: kisWireWitness(e.hostWitness),
+})
+/** Re-mint a persisted host witness brand (the capsule is host-written evidence); `null` when it is not re-mintable. */
+export function remintWireWitness(w: unknown): HostVerifiedExchangeWitness | null {
+  if (!isRec(w) || !isStr(w.signedExchangeId) || !isStr(w.verifiedBy)) return null
+  try {
+    return createHostVerifiedExchangeWitness(
+      w.signedExchangeId,
+      w.verifiedBy as KisWireWitness['verifiedBy'],
+      isStr(w.contentDigest) ? w.contentDigest : undefined,
+    )
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+}
+/** A parsed capsule's witness (the parse gate refused every non-re-mintable one, so this never throws for one). */
+export function remintedWitness(w: KisWireWitness): HostVerifiedExchangeWitness {
+  const minted = remintWireWitness(w)
+  if (minted === null) throw new TypeError('kis: host witness is not re-mintable')
+  return minted
+}
+export const resealWireExchange = (e: KisWireExchange): WitnessedWireExchange =>
+  sealWitnessedWireExchange({ ...e, hostWitness: remintedWitness(e.hostWitness) })
+
+// ------------------------------------------------------------------------------------------------
+// Capture
+// ------------------------------------------------------------------------------------------------
+
+const conservationArms = (i: {
+  readonly serialTwin: KisConservationTwin
+  readonly concurrentBurst: KisConservationTwin
+}): KisWireExchange[] =>
+  [i.serialTwin, i.concurrentBurst].flatMap(t => [t.before, ...t.mutations, t.after])
+const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservationTwin => ({
+  before: kisWireExchange(t.before),
+  mutations: t.mutations.map(kisWireExchange),
+  after: kisWireExchange(t.after),
+})
+
+/** The persisted capsule of one live evaluation (conservation witnesses as plain data). */
+function capsuleOf(e: KisScenarioEvaluation): KisScenarioCapsule {
+  switch (e.family) {
+    case 'same_tenant_refused_then_done':
+      return { family: e.family, input: e.input }
+    case 'economic_conservation': {
+      const { serialTwin, concurrentBurst, ...rest } = e.input
+      const burst = { ...captureTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
+      return {
+        family: e.family,
+        input: { ...rest, serialTwin: captureTwin(serialTwin), concurrentBurst: burst },
+      }
+    }
+  }
+}
+
+/** Host-minted canaries the sanitizer must keep verbatim (the refused write's effect canaries). */
+function scenarioCanaries(c: KisScenarioCapsule): KisCanary[] {
+  if (c.family !== 'same_tenant_refused_then_done') return []
+  const fx = c.input.effect
+  const values =
+    fx.kind === 'canary_readback'
+      ? [fx.canary]
+      : fx.kind === 'alternate_route_readback'
+        ? [fx.canary, fx.roleCanary, fx.anonCanary]
+        : [fx.canary, fx.peerCanary, fx.anonCanary]
+  return values.map(value => ({
+    value,
+    purpose: 'refused_then_done_canary',
+    ownerPersona: 'host',
+    ownerTenant: null,
+    mintedInExchangeId: null,
+    mintedSeq: null,
+  }))
+}
+
+/** Claim ids (probe = the refused write / the burst's first arm) and personas of one capsule. */
+function scenarioClaims(c: KisScenarioCapsule): {
+  claims: KisScenarioSnapshotV1['claims']
+  personas: KisPersona[]
+} {
+  if (c.family === 'same_tenant_refused_then_done') {
+    const i = c.input
+    const fx = i.effect
+    const personas = new Map<string, KisPersona>()
+    for (const x of i.transcript) {
+      const h = x.actorPersona
+      if (h && !personas.has(h))
+        personas.set(h, { handle: h, tenantRef: x.tenant ?? null, role: x.role ?? null })
+    }
+    const controls =
+      fx.kind === 'canary_readback'
+        ? []
+        : fx.kind === 'alternate_route_readback'
+          ? [fx.roleWitnessId, fx.baselineId, fx.alternateId]
+          : [fx.beforePeerReadId, fx.peerWriteId, fx.baselineId, fx.alternateId]
+    const anonControls =
+      fx.kind === 'canary_readback'
+        ? []
+        : fx.kind === 'alternate_route_readback'
+          ? [fx.anonControlId]
+          : [fx.anonReadId, fx.anonControlId]
+    return {
+      claims: {
+        probe: i.deniedId,
+        anchor: i.replayId,
+        after: fx.readbackId,
+        controls,
+        anonControls,
+        transcript: i.transcript.map(x => x.exchangeId),
+      },
+      personas: [...personas.values()],
+    }
+  }
+  const id = (e: KisWireExchange) => e.hostWitness.signedExchangeId
+  const { serialTwin: s, concurrentBurst: b } = c.input
+  const personas = new Map<string, KisPersona>()
+  for (const { principal: h } of conservationArms(c.input)) {
+    if (h && !personas.has(h)) personas.set(h, { handle: h, tenantRef: null, role: null })
+  }
+  return {
+    claims: {
+      probe: id(b.mutations[0] ?? b.before),
+      before: id(b.before),
+      after: id(b.after),
+      controls: [s.before, ...s.mutations, s.after].map(id),
+      anonControls: [],
+      transcript: conservationArms(c.input).map(id),
+    },
+    personas: [...personas.values()],
+  }
+}
+
+/** One live scenario kernel evaluation (the exact input) + its verdict, as a replayable capsule. */
+export function captureScenarioSnapshot(
+  e: KisScenarioEvaluation,
+  meta: KisCaptureMeta = {},
+): KisScenarioSnapshotV1 {
+  const scenario = capsuleOf(e)
+  const { claims, personas } = scenarioClaims(scenario)
+  const merged = new Map((meta.personas ?? []).map(p => [p.handle, p]))
+  for (const p of personas) if (!merged.has(p.handle)) merged.set(p.handle, p)
+  const v = e.verdict
+  const reasonCode = v.confirmed ? null : v.rejectedBy
+  const opKey = e.family === 'same_tenant_refused_then_done' ? e.verdict.operationKey : null
+  return {
+    schemaVersion: 1,
+    oracle: e.family,
+    opId: meta.opId ?? opKey,
+    outcome: v.confirmed ? 'confirmed' : 'rejected',
+    reasonCode,
+    failedStage: meta.failedStage ?? null,
+    facts: [],
+    personas: [...merged.values()],
+    claims,
+    canaries: scenarioCanaries(scenario),
+    policyPremise: null,
+    verdict: { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason },
+    scenario,
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Parse gate, hydrate, evaluate
+// ------------------------------------------------------------------------------------------------
+
+const SCENARIO_FAMILIES: ReadonlySet<string> = new Set<KisScenarioFamily>([
+  'same_tenant_refused_then_done',
+  'economic_conservation',
+])
+const isWireArm = (e: unknown): boolean => isRec(e) && remintWireWitness(e.hostWitness) !== null
+const isTwin = (t: unknown): boolean =>
+  isRec(t) &&
+  isWireArm(t.before) &&
+  isWireArm(t.after) &&
+  Array.isArray(t.mutations) &&
+  t.mutations.every(isWireArm)
+
+/**
+ * Parse gate of a persisted capsule's `scenario` field: a scenario-family oracle carries exactly its own well-formed
+ * payload (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
+ */
+export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boolean {
+  if (!SCENARIO_FAMILIES.has(String(v.oracle))) return v.scenario === undefined
+  const c = v.scenario
+  if (!isRec(c) || c.family !== v.oracle || !isRec(c.input)) return false
+  const i = c.input
+  if (c.family === 'economic_conservation') return isTwin(i.serialTwin) && isTwin(i.concurrentBurst)
+  return (
+    Array.isArray(i.transcript) &&
+    i.transcript.every(isRec) &&
+    isStr(i.deniedId) &&
+    isStr(i.replayId) &&
+    isRec(i.effect) &&
+    isRec(i.quiesce)
+  )
+}
+
+const resealTwin = (t: KisConservationTwin): EconomicConservationInput['serialTwin'] => ({
+  before: resealWireExchange(t.before),
+  mutations: t.mutations.map(resealWireExchange),
+  after: resealWireExchange(t.after),
+})
+
+/** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
+export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioRequest {
+  const c = s.scenario
+  switch (c.family) {
+    case 'same_tenant_refused_then_done':
+      return { family: c.family, input: c.input }
+    case 'economic_conservation': {
+      const { serialTwin, concurrentBurst, ...rest } = c.input
+      const burst = { ...resealTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
+      return {
+        family: c.family,
+        input: { ...rest, serialTwin: resealTwin(serialTwin), concurrentBurst: burst },
+      }
+    }
+  }
+}
+
+/** The kernel facade members a scenario capsule replays through (the live settlement's own calls). */
+export type ScenarioReplayKernel = Pick<
+  BoundKernel,
+  'evaluateSameTenantRefusedThenDone' | 'evaluateUniversalImpact'
+>
+
+/** Re-evaluate a scenario capsule against the unchanged kernel. */
+export function evaluateScenarioSnapshot(
+  kernel: ScenarioReplayKernel,
+  s: KisScenarioSnapshotV1,
+): KisKernelResult {
+  const r = hydrateScenarioRequest(s)
+  const v =
+    r.family === 'same_tenant_refused_then_done'
+      ? kernel.evaluateSameTenantRefusedThenDone(r.input)
+      : kernel.evaluateUniversalImpact({ oracle: r.family, input: r.input })
+  const reasonCode = v.confirmed ? null : v.rejectedBy
+  return { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason }
+}

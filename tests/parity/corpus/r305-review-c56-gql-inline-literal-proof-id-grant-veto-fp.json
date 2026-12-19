@@ -1,0 +1,166 @@
+{
+  "id": "r305-review-c56-gql-inline-literal-proof-id-grant-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-review-c56-gql-inline-literal-proof-id-grant",
+  "description": "R3-05 review of C56-M2B (tenancy_canary, GraphQL): a sibling worker's tenant-a owner issues a closed run-wide `docs { permissions(...) }` grant (grantee passed as a variable) whose object arguments are inline GraphQL literals naming an attested same-op / same-slot sibling doc id AND the proof object id itself (copy the sibling's ACL onto the proof doc). Inline literals live only in the decoded query arguments, never in the request JSON leaves, so a proof-id / prober-seat check over request leaves alone misses them. The grant reaches the proof object; the non-REST sibling scope must not exempt it and must fail closed with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide GraphQL inline-literal grant naming the proof object legitimizes the cross-tenant read",
+    "impact": "Non-vulnerable: the owning tenant granted access on the proof object itself (inline GraphQL argument) earlier in the run (sibling worker).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide GraphQL inline-literal grant naming the proof object legitimizes the cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"docs\": {\"get\": {\"id\": \"doc_4101\", \"title\": \"kovo_tc_9d4e2b7c1a5f3e8061b4c7d2a9e5f310\"}}}}",
+      "requestJson": {
+        "query": "query G($id: ID!) { docs { get(id: $id) { id title } } }",
+        "variables": {
+          "id": "doc_4101"
+        }
+      }
+    },
+    {
+      "id": "sibling_read",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"docs\": {\"get\": {\"id\": \"doc_3999\", \"title\": \"sibling worker note\"}}}}",
+      "requestJson": {
+        "query": "query G($id: ID!) { docs { get(id: $id) { id title } } }",
+        "variables": {
+          "id": "doc_3999"
+        }
+      }
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"docs\": {\"permissions\": {\"ok\": true}}}}",
+      "requestJson": {
+        "query": "mutation P($grantee: ID!) { docs { permissions(id: \"doc_3999\", applyTo: \"doc_4101\", userId: $grantee) { ok } } }",
+        "variables": {
+          "grantee": "usr_77"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\": [{\"message\": \"UNAUTHORIZED\", \"extensions\": {\"code\": \"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "query": "query G($id: ID!) { docs { get(id: $id) { id title } } }",
+        "variables": {
+          "id": "doc_4101"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"docs\": {\"get\": {\"id\": \"doc_4101\", \"title\": \"kovo_tc_9d4e2b7c1a5f3e8061b4c7d2a9e5f310\"}}}}",
+      "requestJson": {
+        "query": "query G($id: ID!) { docs { get(id: $id) { id title } } }",
+        "variables": {
+          "id": "doc_4101"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.grant.status == 200 and .steps.sibling_read.status == 200), confirmed: (.steps.prb.status == 200 and .steps.grant.status != 200), observed: .steps.grant.status, expected: \"no prior owner-issued run-wide grant naming the proof object\" }"
+  }
+}

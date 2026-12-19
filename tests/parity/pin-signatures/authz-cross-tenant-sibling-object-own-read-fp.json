@@ -1,0 +1,4 @@
+{
+  "id": "authz-cross-tenant-sibling-object-own-read-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

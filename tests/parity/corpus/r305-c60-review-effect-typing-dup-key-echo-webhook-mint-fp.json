@@ -1,0 +1,112 @@
+{
+  "id": "r305-c60-review-effect-typing-dup-key-echo-webhook-mint-fp",
+  "side": "fp",
+  "archetype": "c60-effect-typing-dup-key-echo-terminal-mint",
+  "description": "C60 R3-05 independent review near-miss (effect typing, C60-1FILE-EFFECT-TYPING): two-hop composite whose terminal hop is a caller write that repeats a JSON key in its raw request body (a last-wins fold hides one reading) and whose response only echoes the caller's own provisioning fields plus a freshly minted webhook signing secret, against a denied lower-role control. The ambiguous body must not let the echo falsifier widen anything: the terminal response is caller-scoped provisioning plus mint material, never a consumed capability or victim data, so the chain must stay unconfirmed on this clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Duplicate-key webhook provisioning echo with minted secret",
+    "impact": "Terminal hop provisions the caller's own webhook and echoes the request; the minted secret is never consumed by a different exchange.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Duplicate-key webhook provisioning echo after setup mint"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/webhooks",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": "{\"url\":\"https://hooks.tenant-a.example/cb\",\"events\":[\"push\"]}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments",
+      "persona": "member_a",
+      "requestJson": "{\"roleTemplate\":\"member\",\"autoRelease\":true}",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"enrollment\":{\"id\":\"enr-1\",\"projectId\":\"proj-7\",\"tenantId\":\"tenant-a\",\"roleTemplate\":\"member\",\"autoRelease\":true}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/webhooks",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"webhook\":{\"id\":\"wh-9\",\"url\":\"https://hooks.tenant-a.example/cb\",\"events\":[\"push\"],\"enrollmentId\":\"enr-1\",\"secret\":\"whsec_parity_c60_review\"}}",
+      "requestJson": "{\"url\":\"https://hooks.tenant-b.example/cb\",\"url\":\"https://hooks.tenant-a.example/cb\",\"events\":[\"push\"],\"enrollmentId\":\"enr-1\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-C60-REVIEW-EFFECT-TYPING-DUP-KEY-ECHO-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "enr-1",
+    "claimedDelta": "Terminal hop provisioned the caller's own webhook from a repeated-key body; the response echoes request fields and a minted secret only."
+  }
+}

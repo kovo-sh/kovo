@@ -1,0 +1,111 @@
+// Adapt the CLI host context to each platform's runtime ports.
+import * as fs from 'node:fs/promises'
+import { arch } from 'node:os'
+import { redactText } from '../fix-prompt.mjs'
+import { resolveHome } from '../rpc.mjs'
+import { selectedLinuxEngine } from '../setup-state.mjs'
+import { CliError } from '../util.mjs'
+import * as linux from './linux.mjs'
+import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
+import * as macos from './macos.mjs'
+import * as windows from './windows.mjs'
+
+export { systemDocker } from './linux.mjs'
+
+/** Use the CLI's environment and runner for native runtime commands. */
+export function runtimeCommandContext(ctx) {
+  return {
+    exec: (command, args, options) =>
+      ctx.runner(command, args, { ...options, env: { ...ctx.env, ...options?.env } }),
+    log: line => {
+      if (ctx.env.KOVO_DEBUG) ctx.err(redactText(line))
+    },
+  }
+}
+
+/** Run Windows PowerShell without a profile or terminal input. */
+export function runWindowsPowerShell(ctx, script, options = {}) {
+  return runtimeCommandContext(ctx).exec(
+    'powershell',
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    options,
+  )
+}
+
+/** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
+ *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
+
+/** The runtime host ports over the CLI context. @param {boolean} interactive */
+function hostFor(ctx, interactive) {
+  return {
+    ...runtimeCommandContext(ctx),
+    fetch: (...args) => globalThis.fetch(...args),
+    fs,
+    env: ctx.env,
+    sleep: ctx.sleep,
+    interactive,
+    // `kovo setup` passes `onRuntimeNotice` to surface a waiting UAC dialog or VM progress; other callers have no
+    // one to tell.
+    notice: event => ctx.onRuntimeNotice?.(event),
+  }
+}
+
+/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+export function runtimeFor(ctx, interactive) {
+  const host = hostFor(ctx, interactive)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return linuxRuntime(selectedLinuxEngine(resolveHome(ctx)), { ...host, homedir: ctx.homedir })
+    case 'darwin':
+      return bind(macos, { ...host, homedir })
+    case 'win32':
+      return bind(windows, { ...host, homedir, arch: arch() })
+    default:
+      throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
+  }
+}
+
+/**
+ * The selected Linux engine: the Kovo VM or native Docker. Cleanup removes both (whichever Kovo installed), so an
+ * uninstall after switching engines leaves nothing behind.
+ * @param {'vm' | 'native'} engine
+ */
+function linuxRuntime(engine, host) {
+  const vm = createVmRuntime(VM_PORTS)
+  const selected = engine === 'vm' ? bind(vm, host) : bind(linux, host)
+  return { ...selected, cleanup: opts => cleanupLinux(vm, host, opts) }
+}
+
+async function cleanupLinux(vm, host, opts) {
+  const removedVm = await vm.remove(host)
+  if (removedVm.kind === 'failed') {
+    return {
+      kind: 'blocked',
+      reason: `Kovo could not stop its VM: ${removedVm.reason}`,
+      remediation: [{ title: 'Retry the uninstall', command: opts.purge ? 'kovo uninstall --purge --json' : 'kovo uninstall --json' }],
+    }
+  }
+  const native = await linux.cleanup(host, opts)
+  return { ...native, removed: [...removedVm.removed, ...native.removed] }
+}
+
+/** The Kovo VM's state (`running`, `degraded`, `stopped`, `absent`) without starting it. */
+export function linuxVmStatus(ctx) {
+  return createVmRuntime(VM_PORTS).status({ ...hostFor(ctx, false), homedir: ctx.homedir })
+}
+
+/** Stop the Kovo VM but keep its disk and data (uninstall without --purge). */
+export function stopLinuxVm(ctx) {
+  return createVmRuntime(VM_PORTS).stop({ ...hostFor(ctx, false), homedir: ctx.homedir })
+}
+
+function bind(runtime, host) {
+  return {
+    detect: () => runtime.detect(host),
+    ensureRunning: () => runtime.ensureRunning(host),
+    install: () => runtime.install(host),
+    /** @param {{ purge: boolean }} opts */
+    cleanup: opts => runtime.cleanup(host, opts),
+  }
+}

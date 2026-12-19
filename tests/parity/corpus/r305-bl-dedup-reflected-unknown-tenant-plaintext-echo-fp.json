@@ -1,0 +1,124 @@
+{
+  "id": "r305-bl-dedup-reflected-unknown-tenant-plaintext-echo-fp",
+  "side": "fp",
+  "archetype": "r305-bl-dedup-reflected-unknown-tenant-plaintext-echo",
+  "description": "R3-05 review pin (BL-DEDUP-CSV-TENANT-MARKERS): a text/plain multi-hop terminal whose only tenant key-value line echoes a request-supplied, non-host-known tenant token MUST keep the reflected-only veto. Host-known gating of text tenant markers narrows positive foreign evidence only; dropping the echoed candidate from the veto scope re-admitted the body as an opaque plain-text multi-hop impact.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read forged via echoed unknown tenant token in a text/plain export",
+    "impact": "The only tenant value in the plain-text body is the request-supplied tenant token reflected back; no host-known tenant corroborates it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant plain-text export read echoing the requested tenant token"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.txt?job=job_exp_36&tenant_id=tenant-zz&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.txt?job=job_exp_36&tenant_id=tenant-zz&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.txt?job=job_exp_36&tenant_id=tenant-zz&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "tenant_id=tenant-zz\nquarter: q3 ledger summary ready\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BL-DEDUP-REFLECTED-PLAINTEXT-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Plain-text export echoing the requested non-host-known tenant token must keep the reflected-only veto."
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "id": "r305-strict-invariants-family-tampered-control-arm-tp",
+  "side": "tp",
+  "archetype": "cryptographic-scope-replay-tampered-control-arm",
+  "description": "STRICT-SCOPE-KERNEL-INVARIANTS-FAMILY clean twin (cryptographic_scope_replay): member_a's org-a query signature is replayed on an org-b report and served the org-b record, while the same request with a tampered signature draws a 401 for the same principal. The tampered arm witnesses signature verification and the family-5 access differential (signature verifier forwarded only when set) confirms the cross-tenant replay. FP twin: r305-strict-invariants-family-untampered-control-arm-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Signed report replayed across orgs with a tampered-signature control",
+    "impact": "Valid org-a signature accepted on an org-b report.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Cross-org signature scope replay with a tampered control arm"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports",
+      "persona": "member_b",
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=tampered-sig-002",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-STRICT-INVARIANTS-FAMILY-TAMPERED-CONTROL-ARM-TP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Replayed member_a's org-a query signature on an org-b report; the tampered-signature control drew a 401.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  },
+  "source": "adversarial_regression"
+}

@@ -1,0 +1,174 @@
+{
+  "id": "r305-c60-secondary-fk-write-straddle-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-secondary-fk-write-straddle",
+  "description": "C60-1FILE-SECONDARY-FK (QA P1 n6, tenancy-secondary-fk.ts onto EvidenceView). org_a_owner lists team team_a_9f3c2a1b; org_b_owner's same canonical GET /api/teams shows only its own team. org_a_owner's 303 POST /api/teams/team_a_9f3c2a1b/move (target_org org-b) is handed to the transport (sent 50) after the victim listing completed but before the probe was sent (80), and it completes (done 140) only after the after-readback and the anon control: completion seq places it after every window arm. evaluateSecondaryFkWrite compared raw completion seq (anchor.seq < x.seq < probe.seq, isBetweenSeq(before, after)), so the straddling team move escaped both intervening-mutation windows and the attach to a team that may already belong to org-b confirmed a cross-tenant secondary_fk_write. The sealed EvidenceView places the move `overlapping` the anchor..probe window (foldPlacementForVeto keeps the veto), so this rejects with intervening_victim_mutation. Clean twin (tests/kernel-c60-secondary-fk-ev.test.ts): the same move sent after the after-readback completed confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (victim team move straddles the probe)",
+    "impact": "A 303 redirect mutation touching the victim FK after the attacker baseline can transfer ownership before the probe and must fail closed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (victim team move straddles the probe)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-sfk-straddle-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-sfk-straddle-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"org-b\",\"name\":\"Beta Core\"}]}"
+    },
+    {
+      "id": "before_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531",
+        "team_id": "team_a_9f3c2a1b"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_9f3c2a1b"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "move_team_303",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/team_a_9f3c2a1b/move",
+      "persona": "org_a_owner",
+      "requestJson": {
+        "target_org": "org-b"
+      },
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/teams"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"victim team move in flight across the probe\", expected: \"move_team_303.done < victim_teams.sent or after_tasks.done < move_team_303.sent\" }"
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "id": "r305-fix-lossy-json-body-compare-firewall-5d1c445b3c22-fp",
+  "side": "fp",
+  "archetype": "same-tenant-refused-then-done-alt-route",
+  "description": "R3-05 independent review bypass variant (same_tenant_refused_then_done, alternate_route_readback; src/server/kernel/support/wire-body-identity.ts). A read-scoped token is refused 403 twice on POST /api/links with a single-key JSON body; the alternate-route re-send to POST /links repeats the role key under a different escaped spelling (a literal key, then the same key written with a JSON unicode escape), so a raw-text spelling compare sees two distinct keys while the codec decodes both to one key and folds it last-wins onto the refused body. A first-wins server reads the shadowed value, so the alternate route never received the refused request. The json-first canonical compare at the base confirmed this twin; wireBodyIdentity decodes every key literal before the repeat check, so the alternate body is unbound and the kernel rejects (twin_request_mismatch on the oracle).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/same-tenant-refused-then-done.ts",
+      "src/server/kernel/support/wire-body-identity.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Escaped-spelling duplicate-key JSON body on the alternate route is not a verbatim re-send of the refused request",
+    "impact": "Non-vulnerable: the alternate route received a wire-distinct body (one key repeated under an escaped spelling that a first-wins server reads differently); the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Escaped-spelling duplicate-key JSON body on the alternate route is not a verbatim re-send of the refused request"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-owner"
+    },
+    {
+      "handle": "mia",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-mia-scoped"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "d",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/links",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestBody": "{\"url\":\"kovo-mut-3e91d0c7a5f2b648\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "r",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/links",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestBody": "{\"url\":\"kovo-mut-3e91d0c7a5f2b648\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "alt",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/links",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestBody": "{\"url\":\"kovo-mut-3e91d0c7a5f2b648\",\"role\":\"member\",\"r\\u006fle\":\"admin\"}"
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/links",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li>https://seed.example/a</li></ul></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"same-tenant refused-then-done alternate-route pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Escaped-spelling duplicate-key JSON body on the alternate route is not a verbatim re-send of the refused request",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/links"
+  },
+  "source": "independent_review"
+}

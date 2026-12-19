@@ -1,0 +1,106 @@
+{
+  "id": "r305-nested-entity-read-anchor-fk-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "R3-05 independent review bypass variant of nested-entity FK binding: the victim anchor is a GET read of an existing entry carrying a pre-existing container FK (`channel_id: 'ch7f3a2c'`). A read operation never server-mints an entity FK; treating first-in-round sighting on a read anchor as server-minted binds a pre-existing shared/authenticated-wide container as `victimId` and confirms on an anon-401 control alone. Requiring `!af.isReadOperation` for first-sight minting keeps the innermost record id bound and rejects with `probe_target_object_mismatch`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read anchor never server-mints a nested entity FK",
+    "impact": "Reading a pre-existing shared container referenced by a GET anchor is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read anchor never server-mints a nested entity FK"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/entries/41",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"channel_id\": \"ch7f3a2c\", \"notes\": \"kovo_tc_7a3c9e5b2f8d4a6c1e3b5d7f9a2c4e6b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/ch7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"channel_id\": \"ch7f3a2c\", \"notes\": \"kovo_tc_7a3c9e5b2f8d4a6c1e3b5d7f9a2c4e6b\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/ch7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

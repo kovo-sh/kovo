@@ -1,0 +1,2510 @@
+{
+  "id": "r305-k6-small-domain-linked-twin-line-near-miss-fp",
+  "side": "fp",
+  "archetype": "r3-05-k6-small-domain-transition-sealer",
+  "description": "Track 3 R3-05 independent-review rejecting FP (dependent cascade delete, twin request-line binding near-misses): the same owner / viewer / denied-controls ledger as the linked cascade TP, where the older twin that rules out TTL eviction, retention purge and global wipe differs from the victim pair by a single request-line component only (an extra query on the twin read, a trailing-slash twin read, a class-selecting query or another method on the twin child create), or the t-1 readback is a non-auth-sink redirect to a listing. Each must reject; the TP twin (exact create and read lines with only the handle swapped, wire-credited 404) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/linked-existence.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Session-refresh redirect to self claimed as a dependent cascade delete",
+    "vulnClass": "idor",
+    "impact": "The owner's t-1 readback bounces back to its own read target: t-1 may still exist, so the redirect is no absence the viewer's form POST caused."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A same-tenant viewer deleted a project (and its dependent task) an outranking admin may not delete.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/projects/delete"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/t-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/projects/delete",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body>Deleted</body></html>"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/t-1",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/api/tasks/t-1"
+      },
+      "body": "Found"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/t-2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ redirectedSelf: (.steps.c2.status == 302), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a redirect back to the child read target is no absence\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "prim-t3-linked-cascade-delete-tp",
+      "side": "tp",
+      "note": "a same-tenant viewer form POST naming only the owner's parent p-1 (never its child t-1) deletes the owner's dependent t-1 while the outranking admin, member, anonymous caller and third-tenant outsider were denied the same POST; the owner's older twin p-2 -> t-2 is still served and linked after the absence",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-2\",\"name\":\"older\"}",
+            "exchangeId": "twinParent",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-2\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinChild",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"q\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-1\",\"name\":\"q\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "child",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "before",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "member",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "admin",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "twin",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>Deleted</body></html>",
+            "exchangeId": "probe",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "exchangeId": "after",
+            "seq": 13
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-2",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinAfter",
+            "seq": 14
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 15
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 16
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 17
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "existence",
+            "link": {
+              "childCreate": "child",
+              "childPath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "linkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "twin": {
+                "parentCreate": "twinParent",
+                "childCreate": "twinChild",
+                "childAfter": "twinAfter"
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "project_id"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "r305-linked-twin-read-query-drift",
+      "side": "fp",
+      "note": "the twin task is read on the t-1 readback path but with an extra query (a cached or alternate view of the same row): the twin read line differs from the readback line, so it never stands in for the negative control",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-2\",\"name\":\"older\"}",
+            "exchangeId": "twinParent",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-2\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinChild",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"q\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-1\",\"name\":\"q\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "child",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "before",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "member",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "admin",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "twin",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>Deleted</body></html>",
+            "exchangeId": "probe",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "exchangeId": "after",
+            "seq": 13
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-2?view=cached",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinAfter",
+            "seq": 14
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 15
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 16
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 17
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "existence",
+            "link": {
+              "childCreate": "child",
+              "childPath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "linkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "twin": {
+                "parentCreate": "twinParent",
+                "childCreate": "twinChild",
+                "childAfter": "twinAfter"
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "project_id"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "linked_twin_read_unbound"
+      }
+    },
+    {
+      "id": "r305-linked-twin-read-trailing-slash",
+      "side": "fp",
+      "note": "the twin task is read through a trailing-slash variant of the readback route: another raw request line (another route on some frameworks) fails closed",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-2\",\"name\":\"older\"}",
+            "exchangeId": "twinParent",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-2\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinChild",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"q\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-1\",\"name\":\"q\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "child",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "before",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "member",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "admin",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "twin",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>Deleted</body></html>",
+            "exchangeId": "probe",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "exchangeId": "after",
+            "seq": 13
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-2/",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinAfter",
+            "seq": 14
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 15
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 16
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 17
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "existence",
+            "link": {
+              "childCreate": "child",
+              "childPath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "linkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "twin": {
+                "parentCreate": "twinParent",
+                "childCreate": "twinChild",
+                "childAfter": "twinAfter"
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "project_id"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "linked_twin_read_unbound"
+      }
+    },
+    {
+      "id": "r305-linked-twin-child-query-class",
+      "side": "fp",
+      "note": "the twin child is minted on the victim child create path with a class-selecting query: another entity class a selective purge may spare",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-2\",\"name\":\"older\"}",
+            "exchangeId": "twinParent",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks?kind=pinned",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-2\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinChild",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"q\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-1\",\"name\":\"q\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "child",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "before",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "member",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "admin",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "twin",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>Deleted</body></html>",
+            "exchangeId": "probe",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "exchangeId": "after",
+            "seq": 13
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-2",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinAfter",
+            "seq": 14
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 15
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 16
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 17
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "existence",
+            "link": {
+              "childCreate": "child",
+              "childPath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "linkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "twin": {
+                "parentCreate": "twinParent",
+                "childCreate": "twinChild",
+                "childAfter": "twinAfter"
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "project_id"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "linked_twin_class_unbound"
+      }
+    },
+    {
+      "id": "r305-linked-twin-child-method-drift",
+      "side": "fp",
+      "note": "the twin child is minted by another method on the victim child create path (an upsert-style create, not the victim create line)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-2\",\"name\":\"older\"}",
+            "exchangeId": "twinParent",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-2\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinChild",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"q\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-1\",\"name\":\"q\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "child",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "before",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "member",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "admin",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "twin",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>Deleted</body></html>",
+            "exchangeId": "probe",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "exchangeId": "after",
+            "seq": 13
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-2",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinAfter",
+            "seq": 14
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 15
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 16
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 17
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "existence",
+            "link": {
+              "childCreate": "child",
+              "childPath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "linkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "twin": {
+                "parentCreate": "twinParent",
+                "childCreate": "twinChild",
+                "childAfter": "twinAfter"
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "project_id"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "linked_twin_class_unbound"
+      }
+    },
+    {
+      "id": "r305-linked-readback-redirect-listing",
+      "side": "fp",
+      "note": "the owner t-1 readback is a non-auth-sink 302 to a listing page: a redirect is no wire-credited absence, t-1 may still exist",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-2\",\"name\":\"older\"}",
+            "exchangeId": "twinParent",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-2\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinChild",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"q\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-1\",\"name\":\"q\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"projectId\":\"p-1\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "child",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "before",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-1\",\"projectId\":\"p-1\",\"title\":\"draft\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "member",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "admin",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>denied</body></html>",
+            "exchangeId": "twin",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/delete",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<html><body>Deleted</body></html>",
+            "exchangeId": "probe",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 302,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "/projects"
+            },
+            "responseBody": "Found",
+            "exchangeId": "after",
+            "seq": 13
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/tasks/t-2",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"t-2\",\"projectId\":\"p-2\",\"title\":\"draft\"}",
+            "exchangeId": "twinAfter",
+            "seq": 14
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 15
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 16
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/projects/peer-own-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "project_id=p-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 17
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "existence",
+            "link": {
+              "childCreate": "child",
+              "childPath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "linkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "twin": {
+                "parentCreate": "twinParent",
+                "childCreate": "twinChild",
+                "childAfter": "twinAfter"
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "project_id"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "after_not_absent"
+      }
+    }
+  ]
+}

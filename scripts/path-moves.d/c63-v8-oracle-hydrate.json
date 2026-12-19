@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-1.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "HydratableOobEvent",
+        "HydratableBrowserTrace",
+        "HydratableTranscriptIndex",
+        "EconomicAutoHydrateContext",
+        "TenantAuthorityResult",
+        "hasAuthorityInTenant",
+        "isPrivilegedActorOrRole",
+        "mergePersonaRoleLabel",
+        "collectElevatedTenants",
+        "TENANT_SCOPE_KEY_RE",
+        "tenantRouteOwnerSegRe",
+        "resolveHostTargetTenant",
+        "collectHostKnownTenants",
+        "CapEmitterOrigin",
+        "CapOriginIndex",
+        "buildCapOriginIndex"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-2.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "isHydratedStub",
+        "toOracleRecord",
+        "matchesHydratedRecord",
+        "V8OracleInferenceResult",
+        "findConflictingOracleInputKeys",
+        "normalizeV8OracleInputKeys"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-3.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "inferV8OracleFamilyDetailed",
+        "extractLedgerBalanceMap",
+        "filterEconomicActionRecords"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-4.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "selectAutoEconomicActions",
+        "resolveEconomicActionRecords",
+        "isControlDeniedAction",
+        "deriveBalanceConservationOperands",
+        "resolveOpaqueDualCacheBleedTarget",
+        "extractCanonicalEntityTokens"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-5.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "collectServerMintedEntityIds",
+        "extractHostTargetMarkers",
+        "hydrateV8OracleInput",
+        "selectStateTransitionPair",
+        "TerminalContractKind",
+        "TERMINAL_CLASS_CONTRACT",
+        "resolveTerminalContract",
+        "entryMatchesEntity",
+        "entryMatchesCorrelation",
+        "entryCarriesRequestToken",
+        "cleanExactPath",
+        "matchesNormalizedDotSegmentPath",
+        "canonicalNonAuthQuery",
+        "sanitizeEmbeddedProofReceipt",
+        "collectUrlParamTokens"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-6.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["resolveV8OracleFamilyOrDiagnostic", "partitionNonCausalControlHops"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-hydrate.ts",
+      "to": "src/server/kernel/support/hydrate-7.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["inferSupplementalHostCausalEdges", "diagnoseRejectedTerminalControls"],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

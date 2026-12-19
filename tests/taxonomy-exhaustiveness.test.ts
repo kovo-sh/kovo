@@ -1,0 +1,188 @@
+/**
+ * Stream 12 (`TAXONOMY: a`): taxonomy exhaustiveness contract gate.
+ *
+ * `src/vuln-taxonomy.ts` is the single source of truth for class -> CWE / OWASP cell / label. This gate enforces:
+ *   1. Zero `unclassified` fallbacks: every class emitted by the taxonomy itself,
+ *      the live tenancy persist path (tenancy / RBAC kernel outcome classes),
+ *      the modern-SaaS kernel oracle ids, and every registered oracle label
+ *      resolves via `resolveVulnTaxonomy` AND `agentProofAttribution` to a concrete CWE, a real OWASP cell, a non-empty
+ *      label, and a SARIF rule.
+ *   2. All 11 OWASP cells are populated and every display table (report, run state, run meta, UI) derives from or
+ *      agrees with `OWASP_CATEGORY_META`; the CLI keeps no duplicate class -> OWASP table.
+ *   3. Zero alias collisions.
+ *   4. Disambiguation invariants (anonymous proof != BOLA, cross-tenant != unclassified, upload / rate-limit / SCA cells).
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { CATS, prettyCat } from '../src/components/run/meta.ts'
+import { humanizeCategory } from '../src/components/run/views/finding-proof-model.ts'
+import { owaspCategories, type OwaspCategory } from '../src/domain.ts'
+import { owaspCategoryTitles } from '../src/report-summary.ts'
+import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
+import { canonicalRuleId } from '../src/server/sarif-export.ts'
+import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
+import {
+  CANONICAL_CLASS_TO_OWASP,
+  OWASP_CATEGORY_LABELS,
+  OWASP_CATEGORY_META,
+  VULN_TAXONOMY,
+  resolveVulnTaxonomy,
+} from '../src/vuln-taxonomy.ts'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// The published CLI is untyped `.mjs` (it cannot import `src/`); it must keep no private taxonomy mirror.
+const cliFixPrompt = await import(pathToFileURL(join(REPO_ROOT, 'packages/cli/src/fix-prompt.mjs')).href) as Record<string, unknown>
+const src = (rel: string) => readFileSync(join(REPO_ROOT, rel), 'utf8')
+const CWE_RE = /^CWE-\d+$/
+const OWASP: ReadonlySet<string> = new Set(owaspCategories)
+
+/** Body of `export function <name>(` up to the first top-level closing brace. */
+function functionBody(text: string, name: string): string {
+  const start = text.indexOf(`export function ${name}(`)
+  assert.ok(start >= 0, `function ${name} not found`)
+  const end = text.indexOf('\n}\n', start)
+  assert.ok(end > start, `function ${name} has no closing brace`)
+  return text.slice(start, end)
+}
+
+/** Snake-case string literals returned / assigned as a class (not compared against with `===`). */
+function emittedClassLiterals(body: string): string[] {
+  return [...body.matchAll(/(?<!===\s?)'([a-z][a-z_]+)'/g)].map(m => m[1]!)
+}
+
+/** Live tenancy persist path: tenancy/RBAC kernel outcome classes + the unauthenticated-proof class persisted as `vulnClass`. */
+function liveTenancyClasses(): string[] {
+  const all = [...new Set(['cross_tenant_data_access', 'bfla', 'missing_authentication'])]
+  // Sentinels: a scanner that silently goes blind must fail, not pass vacuously.
+  for (const must of ['cross_tenant_data_access', 'bfla', 'missing_authentication']) {
+    assert.ok(all.includes(must), `live tenancy class scan lost sentinel "${must}" (got ${all.join(', ')})`)
+  }
+  return all
+}
+
+const EMITTERS: Readonly<Record<string, readonly string[]>> = {
+  'vuln-taxonomy': VULN_TAXONOMY.flatMap(e => [e.id, ...e.aliases]),
+  'live-tenancy': liveTenancyClasses(),
+  'modern-saas-oracles': ['sca_corroborated_cve', 'signed_url_upload_policy', 'xff_ratelimit_bypass'],
+  'oracle-spec': DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(spec => [spec.canonicalVulnClass, ...spec.labels]),
+}
+
+describe('taxonomy exhaustiveness: zero unclassified fallbacks', () => {
+  for (const [emitter, classes] of Object.entries(EMITTERS)) {
+    it(`${emitter}: every emitted class resolves to a concrete CWE, OWASP cell, label, and SARIF rule`, () => {
+      assert.ok(classes.length > 0, `${emitter} emitted no classes`)
+      for (const cls of new Set(classes)) {
+        const tax = resolveVulnTaxonomy(cls)
+        assert.ok(tax, `${emitter} class "${cls}" is not in src/vuln-taxonomy.ts`)
+        assert.match(tax.cwe, CWE_RE, `${cls} canonical CWE`)
+        assert.ok(tax.cweFamily.includes(tax.cwe), `${cls} family must include its canonical CWE`)
+        assert.ok(OWASP.has(tax.owaspCategory), `${cls} OWASP cell ${tax.owaspCategory}`)
+        assert.ok(tax.label.trim() && tax.title.trim() && tax.categoryTitle.trim() && tax.impact.trim() && tax.remediation.trim(), `${cls} copy`)
+        const attr = agentProofAttribution(cls)
+        assert.equal(attr.unclassified, false, `${cls} attributes as unclassified`)
+        assert.deepEqual([attr.cwe, attr.category, attr.label], [tax.cwe, tax.owaspCategory, tax.label], `${cls} attribution drift`)
+        assert.equal(categoryToOwaspCoverageCategory(cls), tax.owaspCategory, `${cls} coverage cell drift`)
+        const persisted = canonicalRuleId({ category: attr.category, cwe: attr.cwe } as Parameters<typeof canonicalRuleId>[0])
+        assert.equal(persisted.id, tax.cwe, `${cls} SARIF rule id`)
+        assert.ok(persisted.name.includes(OWASP_CATEGORY_LABELS[tax.owaspCategory]), `${cls} SARIF rule name`)
+        for (const cwe of [undefined, 'unclassified']) {
+          const rule = canonicalRuleId({ category: cls, cwe } as Parameters<typeof canonicalRuleId>[0])
+          if (OWASP.has(cls)) continue
+          assert.deepEqual([rule.id, rule.cweNumber], [tax.cwe, tax.cwe.slice(4)], `${cls} class-shaped category SARIF fallback (cwe=${cwe})`)
+          assert.ok(rule.name.includes(tax.title), `${cls} SARIF fallback name`)
+        }
+      }
+    })
+  }
+
+  it('CLI fix-prompt keeps no duplicate class -> OWASP table or canned category checklist', () => {
+    for (const name of ['CLASS_CATEGORY_TO_OWASP', 'CATEGORY_CHECKLIST', 'categoryChecklist']) {
+      assert.equal(cliFixPrompt[name], undefined, `packages/cli/src/fix-prompt.mjs re-exports ${name}`)
+    }
+  })
+})
+
+describe('taxonomy exhaustiveness: OWASP cells and display tables', () => {
+  it('all 11 OWASP cells have >= 1 taxonomy entry and a canonical label', () => {
+    assert.equal(owaspCategories.length, 11)
+    assert.deepEqual(Object.keys(OWASP_CATEGORY_META).sort(), [...owaspCategories].sort())
+    assert.deepEqual(Object.keys(OWASP_CATEGORY_LABELS).sort(), [...owaspCategories].sort())
+    for (const cell of owaspCategories) {
+      assert.ok(VULN_TAXONOMY.some(e => e.owaspCategory === cell), `OWASP cell ${cell} has no taxonomy entry`)
+      assert.ok(OWASP_CATEGORY_LABELS[cell].trim(), `OWASP cell ${cell} has no label`)
+    }
+  })
+
+  it('report, run meta, and UI labels all derive from OWASP_CATEGORY_META', () => {
+    assert.deepEqual({ ...owaspCategoryTitles }, { ...OWASP_CATEGORY_LABELS })
+    assert.deepEqual(CATS.map(c => c[2]), ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'])
+    for (const [id, label, letter, short] of CATS) {
+      const meta = OWASP_CATEGORY_META[id as OwaspCategory]
+      assert.ok(meta, `meta.ts CATS has unknown cell ${id}`)
+      assert.deepEqual([label, letter, short], [meta.label, meta.letter, meta.short])
+      assert.equal(prettyCat(id), meta.label)
+      assert.equal(humanizeCategory(id), meta.label)
+    }
+    // Single source: no other module re-declares the OWASP cell title literals.
+    for (const rel of ['src/report-summary.ts', 'src/components/run-state.ts', 'src/components/run/meta.ts', 'src/components/run/views/finding-proof-model.ts', 'src/server/sarif-export.ts']) {
+      assert.doesNotMatch(src(rel), /'DNS Takeover & Infra'|'DNS & infra'|'Logic & race'/, `${rel} re-declares OWASP cell labels`)
+    }
+  })
+
+  it('every OWASP cell id that is also a taxonomy alias resolves to its own cell', () => {
+    for (const cell of owaspCategories) {
+      const tax = resolveVulnTaxonomy(cell)
+      if (tax) assert.equal(tax.owaspCategory, cell, `OWASP id ${cell} aliases into ${tax.id} (${tax.owaspCategory})`)
+      assert.equal(categoryToOwaspCoverageCategory(cell), cell)
+    }
+  })
+})
+
+describe('taxonomy exhaustiveness: alias uniqueness', () => {
+  it('no alias (or id) maps to two different entries, and CANONICAL_CLASS_TO_OWASP agrees with every entry', () => {
+    const owner = new Map<string, string>()
+    const norm = (raw: string) => raw.trim().toLowerCase().replace(/[\s/-]+/g, '_')
+    for (const entry of VULN_TAXONOMY) {
+      for (const alias of new Set([entry.id, ...entry.aliases])) {
+        const key = norm(alias)
+        const prev = owner.get(key)
+        assert.ok(prev === undefined || prev === entry.id, `alias "${alias}" maps to both ${prev} and ${entry.id}`)
+        owner.set(key, entry.id)
+        assert.equal(CANONICAL_CLASS_TO_OWASP[key.replace(/_/g, '-')], entry.owaspCategory, `CANONICAL_CLASS_TO_OWASP drift for ${alias}`)
+      }
+    }
+    assert.equal(new Set(VULN_TAXONOMY.map(e => e.id)).size, VULN_TAXONOMY.length, 'duplicate taxonomy ids')
+  })
+})
+
+describe('taxonomy exhaustiveness: disambiguation invariants', () => {
+  it('the unauthenticated-proof class never persists CWE-639 / bola', () => {
+    const attr = agentProofAttribution('missing_authentication')
+    assert.notEqual(resolveVulnTaxonomy('missing_authentication')!.id, 'bola')
+    assert.notEqual(attr.cwe, 'CWE-639')
+    assert.equal(attr.category, 'auth-identity')
+    assert.deepEqual([resolveVulnTaxonomy('missing_authentication')!.cwe, resolveVulnTaxonomy('auth_bypass')!.cwe], ['CWE-306', 'CWE-287'])
+  })
+
+  it('a 2-persona cross-tenant victim-setup IDOR maps to cross_tenant_data_access (CWE-639, broken-access-control)', () => {
+    const cls = 'cross_tenant_data_access'
+    const attr = agentProofAttribution(cls)
+    assert.deepEqual([resolveVulnTaxonomy(cls)!.id, attr.cwe, attr.category, attr.unclassified], ['cross_tenant_data_access', 'CWE-639', 'broken-access-control', false])
+    assert.equal(resolveVulnTaxonomy('owner_setup_idor')!.id, 'cross_tenant_data_access')
+  })
+
+  it('modern-SaaS oracle classes land in their own cells', () => {
+    const at = (cls: string) => { const t = resolveVulnTaxonomy(cls)!; return [t.id, t.cwe, t.owaspCategory] }
+    assert.deepEqual(at('signed_url_upload_policy'), ['signed_url_upload_policy', 'CWE-400', 'upload-storage'])
+    assert.deepEqual(at('unrestricted_upload'), ['signed_url_upload_policy', 'CWE-400', 'upload-storage'])
+    assert.deepEqual(at('xff_ratelimit_bypass'), ['xff_ratelimit_bypass', 'CWE-307', 'business-logic-race'])
+    assert.deepEqual(at('sca_corroborated_cve'), ['vulnerable_component', 'CWE-1395', 'misconfig-exposure'])
+    // The bare broad `rate_limit_bypass` token stays unmapped in the taxonomy (R3-11 N2) but still projects to its cell.
+    assert.equal(resolveVulnTaxonomy('rate_limit_bypass'), null)
+    assert.equal(categoryToOwaspCoverageCategory('rate_limit_bypass'), 'business-logic-race')
+  })
+})

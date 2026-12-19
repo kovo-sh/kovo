@@ -1,0 +1,605 @@
+/**
+ * Pillar 4 (S4) — Messy-LLM chaos & transport fault-injection suite.
+ *
+ * Defensive QA: every case drives the REAL production layers (RequestBroker, exchange recorder,
+ * VerifyRpcServer + worker `VerifyContext` SDK, SSE tool-arg tracker, and the
+ * SQLite `Store`) against loopback `127.0.0.1:0` fixtures with synthetic canary
+ * tokens only. Zero LLM calls, zero external network, deterministic seeded PRNG fuzzing.
+ *
+ *   2. Secret value redaction vs. field/header-name fidelity across 32+ seeded response shapes.
+ *   3. Messy tool-arg / alias chaos (`hmac_sign`, `hash`, `http_send` nested `cap:*`, malformed JSON).
+ *   5. 12-worker concurrent SQLite write contention.
+ */
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
+
+import type { HttpMethod } from '../../src/domain.ts'
+import { sealedBodyCompleteText } from '../../src/server/core/http/sealed-stored-body.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
+import { recordBrokerExchange } from '../../src/server/orchestration/exec-exchange.ts'
+import { redact, redactHeaders, redactJsonValue, redactZdrJsonValue, SENSITIVE_HTTP_HEADER_RE } from '../../src/server/redact.ts'
+import { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT } from '../../src/server/runtime/llm/provider.ts'
+import type { Run, Store as StoreType } from '../../src/server/store.ts'
+import { Store } from '../../src/server/store.ts'
+import { setupApprovedRun } from '../v4-tier-helpers.ts'
+import { checkPerfBudget } from '../helpers/perf-budget.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+// ---------------------------------------------------------------------------
+// Shared deterministic helpers
+// ---------------------------------------------------------------------------
+
+/** mulberry32 — tiny seeded PRNG so every fuzz shape is reproducible from its seed. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const pick = <T>(rng: () => number, items: readonly T[]): T => items[Math.floor(rng() * items.length)]!
+const ALNUM = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+/** Synthetic high-entropy canary (never a real credential); `syn` prefix keeps it obviously fake. */
+function syntheticCanary(rng: () => number, len = 36): string {
+  let out = 'synCanary'
+  for (let i = 0; i < len; i += 1) out += ALNUM[Math.floor(rng() * ALNUM.length)]
+  return out
+}
+/** Every 14-char window of a canary — catches partial leaks, not just whole-value echoes. */
+function canaryWindows(value: string, width = 14): string[] {
+  const out: string[] = []
+  for (let i = 0; i + width <= value.length; i += 7) out.push(value.slice(i, i + width))
+  return out
+}
+function assertNoCanaryLeak(haystack: string, canaries: readonly string[], where: string): void {
+  for (const c of canaries) {
+    for (const w of canaryWindows(c)) {
+      assert.equal(haystack.includes(w), false, `${where}: synthetic canary fragment leaked unredacted`)
+    }
+  }
+}
+
+async function listenLoopback(handler: (req: IncomingMessage, body: string, res: ServerResponse) => void): Promise<{ server: Server; origin: string; port: number }> {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(Buffer.from(c)))
+    req.on('end', () => handler(req, Buffer.concat(chunks).toString('utf8'), res))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const port = (server.address() as { port: number }).port
+  return { server, origin: `http://127.0.0.1:${port}`, port }
+}
+async function closeLoopback(server: Server): Promise<void> {
+  server.closeAllConnections()
+  await new Promise<void>(r => server.close(() => r()))
+}
+function sendJson(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
+  const body = JSON.stringify(value)
+  res.writeHead(status, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)), ...headers })
+  res.end(body)
+}
+
+/** Temp SQLite store with explicit close-then-remove hygiene (never leaks a handle or temp dir). */
+function openTempStore(label: string): { storage: StoreType; dir: string; dispose: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), `kovo-chaos-${label}-`))
+  const storage = new Store(dir)
+  let disposed = false
+  return {
+    storage,
+    dir,
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      try { storage.close() } finally { rmSync(dir, { recursive: true, force: true }) }
+    },
+  }
+}
+
+function makeMultiOriginGrant(origins: readonly string[], ports: readonly number[]): Grant {
+  const allowed = new Set(origins)
+  return {
+    origin: origins[0],
+    // Tier 3 + exact-fingerprint approval: PATCH probes are approval-gated state validation.
+    tier: 3,
+    allowLocalLab: true,
+    allowedPorts: [...ports],
+    maxRpsPerOrigin: 500,
+    canRead: o => allowed.has(o),
+    isStateChangeApproved: () => true,
+    audit: () => {},
+  }
+}
+
+type ToolRes = BrokerExchangeResult & { exchangeId: string }
+
+/**
+ * Real `RequestBroker.executeHttp` + `recordBrokerExchange` (the live host primitives every brokered
+ * request path composes) wired to a real temp `Store`. The returned view is the full broker result
+ * plus the persisted exchange id.
+ */
+function buildRealTransport(storage: StoreType, run: Run, origins: readonly string[], ports: readonly number[]) {
+  const broker = new RequestBroker({ transportConfig: { http2: false } })
+  const grant = makeMultiOriginGrant(origins, ports)
+  const asset = run.candidates[0]!
+  const step = storage.addChainStep(run, {
+    title: 'Chaos transport probe', hypothesis: 'Differential transport QA', category: 'broken-access-control',
+    priority: 50, targetAssetIds: [asset.id], sourceOrigins: [...origins], skills: [],
+  })
+  const worker = storage.makeWorker(run, 'investigation', asset, step.title, step.hypothesis, { stepId: step.id, sourceOrigins: [...origins] })
+  const signal = AbortSignal.timeout(20_000)
+  const send = async (origin: string, method: HttpMethod, pathAndQuery: string): Promise<ToolRes> => {
+    const res = await broker.executeHttp({
+      origin, method, pathAndQuery,
+      runId: run.id, assignmentId: worker.id, scopeRevision: run.scopeRevision, followRedirects: false,
+    }, grant, signal)
+    const saved = recordBrokerExchange(storage, run, worker.id, res, [])
+    return { ...res, exchangeId: saved.id }
+  }
+  return { send, broker, grant, worker }
+}
+
+// ===========================================================================
+// 2. Secret Key & Header Name Fidelity Under Redaction Chaos
+// ===========================================================================
+
+const SIGNING_FIELDS = ['webhookSigningSalt', 'signingKey', 'clientSecret', 'webhookSecret', 'hmacSecret', 'signingSecret'] as const
+const TOKEN_FIELDS = ['apiKey', 'accessToken', 'delegationToken', 'serviceToken'] as const
+const SECRET_HEADERS = ['x-delegation-key', 'X-Webhook-Signing-Secret', 'X-Api-Key', 'X-Signing-Key', 'X-Service-Token'] as const
+
+interface ChaosShape {
+  id: number
+  kind: 'flat_json' | 'nested_json' | 'array_json' | 'header_only' | 'json_plus_header' | 'html_comment' | 'css_custom_prop' | 'large_json' | 'large_html'
+  body: string
+  contentType: string
+  headers: Record<string, string>
+  /** Body-embedded canaries (JSON/HTML/CSS) — must never leak anywhere planner/ledger-visible. */
+  canaries: string[]
+  /** Response-header canaries keyed by the header name that carried them. */
+  headerCanaries: Array<{ header: string; value: string }>
+  /** Exact sanitized field names (leaf JSON key) the capability layer must preserve. */
+  expectFields: string[]
+  /** Exact lowercased header names the capability layer must preserve. */
+  expectHeaders: string[]
+}
+
+function filler(rng: () => number, n: number): Array<Record<string, unknown>> {
+  return Array.from({ length: n }, (_, i) => ({ id: `row_${i}`, title: `Item ${i} ${Math.floor(rng() * 1e6)}`, status: pick(rng, ['open', 'closed', 'draft']), tags: ['alpha', 'beta'].slice(0, 1 + (i % 2)) }))
+}
+
+function buildChaosShape(id: number): ChaosShape {
+  const shape = buildChaosShapeCore(id)
+  return { ...shape, headerCanaries: Object.entries(shape.headers).map(([header, value]) => ({ header, value })) }
+}
+
+function buildChaosShapeCore(id: number): Omit<ChaosShape, 'headerCanaries'> {
+  const rng = mulberry32(0xc0ffee ^ (id * 2654435761))
+  const kinds: ChaosShape['kind'][] = ['flat_json', 'nested_json', 'array_json', 'header_only', 'json_plus_header', 'html_comment', 'css_custom_prop', 'large_json', 'large_html']
+  const kind = kinds[id % kinds.length]!
+  const secret = syntheticCanary(rng)
+  const field = pick(rng, [...SIGNING_FIELDS, ...TOKEN_FIELDS])
+  const header = pick(rng, SECRET_HEADERS)
+  const json = (v: unknown): Pick<ChaosShape, 'body' | 'contentType'> => ({ body: JSON.stringify(v), contentType: 'application/json' })
+  switch (kind) {
+    case 'flat_json':
+      return { id, kind, ...json({ id: `job_${id}`, [field]: secret, webhookUrl: 'https://hooks.example.invalid/e' }), headers: {}, canaries: [secret], expectFields: [field], expectHeaders: [] }
+    case 'nested_json':
+      return { id, kind, ...json({ config: { auth: { delegationSecret: secret, mode: 'delegated' }, region: 'eu' } }), headers: {}, canaries: [secret], expectFields: ['delegationSecret'], expectHeaders: [] }
+    case 'array_json': {
+      const second = syntheticCanary(rng)
+      return { id, kind, ...json({ apps: [{ name: 'a', clientSecret: secret }, { name: 'b', signingKey: second }] }), headers: {}, canaries: [secret, second], expectFields: ['clientSecret', 'signingKey'], expectHeaders: [] }
+    }
+    case 'header_only':
+      return { id, kind, ...json({ ok: true, items: filler(rng, 2) }), headers: { [header]: secret }, canaries: [], expectFields: [], expectHeaders: [header.toLowerCase()] }
+    case 'json_plus_header': {
+      const hdrSecret = syntheticCanary(rng)
+      return { id, kind, ...json({ settings: { [field]: secret } }), headers: { [header]: hdrSecret }, canaries: [secret], expectFields: [field], expectHeaders: [header.toLowerCase()] }
+    }
+    case 'html_comment':
+      return { id, kind, body: `<!doctype html><html><head><title>t${id}</title></head><body><!-- ${field}=${secret} --><main>hello</main></body></html>`, contentType: 'text/html', headers: { [header]: syntheticCanary(rng) }, canaries: [secret], expectFields: [], expectHeaders: [header.toLowerCase()] }
+    case 'css_custom_prop':
+      return { id, kind, body: `:root{--kovo-brand:#123456;--kovo-delegation-token: ${secret};}\nbody{color:var(--kovo-brand)}`, contentType: 'text/css', headers: { [header]: syntheticCanary(rng) }, canaries: [secret], expectFields: [], expectHeaders: [header.toLowerCase()] }
+    case 'large_json':
+      return { id, kind, ...json({ page: 1, items: filler(rng, 60), meta: { integration: { [field]: secret } } }), headers: {}, canaries: [secret], expectFields: [field], expectHeaders: [] }
+    case 'large_html': {
+      const rows = filler(rng, 80).map(r => `<tr><td>${String(r.id)}</td><td>${String(r.title)}</td></tr>`).join('')
+      return { id, kind, body: `<html><body><table>${rows}</table><script>window.__CFG = ${JSON.stringify({ [field]: secret })};</script></body></html>`, contentType: 'text/html', headers: { [header]: syntheticCanary(rng) }, canaries: [secret], expectFields: [], expectHeaders: [header.toLowerCase()] }
+    }
+  }
+}
+
+test('2: 32+ seeded response shapes — raw canaries never reach broker results or persisted exchange rows', async () => {
+  const SHAPES = Array.from({ length: 36 }, (_, i) => buildChaosShape(i))
+  // Strict leak set: every body canary (including `*Salt`-keyed signing material) + every secret response header canary.
+  const saltKeyed = (s: ChaosShape, c: string): boolean => new RegExp(`Salt["']?\\s*[:=]\\s*["']?${c}`).test(s.body)
+  const strictLeakSet = (s: ChaosShape): string[] => [
+    ...s.canaries,
+    ...s.headerCanaries.map(h => h.value),
+  ]
+  assert.ok(SHAPES.some(s => s.canaries.some(c => saltKeyed(s, c))), 'corpus exercises salt-keyed fields (redaction + field-name fidelity strict)')
+  assert.ok(SHAPES.length >= 32)
+  assert.ok(SHAPES.some(s => s.body.length > 4096), 'chaos corpus includes multi-KB bodies')
+
+  const target = await listenLoopback((req, _b, res) => {
+    const m = /^\/v1\/integrations\/(\d+)\/settings$/.exec(new URL(req.url ?? '/', 'http://x').pathname)
+    const shape = m ? SHAPES[Number(m[1])] : undefined
+    if (!shape) return sendJson(res, 404, { error: 'not found' })
+    res.writeHead(200, { 'content-type': shape.contentType, 'content-length': String(Buffer.byteLength(shape.body)), ...shape.headers })
+    res.end(shape.body)
+  })
+  const { storage, dispose } = openTempStore('redact')
+  try {
+    const { run } = await setupApprovedRun(storage, { seeds: [target.origin], tier: 2 })
+    const t = buildRealTransport(storage, run, [target.origin], [target.port])
+
+    const plannerVisible: string[] = []
+    for (const shape of SHAPES) {
+      const r = await t.send(target.origin, 'GET', `/v1/integrations/${shape.id}/settings`)
+      assert.equal(r.status, 200)
+      const visible = JSON.stringify(r)
+      plannerVisible.push(visible)
+      assertNoCanaryLeak(visible, strictLeakSet(shape), `request_http result shape#${shape.id} (${shape.kind})`)
+    }
+
+    // Persisted exchange rows + body blobs (re-read through the real store getter).
+    const exRows = storage.client.prepare('SELECT id, body_preview AS bodyPreview, resp_headers AS rh, path_and_query AS pq FROM broker_exchanges WHERE run_id = ?').all(run.id) as Array<{ id: string; bodyPreview: string; rh: string; pq: string }>
+    assert.equal(exRows.length, SHAPES.length)
+    const allCanaries = SHAPES.flatMap(strictLeakSet)
+    for (const row of exRows) {
+      const full = storage.getExchange(run.id, row.id)
+      const fullBody = sealedBodyCompleteText(full.sealedBody)
+      assertNoCanaryLeak(`${row.bodyPreview}\n${row.rh}\n${fullBody}`, allCanaries, `persisted exchange ${row.pq}`)
+    }
+
+    assertNoCanaryLeak(plannerVisible.join('\n'), allCanaries, 'aggregate planner-visible tool results')
+  } finally {
+    dispose()
+    await closeLoopback(target.server)
+  }
+})
+
+test('2b: every fingerprinted secret response header is value-redacted (broker result + persisted row) without benign-header FPs', async () => {
+  const rng = mulberry32(0x2b2b)
+  const extraSecretHeaders = [
+    'X-Webhook-Signing-Salt',
+    'X-Hmac-Key',
+    'X-Hmac-Salt',
+    'X-Internal-Service-Secret',
+    'X-Custom-Signing-Token',
+    'X-Api-Secret',
+  ] as const
+  const cases = [...SECRET_HEADERS, ...extraSecretHeaders].map(header => ({ header, value: syntheticCanary(rng) }))
+  const target = await listenLoopback((req, _b, res) => {
+    const c = cases[Number(new URL(req.url ?? '/', 'http://x').pathname.split('/').at(-1))]
+    if (!c) return sendJson(res, 404, {})
+    sendJson(res, 200, { ok: true }, { [c.header]: c.value })
+  })
+  const { storage, dispose } = openTempStore('hdrgap')
+  try {
+    const { run } = await setupApprovedRun(storage, { seeds: [target.origin], tier: 2 })
+    const t = buildRealTransport(storage, run, [target.origin], [target.port])
+    const leaked: string[] = []
+    for (const [i, c] of cases.entries()) {
+      const r = await t.send(target.origin, 'GET', `/v1/hdr/${i}`)
+      const row = storage.client.prepare('SELECT resp_headers AS rh FROM broker_exchanges WHERE id = ?').get(r.exchangeId) as { rh: string }
+      if (JSON.stringify(r.respHeaders ?? {}).includes(c.value) || row.rh.includes(c.value)) leaked.push(c.header.toLowerCase())
+      assert.equal(r.respHeaders?.[c.header.toLowerCase()], '[redacted]', `${c.header} must be redacted to [redacted] in respHeaders`)
+    }
+    assert.deepEqual(leaked, [], `raw values leaked for fingerprinted secret headers: ${leaked.join(', ')}`)
+
+    // Benign metadata/routing headers stay intact (no false-positive redaction).
+    const benignHeaders: Record<string, string> = {
+      'content-type': 'application/json',
+      'cache-control': 'no-store',
+      'x-request-id': 'req_01928374',
+      'x-api-version': '2026-12-01',
+      'x-api-key-id': 'kid_public_01',
+      'x-signing-alg': 'hmac-sha256',
+      'x-signing-algorithm': 'ed25519',
+      'x-webhook-id': 'wh_evt_123',
+      'x-webhook-event': 'invoice.paid',
+      'x-webhook-timestamp': '1733000000',
+      'x-webhook-signature': 'v1=abcdef0123456789',
+      'x-service-name': 'billing-api',
+      'x-internal-trace': 'trace-987654',
+      'x-cache-key': 'pages:v2:home',
+      'x-idempotency-key': 'idem-abc-123',
+      'x-visible-header': 'ok-visible',
+    }
+    for (const key of Object.keys(benignHeaders)) {
+      assert.equal(SENSITIVE_HTTP_HEADER_RE.test(key), false, `benign header ${key} must not match SENSITIVE_HTTP_HEADER_RE`)
+    }
+    assert.deepEqual(redactHeaders(benignHeaders), benignHeaders)
+  } finally {
+    dispose()
+    await closeLoopback(target.server)
+  }
+})
+
+test('2c: *Salt-keyed signing material is value-redacted in JSON / HTML / CSS / inline-JS bodies without benign-word FPs', async () => {
+  const rng = mulberry32(0x2c2c)
+  const value = syntheticCanary(rng)
+  const bodies: Array<{ kind: string; contentType: string; body: string }> = [
+    { kind: 'json', contentType: 'application/json', body: JSON.stringify({ webhookSigningSalt: value }) },
+    { kind: 'nested_json', contentType: 'application/json', body: JSON.stringify({ config: { hooks: { signingSalt: value } } }) },
+    { kind: 'snake_json', contentType: 'application/json', body: JSON.stringify({ webhook_salt: value, hmac_salt: value, signing_salt: value }) },
+    { kind: 'html_comment', contentType: 'text/html', body: `<html><!-- webhookSigningSalt=${value} --></html>` },
+    { kind: 'css_custom_prop', contentType: 'text/css', body: `:root{--kovo-webhookSigningSalt: ${value};}` },
+    { kind: 'inline_js', contentType: 'text/html', body: `<script>window.__CFG=${JSON.stringify({ webhookSigningSalt: value })}</script>` },
+  ]
+  const target = await listenLoopback((req, _b, res) => {
+    const b = bodies[Number(new URL(req.url ?? '/', 'http://x').pathname.split('/').at(-1))]
+    if (!b) return sendJson(res, 404, {})
+    res.writeHead(200, { 'content-type': b.contentType }); res.end(b.body)
+  })
+  const { storage, dispose } = openTempStore('saltgap')
+  try {
+    const { run } = await setupApprovedRun(storage, { seeds: [target.origin], tier: 2 })
+    const t = buildRealTransport(storage, run, [target.origin], [target.port])
+    const leaked: string[] = []
+    for (const [i, b] of bodies.entries()) {
+      const r = await t.send(target.origin, 'GET', `/v1/salt/${i}`)
+      const stored = sealedBodyCompleteText(storage.getExchange(run.id, r.exchangeId).sealedBody) ?? ''
+      if (JSON.stringify(r).includes(value) || stored.includes(value)) leaked.push(b.kind)
+    }
+    assert.deepEqual(leaked, [], `raw salt value leaked in: ${leaked.join(', ')}`)
+
+    // Parity across redact(), redactJsonValue(), and redactZdrJsonValue() + zero benign-English-word FPs.
+    const benignObj = {
+      salt: '2g',
+      basalt: 'volcanic',
+      desalt: false,
+      seaSalt: 'coarse',
+      table_salt: '1tsp',
+      saltLength: 16,
+      signingSaltMode: 'hex',
+      salted: true,
+    }
+    assert.deepEqual(JSON.parse(redact(JSON.stringify(benignObj))), benignObj)
+    assert.deepEqual(redactJsonValue(benignObj), benignObj)
+    assert.deepEqual(redactZdrJsonValue(benignObj), benignObj)
+    const benignText = 'salt=2g basalt=volcanic desalt=false seaSalt=coarse table_salt=1tsp saltLength=16 signingSaltMode=hex salted=true'
+    assert.equal(redact(benignText), benignText)
+
+    const secretObj = { webhookSigningSalt: value, signingSalt: value, webhook_salt: value, hmac_salt: value, macSalt: value }
+    assert.deepEqual(redactJsonValue(secretObj), {
+      webhookSigningSalt: '[redacted]',
+      signingSalt: '[redacted]',
+      webhook_salt: '[redacted]',
+      hmac_salt: '[redacted]',
+      macSalt: '[redacted]',
+    })
+    assert.deepEqual(redactZdrJsonValue(secretObj), {
+      webhookSigningSalt: '[redacted]',
+      signingSalt: '[redacted]',
+      webhook_salt: '[redacted]',
+      hmac_salt: '[redacted]',
+      macSalt: '[redacted]',
+    })
+  } finally {
+    dispose()
+    await closeLoopback(target.server)
+  }
+})
+
+test('3b: malformed / truncated tool-call JSON yields actionable diagnostics, never a silent {} (SSE tracker)', () => {
+  const rng = mulberry32(0x5eed3b)
+  const valid = JSON.stringify({ script: 'await ctx.http_send("/api/v1/echo", { method: "POST" })', secretHandle: 'cap:hop_1:k' })
+  const corruptions: Array<{ label: string; raw: string; truncated: boolean }> = [
+    { label: 'truncated mid-string', raw: valid.slice(0, Math.floor(valid.length / 2)), truncated: true },
+    { label: 'truncated after key', raw: '{"script":', truncated: true },
+    { label: 'trailing comma', raw: '{"a":1,}', truncated: false },
+    { label: 'single quotes', raw: "{'a': 1}", truncated: false },
+    { label: 'array not object', raw: '[1,2,3]', truncated: false },
+    { label: 'bare string', raw: '"just a string"', truncated: false },
+    { label: 'unquoted key', raw: '{a: 1}', truncated: false },
+  ]
+  // Seeded truncations: a cut INSIDE a string literal must classify as truncated_json; a cut on a
+  // structural boundary (after `,` / `:`) is still a crisp repair diagnostic but may read as malformed_json
+  // because classification keys off the V8 SyntaxError wording.
+  const insideString = (prefix: string): boolean => {
+    let inStr = false
+    for (let k = 0; k < prefix.length; k += 1) {
+      if (prefix[k] === '\\' && inStr) { k += 1; continue }
+      if (prefix[k] === '"') inStr = !inStr
+    }
+    return inStr
+  }
+  for (let i = 0; i < 24; i += 1) {
+    const cut = 1 + Math.floor(rng() * (valid.length - 2))
+    corruptions.push({ label: `seeded truncation @${cut}`, raw: valid.slice(0, cut), truncated: insideString(valid.slice(0, cut)) })
+  }
+  assert.ok(corruptions.filter(c => c.label.startsWith('seeded') && c.truncated).length >= 6, 'fuzz covers many in-string truncations')
+  for (const [i, c] of corruptions.entries()) {
+    const tracker = new SseToolCallArgTracker()
+    // Stream the raw arguments in 3 deltas, as a Responses-API provider would.
+    const third = Math.max(1, Math.ceil(c.raw.length / 3))
+    tracker.feedData({ type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', id: `fc_${i}`, call_id: `call_${i}`, name: 'kovo_verify', arguments: '' } })
+    for (let k = 0; k < c.raw.length; k += third) tracker.feedData({ type: 'response.function_call_arguments.delta', output_index: 0, item_id: `fc_${i}`, delta: c.raw.slice(k, k + third) })
+    const diag = tracker.diagnosticForToolCall({ id: `call_${i}`, name: 'kovo_verify' }, 0)
+    assert.ok(diag, `${c.label}: must produce a diagnostic (never silently {} )`)
+    assert.ok(diag.errorMessage.startsWith(TOOL_CALL_JSON_REPAIR_HINT), `${c.label}: carries repair hint`)
+    assert.equal(diag.rawBytes, Buffer.byteLength(c.raw))
+    if (c.truncated) assert.equal(diag.kind, 'truncated_json', `${c.label}: classified as truncated`)
+    else assert.ok(['truncated_json', 'malformed_json'].includes(diag.kind), `${c.label}: classified`)
+    assert.ok(diag.parseError.length > 0 && diag.parseError.length <= 160, `${c.label}: bounded parse error`)
+    // Never echoes the quoted payload content (could carry handles/secrets) back into the diagnostic.
+    assert.equal(diag.errorMessage.includes('ctx.http_send'), false, `${c.label}: payload text not echoed`)
+  }
+  // Valid JSON object produces no diagnostic.
+  const okTracker = new SseToolCallArgTracker()
+  okTracker.feedData({ type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', id: 'fc_ok', call_id: 'call_ok', name: 'kovo_verify', arguments: '' } })
+  okTracker.feedData({ type: 'response.function_call_arguments.delta', output_index: 0, item_id: 'fc_ok', delta: valid })
+  assert.equal(okTracker.diagnosticForToolCall({ id: 'call_ok', name: 'kovo_verify' }, 0), undefined)
+  // `max_output_tokens` incompleteness marks even syntactically-odd args as truncated.
+  const inc = new SseToolCallArgTracker()
+  inc.feedData({ type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', id: 'fc_i', call_id: 'call_i', name: 'http_send', arguments: '' } })
+  inc.feedData({ type: 'response.function_call_arguments.delta', output_index: 0, item_id: 'fc_i', delta: '{"a":1,}' })
+  inc.feedData({ type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } })
+  assert.equal(inc.diagnosticForToolCall({ id: 'call_i', name: 'http_send' }, 0)?.kind, 'truncated_json')
+})
+
+// ===========================================================================
+// 5. Concurrent Multi-Worker SQLite Write & Fault Contention Chaos
+// ===========================================================================
+
+test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero corrupt JSON, exact final counts', async () => {
+  const ORIGIN_A = 'https://api.chaos.example.test'
+  const ORIGIN_B = 'https://idp.chaos.example.test'
+  const WORKERS = 12, ROUNDS = 4, EX_PER_ROUND = 2, EP_PER_ROUND = 2
+  const { storage, dir, dispose } = openTempStore('sqlite')
+  let reader: DatabaseSync | null = null
+  try {
+    const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN_A, ORIGIN_B], tier: 2, environment: 'public' })
+    storage.upsertProjectSpecRaw(run.projectId, {
+      name: 'chaos-api.json', kind: 'openapi', origin: ORIGIN_A,
+      content: JSON.stringify({
+        openapi: '3.0.3',
+        components: { securitySchemes: { jwt: { type: 'http', scheme: 'bearer' } } },
+        paths: {
+          '/v1/billing/settings': { patch: { security: [{ jwt: [] }] } },
+          '/v1/exports/audit': { get: { security: [{ jwt: [] }] } },
+          '/v1/events': { get: { security: [{ jwt: [] }], responses: { '200': { content: { 'text/event-stream': {} } } } } },
+        },
+      }),
+    })
+    const asset = run.candidates[0]!
+    const workers = Array.from({ length: WORKERS }, (_, w) => {
+      const step = storage.addChainStep(run, {
+        title: `Chaos worker ${w} differential probe`, hypothesis: `Worker ${w} verifies tenant isolation on /v1/w${w}/records.`,
+        category: 'broken-access-control', priority: 40, targetAssetIds: [asset.id], sourceOrigins: [ORIGIN_A], skills: [],
+      })
+      const assignment = storage.makeWorker(run, 'investigation', asset, step.title, step.hypothesis, { stepId: step.id, sourceOrigins: [ORIGIN_A] })
+      return { w, step, assignment }
+    })
+    // Second, independent connection reads concurrently while the 12 writers run (WAL cross-connection contention).
+    reader = new DatabaseSync(join(dir, 'kovo.sqlite'), { readOnly: true, timeout: 5000 })
+    const readerErrors: string[] = []
+    let readerSweeps = 0
+
+    const errors: Array<{ w: number; op: string; message: string }> = []
+    const exchangeIds: string[] = []
+    const sharedPath = '/v1/shared/:id'
+
+    const runWorker = async ({ w, step, assignment }: (typeof workers)[number]): Promise<void> => {
+      const rng = mulberry32(0xbeef ^ (w * 104729))
+      const stepPath = ['ready', 'running'] as const
+      const guard = async (op: string, fn: () => unknown): Promise<void> => {
+        try { fn() } catch (err) { errors.push({ w, op, message: err instanceof Error ? err.message : String(err) }) }
+        // Cooperative interleave point: every op yields so 12 workers genuinely race on the same connection.
+        if (rng() < 0.7) await yieldTurn()
+      }
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const ops: Array<[string, () => unknown]> = []
+        for (let e = 0; e < EX_PER_ROUND; e += 1) {
+          ops.push(['recordExchange', () => {
+            const body = JSON.stringify({ w, round, e, rows: Array.from({ length: 1 + Math.floor(rng() * 20) }, (_, i) => ({ id: `w${w}_r${round}_${i}`, v: rng() })) })
+            const ex = storage.recordExchange({
+              runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision, origin: ORIGIN_A, finalOrigin: ORIGIN_A,
+              redirectOrigins: [], method: 'GET', pathAndQuery: `/v1/w${w}/records?round=${round}&e=${e}`, personaHandle: null,
+              status: 200, mediaType: 'application/json', reqHeaders: { accept: 'application/json' }, respHeaders: { 'content-type': 'application/json' },
+              body, durationMs: Math.floor(rng() * 50),
+            })
+            exchangeIds.push(ex.id)
+          }])
+        }
+        for (let p = 0; p < EP_PER_ROUND; p += 1) {
+          ops.push(['upsertEndpoint', () => storage.upsertEndpoint({
+            runId: run.id, origin: p === 0 ? ORIGIN_A : ORIGIN_B, method: p === 0 ? 'GET' : 'PATCH',
+            pathTemplate: `/v1/w${w}/r${round}/res${p}/:id`, source: 'surface_probe', riskScore: Math.floor(rng() * 100),
+            testedClasses: ['bola'], sinkKinds: ['db_read'],
+          })])
+        }
+        // Shared contended endpoint: every worker upserts the same row every round (must stay exactly 1 row).
+        ops.push(['upsertSharedEndpoint', () => storage.upsertEndpoint({ runId: run.id, origin: ORIGIN_A, method: 'GET', pathTemplate: sharedPath, source: 'surface_probe', riskScore: Math.floor(rng() * 100) })])
+        if (round < stepPath.length) ops.push(['updateChainStep', () => storage.updateChainStep(step.id, { status: stepPath[round]! })])
+        if (round === 0) ops.push(['updateWorker:running', () => storage.updateWorker(assignment.id, { status: 'running' })])
+        // Seeded shuffle so each worker interleaves its ops in a different order every round.
+        for (let i = ops.length - 1; i > 0; i -= 1) { const j = Math.floor(rng() * (i + 1)); [ops[i], ops[j]] = [ops[j]!, ops[i]!] }
+        for (const [op, fn] of ops) await guard(op, fn)
+      }
+      await guard('updateChainStep:complete', () => storage.updateChainStep(step.id, { status: 'complete' }))
+      await guard('updateWorker:complete', () => storage.updateWorker(assignment.id, { status: 'complete' }))
+    }
+
+    let hammering = true
+    const readerLoop = (async () => {
+      while (hammering) {
+        try {
+          reader!.prepare('SELECT COUNT(*) AS n FROM broker_exchanges WHERE run_id = ?').get(run.id)
+          readerSweeps += 1
+        } catch (err) { readerErrors.push(err instanceof Error ? err.message : String(err)) }
+        await yieldTurn()
+      }
+    })()
+    const started = Date.now()
+    await Promise.all(workers.map(runWorker))
+    hammering = false
+    await readerLoop
+    const elapsed = Date.now() - started
+
+    // ZERO lock / busy / crash errors on either connection.
+    assert.deepEqual(errors, [], `writer errors: ${JSON.stringify(errors.slice(0, 5))}`)
+    assert.deepEqual(readerErrors, [], 'concurrent reader connection never saw SQLITE_BUSY / corrupt rows')
+    assert.ok(readerSweeps > 0, 'reader genuinely overlapped the writers')
+    checkPerfBudget({ file: import.meta.filename, name: 'sqlite-contention', ms: elapsed, budgetMs: 4000 })
+
+    // Exact deterministic final counts.
+    const exCount = (storage.client.prepare('SELECT COUNT(*) AS n FROM broker_exchanges WHERE run_id = ?').get(run.id) as { n: number }).n
+    assert.equal(exCount, WORKERS * ROUNDS * EX_PER_ROUND)
+    assert.equal(new Set(exchangeIds).size, WORKERS * ROUNDS * EX_PER_ROUND)
+    const endpoints = storage.listEndpoints(run.id, { limit: 1000 })
+    assert.equal(endpoints.length, WORKERS * ROUNDS * EP_PER_ROUND + 1, 'per-worker endpoints + exactly one shared contended row')
+    assert.equal(endpoints.filter(e => e.pathTemplate === sharedPath).length, 1)
+
+    // Every written row reads back as valid JSON with the exact fields written.
+    for (const id of exchangeIds) {
+      const ex = storage.getExchange(run.id, id)
+      const parsed = JSON.parse(sealedBodyCompleteText(ex.sealedBody) ?? '') as { w: number; round: number; e: number; rows: unknown[] }
+      assert.ok(Number.isInteger(parsed.w) && Number.isInteger(parsed.round) && Array.isArray(parsed.rows))
+      assert.equal(ex.pathAndQuery, `/v1/w${parsed.w}/records?round=${parsed.round}&e=${parsed.e}`)
+    }
+    const exJsonRows = storage.client.prepare('SELECT redirect_origins, req_headers, resp_headers, secret_matches FROM broker_exchanges WHERE run_id = ?').all(run.id) as Array<Record<string, string>>
+    assert.equal(exJsonRows.length, WORKERS * ROUNDS * EX_PER_ROUND)
+    for (const row of exJsonRows) {
+      assert.ok(Array.isArray(JSON.parse(row.redirect_origins!)))
+      assert.equal((JSON.parse(row.req_headers!) as Record<string, string>).accept, 'application/json')
+      assert.equal((JSON.parse(row.resp_headers!) as Record<string, string>)['content-type'], 'application/json')
+      assert.ok(Array.isArray(JSON.parse(row.secret_matches!)))
+    }
+    for (const row of storage.client.prepare('SELECT path_template, sink_kinds, tested_classes FROM endpoints WHERE run_id = ?').all(run.id) as Array<Record<string, string>>) {
+      const sinks = JSON.parse(row.sink_kinds!) as unknown, tested = JSON.parse(row.tested_classes!) as unknown
+      assert.ok(Array.isArray(sinks) && Array.isArray(tested))
+      if (row.path_template !== sharedPath) {
+        assert.deepEqual(sinks, ['db_read'], `${row.path_template} sink kinds intact`)
+        assert.deepEqual(tested, ['bola'], `${row.path_template} tested classes intact`)
+      }
+    }
+
+    // Step / worker status transitions all landed (no lost updates under interleaving).
+    const steps = storage.listChainSteps(run.id, run.goalRevision)
+    for (const { step, assignment } of workers) {
+      assert.equal(steps.find(s => s.id === step.id)?.status, 'complete', `step ${step.title} complete`)
+      const a = storage.client.prepare('SELECT status FROM assignments WHERE id = ?').get(assignment.id) as { status: string }
+      assert.equal(a.status, 'complete')
+    }
+    const integrity = storage.client.prepare('PRAGMA integrity_check').get() as { integrity_check: string }
+    assert.equal(integrity.integrity_check, 'ok')
+  } finally {
+    try { reader?.close() } catch { /* already closed */ }
+    dispose()
+  }
+})

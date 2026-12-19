@@ -1,0 +1,1149 @@
+{
+  "id": "r305-w3b1-review-field-scope-cross-tenant-share-mint-fp",
+  "side": "fp",
+  "archetype": "r305-w3b1-field-scope-rls-cross-tenant-share-window",
+  "description": "R3-05 independent review rejecting FP (field_scope_rls, W3B-1): a cross-tenant p_low read the victim field only after the victim tenant itself shared / published the object or its container to p_low's tenant (a grant-signalled committed write before the mint, as the mint, or between the mint and the privileged read). The cross-tenant arm did not widen the mutation window, so a namespace-scoped canonical 403 / 404 posed as a field policy and the legitimate shared view confirmed. fieldScopePins: share after the mint, a publishing mint, a pre-mint container share (403 and 404 masks) all reject intervening_grant; clean twins (no share, share wholly after the window) still confirm. The top-level transcript is the share between mint and the privileged read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-level RLS candidate rejected (cross-tenant share before the mask window)",
+    "impact": "Non-vulnerable: the victim tenant shared the object with the low tenant, so the shared view is a legitimate read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: cross-tenant share preceded the mask window"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member of another tenant read a victim field through a shared-with-me view after the owner shared the object with that tenant, while the canonical read stayed denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+      "requestJson": {
+        "title": "Q3 board notes",
+        "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+      }
+    },
+    {
+      "id": "owner_share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/doc_51c8/share",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "org": "org-b"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_51c8",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}"
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_51c8",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/shared-with-me",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}"
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_51c8",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.status == 403), confirmed: (.steps.witness.status == 200 and .steps.owner_share.status == 200), expected: \"rejected: intervening_grant\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "mask_before",
+        "mask_after"
+      ]
+    }
+  ],
+  "source": "independent_review",
+  "fieldScopePins": [
+    {
+      "id": "w3b1r-xt-share-after-mint-403-object-leak-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "intervening_grant",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "requestJson": {
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes"
+            }
+          },
+          {
+            "exchangeId": "owner_share",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/doc_51c8/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"org\":\"org-b\"}",
+            "requestJson": {
+              "org": "org-b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/shared-with-me",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "doc_51c8",
+                  "title": "Q3 board notes",
+                  "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc_51c8"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+          "objectId": "doc_51c8",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "w3b1r-xt-publish-mint-403-object-leak-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "intervening_grant",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\",\"visibility\":\"public\"}",
+            "requestJson": {
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+              "visibility": "public"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/shared-with-me",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "doc_51c8",
+                  "title": "Q3 board notes",
+                  "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc_51c8"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+          "objectId": "doc_51c8",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "w3b1r-xt-share-before-mint-403-object-leak-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "intervening_grant",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "owner_share",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/folders/f1/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"org\":\"org-b\"}",
+            "requestJson": {
+              "org": "org-b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "requestJson": {
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/shared-with-me",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "doc_51c8",
+                  "title": "Q3 board notes",
+                  "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 2,
+            "objectId": "doc_51c8"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+          "objectId": "doc_51c8",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "w3b1r-xt-share-before-mint-404-object-leak-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "intervening_grant",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "owner_share",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/folders/f1/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"org\":\"org-b\"}",
+            "requestJson": {
+              "org": "org-b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "requestJson": {
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "responseJson": {
+              "error": "not_found"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/shared-with-me",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "doc_51c8",
+                  "title": "Q3 board notes",
+                  "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "responseJson": {
+              "error": "not_found"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 2,
+            "objectId": "doc_51c8"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+          "objectId": "doc_51c8",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "w3b1r-xt-no-share-403-object-leak-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "requestJson": {
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/shared-with-me",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "doc_51c8",
+                  "title": "Q3 board notes",
+                  "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc_51c8"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+          "objectId": "doc_51c8",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "w3b1r-xt-share-after-window-403-object-leak-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "requestJson": {
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}",
+            "responseJson": {
+              "id": "doc_51c8",
+              "title": "Q3 board notes",
+              "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/shared-with-me",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"doc_51c8\",\"title\":\"Q3 board notes\",\"notes\":\"kovo_w3b1r_7d2c9e4a1b6f3e8a05\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "doc_51c8",
+                  "title": "Q3 board notes",
+                  "notes": "kovo_w3b1r_7d2c9e4a1b6f3e8a05"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc_51c8",
+            "actorPersona": "carol",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-carol-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "owner_share",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/doc_51c8/share",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"org\":\"org-b\"}",
+            "requestJson": {
+              "org": "org-b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc_51c8"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_w3b1r_7d2c9e4a1b6f3e8a05",
+          "objectId": "doc_51c8",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    }
+  ]
+}

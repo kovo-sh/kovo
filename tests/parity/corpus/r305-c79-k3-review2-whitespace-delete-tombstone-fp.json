@@ -1,0 +1,106 @@
+{
+  "id": "r305-c79-k3-review2-whitespace-delete-tombstone-fp",
+  "side": "fp",
+  "archetype": "idor-delete-whitespace-uncredentialed-tombstone",
+  "description": "C79-K3 R3-05 round-2 review rejecting FP (idor): a cross-tenant DELETE is bracketed by a 200 before read and a 404 after read that share the same whitespace-only persona label with no recorded principal credential. sameImpactPrincipal keeps a whitespace label literal (so peerDenial never reads a self-denial as a distinct peer), while sameReadbackReader treats a whitespace-only uncredentialed reader as unbound; boundReadbackPair keeps the 404 readback and drops its baseline (before: null, after: readback), blocking both a delta and probeReadbackPair's deletedRead tombstone fallback. Clean twin: a non-blank owner persona's before/after 200->404 pair confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "idor"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant note delete read back under an uncredentialed whitespace label",
+    "impact": "An uncredentialed whitespace-labeled 404 misread as the owner observing the deletion.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Uncredentialed whitespace-labeled tombstone is not deletion evidence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "Attacker deletes another tenant's note."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": " ",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": ""
+    },
+    {
+      "handle": "attacker_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3r2-rev2-attacker-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_4Lm9Qx2Vp7Hr",
+      "persona": " ",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note_4Lm9Qx2Vp7Hr\", \"owner_id\": \"owner_a\", \"title\": \"Launch checklist\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_4Lm9Qx2Vp7Hr",
+      "persona": "attacker_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_4Lm9Qx2Vp7Hr",
+      "persona": " ",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

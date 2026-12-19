@@ -1,0 +1,240 @@
+{
+  "id": "r305-qa-a1a78da5d-neon-dotted-key-deep-debit-fp",
+  "side": "fp",
+  "archetype": "race-conserved-balance",
+  "description": "R3-05 independent review FP pin for QA-A1A78DA5D n4 follow-up on proof-receipt-2.ts (hostRequestDebitOf / numericFieldLeaf). A clean wallet redeem endpoint debits 1 unit per request both serially and under concurrency (balance 100 -> 97 over 3 acked burst requests; serial 200 then 409). Every redeem body pairs a shallow literal dotted non-debit key with a depth-3 debit-named field carrying value 10. A naive dot-split of the BH82-escaped path misread the dotted key as a shallow debit leaf, offsetting the depth-3 entry in the shallow/any-depth count equality and falsely binding unit debit 10 (confirming under_debit). Reading the unescaped leaf via numericFieldLeaf rejects the deep debit so hostRequestDebitOf records none and verifyReceipt rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-2.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Dotted non-debit request key never offsets a deep debit entry",
+    "impact": "The burst debited exactly what the server serves per request; no conservation violation is proven.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Dotted non-debit request key never offsets a deep debit entry"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78da5d-knv-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balance\":100}"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-qa-a1a78da5d-knv-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "hostSeq": 2,
+      "requestJson": {
+        "x.amount": 1,
+        "a": {
+          "b": {
+            "c": {
+              "amount": 10
+            }
+          }
+        }
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-qa-a1a78da5d-knv-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "hostSeq": 3,
+      "requestJson": {
+        "x.amount": 1,
+        "a": {
+          "b": {
+            "c": {
+              "amount": 10
+            }
+          }
+        }
+      },
+      "startedAtOffsetMs": 201,
+      "endedAtOffsetMs": 261,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "burst_3",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_3",
+      "raceBatchId": "batch-parity-qa-a1a78da5d-knv-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "hostSeq": 4,
+      "requestJson": {
+        "x.amount": 1,
+        "a": {
+          "b": {
+            "c": {
+              "amount": 10
+            }
+          }
+        }
+      },
+      "startedAtOffsetMs": 202,
+      "endedAtOffsetMs": 262,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "hostSeq": 5,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balance\":97}"
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_control_1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "hostSeq": 6,
+      "requestJson": {
+        "x.amount": 1,
+        "a": {
+          "b": {
+            "c": {
+              "amount": 10
+            }
+          }
+        }
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 515,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_control_2",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "hostSeq": 7,
+      "requestJson": {
+        "x.amount": 1,
+        "a": {
+          "b": {
+            "c": {
+              "amount": 10
+            }
+          }
+        }
+      },
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 615,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/wallet/redeem",
+    "claimedDelta": "Three concurrent 10-unit redemptions were acknowledged but the balance only dropped from 100 to 97."
+  },
+  "source": "independent_review"
+}

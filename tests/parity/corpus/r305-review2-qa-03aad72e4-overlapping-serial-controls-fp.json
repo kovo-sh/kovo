@@ -1,0 +1,234 @@
+{
+  "id": "r305-review2-qa-03aad72e4-overlapping-serial-controls-fp",
+  "side": "fp",
+  "source": "r305_review",
+  "archetype": "r305-qa-03aad72e4-order-straddle",
+  "description": "R3-05 independent review (second reviewer) rejecting pin (FIX-QA-03AAD72E4-ORDER-PINS-BATCH1). Clean app whose restock is a lost-update read-modify-write: every serial restock adds 3 units, but two overlapping restocks net +3. In the control arm both matching control restocks lie strictly inside the control window (cb completes at 120 ms, cf is sent at 400 ms) yet overlap each other on the host clock (200..300 ms and 220..320 ms), so the control delta is +3 for two settled actions. The probe runs its two restocks serially (+6, exactly what was authorized). Before the fix, hydrate-5 admitted both controls by their raw send stamps, calibrated the ceiling at +3 and the clean +6 probe confirmed conservation_violated. Must reject: the admitted serial controls must be pairwise strictly ordered in host order (an overlapping pair is concurrent), else no control delta is hydrated and the claim is denied. Untimed ladder mode serializes the controls (+6 calibration) and stays conserved.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "quantity_conservation",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Overlapping control mutations deflate calibrated conservation ceiling",
+    "impact": "Inventory quantity exceeds a deflated control ceiling from two concurrent control mutations.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Overlapping control mutations deflate calibrated conservation ceiling"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh77-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-QA-03AAD72E4-OVERLAPPING-SERIAL-CONTROLS-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "q_cbase",
+      "q_crestock_1",
+      "q_crestock_2",
+      "q_cfin",
+      "q_base"
+    ],
+    "postChainReadbackIds": [
+      "q_fin"
+    ],
+    "terminalExchangeId": "q_restock_2",
+    "claimedDelta": "Two probe restocks raised quantity more than two control restocks that overlapped each other on the host clock.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.qty",
+        "baselineReadback": "q_base",
+        "actions": [
+          "q_restock_1",
+          "q_restock_2"
+        ],
+        "finalReadback": "q_fin",
+        "controlBaselineReadback": "q_cbase",
+        "controlFinalReadback": "q_cfin"
+      }
+    },
+    "hostClocks": true
+  },
+  "exchanges": [
+    {
+      "id": "q_cbase",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "q_crestock_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "q_crestock_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 220,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "q_cfin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":13}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    },
+    {
+      "id": "q_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":13}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520
+    },
+    {
+      "id": "q_restock_1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 640
+    },
+    {
+      "id": "q_restock_2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/inventory/restock",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}",
+      "requestJson": {
+        "sku": "sku_4c1e",
+        "units": 3
+      },
+      "startedAtOffsetMs": 650,
+      "endedAtOffsetMs": 690
+    },
+    {
+      "id": "q_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sku\":\"sku_4c1e\",\"qty\":19}",
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 720
+    }
+  ]
+}

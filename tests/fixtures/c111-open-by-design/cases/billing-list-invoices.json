@@ -1,0 +1,55 @@
+{
+  "app": "billing-flask",
+  "expected": "open",
+  "archetype": "declared_viewer_read",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/invoices",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "admin_b",
+      "tenant": "initech",
+      "role": "admin",
+      "path": "/invoices",
+      "status": 200,
+      "body": {
+        "invoices": []
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "viewer_b",
+      "tenant": "initech",
+      "role": "viewer",
+      "path": "/invoices",
+      "status": 200,
+      "body": {
+        "invoices": []
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 8,
+      "endLine": 10
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 3,
+      "endLine": 4
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "todo_comment",
+      "path": "app.py",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

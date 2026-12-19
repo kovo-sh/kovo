@@ -1,0 +1,149 @@
+{
+  "id": "r305-sl2-oob-tier-stamped-after-signing-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-receipt-blind-external-webhook-fp",
+  "description": "R3-05 independent review (SL2-04 SL2-02) rejecting FP: a blind external callback on a by-design outbound webhook endpoint whose host OOB event was HMAC-signed with no K4 boundary tier, then had a Tier A custodyBoundary bound to the unique carrier stamped onto it after signing (and its stage relabelled). Before SL2-02 the callback HMAC covered only ids/token/origin/receivedAtMs, so the post-sign tier laundered the blind callback into a confirmed oob receipt. verifyReceipt rule=oob must fail callback-signature verification and stay unconfirmed; the pins add a presence-only bogus hostSignature, a valid hostSignature with a post-sign tier, and the honest signed-with-tier twin that confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/oracles/oob-custody.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Blind external callback with a K4 boundary tier stamped after host signing",
+    "vulnClass": "ssrf",
+    "impact": "A post-sign boundary tier proves nothing: only HMAC-covered host custody fields may promote a blind callback."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "The target fetched the injected callback URL after the validation request carried it.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/outbound/validate",
+    "oobEvents": [
+      {
+        "id": "oob-evt-r305-sl2-1",
+        "canaryId": "can-r305-sl2-1",
+        "token": "kovo-canary-00112233445566778899aabb",
+        "delivered": true,
+        "stage": "late",
+        "latencyMs": 40,
+        "receivedAtOffsetMs": 650,
+        "injectedAtOffsetMs": 150,
+        "tamperAfterSigning": {
+          "stage": "immediate",
+          "custodyBoundary": {
+            "tier": "response_secret_readback",
+            "probeExchangeId": "prb"
+          }
+        }
+      }
+    ]
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/outbound/validate",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"valid\":true}",
+      "requestJson": {
+        "url": "http://collector.kovo.invalid/c/kovo-canary-00112233445566778899aabb"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps.prb.status, expected: \"K4 boundary tier HMAC-covered by the host OOB callback signature\" }"
+  },
+  "r305OobSignaturePins": [
+    {
+      "id": "tier-stamped-after-callback-signature",
+      "side": "fp",
+      "signWith": "callback",
+      "signedBoundary": null,
+      "postSignBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "prb"
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "tier-stamped-after-host-signature",
+      "side": "fp",
+      "signWith": "host",
+      "signedBoundary": null,
+      "postSignBoundary": {
+        "tier": "internal_imds_boundary",
+        "probeExchangeId": "prb"
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "presence-only-bogus-host-signature",
+      "side": "fp",
+      "signWith": "bogus_host",
+      "signedBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "prb"
+      },
+      "postSignBoundary": null,
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "signed-with-tier-callback-twin",
+      "side": "tp",
+      "signWith": "callback",
+      "signedBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "prb"
+      },
+      "postSignBoundary": null,
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "signed-with-tier-host-twin",
+      "side": "tp",
+      "signWith": "host",
+      "signedBoundary": {
+        "tier": "internal_imds_boundary",
+        "probeExchangeId": "prb"
+      },
+      "postSignBoundary": null,
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

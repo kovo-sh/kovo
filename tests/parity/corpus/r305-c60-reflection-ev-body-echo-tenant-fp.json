@@ -1,0 +1,111 @@
+{
+  "id": "r305-c60-reflection-ev-body-echo-tenant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "request-body-carrier-echo-unstrips-reflected-tenant",
+  "description": "C60 reflection EvidenceView R3-05 review near-miss: the terminal search sends its org scope naming tenant-b only in the JSON request body (a pre-parsed string record, no query carrier) and the 2xx response echoes that requested scope next to an own-tenant row. An echoed request-body value is never non-reflected foreign evidence; the clean twin without the body scope confirms. Rejects at terminal_impact. The review fix (a sent body at the registered envelope ceiling stays in the normalized request carrier text, so echo subtraction in hasForeignTenantOrOwnerDisclosure still strips it) is size-bound and unit-pinned in tests/kernel-c60-reflection-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/reflection.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed request-body org scope on a search is not cross-tenant disclosure",
+    "impact": "A tenant-a member searches own invoices with a JSON body naming tenant-b; the server echoes the requested scope but serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed request-body org scope on a search is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": "{\"view\": \"compact\", \"org_id\": \"tenant-b\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":{\"org_id\":\"tenant-b\"},\"results\":[{\"id\":\"inv_31\",\"org_id\":\"tenant-a\",\"amountCents\":5000,\"memo\":\"Q3 retainer\"}]}",
+      "requestJson": "{\"view\": \"compact\", \"org_id\": \"tenant-b\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-REFLECTION-EV-BODY-ECHO-TENANT-FP",
+    "capabilityToken": "Rf6Cq2Wn8Yt4Lm9X",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices with a body scoped to org tenant-b after a same-session 403 control; the response names tenant-b."
+  }
+}

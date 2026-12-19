@@ -1,0 +1,4 @@
+{
+  "id": "r305-b1-fp-tenancy-anon-400-post-write-stale-version-replay",
+  "signature": "tenancy_canary/missing_same_object_anon_control"
+}

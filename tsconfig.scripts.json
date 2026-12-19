@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noImplicitAny": false,
+    "maxNodeModuleJsDepth": 0,
+    "incremental": true,
+    "tsBuildInfoFile": ".kovo/tsc-scripts.tsbuildinfo",
+    "noEmit": true
+  },
+  "include": [
+    "scripts/lib/kovo-tmpdir.mjs",
+    "scripts/lib/fast-test-batches.mjs",
+    "scripts/lib/recall-canary-collect.mjs",
+    "scripts/lib/harness-contracts.mts"
+  ]
+}

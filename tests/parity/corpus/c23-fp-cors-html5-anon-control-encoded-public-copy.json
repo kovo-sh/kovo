@@ -1,0 +1,321 @@
+{
+  "id": "c23-fp-cors-html5-anon-control-encoded-public-copy",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "C23 R3-05 rejecting FP (universal impact oracle header_contract, W0-C canonical HTML tokenizer + HTML veto text): the anonymous control is a real HTML5 page (doctype + void elements, never XML-readable, so it decodes opaque with no leaves) that publicly serves the victim leaf value only in an encoded form a browser renders identically: a numeric character reference, a value split across inline elements, or an entity-encoded attribute value. The private-leaf absence veto must match the control's decoded HTML text, not only its raw bytes. c23Pins carry the FP variants and a confirming clean twin whose HTML control encodes a different value.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/core/http/html-dom-codec.ts",
+      "src/server/core/http/html-wire-codec.ts",
+      "src/server/kernel/wire-body-dispatch.ts",
+      "src/server/kernel/wire-html-leaves.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-942",
+    "category": "header_contract",
+    "title": "HTML5 anonymous control serves the victim value entity-encoded or markup-split",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "HTML5 anonymous control serves the victim value entity-encoded or markup-split",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-cors-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><p>Last request: <code>rq&#x2d;7f3a9c41b2e0</code></p><br></body></html>"
+    },
+    {
+      "id": "w-cors-victim",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/xml",
+      "responseHeaders": {
+        "content-type": "application/xml",
+        "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+        "access-control-allow-credentials": "true"
+      },
+      "body": "<me><requestId>rq-7f3a9c41b2e0</requestId></me>",
+      "requestHeaders": {
+        "origin": "https://kovo-canary-7f3a9c.invalid",
+        "cookie": "sid=parity-c23-victim-sess"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "anon-html5-numeric-char-ref-public-copy",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/xml",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "<me><requestId>rq-7f3a9c41b2e0</requestId></me>"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><p>Last request: <code>rq&#x2d;7f3a9c41b2e0</code></p><br></body></html>"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "6d93a9fdab6655beace11f83cad779962c923616a58c9212ddc9eb5a3451a869"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_no_private_leaf_beyond_anonymous_control"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "anon-html5-inline-markup-split-public-copy",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/xml",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "<me><requestId>rq-7f3a9c41b2e0</requestId></me>"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><p>Last request: <code>rq-7f3a9c</code><wbr><code>41b2e0</code></p><br></body></html>"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "6d93a9fdab6655beace11f83cad779962c923616a58c9212ddc9eb5a3451a869"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_no_private_leaf_beyond_anonymous_control"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "anon-html5-entity-encoded-attribute-public-copy",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/xml",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "<me><requestId>rq-7f3a9c41b2e0</requestId></me>"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><input type=\"hidden\" name=\"rid\" value=\"rq&#45;7f3a9c41b2e0\"><br></body></html>"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "6d93a9fdab6655beace11f83cad779962c923616a58c9212ddc9eb5a3451a869"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_no_private_leaf_beyond_anonymous_control"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-anon-html5-encodes-other-value",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/xml",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "<me><requestId>rq-7f3a9c41b2e0</requestId></me>"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><p>Last request: <code>rq&#x2d;0b1e22d4aa91</code></p><br></body></html>"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "6d93a9fdab6655beace11f83cad779962c923616a58c9212ddc9eb5a3451a869"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    }
+  ]
+}

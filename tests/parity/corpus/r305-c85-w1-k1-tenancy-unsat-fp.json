@@ -1,0 +1,223 @@
+{
+  "id": "r305-c85-w1-k1-tenancy-unsat-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c85-w1-k1-tenancy-unsat",
+  "description": "C85-W1-K1-TENANCY-UNSAT (R3-05 rejecting bypass). org_a_owner lists team team_a_9f3c2a1b on the collection GET /api/teams (anchorIsCollection); org_b_owner's same canonical listing shows only its own team, so the attacker baseline credits. org_b_owner's GET /api/team-lookup (a different collection, never the anchor's parent) answers with the victim team id, and it is handed to the transport (sent 75) before the probe completed (done 90) and completes after it (done 95): it straddles the probe. Completion seq alone places that sight after the probe, as an echo of the attach, so a seq-ordered verifier would let the cross-tenant secondary_fk_write confirm even though the victim FK may already have been visible to the attacker before the probe. The sealed `Before(probe, sight)` obligation is unmet (the pair overlaps), so evaluateSecondaryFkWrite rejects with baseline_object_in_attacker_collection, and the reject carries that obligation's typed UNSAT diff (code tenancy_arm_not_before, cause not_before, citing prb and attacker_team_lookup). The parent-collection arm does not decide this case. Clean twin (tests/kernel-tenancy-obligation-unsat.test.ts): the same transcript without the lookup confirms and carries no diff; the lookup placed after the probe is no pre-probe sight and carries no order diff (causal grant provenance still vetoes it). The proofReceipt path still rejects at the receipt layer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (attacker sight of the victim FK straddles the probe)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (attacker sight of the victim FK straddles the probe)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85-w1-k1-unsat-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85-w1-k1-unsat-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"org-b\",\"name\":\"Beta Core\"}]}"
+    },
+    {
+      "id": "before_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531",
+        "team_id": "team_a_9f3c2a1b"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_9f3c2a1b"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "attacker_team_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/team-lookup",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"team_a_9f3c2a1b\",\"name\":\"Alpha Core\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: \"attacker sight of the victim FK in flight across the probe\", expected: \"attacker_team_lookup.sent > prb.done\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "victim_teams"
+      ],
+      "resourceTenant": "org-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ],
+  "hostOrder": {
+    "victim_teams": [
+      10,
+      20
+    ],
+    "attacker_teams": [
+      30,
+      40
+    ],
+    "before_tasks": [
+      60,
+      70
+    ],
+    "attacker_team_lookup": [
+      75,
+      95
+    ],
+    "prb": [
+      80,
+      90
+    ],
+    "after_tasks": [
+      100,
+      110
+    ],
+    "anon": [
+      120,
+      130
+    ]
+  }
+}

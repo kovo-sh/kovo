@@ -1,0 +1,242 @@
+/**
+ * Per-family differential control-replay spine (`layer: verify`, host-only; C94 W0-V1 / M5). When a differential
+ * script omitted the benign control the host itself minted (`compute_expr` `m.benign`, `booleanPair` `pair.base`),
+ * the host re-runs the WHOLE ordered `control -> A -> B` sequence as fresh host-sent exchanges behind every script
+ * exchange: it never backfills only the missing control after the script's arms already reached (and possibly
+ * mutated) the target, so the control strictly precedes both arms in host order. Every arm is the recorded source
+ * request of ONE principal (same persona and credential) with a closed, per-family handle swap, and every arm rides
+ * the identical anti-forgery binding fixed before the first send (the sources' broker-attested binding; the broker
+ * re-binds the persona jar's live token per hop under `auto`). The kernel judges the replayed sequence unchanged.
+ */
+import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../run-status.ts'
+import {
+  resolveBooleanPairArms,
+  swapHandleMap,
+  type BooleanPairBaselineGap,
+} from './prove-byte-parity.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { dispatchExchange } from './prove-host-dispatch.ts'
+import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { replayProveWireBody } from './prove-wire-body.ts'
+
+/** One `[from, to]` mint-handle substitution of a replayed arm. */
+export type HandleSwap = readonly [from: string, to: string]
+
+/** `compute_expr` arms: the benign literal in the expression's slot, the recorded expression, a fresh expression. */
+export type ComputeExprArmSwap =
+  | {
+      readonly family: 'compute_expr'
+      readonly arm: 'control'
+      readonly exprHandle: string
+      readonly benignHandle: string
+    }
+  | { readonly family: 'compute_expr'; readonly arm: 'challenge_a' }
+  | {
+      readonly family: 'compute_expr'
+      readonly arm: 'challenge_b'
+      readonly exprHandle: string
+      readonly freshExprHandle: string
+    }
+
+/** `query_differential` (`booleanPair`) arms: `pair.base` in the true arm's slot, then both recorded arms. */
+export type QueryDiffArmSwap =
+  | {
+      readonly family: 'query_differential'
+      readonly arm: 'baseline'
+      readonly trueHandle: string
+      readonly baseHandle: string
+    }
+  | { readonly family: 'query_differential'; readonly arm: 'true_arm' }
+  | { readonly family: 'query_differential'; readonly arm: 'false_arm' }
+
+/** Closed union of every same-principal arm swap the spine replays (a new family is a compile error below). */
+export type SamePrincipalArmSwap = ComputeExprArmSwap | QueryDiffArmSwap
+
+interface ArmStep<S extends SamePrincipalArmSwap> {
+  readonly src: RecordedRoundExchange
+  readonly swap: S
+}
+type ArmOf<S extends SamePrincipalArmSwap, A extends S['arm']> = ArmStep<Extract<S, { arm: A }>>
+
+/** The ordered `control -> A -> B` sequence of one family (tuple order IS host send order). */
+export type ControlReplaySequence =
+  | {
+      readonly family: 'compute_expr'
+      readonly steps: readonly [
+        ArmOf<ComputeExprArmSwap, 'control'>,
+        ArmOf<ComputeExprArmSwap, 'challenge_a'>,
+        ArmOf<ComputeExprArmSwap, 'challenge_b'>,
+      ]
+    }
+  | {
+      readonly family: 'query_differential'
+      readonly steps: readonly [
+        ArmOf<QueryDiffArmSwap, 'baseline'>,
+        ArmOf<QueryDiffArmSwap, 'true_arm'>,
+        ArmOf<QueryDiffArmSwap, 'false_arm'>,
+      ]
+    }
+
+/** Why the spine sent nothing: the sources span principals, or carry no single attested anti-forgery binding. */
+export type ControlReplayRefusal =
+  | 'mixed_principal'
+  | 'unattested_csrf_binding'
+  | 'mixed_csrf_binding'
+
+export type ControlReplayOutcome =
+  | {
+      readonly kind: 'replayed'
+      readonly arms: readonly [RecordedRoundExchange, RecordedRoundExchange, RecordedRoundExchange]
+    }
+  | ControlReplayRefused
+
+interface ControlReplayRefused {
+  readonly kind: 'refused'
+  readonly refusal: ControlReplayRefusal
+}
+
+/** The handle swaps of one arm (exhaustive over the closed per-family unions). */
+function handleSwapsOf(s: SamePrincipalArmSwap): readonly HandleSwap[] {
+  switch (s.family) {
+    case 'compute_expr':
+      switch (s.arm) {
+        case 'control':
+          return [[s.exprHandle, s.benignHandle]]
+        case 'challenge_a':
+          return []
+        case 'challenge_b':
+          return [[s.exprHandle, s.freshExprHandle]]
+        default:
+          return assertNever(s, 'ComputeExprArmSwap')
+      }
+    case 'query_differential':
+      switch (s.arm) {
+        case 'baseline':
+          return [[s.trueHandle, s.baseHandle]]
+        case 'true_arm':
+        case 'false_arm':
+          return []
+        default:
+          return assertNever(s, 'QueryDiffArmSwap')
+      }
+    default:
+      return assertNever(s, 'SamePrincipalArmSwap')
+  }
+}
+
+/** The transport mode reproducing a recorded hop's broker-attested binding; `null` = unattested. */
+export const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null => {
+  const bound = src.wireRequest?.csrf
+  switch (bound) {
+    case undefined:
+    case 'bind_unattested':
+      return null
+    case 'host_bound':
+    case 'bind_no_token':
+      return 'auto'
+    case 'not_bound':
+      // `not_bound` is a `csrf: 'omit'` hop or a non-mutation (which the broker never binds under either mode).
+      return 'omit'
+    default:
+      return assertNever(bound, 'RuntimeWireRequestAttestation.csrf')
+  }
+}
+
+/**
+ * The recorded request of `src` re-sent verbatim (method, script-authored URL / headers / wire body) with each
+ * `[from, to]` handle swapped and its attested anti-forgery binding reproduced (unattested: the transport default).
+ * The one request builder of every prove-host replay.
+ */
+export function replayRequestOf(
+  src: RecordedRoundExchange,
+  swaps: readonly HandleSwap[],
+): ProveHttpRequest {
+  const csrf = attestedCsrfModeOf(src)
+  return {
+    method: src.method,
+    url: swapHandleMap(src.rawRequestUrl, swaps) ?? src.rawRequestUrl,
+    headers: Object.fromEntries(
+      Object.entries(src.rawRequestHeaders).map(([k, v]) => [k, swapHandleMap(v, swaps) ?? v]),
+    ),
+    body: swapHandleMap(src.rawRequestBody, swaps),
+    ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
+    ...(csrf !== null ? { csrf } : {}),
+  }
+}
+
+/** The one binding every arm rides, fixed before any send: all sources attested and identical, else refused. */
+function sequenceCsrfMode(
+  srcs: readonly RecordedRoundExchange[],
+): { readonly kind: 'bound'; readonly mode: RuntimeCsrfMode } | ControlReplayRefused {
+  const modes = new Set(srcs.map(attestedCsrfModeOf))
+  if (modes.has(null)) return { kind: 'refused', refusal: 'unattested_csrf_binding' }
+  const [mode] = modes
+  return modes.size === 1 && mode
+    ? { kind: 'bound', mode }
+    : { kind: 'refused', refusal: 'mixed_csrf_binding' }
+}
+
+const samePrincipal = (srcs: readonly RecordedRoundExchange[]): boolean =>
+  srcs.every(
+    e =>
+      e.actorPersona === srcs[0]!.actorPersona &&
+      e.credentialFingerprint === srcs[0]!.credentialFingerprint,
+  )
+
+/**
+ * Re-run one family's full `control -> A -> B` differential sequence as fresh host-sent exchanges, in tuple order,
+ * each awaited before the next. Refuses (sending nothing) when the sources span principals or bindings.
+ */
+export async function replayDifferentialArm(
+  core: ProveHostCore,
+  state: RoundState,
+  sequence: ControlReplaySequence,
+): Promise<ControlReplayOutcome> {
+  const steps: readonly ArmStep<SamePrincipalArmSwap>[] = sequence.steps
+  const srcs = steps.map(s => s.src)
+  const binding: ReturnType<typeof sequenceCsrfMode> = samePrincipal(srcs)
+    ? sequenceCsrfMode(srcs)
+    : { kind: 'refused', refusal: 'mixed_principal' }
+  if (binding.kind === 'refused') {
+    core.onCounter?.('coding_prove.control_replay.refused')
+    return binding
+  }
+  core.onCounter?.('coding_prove.control_replay.dispatched')
+  const sent: RecordedRoundExchange[] = []
+  for (const { src, swap } of steps) {
+    const req = { ...replayRequestOf(src, handleSwapsOf(swap)), csrf: binding.mode }
+    sent.push(await dispatchExchange(core, state, src.actorPersona, req))
+  }
+  const [control, a, b] = sent
+  return { kind: 'replayed', arms: [control!, a!, b!] }
+}
+
+/**
+ * `query_differential` (`booleanPair`) gap: re-run the pair's full `base -> true -> false` sequence (`pair.base` in
+ * the true arm's slot, then both recorded arms) and resolve ONLY the replayed arms through the unchanged DSL-slot,
+ * base-parity and byte-envelope checks. A refused replay keeps the gap's rejection, naming the refusal.
+ */
+export async function replayBooleanPairBaseline(
+  core: ProveHostCore,
+  state: RoundState,
+  gap: BooleanPairBaselineGap,
+): Promise<ResolveQueryDiffArmsResult> {
+  const family = 'query_differential'
+  const { record, trueEx, falseEx } = gap.controlReplay
+  const { trueHandle, baseHandle } = record
+  const replayed = await replayDifferentialArm(core, state, {
+    family,
+    steps: [
+      { src: trueEx, swap: { family, arm: 'baseline', trueHandle, baseHandle } },
+      { src: trueEx, swap: { family, arm: 'true_arm' } },
+      { src: falseEx, swap: { family, arm: 'false_arm' } },
+    ],
+  })
+  if (replayed.kind === 'refused')
+    return { ...gap, hint: `${gap.hint} (host control replay refused: ${replayed.refusal})` }
+  return resolveBooleanPairArms([record], replayed.arms, core.targetOrigin, core.onCounter)
+}

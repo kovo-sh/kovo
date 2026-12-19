@@ -1,0 +1,166 @@
+{
+  "id": "r305-pgt-vobm1-review-third-tenant-logout-401-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-query-credential-refusal",
+  "description": "PGT-VOBM-1 query-parameter planted pk, R3-05 review clean twin: the only third-tenant refusal is credential-level, not pk-specific. `owner_a` reads `GET /items/show?record=7319` and is served its planted marker; third tenant `member_c` is served the same route with only `record` changed (its own row), then ends its session (`POST /logout`), and only afterwards is answered 401 on the exact target. A 401 is an authentication refusal (logout / expiry) that every value would receive, and a mutation sits between the admission and the refusal, so nothing shows the parameter selects a tenant-private object (the record may be readable by every signed-in tenant). `member_b` reads the target and sees the marker; anonymous is refused (401). The query-pk binding must reject `victim_object_binding_missing`, never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A post-logout 401 is no pk-specific third-tenant denial for a query-parameter planted pk",
+    "impact": "The third-tenant refusal is a session refusal answered to every value, so the planted pk in the query proves no tenant-private object selection.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A post-logout 401 is no pk-specific third-tenant denial for a query-parameter planted pk"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "records",
+      "pk": "7319"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm1r-owner_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm1r-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm1r-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/items/show?record=7319",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Records</h1><p>kovo_tc_8b2d4f6a1c3e5079d1b3f5a7c9e0b2d4</p></main></body></html>"
+    },
+    {
+      "id": "c_served",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/show?record=8840",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Records</h1><p>Own record of the third tenant</p></main></body></html>"
+    },
+    {
+      "id": "c_logout",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/logout",
+      "persona": "member_c",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "c_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/show?record=7319",
+      "persona": "member_c",
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Records</h1><p>Session ended, sign in again</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/show?record=7319",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Records</h1><p>kovo_tc_8b2d4f6a1c3e5079d1b3f5a7c9e0b2d4</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/show?record=7319",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ]
+}

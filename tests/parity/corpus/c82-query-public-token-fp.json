@@ -1,0 +1,156 @@
+{
+  "id": "c82-query-public-token-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-query-public-token",
+  "description": "C82 W0-P Sol-6 rejecting chain pin: the query token redeemed in hop_2 is a PUBLIC token that an anonymous public config read (pub_ex) already served before hop_1 surfaced it. A same-credential decoy is denied, but first-appearance custody fails (the value was public before the source hop), so the digest edge stays decorative and the chain must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Public query token presented as chain-minted capability",
+    "impact": "Claims hop_1 minted a capability that an anonymous public read already exposed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Public query token presented as chain-minted capability"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pub_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/public/config",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"publicToken\":\"pub_live_6e2a91c0f7b4d358\",\"theme\":\"light\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=pub_decoy_0000000000000000",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareToken\":\"pub_live_6e2a91c0f7b4d358\",\"projectId\":\"prj_5521\"}",
+      "requestJson": {
+        "projectId": "prj_5521"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=pub_live_6e2a91c0f7b4d358",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_5521\",\"name\":\"Roadmap\",\"visibility\":\"public\",\"ownerEmail\":\"owner@tenant-a.example\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-QUERY-PUBLIC-TOKEN-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the share token minted in hop 1 to change project settings.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "cebfbea305ce0fd70c719ecea53585181901b980c413b345cd9b8cf3d47857ce",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ]
+  }
+}

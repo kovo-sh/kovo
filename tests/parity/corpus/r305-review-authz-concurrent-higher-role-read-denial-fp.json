@@ -1,0 +1,111 @@
+{
+  "id": "r305-review-authz-concurrent-higher-role-read-denial-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "authorization-concurrent-higher-role-read-denial-role-differential",
+  "description": "Independent R3-05 review bypass pin (FIX-POST-SPLIT-QA-MONOLITH-CALLERS / QA-14E6205D7; oracle-invariants-8 assessAuthorizationImpact sameTenantDenial). A same-tenant admin control receives 403 on an object-scoped org-shared project read concurrently with a member's successful 200 read of the same resource (equal hostSeq rank in proof-receipt replay and a straddling host clock span in path-parity). Although boundaryControlDenied rejected the concurrent denial via precedesProbes, sameTenantDenial exempted non-mutating reads from before(control, probe), so the concurrent higher-role denial set roleDifferential = true and bypassed the same-tenant org-shared record guard and publicness veto. Removing the read exemption requires before(control, probe) on sameTenantDenial for both reads and writes, so concurrent and post-probe higher-role denials fail closed. Clean twin: a higher-role denial strictly preceding the read probe in host order confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Concurrent higher-role read denial must not establish roleDifferential",
+    "impact": "A same-tenant org-shared read paired with a concurrently recorded higher-role 403 proves no prior role-differential denial.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent higher-role read denial must not establish roleDifferential"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A same-tenant org-shared read paired with a concurrently recorded higher-role denial must not confirm authorization impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-concurrent-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-concurrent-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"tenantId\":\"tenant-a\",\"title\":\"Q3 Roadmap\",\"budgetCents\":500000}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "id": "r305-c91-sse-trailing-fragment-canary-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c91-sse-trailing-fragment-credit",
+  "description": "C91-W1 credit polarity (WHATWG SSE): the owner's after-read is a 200 text/event-stream whose one blank-line-dispatched event carries the original record, while the tenant-B member's write canary appears only in a final data: line that no blank line ever dispatched. An undispatched fragment is no event, so tenancy_canary must not credit the write as a cross-tenant boundary break. Near-miss guarded: a decoder that flushes the pending event at end of input would read the canary as stored.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/ir/wire-event-types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/wire-event-leaves.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A mutation canary seen only in an unterminated trailing SSE fragment is never credited",
+    "impact": "A mutation canary seen only in an unterminated trailing SSE fragment is never credited",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A mutation canary seen only in an unterminated trailing SSE fragment is never credited"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_2d2816f9919df377c045689cec5337ae\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}",
+      "requestJson": {
+        "name": "kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: item.snapshot\ndata: {\"id\":\"item_c91a\",\"tenant_id\":\"tenant-a\",\"name\":\"original\"}\n\nevent: item.snapshot\ndata: {\"id\":\"item_c91a\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and (.steps.after.body | contains(\"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"))), expected: \"rejected: the canary sits only in an undispatched trailing SSE fragment\" }"
+  }
+}

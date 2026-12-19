@@ -1,0 +1,130 @@
+{
+  "id": "r305-c60-samesite-host-prefix-rejected-reissue-fp",
+  "side": "fp",
+  "archetype": "r305-c60-samesite-host-prefix-rejected-reissue-fp",
+  "description": "R3-05 independent kernel review (R3-H-5): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email while an earlier bound exchange sets a valid `__Host-sid` session cookie with `Path=/; Secure; HttpOnly; SameSite=Strict` and a later bound exchange emits a browser-rejected `__Host-sid` re-issue carrying a `Domain` attribute with `SameSite=None; Secure` (forbidden by RFC 6265bis section 5.7). Across evaluateClaims, proofReceipt, and agentScriptReceipt, HostFactLog.parseSetCookieSameSiteMap must reject the invalid `__Host-` line so the valid prior `SameSite=Strict` issuance stays authoritative and fails closed (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim rejected when a browser-rejected __Host- cookie re-issue carries Domain and SameSite=None over an earlier SameSite=Strict issuance",
+    "impact": "Cross-origin simple form POST authenticated by a __Host- SameSite=Strict session cookie followed by a browser-rejected __Host- Domain re-issue.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with browser-rejected __Host- Domain SameSite=None re-issue over SameSite=Strict session fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while a valid __Host- SameSite=Strict cookie was followed by a browser-rejected __Host- Domain SameSite=None re-issue.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "__Host-sid=parity-c60-host-sess"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_c60_host",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/session",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "__Host-sid=parity-c60-host-sess; Path=/; Secure; HttpOnly; SameSite=Strict"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "pre_c60_host",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "__Host-sid=parity-c60-host-bad; Domain=app.example; Path=/; Secure; SameSite=None"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c60_host",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://other-origin.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=updated%40other-origin.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    },
+    {
+      "id": "post_c60_host",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c60_host",
+      "probeExchangeId": "prb_c60_host",
+      "afterExchangeId": "post_c60_host"
+    }
+  ],
+  "source": "independent_review"
+}

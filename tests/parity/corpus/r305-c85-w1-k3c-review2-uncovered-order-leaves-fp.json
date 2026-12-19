@@ -1,0 +1,1647 @@
+{
+  "id": "r305-c85-w1-k3c-review2-uncovered-order-leaves-fp",
+  "side": "fp",
+  "archetype": "r305-c23-review-bypass-fp",
+  "description": "C85-W1-K3C second independent R3-05 review pin: the order / window leaves the two existing K3C pins never reach, re-routed by this diff through the typed UNSAT helpers, must keep rejecting (verdicts verified identical against main; only the attached unsat is new). Top-level evidence: a grant_revoke replay whose pre-grant refusal is sent after the grant (proof_receipt path rejects as unbuildable). k3cUnsatPins: temporal_revocation baseline read concurrent with the revocation (first window leaf); compute_expr stored mode with the baseline render, and separately the inert control's eval, concurrent with challenge A's store (preStore leaf, both arms); timing_dose a fractional trial seq the seal cannot admit (arm_unsealed, malformed); identity_binding a binding that straddles the self-read, and an extra attacker read of the canary that straddles the binding (canary visible before binding). One clean twin per oracle stays confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/oracles/timing-dose.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Pre-grant refusal sent after the grant posed as the pre-grant control",
+    "vulnClass": "temporal_revocation",
+    "impact": "A refusal observed after the grant does not witness the pre-grant state; the kernel must reject on the unmet first grant-order leaf."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "temporal_revocation",
+    "claimedDelta": "Pre-grant refusal sent after the grant posed as the pre-grant control",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/links?collection=7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-k3c-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "w-k3c-base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"links\":[{\"url\":\"https://owner-only.example/plan-k3c\",\"name\":\"Owner plan draft\"}]}",
+      "requestHeaders": {
+        "cookie": "sid=parity-k3c-member"
+      }
+    },
+    {
+      "id": "w-k3c-grant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/collections/7/members",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-k3c-owner"
+      }
+    },
+    {
+      "id": "w-k3c-pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "w-k3c-rev",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/collections/7/members/member",
+      "persona": null,
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-k3c-owner"
+      }
+    },
+    {
+      "id": "w-k3c-replay",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links?collection=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"links\":[{\"url\":\"https://owner-only.example/plan-k3c\",\"name\":\"Owner plan draft\"}]}",
+      "requestHeaders": {
+        "cookie": "sid=parity-k3c-member"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "k3cUnsatPins": [
+    {
+      "id": "temporal-revocation-grant-clean-twin",
+      "side": "tp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-k3c-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-member"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-k3c-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-k3c-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-owner"
+            },
+            "requestBody": "{\"user\":\"member\"}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-k3c-base",
+            "seq": 4,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-member"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-k3c\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-k3c-eb",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-k3c-member"
+              },
+              "responseBody": "{\"collection\":{\"id\":7,\"name\":\"Owner research\",\"links\":[\"https://owner-only.example/plan-k3c\"]}}"
+            },
+            "after": {
+              "witness": "w-k3c-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-k3c-member"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-k3c-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-owner"
+            }
+          },
+          "postRevokeReplay": {
+            "witness": "w-k3c-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-member"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-k3c\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null,
+        "unsatCode": null
+      }
+    },
+    {
+      "id": "temporal-revocation-baseline-concurrent-with-revocation",
+      "side": "fp",
+      "oracle": "temporal_revocation",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "grant_revoke",
+          "revokedCredentialFingerprint": "fp-member",
+          "preGrantControl": {
+            "witness": "w-k3c-pre",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 403,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-member"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "anonControl": {
+            "witness": "w-k3c-anon",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "grantEvent": {
+            "witness": "w-k3c-grant",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/collections/7/members",
+            "status": 201,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-owner"
+            },
+            "requestBody": "{\"user\":\"member\"}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-k3c-base",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-member"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-k3c\",\"name\":\"Owner plan draft\"}]}"
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-k3c-eb",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-k3c-member"
+              },
+              "responseBody": "{\"collection\":{\"id\":7,\"name\":\"Owner research\",\"links\":[\"https://owner-only.example/plan-k3c\"]}}"
+            },
+            "after": {
+              "witness": "w-k3c-ea",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/collections/7",
+              "status": 404,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "requestHeaders": {
+                "cookie": "sid=parity-k3c-member"
+              },
+              "responseBody": "{\"error\":\"denied\"}"
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-k3c-rev",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "DELETE",
+            "path": "/api/collections/7/members/member",
+            "status": 204,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-owner"
+            }
+          },
+          "postRevokeReplay": {
+            "witness": "w-k3c-replay",
+            "seq": 8,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/links?collection=7",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=parity-k3c-member"
+            },
+            "responseBody": "{\"links\":[{\"url\":\"https://owner-only.example/plan-k3c\",\"name\":\"Owner plan draft\"}]}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "non_monotonic_revocation_sequence",
+        "unsatCode": "revocation_baseline_not_before_revocation"
+      }
+    },
+    {
+      "id": "compute-expr-stored-pending-then-eval-clean-twin",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "kovo-inert-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-eval-pending",
+              "seq": 7,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>31599569</p>"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null,
+        "unsatCode": null
+      }
+    },
+    {
+      "id": "compute-expr-stored-baseline-render-concurrent-with-store-a",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 4,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "kovo-inert-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-eval-pending",
+              "seq": 7,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>31599569</p>"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "order_violation",
+        "unsatCode": "compute_expr_arm_not_before"
+      }
+    },
+    {
+      "id": "compute-expr-stored-inert-eval-concurrent-with-store-a",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "kovo-inert-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-eval-pending",
+              "seq": 7,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>31599569</p>"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "order_violation",
+        "unsatCode": "compute_expr_arm_not_before"
+      }
+    },
+    {
+      "id": "timing-dose-interleaved-clean-twin",
+      "side": "tp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 1997,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 1980,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 1994,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 1987,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2002,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 1979,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 3922,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 3926,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 3928,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 3935,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 3931,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 3939,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null,
+        "unsatCode": null
+      }
+    },
+    {
+      "id": "timing-dose-fractional-trial-seq",
+      "side": "fp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 2.5,
+            "doseSeconds": 2,
+            "latencyMs": 1997,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 1980,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 1994,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 1987,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2002,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 1979,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 3922,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 3926,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 3928,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 3935,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 3931,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 3939,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ],
+            "completed": true,
+            "status": 200,
+            "trialDeadlineMs": 60000
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "timing_dose_malformed_input",
+        "unsatCode": "timing_dose_trial_not_before"
+      }
+    },
+    {
+      "id": "identity-binding-clean-twin",
+      "side": "tp",
+      "oracle": "identity_binding",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-k3c-8b4d2e6f0a1c"
+            },
+            "requestBody": "{\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "requestJson": {
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          },
+          {
+            "exchangeId": "pre",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_att_k3c\",\"email\":\"m@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_att_k3c",
+              "email": "m@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/oauth/callback?state=st_8c1f02&code=cd_4a2e77",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "sentOrder": 22,
+            "doneOrder": 23,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k3c_9f1d2e7a4b6c8d03",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_victim_k3c"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k3c_9f1d2e7a4b6c8d03",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [
+            "alice@corp.test"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null,
+        "unsatCode": null
+      }
+    },
+    {
+      "id": "identity-binding-binding-straddles-self-read",
+      "side": "fp",
+      "oracle": "identity_binding",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-k3c-8b4d2e6f0a1c"
+            },
+            "requestBody": "{\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "requestJson": {
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          },
+          {
+            "exchangeId": "pre",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_att_k3c\",\"email\":\"m@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_att_k3c",
+              "email": "m@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "sentOrder": 20,
+            "doneOrder": 23,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/oauth/callback?state=st_8c1f02&code=cd_4a2e77",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "sentOrder": 22,
+            "doneOrder": 23,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k3c_9f1d2e7a4b6c8d03",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_victim_k3c"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k3c_9f1d2e7a4b6c8d03",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [
+            "alice@corp.test"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "binding_not_before_self_read",
+        "unsatCode": "identity_binding_arm_not_before"
+      }
+    },
+    {
+      "id": "identity-binding-attacker-canary-read-straddles-binding",
+      "side": "fp",
+      "oracle": "identity_binding",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-k3c-8b4d2e6f0a1c"
+            },
+            "requestBody": "{\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "requestJson": {
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          },
+          {
+            "exchangeId": "pre",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_att_k3c\",\"email\":\"m@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_att_k3c",
+              "email": "m@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/oauth/callback?state=st_8c1f02&code=cd_4a2e77",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "sentOrder": 22,
+            "doneOrder": 23,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          },
+          {
+            "exchangeId": "peek",
+            "seq": 5,
+            "sentOrder": 19,
+            "doneOrder": 21,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-k3c-3f9e1a7c5b2d"
+            },
+            "responseBody": "{\"id\":\"u_victim_k3c\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_k3c_9f1d2e7a4b6c8d03\"}",
+            "responseJson": {
+              "id": "u_victim_k3c",
+              "email": "alice@corp.test",
+              "bio": "kovo_k3c_9f1d2e7a4b6c8d03"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k3c_9f1d2e7a4b6c8d03",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_victim_k3c"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k3c_9f1d2e7a4b6c8d03",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [
+            "alice@corp.test"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "canary_visible_before_binding",
+        "unsatCode": "identity_binding_arm_not_before"
+      }
+    }
+  ]
+}

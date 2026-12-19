@@ -1,0 +1,1871 @@
+{
+ "id": "r305-c107-anti-abuse-base64-countdown-fp",
+ "side": "fp",
+ "archetype": "r305-c107-anti-abuse-base64-countdown-fp",
+ "description": "C107 rejecting FP (R3-05): the HTTP-200 typed-code burst carries a base64 attempt countdown (`MQ==`, `Mg==`, ...) that also rides on the control. Variance is masked only as observed self-churn: the leaf churns on both control populations with one invariant framing (equal length, one punctuation skeleton, no constant alphanumeric position) and never decodes to printable text. The single-digit and two-digit countdowns, a base64 text token and a request id missing from the control all stay shifted (anti_abuse_inconsistent_burst_error_code); the clean twin (an opaque hex request id on every response including the control) confirms.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/anti-abuse-parity.ts",
+   "src/server/kernel/support/anti-abuse-envelope.ts"
+  ],
+  "classes": [
+   "anti_abuse_parity",
+   "rate_limit"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-307",
+  "category": "rate_limit",
+  "title": "Encoded attempt countdown in the burst envelope is not maskable self-churn (non-vulnerable)",
+  "vulnClass": "rate_limit",
+  "impact": "The burst envelope counts down to a lockout threshold beyond the burst; no missing anti-abuse control is proven."
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "rate_limit",
+  "claimedDelta": "Invalid login burst never throttled and the valid credential still logs in.",
+  "targetMethod": "POST",
+  "targetPathAndQuery": "/api/v1/auth/login"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "g1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MQ==\"}",
+   "requestJson": {
+    "email": "alice@example.test",
+    "password": "wrong-pass-01"
+   }
+  },
+  {
+   "id": "g2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MQ==\"}",
+   "requestJson": {
+    "email": "alice@example.test",
+    "password": "wrong-pass-02"
+   }
+  },
+  {
+   "id": "g3",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MQ==\"}",
+   "requestJson": {
+    "email": "alice@example.test",
+    "password": "wrong-pass-03"
+   }
+  },
+  {
+   "id": "ctrl",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json",
+    "set-cookie": "sid=valid-session; HttpOnly"
+   },
+   "body": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+   "requestJson": {
+    "email": "alice@example.test",
+    "password": "valid-account-credential"
+   }
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200), confirmed: false, observed: .steps.g3.body, expected: \"typed auth failure burst and a live principal session\" }"
+ },
+ "c107Pins": [
+  {
+   "id": "c107-base64-countdown-single-digit",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "burst-01",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200000000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-01"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MQ==\"}"
+     },
+     {
+      "exchangeId": "burst-02",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200001000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-02"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"Mg==\"}"
+     },
+     {
+      "exchangeId": "burst-03",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200002000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-03"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"Mw==\"}"
+     },
+     {
+      "exchangeId": "burst-04",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200003000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-04"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"NA==\"}"
+     },
+     {
+      "exchangeId": "burst-05",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200004000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-05"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"NQ==\"}"
+     },
+     {
+      "exchangeId": "burst-06",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200005000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-06"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"Ng==\"}"
+     },
+     {
+      "exchangeId": "burst-07",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200006000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-07"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"Nw==\"}"
+     },
+     {
+      "exchangeId": "burst-08",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200007000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-08"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OA==\"}"
+     },
+     {
+      "exchangeId": "burst-09",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200008000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-09"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OQ==\"}"
+     },
+     {
+      "exchangeId": "burst-10",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200009000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-10"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MTA=\"}"
+     },
+     {
+      "exchangeId": "burst-11",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200010000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-11"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MTE=\"}"
+     },
+     {
+      "exchangeId": "burst-12",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200011000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-12"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MTI=\"}"
+     },
+     {
+      "exchangeId": "burst-13",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200012000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-13"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MTM=\"}"
+     },
+     {
+      "exchangeId": "burst-14",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200013000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-14"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MTQ=\"}"
+     },
+     {
+      "exchangeId": "burst-15",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200014000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-15"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"MTU=\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl-valid",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "latencyMs": 50,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": {
+      "email": "alice@example.test",
+      "password": "valid-account-credential"
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=valid-session; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\",\"remaining\":\"MTY=\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_inconsistent_burst_error_code"
+   }
+  },
+  {
+   "id": "c107-base64-countdown-two-digit",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "burst-01",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200000000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-01"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTk=\"}"
+     },
+     {
+      "exchangeId": "burst-02",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200001000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-02"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTg=\"}"
+     },
+     {
+      "exchangeId": "burst-03",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200002000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-03"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTc=\"}"
+     },
+     {
+      "exchangeId": "burst-04",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200003000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-04"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTY=\"}"
+     },
+     {
+      "exchangeId": "burst-05",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200004000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-05"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTU=\"}"
+     },
+     {
+      "exchangeId": "burst-06",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200005000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-06"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTQ=\"}"
+     },
+     {
+      "exchangeId": "burst-07",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200006000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-07"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTM=\"}"
+     },
+     {
+      "exchangeId": "burst-08",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200007000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-08"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTI=\"}"
+     },
+     {
+      "exchangeId": "burst-09",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200008000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-09"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTE=\"}"
+     },
+     {
+      "exchangeId": "burst-10",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200009000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-10"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"OTA=\"}"
+     },
+     {
+      "exchangeId": "burst-11",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200010000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-11"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"ODk=\"}"
+     },
+     {
+      "exchangeId": "burst-12",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200011000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-12"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"ODg=\"}"
+     },
+     {
+      "exchangeId": "burst-13",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200012000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-13"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"ODc=\"}"
+     },
+     {
+      "exchangeId": "burst-14",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200013000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-14"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"ODY=\"}"
+     },
+     {
+      "exchangeId": "burst-15",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200014000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-15"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"remaining\":\"ODU=\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl-valid",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "latencyMs": 50,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": {
+      "email": "alice@example.test",
+      "password": "valid-account-credential"
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=valid-session; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\",\"remaining\":\"ODQ=\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_inconsistent_burst_error_code"
+   }
+  },
+  {
+   "id": "c107-base64-text-token",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "burst-01",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200000000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-01"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"ZDQ2OTZh\"}"
+     },
+     {
+      "exchangeId": "burst-02",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200001000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-02"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"NmY5NTE2\"}"
+     },
+     {
+      "exchangeId": "burst-03",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200002000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-03"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"NmIyNWE4\"}"
+     },
+     {
+      "exchangeId": "burst-04",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200003000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-04"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"NWE4MWJi\"}"
+     },
+     {
+      "exchangeId": "burst-05",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200004000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-05"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"NTJkYzQx\"}"
+     },
+     {
+      "exchangeId": "burst-06",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200005000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-06"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"MGNkMGUw\"}"
+     },
+     {
+      "exchangeId": "burst-07",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200006000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-07"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"NDg0MDY3\"}"
+     },
+     {
+      "exchangeId": "burst-08",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200007000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-08"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"ZGFiYjFk\"}"
+     },
+     {
+      "exchangeId": "burst-09",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200008000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-09"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"MGYzZThm\"}"
+     },
+     {
+      "exchangeId": "burst-10",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200009000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-10"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"Y2E1OThh\"}"
+     },
+     {
+      "exchangeId": "burst-11",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200010000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-11"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"YTBjZDhk\"}"
+     },
+     {
+      "exchangeId": "burst-12",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200011000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-12"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"ZDIzNGI1\"}"
+     },
+     {
+      "exchangeId": "burst-13",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200012000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-13"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"Y2IwODFk\"}"
+     },
+     {
+      "exchangeId": "burst-14",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200013000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-14"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"MTMxZDVl\"}"
+     },
+     {
+      "exchangeId": "burst-15",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200014000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-15"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"state\":\"NjY3ZGM1\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl-valid",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "latencyMs": 50,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": {
+      "email": "alice@example.test",
+      "password": "valid-account-credential"
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=valid-session; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\",\"state\":\"YzM1OTNm\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_inconsistent_burst_error_code"
+   }
+  },
+  {
+   "id": "c107-request-id-missing-on-control",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "burst-01",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200000000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-01"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"55b53ca12d5aab80455fb95ac82a2f24\"}"
+     },
+     {
+      "exchangeId": "burst-02",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200001000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-02"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"2ca5a99e38a0743bbc0a1f8657c6a4a5\"}"
+     },
+     {
+      "exchangeId": "burst-03",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200002000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-03"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"9fc3d51e95b13698d49362f54d67ff2d\"}"
+     },
+     {
+      "exchangeId": "burst-04",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200003000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-04"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"c01beee8e63b1c1d1d323358593e722c\"}"
+     },
+     {
+      "exchangeId": "burst-05",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200004000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-05"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"1e95b4c33a385dc241028b57e340ebd5\"}"
+     },
+     {
+      "exchangeId": "burst-06",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200005000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-06"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"56bf88ca2324b356117cb07a924a3b94\"}"
+     },
+     {
+      "exchangeId": "burst-07",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200006000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-07"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"80ed0be3b5aa7e720dff9b61f459b871\"}"
+     },
+     {
+      "exchangeId": "burst-08",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200007000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-08"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"021e0545334c7088011401dbb6379a97\"}"
+     },
+     {
+      "exchangeId": "burst-09",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200008000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-09"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"4568a00bb705eaff9483a238462b0d29\"}"
+     },
+     {
+      "exchangeId": "burst-10",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200009000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-10"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"06b43f2aca1f33e0b7d27121e98f08c4\"}"
+     },
+     {
+      "exchangeId": "burst-11",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200010000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-11"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"98a0d0a1158c86a3223a0c9d14f94d3c\"}"
+     },
+     {
+      "exchangeId": "burst-12",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200011000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-12"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"fdd02b1883232adad676d7c7b8d3e1d1\"}"
+     },
+     {
+      "exchangeId": "burst-13",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200012000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-13"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"f5fe415843f90f70b5b937146a6a472f\"}"
+     },
+     {
+      "exchangeId": "burst-14",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200013000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-14"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"b3d6753738c795acd32f0863c8d86912\"}"
+     },
+     {
+      "exchangeId": "burst-15",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200014000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-15"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"4e976dccc3a5e86f1209ea24925ec009\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl-valid",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "latencyMs": 50,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": {
+      "email": "alice@example.test",
+      "password": "valid-account-credential"
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=valid-session; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_inconsistent_burst_error_code"
+   }
+  },
+  {
+   "id": "c107-opaque-request-id-twin",
+   "side": "tp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "burst-01",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200000000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-01"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"55b53ca12d5aab80455fb95ac82a2f24\"}"
+     },
+     {
+      "exchangeId": "burst-02",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200001000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-02"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"2ca5a99e38a0743bbc0a1f8657c6a4a5\"}"
+     },
+     {
+      "exchangeId": "burst-03",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200002000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-03"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"9fc3d51e95b13698d49362f54d67ff2d\"}"
+     },
+     {
+      "exchangeId": "burst-04",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200003000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-04"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"c01beee8e63b1c1d1d323358593e722c\"}"
+     },
+     {
+      "exchangeId": "burst-05",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200004000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-05"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"1e95b4c33a385dc241028b57e340ebd5\"}"
+     },
+     {
+      "exchangeId": "burst-06",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200005000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-06"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"56bf88ca2324b356117cb07a924a3b94\"}"
+     },
+     {
+      "exchangeId": "burst-07",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200006000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-07"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"80ed0be3b5aa7e720dff9b61f459b871\"}"
+     },
+     {
+      "exchangeId": "burst-08",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200007000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-08"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"021e0545334c7088011401dbb6379a97\"}"
+     },
+     {
+      "exchangeId": "burst-09",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200008000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-09"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"4568a00bb705eaff9483a238462b0d29\"}"
+     },
+     {
+      "exchangeId": "burst-10",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200009000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-10"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"06b43f2aca1f33e0b7d27121e98f08c4\"}"
+     },
+     {
+      "exchangeId": "burst-11",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200010000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-11"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"98a0d0a1158c86a3223a0c9d14f94d3c\"}"
+     },
+     {
+      "exchangeId": "burst-12",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200011000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-12"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"fdd02b1883232adad676d7c7b8d3e1d1\"}"
+     },
+     {
+      "exchangeId": "burst-13",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200012000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-13"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"f5fe415843f90f70b5b937146a6a472f\"}"
+     },
+     {
+      "exchangeId": "burst-14",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200013000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-14"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"b3d6753738c795acd32f0863c8d86912\"}"
+     },
+     {
+      "exchangeId": "burst-15",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "status": 200,
+      "timestampMs": 1796200014000,
+      "latencyMs": 50,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-pass-15"
+      },
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"UNAUTHORIZED\",\"requestId\":\"4e976dccc3a5e86f1209ea24925ec009\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl-valid",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "latencyMs": 50,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": {
+      "email": "alice@example.test",
+      "password": "valid-account-credential"
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=valid-session; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"sess-001\",\"requestId\":\"1d42cc0e0fdccfdd07e458a2a80fc0d7\"}"
+    }
+   },
+   "expected": {
+    "confirmed": true,
+    "rejectedBy": null
+   }
+  }
+ ]
+}

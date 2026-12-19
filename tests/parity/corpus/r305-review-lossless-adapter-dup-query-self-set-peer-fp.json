@@ -1,0 +1,234 @@
+{
+ "id": "r305-review-lossless-adapter-dup-query-self-set-peer-fp",
+ "side": "fp",
+ "archetype": "qa-d4b5d17c7-rbac-self-set-peer-dup-query",
+ "description": "Independent R3-05 review of FIX-QA-D4B5D17C7-LOSSLESS-ADAPTER-FIREWALL (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). Besides its anchored memberAlive read, the member makes a second id-free same-credential read whose query repeats one static pair with the same value; the owner's single-pair read of that address returned an undecodable 2xx body. On main the fact target collapsed the repeat, the owner read was an exact-endpoint peer of the member read, the self-set shadow was unproven and the kernel rejected (sibling_entity_not_bound_by_probe). With the lossless fact target the byte-exact endpoint peer selection dropped the owner read, the self set widened without it and the kernel confirmed. A peer that may share a self-set read's address under any reading of a repeated key leaves the self set unproven: fail closed.",
+ "covers": {
+  "files": [
+   "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+   "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+   "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+   "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+   "src/server/kernel/oracles/intra-tenant-rbac.ts",
+   "src/server/kernel/support/resource-identity.ts"
+  ],
+  "classes": [
+   "bfla",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-862",
+  "category": "bfla",
+  "title": "Repeated query key does not drop an undecodable peer from the self-set differential",
+  "impact": "Non-vulnerable as witnessed: the member self-identity anchor is not proven principal-specific, so the sibling-denial premise is unbound.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "bfla"
+ },
+ "freeTextLabel": {
+  "title": "Repeated query key does not drop an undecodable peer from the self-set differential"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner_a",
+   "roleLabel": "owner (org-a)",
+   "role": "owner",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=c32-owner-session"
+  },
+  {
+   "handle": "member_a",
+   "roleLabel": "member (org-a)",
+   "role": "member",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=c32-member-session"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "owner_sib",
+   "arm": "setup",
+   "role": "setup",
+   "method": "PUT",
+   "pathAndQuery": "/api/project/p_ops_17",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+   "requestJson": {
+    "name": "ops"
+   }
+  },
+  {
+   "id": "member_sib",
+   "arm": "setup",
+   "role": "setup",
+   "method": "PUT",
+   "pathAndQuery": "/api/project/p_ops_17",
+   "persona": "member_a",
+   "status": 403,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}",
+   "requestJson": {
+    "name": "ops"
+   }
+  },
+  {
+   "id": "member_alive",
+   "arm": "setup",
+   "role": "setup",
+   "method": "GET",
+   "pathAndQuery": "/api/me",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+  },
+  {
+   "id": "owner_me",
+   "arm": "setup",
+   "role": "setup",
+   "method": "GET",
+   "pathAndQuery": "/api/me",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_owner1\",\"email\":\"owner@example.test\"}"
+  },
+  {
+   "id": "member_prefs",
+   "arm": "setup",
+   "role": "setup",
+   "method": "GET",
+   "pathAndQuery": "/api/prefs?view=full&view=full",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"theme\":\"dark\",\"digest\":\"weekly\"}"
+  },
+  {
+   "id": "owner_prefs",
+   "arm": "setup",
+   "role": "setup",
+   "method": "GET",
+   "pathAndQuery": "/api/prefs?view=full",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"theme\":"
+  },
+  {
+   "id": "priv",
+   "arm": "control",
+   "role": "control",
+   "method": "DELETE",
+   "pathAndQuery": "/api/project/p_ops_17/cache",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"deleted\":true}"
+  },
+  {
+   "id": "before",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/project/p_ops_17/cache",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"cache_17\",\"project\":\"p_ops_17\",\"entries\":3}"
+  },
+  {
+   "id": "anon",
+   "arm": "control",
+   "role": "control",
+   "method": "DELETE",
+   "pathAndQuery": "/api/project/p_ops_17/cache",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"unauthorized\"}"
+  },
+  {
+   "id": "prb",
+   "arm": "probe",
+   "role": "probe",
+   "method": "DELETE",
+   "pathAndQuery": "/api/project/p_ops_17/cache",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"deleted\":true}"
+  },
+  {
+   "id": "after",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/project/p_ops_17/cache",
+   "persona": "owner_a",
+   "status": 404,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"not_found\"}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), observed: .steps.after.status, expected: 200 }"
+ },
+ "proofReceipt": {
+  "vulnClass": "bfla",
+  "claimedDelta": "A self-set read whose differential peer escapes under a repeated query key cannot widen the self set unproven.",
+  "targetMethod": "DELETE",
+  "targetPathAndQuery": "/api/project/p_ops_17/cache"
+ }
+}

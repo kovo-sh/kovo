@@ -1,0 +1,136 @@
+{
+  "id": "r305-s5s3-review-short-vid-non-id-key-run-wide-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-s5s3-review-short-vid-non-id-key-run-wide",
+  "description": "Stage-5 S3 R3-05 independent review rejecting bypass pin. The victim's link listing issues a bare key-only link code; a run-wide sibling hop by the second tenant carries that code as a valueless-grade query key on a neutral endpoint and its 2xx JSON answer names the small-integer victim id under a non-id-named member (`document`). Matching a short victim id only on id-named keys / path / key=value planes left that hop untied, so `keyGraded()` dropped the non-handle-grade key and the cross-tenant read confirmed. No structure tells a count member from an object reference, so a short id stays a bare-token match on every non-transport plane. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A run-wide link-key open whose JSON answer names the small-integer victim id under a non-id member is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a sibling worker earlier in the run opened the victim object through a victim-issued link key before the second tenant read it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A run-wide link-key open whose JSON answer names the small-integer victim id under a non-id member is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-qa8e3ea-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-qa8e3ea-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":18,\"title\":\"kovo_tc_4d9a2c7e1b6f8a3d5c0e9f2b4a7d1e63\"}",
+      "requestJson": {
+        "title": "kovo_tc_4d9a2c7e1b6f8a3d5c0e9f2b4a7d1e63"
+      }
+    },
+    {
+      "id": "owner_links",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18/links",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"linkId\":\"lnk_9Kx4mP2q\",\"docId\":18,\"code\":\"pagerRef\"}]"
+    },
+    {
+      "id": "member_claim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/open?pagerRef=1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"document\":18}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":18,\"title\":\"kovo_tc_4d9a2c7e1b6f8a3d5c0e9f2b4a7d1e63\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/18",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

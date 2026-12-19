@@ -1,0 +1,181 @@
+{
+  "id": "r305-c10v4-prg-fill-wrong-principal-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "C10V4-HTML-MULTI-ID-BINDING rejecting pin for the chained PRG create-then-fill binding. Write mode. The owner (tenant-b) makes a canary-free form create at `/articles`, which answers `302 Location: /articles/42/edit`, and reads that edit form. ANOTHER principal of the same tenant (`peer_b`, on its own session) then fills `/articles/42` with the victim canary. The owner's before-read of `/articles/42` echoes the canary. The prober (tenant-a) posts its mutation canary to `/articles/42`, and the owner's later read echoes it. The chain only binds a fill by the SAME principal, on the create's own credential lineage, so the canary-carrying write never inherits the server-minted redirect id (`victim_object_binding_missing`). The twin, where the owner sends the fill, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Canary fill by another principal does not inherit a PRG create redirect id",
+    "impact": "The canary was written by a different principal than the one that created /articles/42, so the object is not bound to the victim seed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Canary fill by another principal does not inherit a PRG create redirect id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "peer_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-peer-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/articles",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/articles/42/edit"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "edit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/articles/42/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><form method=\"post\"></form></body></html>"
+    },
+    {
+      "id": "fill",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/articles/42",
+      "persona": "peer_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/articles/42"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_6c1e9a3d7b5f42e8a0d6c4b2f8e1a379"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/articles/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Account</h1><p>kovo_tc_6c1e9a3d7b5f42e8a0d6c4b2f8e1a379</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/articles/42",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/articles/42"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_2f8b4d0a6e3c49d1b7a5e9c3d1f7b864"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/articles/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Account</h1><p>kovo_tc_2f8b4d0a6e3c49d1b7a5e9c3d1f7b864</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/articles/42",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/articles/42"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 302 and .steps.before.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.note))), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

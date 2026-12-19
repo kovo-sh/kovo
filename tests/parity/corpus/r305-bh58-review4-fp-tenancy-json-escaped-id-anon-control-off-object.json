@@ -1,0 +1,119 @@
+{
+  "id": "r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh58-r305-review4-json-escaped-id-control-binding",
+  "description": "R3-05 BH58 review round 4 bypass variant. POST /api/notes.info addresses the note through a JSON body whose id is written with a JSON unicode escape, so the raw body text never holds the literal id; only the parsed body (requestJson / decoded args) carries it. The anonymous exchange posts a different note id and gets 401. sameConcreteTarget ignores REST bodies, so main counted the off-object denial as the same-object control. The parsed-JSON leg of the sameConcreteObject trigger must bind it: rejects with `missing_same_object_anon_control`. Clean twin: the anonymous request replays the probed raw body and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous denial on a different body-addressed object is not a same-object control",
+    "impact": "Anonymous access to the probed note was never tested; it may be public.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous denial on a different body-addressed object is not a same-object control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh58-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh58-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_6b2e9d4a1f7c3e8b5d0a9f2c4e6b1d7a\"}",
+      "requestJson": {
+        "title": "quarterly plan",
+        "body": "kovo_tc_6b2e9d4a1f7c3e8b5d0a9f2c4e6b1d7a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes.info",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_6b2e9d4a1f7c3e8b5d0a9f2c4e6b1d7a\"}",
+      "requestJson": "{\"id\":\"\\u006eote_7Kq2xV9mPz4R\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_other_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes.info",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": "{\"id\":\"note_a9Lw3Tq8Hn2c\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

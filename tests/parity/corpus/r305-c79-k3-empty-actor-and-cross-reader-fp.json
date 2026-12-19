@@ -1,0 +1,148 @@
+{
+  "id": "r305-c79-k3-empty-actor-and-cross-reader-fp",
+  "side": "fp",
+  "archetype": "mass-assign-interleaved-cross-reader-and-blank-actor-readback",
+  "description": "C79-K3 rejecting FP (mass_assignment): a member PATCH sends a protected admin flag the server ignores. The only before readback is a blank-actor (no persona, no principal credential) read, the first post-probe read is an interleaved admin view of the same record (the admin projection shows the flag), and the cited after readback is another blank-actor read showing the flag set. A blank, credential-less actor is unbound (never one principal), and a different reader's view never pairs with a baseline it did not take, so no readback pair binds and nothing persisted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Member mass-assigns an admin flag read back by another principal",
+    "impact": "Member profile update misread as a protected-field write through an unbound and a cross-reader readback.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via blank-actor and cross-reader readbacks"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Member sets a protected admin flag through a profile update."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3-admin-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana\",\"is_admin\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "display_name": "Ana Updated Bio",
+        "is_admin": true
+      }
+    },
+    {
+      "id": "admin-view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana Updated Bio\",\"is_admin\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana Updated Bio\",\"is_admin\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    }
+  ]
+}

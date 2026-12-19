@@ -1,0 +1,180 @@
+/**
+ * C105 W0 RBAC pre-probe witness armer (`layer: verify`; selection + two host-brokered reads, the untouched kernel
+ * re-derives every invariant from the transcript it is later handed).
+ *
+ * {@link ensurePreProbeRoleWitness} brokers the pre-probe denial witness `W` of the ONE kernel-bindable read shape,
+ * `same_handler_read_framing` (`intra-tenant-rbac-read-premise.ts`): an outranking same-tenant owner's 2xx and the probe
+ * principal's denial on the probe's own handler + object in a framing the probe strictly extends. `W` is the probe's
+ * exact base path with its query dropped (one structural candidate, never a wordlist or a search over owner 2xx
+ * routes), sent owner first, then member, on the brokered alive-read seam (no redirects, no auto re-auth, inside the
+ * held `EXCLUSIVE_PROVE` window, one registered budget per read).
+ *
+ * The C68-W2-K2 `parent_entity_read_gate` shape (strict parent entity `E`) is RETIRED in the kernel (R3-05 clean-twin
+ * FP_P0: its validator always ends `parent_read_gate_unproven_child_guard`), so it is never brokered here.
+ *
+ * Fail-closed scope: GET probes only; a cookie-mutating GET (the probe's or the owner arm's response sets a cookie) is
+ * never armed further; a target already witnessed in the ledger, or already attempted this run (keyed on the run's
+ * bound send port), sends nothing. The brokered pair arms the agent's NEXT proof round only: this never re-resolves or
+ * re-runs a proof (zero automatic re-proof loops).
+ */
+import { headerCI } from '../../../../core/http/header-read.ts'
+import type {
+  DynamicPremiseUnresolvedReason,
+  LiveDynamicDenialWitness,
+} from '../../../inline/live-dynamic-role-premises.ts'
+import type { RbacMemberAlivePort } from '../../prove-rbac-cutover-wiring.ts'
+import { sendWithinBudget } from '../../prove-rbac-witness-plumbing.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
+
+const BROKERED = 'coding_prove.auto_armer.rbac_witness_brokered'
+const NOT_ARMED = 'coding_prove.auto_armer.rbac_witness'
+
+type NotArmedReason =
+  | 'premise_resolved'
+  | 'not_read_framing_gap'
+  | 'probe_not_get'
+  | 'cookie_mutating_read'
+  | 'no_framing_extension'
+  | 'already_witnessed'
+  | 'already_attempted'
+  | 'no_outranking_owner'
+  | 'seam_unavailable'
+  | 'invalid_budget'
+
+type RbacWitnessArmOutcome =
+  | {
+      readonly kind: 'brokered'
+      readonly shape: 'same_handler_read_framing'
+      readonly ownerExchangeId: string
+      readonly memberExchangeId: string
+      readonly memberStatus: number
+    }
+  | { readonly kind: 'not_armed'; readonly reason: NotArmedReason }
+  | { readonly kind: 'owner_not_served'; readonly status: number }
+  | { readonly kind: 'owner_cookie_mutating'; readonly ownerExchangeId: string }
+  | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
+
+/** The resolver gaps a brokered same-handler denial can close (no witness at all, or none on the probe's handler). */
+function isReadFramingGap(reason: DynamicPremiseUnresolvedReason): boolean {
+  return reason === 'no_denial_witnesses' || reason === 'read_premise_no_same_handler_denial'
+}
+
+/** Run-scoped attempt keys, owned by the run's bound send port (released with it). */
+const attemptsByPort = new WeakMap<object, Set<string>>()
+
+const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
+function normOrigin(s: string): string {
+  const n = norm(s)
+  let end = n.length
+  while (end > 0 && n.charCodeAt(end - 1) === 0x2f) end--
+  return n.slice(0, end)
+}
+
+function setsCookie(ex: {
+  readonly responseHeaders?: Readonly<Record<string, string>> | undefined
+  readonly setCookies?: readonly string[] | undefined
+}): boolean {
+  return headerCI(ex.responseHeaders, 'set-cookie') !== '' || (ex.setCookies?.length ?? 0) > 0
+}
+
+/** `W`: the probe's base path when its framing carries >= 1 query pair, else `null` (nothing to strictly extend). */
+function framingWitnessTarget(pathAndQuery: string): string | null {
+  const wire = pathAndQuery.split('#', 1)[0] ?? ''
+  const at = wire.indexOf('?')
+  if (at < 0 || [...new URLSearchParams(wire.slice(at + 1))].length === 0) return null
+  const base = wire.slice(0, at)
+  return base.startsWith('/') ? base : null
+}
+
+function outcomeCounter(o: RbacWitnessArmOutcome): string {
+  switch (o.kind) {
+    case 'brokered':
+      return BROKERED
+    case 'not_armed':
+      return `${NOT_ARMED}.${o.reason}`
+    default:
+      return `${NOT_ARMED}.${o.kind}`
+  }
+}
+
+/**
+ * Broker the probe's `same_handler_read_framing` denial witness (owner read, then member read of `W`) when the resolver
+ * names that witness missing; every outcome is counted (`coding_prove.auto_armer.rbac_witness_brokered` when sent).
+ */
+export async function ensurePreProbeRoleWitness(input: {
+  readonly probe: Pick<
+    RecordedProveExchange,
+    'origin' | 'method' | 'pathAndQuery' | 'actorPersona' | 'responseHeaders'
+  >
+  readonly unresolved: DynamicPremiseUnresolvedReason | null
+  /** The ledger witnesses of the probe's origin + tenant. */
+  readonly witnesses: readonly LiveDynamicDenialWitness[]
+  /** An outranking same-tenant persona of the probe principal, else `null`. */
+  readonly ownerCredKey: string | null
+  readonly port: RbacMemberAlivePort
+  readonly onCounter: (name: string) => void
+}): Promise<RbacWitnessArmOutcome> {
+  const out = await arm(input)
+  input.onCounter(outcomeCounter(out))
+  return out
+}
+
+async function arm(
+  input: Parameters<typeof ensurePreProbeRoleWitness>[0],
+): Promise<RbacWitnessArmOutcome> {
+  const { probe, port } = input
+  const notArmed = (reason: NotArmedReason) => ({ kind: 'not_armed', reason }) as const
+  if (input.unresolved === null) return notArmed('premise_resolved')
+  if (!isReadFramingGap(input.unresolved)) return notArmed('not_read_framing_gap')
+  if (probe.method.trim().toUpperCase() !== 'GET') return notArmed('probe_not_get')
+  if (setsCookie(probe)) return notArmed('cookie_mutating_read')
+  const target = framingWitnessTarget(probe.pathAndQuery)
+  if (target === null) return notArmed('no_framing_extension')
+  const member = probe.actorPersona
+  const origin = normOrigin(probe.origin)
+  const witnessed = input.witnesses.some(
+    w =>
+      w.kind === 'operation_denial' &&
+      normOrigin(w.origin) === origin &&
+      w.method.trim().toUpperCase() === 'GET' &&
+      w.pathAndQuery === target &&
+      norm(w.memberExchange.persona) === norm(member),
+  )
+  if (witnessed) return notArmed('already_witnessed')
+  const owner = input.ownerCredKey
+  if (owner === null || norm(owner) === norm(member)) return notArmed('no_outranking_owner')
+  if (port.kind !== 'bound') return notArmed('seam_unavailable')
+  const timeoutMs = port.budgetMs()
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return notArmed('invalid_budget')
+  const attempts = attemptsByPort.get(port) ?? new Set<string>()
+  attemptsByPort.set(port, attempts)
+  const key = JSON.stringify([origin, target, norm(member), norm(owner)])
+  if (attempts.has(key)) return notArmed('already_attempted')
+  attempts.add(key)
+  const read = (credKey: string) =>
+    sendWithinBudget(port.send, {
+      origin: probe.origin,
+      method: 'GET',
+      pathAndQuery: target,
+      credKey,
+      disableAutoReauth: true,
+      followRedirects: false,
+      quiesceMode: 'EXCLUSIVE_PROVE',
+      timeoutMs,
+      completion: [],
+    })
+  const ownerRead = await read(owner)
+  if (ownerRead.kind === 'budget_exhausted') return ownerRead
+  const o = ownerRead.exchange
+  if (o.status < 200 || o.status >= 300) return { kind: 'owner_not_served', status: o.status }
+  if (setsCookie(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
+  const memberRead = await read(member)
+  if (memberRead.kind === 'budget_exhausted') return memberRead
+  return {
+    kind: 'brokered',
+    shape: 'same_handler_read_framing',
+    ownerExchangeId: o.exchangeId,
+    memberExchangeId: memberRead.exchange.exchangeId,
+    memberStatus: memberRead.exchange.status,
+  }
+}

@@ -1,0 +1,570 @@
+// Shared cross-bot subsystem lock + ticket coalescer (Generalized Guard D). Zero-dependency ESM: node strips the
+// types, so `.mjs` callers import it directly.
+//
+// Layout under `lockDir` (default `<state root>/subsystem-locks`, i.e. `$HOME/.config/kovo/subsystem-locks`;
+// `KOVO_SUBSYSTEM_LOCK_DIR` overrides):
+//   k-<sha(key)>/holder.json          { key, owner, botKind, pid, acquiredAt }
+//   k-<sha(key)>/t-<sha(ticket)>.json { ticketId, files, acquiredAt, expiresAt|null }
+// A key directory is born complete (populated temp dir + atomic rename) and dies by an atomic rename to a tombstone, so
+// readers never observe a half-written holder. The same owner+pid re-enters a held key with another ticket file (a
+// bot's own concurrent tickets never block each other); any other owner conflicts. A holder whose pid is dead, or whose
+// every ticket has expired (caller-chosen TTL; null = PID liveness only), is stale and reclaimed by whoever sees it.
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, posix } from 'node:path'
+import { resolveKovoStateDir } from './kovo-state-dir.mts'
+
+type Env = Record<string, string | undefined>
+
+export interface SubsystemLockPaths {
+  readonly lockDir: string
+  readonly queuePath: string
+}
+
+interface HolderRecord {
+  readonly key: string
+  readonly owner: string
+  readonly botKind: string
+  readonly pid: number
+  readonly acquiredAt: string
+}
+
+export interface SubsystemLockHolder extends HolderRecord {
+  /** Live (unexpired) ticket ids sharing this holder's key. */
+  readonly tickets: readonly string[]
+}
+
+interface TicketRecord {
+  readonly ticketId: string
+  readonly files: readonly string[]
+  readonly acquiredAt: string
+  readonly expiresAt: number | null
+}
+
+export type SubsystemLockResult =
+  | { readonly ok: true; readonly keys: readonly string[]; release(): void }
+  | {
+      readonly ok: false
+      readonly holder: SubsystemLockHolder
+      readonly conflictingKeys: readonly string[]
+    }
+
+export type CoalesceDecision =
+  | { readonly action: 'free' }
+  | {
+      readonly action: 'deferred'
+      readonly holder: SubsystemLockHolder
+      readonly conflictingKeys: readonly string[]
+    }
+  | {
+      readonly action: 'coalesced'
+      readonly holder: SubsystemLockHolder
+      readonly conflictingKeys: readonly string[]
+      readonly pendingIssueIds: readonly string[]
+    }
+
+interface PendingEntry {
+  holder: { owner: string; botKind: string; pid: number }
+  issueIds: string[]
+  ticketIds: string[]
+  files: string[]
+  deferredBy: string[]
+}
+interface Queue {
+  version: 1
+  pending: Record<string, PendingEntry>
+}
+
+const HOLDER = 'holder.json'
+const sha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32)
+const keyDir = (lockDir: string, key: string) => join(lockDir, `k-${sha(key)}`)
+const ticketFile = (ticketId: string) => `t-${sha(ticketId)}.json`
+const errCode = (err: unknown) => (err as NodeJS.ErrnoException).code
+
+/** The shared lock dir + coalesced-ticket queue every bot on this host uses. */
+export function subsystemLockPaths(env: Env): SubsystemLockPaths {
+  const lockDir = env.KOVO_SUBSYSTEM_LOCK_DIR || join(resolveKovoStateDir(env), 'subsystem-locks')
+  return { lockDir, queuePath: join(lockDir, 'coalesced-tickets.json') }
+}
+
+const GLOB = /[*?[{]/
+
+/** `raw` normalized to a repo-relative posix path, or null when it is empty, absolute or escapes the repo. */
+function repoRelativePath(raw: string): string | null {
+  const file = posix.normalize(raw.replaceAll('\\', '/')).replace(/^\.\//, '').replace(/\/+$/, '')
+  return !file || file === '.' || file.startsWith('../') || posix.isAbsolute(file) ? null : file
+}
+
+/** Can `raw` be locked (deriveSubsystemKeys accepts it)? */
+export const isLockablePath = (raw: unknown): raw is string =>
+  typeof raw === 'string' && repoRelativePath(raw) !== null
+
+/**
+ * Canonical lock keys for concrete repo paths: `file:<path>` plus `subsystem:<dir>/<family>`, where the family is the
+ * file stem's first two dash-separated tokens (`scripts/lib/coord-backlog-drainer-capacity.mts` and
+ * `scripts/lib/coord-backlog.mts` share `subsystem:scripts/lib/coord-backlog`). A glob lease locks its static prefix
+ * directory as `subsystem:<prefix>/*`. Deterministic, sorted, deduplicated.
+ */
+export function deriveSubsystemKeys(files: readonly string[]): string[] {
+  const keys = new Set<string>()
+  for (const raw of files) {
+    const file = repoRelativePath(raw)
+    if (file === null)
+      throw new Error(`subsystem-bot-lock: not a repo-relative path: ${JSON.stringify(raw)}`)
+    keys.add(`file:${file}`)
+    const parts = file.split('/')
+    const globAt = parts.findIndex(part => GLOB.test(part))
+    if (globAt !== -1) {
+      keys.add(`subsystem:${parts.slice(0, globAt).join('/') || '.'}/*`)
+      continue
+    }
+    const stem = (parts.at(-1) ?? file).replace(/^\.+/, '').split('.')[0] ?? ''
+    const family = stem.split('-').filter(Boolean).slice(0, 2).join('-') || stem
+    const dir = parts.slice(0, -1).join('/')
+    keys.add(`subsystem:${dir ? `${dir}/` : ''}${family}`)
+  }
+  return [...keys].sort()
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return errCode(err) === 'EPERM'
+  }
+}
+
+function readText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (err) {
+    if (errCode(err) === 'ENOENT' || errCode(err) === 'ENOTDIR') return null
+    throw err
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === 'string')
+
+function parseHolder(text: string, path: string): HolderRecord {
+  const v: unknown = JSON.parse(text)
+  if (
+    !isRecord(v) ||
+    typeof v.key !== 'string' ||
+    typeof v.owner !== 'string' ||
+    typeof v.botKind !== 'string' ||
+    typeof v.acquiredAt !== 'string' ||
+    !Number.isSafeInteger(v.pid)
+  )
+    throw new Error(`${path}: malformed subsystem lock holder`)
+  return {
+    key: v.key,
+    owner: v.owner,
+    botKind: v.botKind,
+    pid: v.pid as number,
+    acquiredAt: v.acquiredAt,
+  }
+}
+
+function parseTicket(text: string, path: string): TicketRecord {
+  const v: unknown = JSON.parse(text)
+  if (
+    !isRecord(v) ||
+    typeof v.ticketId !== 'string' ||
+    typeof v.acquiredAt !== 'string' ||
+    !isStrings(v.files) ||
+    !(v.expiresAt === null || Number.isFinite(v.expiresAt))
+  )
+    throw new Error(`${path}: malformed subsystem lock ticket`)
+  const expiresAt = v.expiresAt === null ? null : (v.expiresAt as number)
+  return { ticketId: v.ticketId, files: v.files, acquiredAt: v.acquiredAt, expiresAt }
+}
+
+/** The live holder of `key`, null when free. Stale holders are reclaimed on the way. */
+function liveHolder(lockDir: string, key: string, now: number): SubsystemLockHolder | null {
+  const dir = keyDir(lockDir, key)
+  for (;;) {
+    const text = readText(join(dir, HOLDER))
+    if (text === null) return null
+    const holder = parseHolder(text, join(dir, HOLDER))
+    const tickets = readTickets(dir)
+    if (tickets !== null) {
+      const live = tickets.filter(t => t.expiresAt === null || t.expiresAt > now)
+      if (pidAlive(holder.pid) && live.length)
+        return { ...holder, tickets: live.map(t => t.ticketId).sort() }
+    }
+    reportReclaim(dir, reclaim(lockDir, dir, text))
+  }
+}
+
+function readTickets(dir: string): TicketRecord[] | null {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return null
+    throw err
+  }
+  return names.flatMap(name => {
+    if (!name.startsWith('t-')) return []
+    const text = readText(join(dir, name))
+    return text === null ? [] : [parseTicket(text, join(dir, name))]
+  })
+}
+
+/**
+ * What `reclaim` did. It only ever deletes the directory it judged stale: a directory it moved aside that turns out to
+ * belong to someone else is moved back, and when the key was re-created meanwhile (move-back blocked) that directory is
+ * left untouched at `tomb` for its holder — never deleted.
+ */
+type ReclaimOutcome =
+  | { readonly kind: 'already_gone' }
+  | { readonly kind: 'retired' }
+  | { readonly kind: 'restored' }
+  | { readonly kind: 'restore_blocked'; readonly tomb: string; readonly code: string }
+
+/** Atomically retire `dir` iff it still carries the holder text we judged stale; put back anything else. */
+function reclaim(lockDir: string, dir: string, staleText: string): ReclaimOutcome {
+  const tomb = join(lockDir, `.tomb-${process.pid}-${randomBytes(6).toString('hex')}`)
+  try {
+    renameSync(dir, tomb)
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return { kind: 'already_gone' }
+    throw err
+  }
+  if (readText(join(tomb, HOLDER)) === staleText) {
+    rmSync(tomb, { recursive: true, force: true })
+    return { kind: 'retired' }
+  }
+  try {
+    renameSync(tomb, dir)
+    return { kind: 'restored' }
+  } catch (err) {
+    const code = errCode(err)
+    if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err
+    return { kind: 'restore_blocked', tomb, code }
+  }
+}
+
+/** Surface the one reclaim outcome that leaves state behind (the moved-aside live holder's directory). */
+function reportReclaim(dir: string, outcome: ReclaimOutcome): void {
+  switch (outcome.kind) {
+    case 'already_gone':
+    case 'retired':
+    case 'restored':
+      return
+    case 'restore_blocked':
+      process.stderr.write(
+        `subsystem-bot-lock: reclaim moved a non-stale holder aside and ${dir} was re-created ` +
+          `(${outcome.code}); left it untouched at ${outcome.tomb}\n`,
+      )
+      return
+    default: {
+      const never: never = outcome
+      throw new Error(`subsystem-bot-lock: unhandled reclaim outcome ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+function writeTicket(dir: string, ticket: TicketRecord): void {
+  const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
+  writeFileSync(tmp, `${JSON.stringify(ticket)}\n`, { mode: 0o600 })
+  renameSync(tmp, join(dir, ticketFile(ticket.ticketId)))
+}
+
+type Identity = Omit<HolderRecord, 'key'>
+/**
+ * On-disk holder text. A fresh random `token` makes every holder generation byte-unique, so the text-equality checks in
+ * `reclaim` and `transferKey` pin exactly one generation (never a look-alike re-acquired in the same millisecond).
+ */
+const holderText = (holder: HolderRecord) =>
+  `${JSON.stringify({ ...holder, token: randomBytes(12).toString('hex') })}\n`
+const sameHolder = (
+  a: Pick<HolderRecord, 'owner' | 'pid'>,
+  b: Pick<HolderRecord, 'owner' | 'pid'>,
+) => a.owner === b.owner && a.pid === b.pid
+
+/** One key: 'acquired' (fresh or re-entered by the same owner+pid) or the conflicting live holder. */
+function acquireKey(
+  lockDir: string,
+  key: string,
+  holder: Identity,
+  ticket: TicketRecord,
+  now: number,
+): 'acquired' | SubsystemLockHolder {
+  const dir = keyDir(lockDir, key)
+  for (;;) {
+    const current = liveHolder(lockDir, key, now)
+    if (current !== null) {
+      if (!sameHolder(current, holder)) return current
+      writeTicket(dir, ticket)
+      return 'acquired'
+    }
+    const tmp = join(lockDir, `.new-${process.pid}-${randomBytes(6).toString('hex')}`)
+    mkdirSync(tmp, { mode: 0o700 })
+    writeFileSync(join(tmp, HOLDER), holderText({ key, ...holder }), { mode: 0o600 })
+    writeTicket(tmp, ticket)
+    try {
+      renameSync(tmp, dir)
+      return 'acquired'
+    } catch (err) {
+      rmSync(tmp, { recursive: true, force: true })
+      if (errCode(err) !== 'ENOTEMPTY' && errCode(err) !== 'EEXIST') throw err
+    }
+  }
+}
+
+function releaseKey(lockDir: string, key: string, holder: Identity, ticketId: string): void {
+  const dir = keyDir(lockDir, key)
+  const text = readText(join(dir, HOLDER))
+  if (text === null || !sameHolder(parseHolder(text, join(dir, HOLDER)), holder)) return
+  unlinkIfPresent(join(dir, ticketFile(ticketId)))
+  if ((readTickets(dir) ?? []).length === 0) reportReclaim(dir, reclaim(lockDir, dir, text))
+}
+
+/**
+ * Atomically take every file + subsystem key of `files` for one ticket, or none. Keys are taken in sorted order; on
+ * any conflict the keys already taken are handed back and every conflicting key is reported with its first holder.
+ */
+export function acquireSubsystemLock(opts: {
+  owner: string
+  botKind: string
+  files: readonly string[]
+  ticketId: string
+  pid: number
+  /** Caller-chosen expiry; null = PID liveness only. */
+  ttlMs: number | null
+  lockDir: string
+}): SubsystemLockResult {
+  const { owner, botKind, files, ticketId, pid, ttlMs, lockDir } = opts
+  if (ttlMs !== null && !(Number.isFinite(ttlMs) && ttlMs > 0))
+    throw new Error(`subsystem-bot-lock: ttlMs must be a positive number or null, got ${ttlMs}`)
+  mkdirSync(lockDir, { recursive: true, mode: 0o700 })
+  const keys = deriveSubsystemKeys(files)
+  const now = Date.now()
+  const holder: Identity = { owner, botKind, pid, acquiredAt: new Date(now).toISOString() }
+  const ticket: TicketRecord = {
+    ticketId,
+    files: [...files],
+    acquiredAt: holder.acquiredAt,
+    expiresAt: ttlMs === null ? null : now + ttlMs,
+  }
+  const taken: string[] = []
+  const conflicts: { key: string; holder: SubsystemLockHolder }[] = []
+  for (const key of keys) {
+    if (conflicts.length) {
+      const current = liveHolder(lockDir, key, now)
+      if (current !== null && !sameHolder(current, holder)) conflicts.push({ key, holder: current })
+      continue
+    }
+    const result = acquireKey(lockDir, key, holder, ticket, now)
+    if (result === 'acquired') taken.push(key)
+    else conflicts.push({ key, holder: result })
+  }
+  const release = () => {
+    for (const key of taken.splice(0).reverse()) releaseKey(lockDir, key, holder, ticketId)
+  }
+  const [first] = conflicts
+  if (first) {
+    release()
+    return { ok: false, holder: first.holder, conflictingKeys: conflicts.map(c => c.key) }
+  }
+  return { ok: true, keys, release }
+}
+
+/**
+ * Hand every key `owner`+`from` holds among `keys` to pid `to` (atomic holder rewrite): a bot takes the lock under its
+ * own pid, spawns, then hands it to the detached worker so the lock lives exactly as long as that worker. False when
+ * any key is no longer held by `owner`+`from` (that key is left untouched).
+ */
+export function transferSubsystemLock(opts: {
+  lockDir: string
+  keys: readonly string[]
+  owner: string
+  from: number
+  to: number
+}): boolean {
+  const { lockDir, keys, owner, from, to } = opts
+  let ok = true
+  for (const key of keys)
+    if (!transferKey(keyDir(lockDir, key), { owner, pid: from }, to)) ok = false
+  return ok
+}
+
+/**
+ * Rewrite one key's holder pid, failing closed when the key directory is reclaimed or re-acquired mid-way. The new
+ * holder is staged inside whatever directory sits at `dir` now; the holder is then re-read to prove `dir` still carries
+ * the exact (token-unique) generation we judged ours — a replacement that slipped in before staging shows a foreign
+ * holder and the staged file is discarded. The commit rename resolves the staged file through `dir` again, so it only
+ * lands in the staged file's own directory: a directory retired or replaced after the re-read makes it ENOENT (false),
+ * never an overwrite of another owner's holder.
+ */
+function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to: number): boolean {
+  const path = join(dir, HOLDER)
+  const text = readText(path)
+  if (text === null) return false
+  const holder = parseHolder(text, path)
+  if (!sameHolder(holder, from)) return false
+  const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
+  try {
+    writeFileSync(tmp, holderText({ ...holder, pid: to }), { mode: 0o600, flag: 'wx' })
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return false // the key directory was retired since the read
+    throw err
+  }
+  if (readText(path) !== text) {
+    unlinkIfPresent(tmp)
+    return false
+  }
+  try {
+    renameSync(tmp, path)
+    return true
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return false // the staged file's directory left `dir` after the re-read
+    throw err
+  }
+}
+
+function unlinkIfPresent(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch (err) {
+    if (errCode(err) !== 'ENOENT') throw err
+  }
+}
+
+function readQueue(queuePath: string): Queue {
+  const text = readText(queuePath)
+  if (text === null) return { version: 1, pending: {} }
+  const v: unknown = JSON.parse(text)
+  if (!isRecord(v) || v.version !== 1 || !isRecord(v.pending))
+    throw new Error(`${queuePath}: malformed coalesced-ticket queue`)
+  const pending: Record<string, PendingEntry> = {}
+  for (const [key, entry] of Object.entries(v.pending)) {
+    if (
+      !isRecord(entry) ||
+      !isStrings(entry.issueIds) ||
+      !isStrings(entry.ticketIds) ||
+      !isStrings(entry.files) ||
+      !isStrings(entry.deferredBy) ||
+      !isRecord(entry.holder) ||
+      typeof entry.holder.owner !== 'string' ||
+      typeof entry.holder.botKind !== 'string' ||
+      !Number.isSafeInteger(entry.holder.pid)
+    )
+      throw new Error(`${queuePath}: malformed coalesced-ticket entry ${key}`)
+    const { owner, botKind } = entry.holder
+    pending[key] = {
+      holder: { owner, botKind, pid: entry.holder.pid as number },
+      issueIds: entry.issueIds,
+      ticketIds: entry.ticketIds,
+      files: entry.files,
+      deferredBy: entry.deferredBy,
+    }
+  }
+  return { version: 1, pending }
+}
+
+/** Serialize queue read-modify-write through the lock primitive itself (dead-PID holders are reclaimed). */
+function withQueue<T>(lockDir: string, queuePath: string, mutate: (queue: Queue) => T): T {
+  const key = `queue:${queuePath}`
+  const { pid } = process
+  const holder: Identity = {
+    owner: `queue-mutex:${pid}`,
+    botKind: 'queue-mutex',
+    pid,
+    acquiredAt: '',
+  }
+  const ticket: TicketRecord = { ticketId: key, files: [], acquiredAt: '', expiresAt: null }
+  mkdirSync(lockDir, { recursive: true, mode: 0o700 })
+  const pause = new Int32Array(new SharedArrayBuffer(4))
+  while (acquireKey(lockDir, key, holder, ticket, Date.now()) !== 'acquired')
+    Atomics.wait(pause, 0, 0, 5)
+  try {
+    const queue = readQueue(queuePath)
+    const result = mutate(queue)
+    mkdirSync(dirname(queuePath), { recursive: true, mode: 0o700 })
+    const tmp = `${queuePath}.${pid}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(tmp, `${JSON.stringify(queue, null, 2)}\n`, { mode: 0o600 })
+    renameSync(tmp, queuePath)
+    return result
+  } finally {
+    releaseKey(lockDir, key, holder, key)
+  }
+}
+
+const union = (...lists: readonly (readonly string[])[]) => [...new Set(lists.flat())]
+
+/**
+ * Before spawning a worker for `files`: `free` when no other owner holds any of their keys. Otherwise the ticket must
+ * not spawn a colliding worker: with `issueIds` it is `coalesced` into the pending entry of every conflicting key
+ * (deduplicated; `pendingIssueIds` is everything now waiting on those keys); with none (a durable backlog row that is
+ * its own queue) it is `deferred`.
+ */
+export function coalesceOrDeferTicket(opts: {
+  owner: string
+  pid: number
+  botKind: string
+  files: readonly string[]
+  issueIds: readonly string[]
+  ticketId: string
+  lockDir: string
+  queuePath: string
+}): CoalesceDecision {
+  const { owner, pid, botKind, files, issueIds, ticketId, lockDir, queuePath } = opts
+  const now = Date.now()
+  const conflicts = deriveSubsystemKeys(files).flatMap(key => {
+    const holder = liveHolder(lockDir, key, now)
+    return holder !== null && !sameHolder(holder, { owner, pid }) ? [{ key, holder }] : []
+  })
+  const [first] = conflicts
+  if (!first) return { action: 'free' }
+  const { holder } = first
+  const conflictingKeys = conflicts.map(c => c.key)
+  if (issueIds.length === 0) return { action: 'deferred', holder, conflictingKeys }
+  const pendingIssueIds = withQueue(lockDir, queuePath, queue => {
+    for (const { key, holder: keyHolder } of conflicts) {
+      const entry = queue.pending[key]
+      queue.pending[key] = {
+        holder: { owner: keyHolder.owner, botKind: keyHolder.botKind, pid: keyHolder.pid },
+        issueIds: union(entry?.issueIds ?? [], issueIds),
+        ticketIds: union(entry?.ticketIds ?? [], [ticketId]),
+        files: union(entry?.files ?? [], files),
+        deferredBy: union(entry?.deferredBy ?? [], [botKind]),
+      }
+    }
+    return union(...conflictingKeys.map(key => queue.pending[key]?.issueIds ?? []))
+  })
+  return { action: 'coalesced', holder, conflictingKeys, pendingIssueIds }
+}
+
+/** Pop every coalesced entry on `files`' keys: the next single worker on them fixes and cites all of these IDs. */
+export function drainCoalescedTickets(opts: {
+  files: readonly string[]
+  lockDir: string
+  queuePath: string
+}): { issueIds: string[]; ticketIds: string[] } {
+  const keys = deriveSubsystemKeys(opts.files)
+  return withQueue(opts.lockDir, opts.queuePath, queue => {
+    const drained = keys.flatMap(key => {
+      const entry = queue.pending[key]
+      delete queue.pending[key]
+      return entry ? [entry] : []
+    })
+    return {
+      issueIds: union(...drained.map(e => e.issueIds)),
+      ticketIds: union(...drained.map(e => e.ticketIds)),
+    }
+  })
+}

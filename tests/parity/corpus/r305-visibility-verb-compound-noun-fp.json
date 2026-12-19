@@ -1,0 +1,106 @@
+{
+  "id": "r305-visibility-verb-compound-noun-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-visibility-verb-compound-noun",
+  "description": "FIX-C10V8-VISIBILITY-INDEX-LOGIN-ANCHOR independent R3-05 review pin (tenancy_canary read): the verb negations `prevent`/`disallow`/`disable` negate only a key-final visibility stem (`preventIndexing`). In `disableVisibilityRestrictions: true` the verb negates the compound noun (restrictions), so the record is visible to everyone; reading it as a negated `visibility` stem turned an affirmative public anchor into a private one and lifted the veto. A non-final verb beside a visibility reading must fail closed to `ambig` and keep vetoing (victim_anchor_public_or_shared).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A verb-negated compound visibility noun is an affirmative public anchor",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A verb-negated compound visibility noun is an affirmative public anchor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_3b8e1f0a9c6d4e2b7a5f1c0d8e3b9a64\",\"feed\":{\"meta\":{\"disableVisibilityRestrictions\":true}}}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_3b8e1f0a9c6d4e2b7a5f1c0d8e3b9a64\",\"feed\":{\"meta\":{\"disableVisibilityRestrictions\":true}}}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

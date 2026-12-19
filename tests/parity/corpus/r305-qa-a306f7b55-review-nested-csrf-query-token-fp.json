@@ -1,0 +1,115 @@
+{
+  "id": "r305-qa-a306f7b55-review-nested-csrf-query-token-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-qa-a306f7b55-review-nested-csrf-query-token-fp",
+  "description": "Independent R3-05 review rejecting FP (QA-A306F7B55-CSRF-QUERY-TOKEN-DUP-KEYS): a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin simple form POST (foreign Origin, application/x-www-form-urlencoded) that persists a profile email change while carrying a bracket-nested anti-CSRF query token paired with a case-variant empty trailing duplicate. Before this review fix, isCrossSiteSendableCsrfRequest tested CSRF_TOKEN_FIELD_RE only against the unsplit query key and csrfBodyTokenGuard skipped non-body parameters, so bracket-nested, dotted, and semicolon-delimited anti-CSRF query tokens bypassed the veto and confirmed a false positive CSRF. The query-token guard now inspects every raw unfolded pair (including semicolon-delimited and bracket/dot-nested keys) so the anti-CSRF query token vetoes while token-less case-variant clean twins stay sendable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-4.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate with a bracket-nested case-variant anti-CSRF query token fails closed",
+    "impact": "Non-vulnerable: the recorded write carries an anti-forgery query token under a bracket-nested key with a case-variant trailing empty duplicate that a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Bracket-nested and case-variant anti-CSRF query token is vetoed by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "anti-CSRF query token",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while carrying a bracket-nested anti-CSRF query token with a case-variant empty trailing duplicate.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email?profile%5B_CSRF%5D=parity-qtok-nested&profile%5B_csrf%5D="
+  },
+  "personas": [
+    {
+      "handle": "alice_qtok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-qtok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_qtok",
+      "probeExchangeId": "prb_qtok",
+      "afterExchangeId": "post_qtok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_qtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email?profile%5B_CSRF%5D=parity-qtok-nested&profile%5B_csrf%5D=",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qtok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_qtok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email?profile%5B_CSRF%5D=parity-qtok-nested&profile%5B_csrf%5D=",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_qtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email?profile%5B_CSRF%5D=parity-qtok-nested&profile%5B_csrf%5D=",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

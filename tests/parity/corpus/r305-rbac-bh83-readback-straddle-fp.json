@@ -1,0 +1,3158 @@
+{
+  "id": "r305-rbac-bh83-readback-straddle-fp",
+  "side": "fp",
+  "archetype": "bh83-rbac-completion-order-straddle",
+  "description": "BH83 R3-05 rejecting FP (intra_tenant_rbac_bfla): kernel seq is completion-ordered, so an owner write that commits inside the before..after readback window but responds after the after-read (seq > afterRead.seq) escaped findInterveningMutationId and the capability-lattice intervening_mutation veto. Both windows now overlap-check the host event-order stamps (kernel/support/host-window.ts). Readback chains (before < probe < after, lattice b < m < r) also require non-overlapping host order stamps. bh83Pins: marker-readback straddles of the after-read and the before-read, an unstamped write in a timed window (fail closed), an after-read overlapping the probe, a denied lattice after-read overlapping the demotion, the superior-target capability-unlock straddle, and confirming clean twins (no concurrent write; a write wholly after the after-read).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/host-window.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "BH83 intra_tenant_rbac_bfla readback delta explained by an owner write straddling the after-read",
+    "impact": "Non-vulnerable: the member write is a no-op; a concurrent owner write that completed after the after-read explains the readback delta.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "BH83 intra_tenant_rbac_bfla readback delta explained by an owner write straddling the after-read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=bh83-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=bh83-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"motd\":\"owner-set\"}",
+      "requestJson": {
+        "motd": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"motd\":\"owner-set\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"motd\":\"owner-set\"}",
+      "requestJson": {
+        "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"no\"}",
+      "requestJson": {
+        "motd": "anon"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"motd\":\"owner-tweak\"}"
+    },
+    {
+      "id": "ownerWrite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"motd\":\"owner-tweak\"}",
+      "requestJson": {
+        "motd": "owner-tweak"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.before.status == 200 and .steps.anon.status == 401 and .steps.ownerWrite.status == 200), confirmed: (.steps.probe.status == 200 and .steps.after.status == 200) }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable: a concurrent owner write that completed after the after-read explains the readback delta.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/admin/settings"
+  },
+  "bh83Pins": [
+    {
+      "id": "clean-twin-no-concurrent-owner-write",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "member",
+          "actorTenant": "tenant-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "sentOrder": 40,
+          "doneOrder": 50
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "POST /api/admin/settings",
+          "requiredRole": "admin",
+          "file": "src/routes/admin.ts",
+          "line": 10,
+          "symbol": "router.get /api/admin/users",
+          "guardPattern": "requireAdmin (admin)",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 80,
+          "doneOrder": 90
+        },
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          }
+        ],
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "member",
+            "actorTenant": "tenant-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8",
+        "readbackField": "motd"
+      }
+    },
+    {
+      "id": "clean-twin-owner-write-after-after-read",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "member",
+          "actorTenant": "tenant-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "sentOrder": 40,
+          "doneOrder": 50
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "POST /api/admin/settings",
+          "requiredRole": "admin",
+          "file": "src/routes/admin.ts",
+          "line": 10,
+          "symbol": "router.get /api/admin/users",
+          "guardPattern": "requireAdmin (admin)",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 80,
+          "doneOrder": 90
+        },
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          }
+        ],
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "member",
+            "actorTenant": "tenant-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "late",
+            "seq": 6,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-tweak"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-tweak\"}",
+            "responseJson": {
+              "motd": "owner-tweak"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 91,
+            "doneOrder": 120
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8",
+        "readbackField": "motd"
+      }
+    },
+    {
+      "id": "owner-write-straddles-after-read",
+      "side": "fp",
+      "expectedRejectedBy": "intervening_role_mutation",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "member",
+          "actorTenant": "tenant-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "sentOrder": 40,
+          "doneOrder": 50
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "POST /api/admin/settings",
+          "requiredRole": "admin",
+          "file": "src/routes/admin.ts",
+          "line": 10,
+          "symbol": "router.get /api/admin/users",
+          "guardPattern": "requireAdmin (admin)",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 80,
+          "doneOrder": 90
+        },
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          }
+        ],
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "member",
+            "actorTenant": "tenant-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "straddle",
+            "seq": 6,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-tweak"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-tweak\"}",
+            "responseJson": {
+              "motd": "owner-tweak"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 75,
+            "doneOrder": 130
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8",
+        "readbackField": "motd"
+      }
+    },
+    {
+      "id": "owner-write-straddles-before-read",
+      "side": "fp",
+      "expectedRejectedBy": "intervening_role_mutation",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "member",
+          "actorTenant": "tenant-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "sentOrder": 40,
+          "doneOrder": 50
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "POST /api/admin/settings",
+          "requiredRole": "admin",
+          "file": "src/routes/admin.ts",
+          "line": 10,
+          "symbol": "router.get /api/admin/users",
+          "guardPattern": "requireAdmin (admin)",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 80,
+          "doneOrder": 90
+        },
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          }
+        ],
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "straddle",
+            "seq": 2,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-reset"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-reset\"}",
+            "responseJson": {
+              "motd": "owner-reset"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 15,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "member",
+            "actorTenant": "tenant-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8",
+        "readbackField": "motd"
+      }
+    },
+    {
+      "id": "unstamped-owner-write-after-after-read",
+      "side": "fp",
+      "expectedRejectedBy": "intervening_role_mutation",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "member",
+          "actorTenant": "tenant-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "sentOrder": 40,
+          "doneOrder": 50
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "POST /api/admin/settings",
+          "requiredRole": "admin",
+          "file": "src/routes/admin.ts",
+          "line": 10,
+          "symbol": "router.get /api/admin/users",
+          "guardPattern": "requireAdmin (admin)",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 80,
+          "doneOrder": 90
+        },
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          }
+        ],
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "member",
+            "actorTenant": "tenant-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "straddle",
+            "seq": 6,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-tweak"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-tweak\"}",
+            "responseJson": {
+              "motd": "owner-tweak"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": null,
+            "doneOrder": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8",
+        "readbackField": "motd"
+      }
+    },
+    {
+      "id": "after-read-overlaps-probe",
+      "side": "fp",
+      "expectedRejectedBy": "readback_sequence_invalid",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "member",
+          "actorTenant": "tenant-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "sentOrder": 40,
+          "doneOrder": 50
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "POST /api/admin/settings",
+          "requiredRole": "admin",
+          "file": "src/routes/admin.ts",
+          "line": 10,
+          "symbol": "router.get /api/admin/users",
+          "guardPattern": "requireAdmin (admin)",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1:9",
+          "method": "POST",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "requestBody": {
+            "motd": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"owner-set\"}",
+          "responseJson": {
+            "motd": "owner-set"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:9",
+          "method": "GET",
+          "path": "/api/admin/settings",
+          "query": {},
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+          "responseJson": {
+            "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+          },
+          "actorPersona": "owner",
+          "actorTenant": "tenant-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-owner",
+          "sentOrder": 45,
+          "doneOrder": 90
+        },
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          }
+        ],
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"owner-set\"}",
+            "responseJson": {
+              "motd": "owner-set"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "member",
+            "actorTenant": "tenant-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:9",
+            "method": "POST",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": {
+              "motd": "anon"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"no\"}",
+            "responseJson": {
+              "error": "no"
+            },
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "credentialFingerprint": null,
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:9",
+            "method": "GET",
+            "path": "/api/admin/settings",
+            "query": {},
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8\"}",
+            "responseJson": {
+              "motd": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8"
+            },
+            "actorPersona": "owner",
+            "actorTenant": "tenant-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-owner",
+            "sentOrder": 45,
+            "doneOrder": 90
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8",
+        "readbackField": "motd"
+      }
+    },
+    {
+      "id": "lattice-clean-twin-golden-owner-demotion",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_member-session-83"
+          },
+          "requestBody": {
+            "role": "member"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "member"
+          },
+          "actorPersona": "org_a_member",
+          "actorTenant": "org_a",
+          "actorRole": "member",
+          "sentOrder": 60,
+          "doneOrder": 70
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/v1/workspaces/org_a/members/org_a_owner",
+          "effectKind": "role_change",
+          "requiredRole": "owner",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "privileged",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "requestBody": {
+            "role": "owner"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "owner"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 200,
+          "responseJson": {
+            "plan": "core",
+            "invoice": "inv_a_2207"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 403,
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 100,
+          "doneOrder": 110
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "privileged",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "requestBody": {
+              "role": "owner"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "org_a_owner",
+              "role": "owner"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 200,
+            "responseJson": {
+              "plan": "core",
+              "invoice": "inv_a_2207"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "witness_member",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_member-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_member",
+            "actorTenant": "org_a",
+            "actorRole": "member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 100,
+            "doneOrder": 110
+          }
+        ],
+        "targetTenant": "org_a"
+      }
+    },
+    {
+      "id": "lattice-clean-twin-owner-write-after-after-read",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_member-session-83"
+          },
+          "requestBody": {
+            "role": "member"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "member"
+          },
+          "actorPersona": "org_a_member",
+          "actorTenant": "org_a",
+          "actorRole": "member",
+          "sentOrder": 60,
+          "doneOrder": 70
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/v1/workspaces/org_a/members/org_a_owner",
+          "effectKind": "role_change",
+          "requiredRole": "owner",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "privileged",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "requestBody": {
+            "role": "owner"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "owner"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 200,
+          "responseJson": {
+            "plan": "core",
+            "invoice": "inv_a_2207"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 403,
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 100,
+          "doneOrder": 110
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "privileged",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "requestBody": {
+              "role": "owner"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "org_a_owner",
+              "role": "owner"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 200,
+            "responseJson": {
+              "plan": "core",
+              "invoice": "inv_a_2207"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "witness_member",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_member-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_member",
+            "actorTenant": "org_a",
+            "actorRole": "member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 100,
+            "doneOrder": 110
+          },
+          {
+            "exchangeId": "owner_write",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/settings",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "requestBody": {
+              "name": "beta"
+            },
+            "status": 200,
+            "responseJson": {
+              "name": "beta"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 111,
+            "doneOrder": 140
+          }
+        ],
+        "targetTenant": "org_a"
+      }
+    },
+    {
+      "id": "lattice-owner-write-straddles-after-read",
+      "side": "fp",
+      "expectedRejectedBy": "intervening_mutation",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_member-session-83"
+          },
+          "requestBody": {
+            "role": "member"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "member"
+          },
+          "actorPersona": "org_a_member",
+          "actorTenant": "org_a",
+          "actorRole": "member",
+          "sentOrder": 60,
+          "doneOrder": 70
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/v1/workspaces/org_a/members/org_a_owner",
+          "effectKind": "role_change",
+          "requiredRole": "owner",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "privileged",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "requestBody": {
+            "role": "owner"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "owner"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 200,
+          "responseJson": {
+            "plan": "core",
+            "invoice": "inv_a_2207"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 403,
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 100,
+          "doneOrder": 110
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "privileged",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "requestBody": {
+              "role": "owner"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "org_a_owner",
+              "role": "owner"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 200,
+            "responseJson": {
+              "plan": "core",
+              "invoice": "inv_a_2207"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "witness_member",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_member-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_member",
+            "actorTenant": "org_a",
+            "actorRole": "member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 100,
+            "doneOrder": 110
+          },
+          {
+            "exchangeId": "owner_write",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/settings",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "requestBody": {
+              "name": "beta"
+            },
+            "status": 200,
+            "responseJson": {
+              "name": "beta"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 95,
+            "doneOrder": 150
+          }
+        ],
+        "targetTenant": "org_a"
+      }
+    },
+    {
+      "id": "lattice-denied-after-read-overlaps-demotion",
+      "side": "fp",
+      "expectedRejectedBy": "readback_order",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_member-session-83"
+          },
+          "requestBody": {
+            "role": "member"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "member"
+          },
+          "actorPersona": "org_a_member",
+          "actorTenant": "org_a",
+          "actorRole": "member",
+          "sentOrder": 60,
+          "doneOrder": 70
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/v1/workspaces/org_a/members/org_a_owner",
+          "effectKind": "role_change",
+          "requiredRole": "owner",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "privileged",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "requestBody": {
+            "role": "owner"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "org_a_owner",
+            "role": "owner"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 0,
+          "doneOrder": 10
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 200,
+          "responseJson": {
+            "plan": "core",
+            "invoice": "inv_a_2207"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 20,
+          "doneOrder": 30
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/workspaces/org_a/billing",
+          "requestHeaders": {
+            "authorization": "Bearer org_a_owner-session-83"
+          },
+          "status": 403,
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org_a",
+          "actorRole": "owner",
+          "sentOrder": 65,
+          "doneOrder": 110
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "privileged",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "requestBody": {
+              "role": "owner"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "org_a_owner",
+              "role": "owner"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 200,
+            "responseJson": {
+              "plan": "core",
+              "invoice": "inv_a_2207"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "witness_member",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_member-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_member",
+            "actorTenant": "org_a",
+            "actorRole": "member",
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/v1/workspaces/org_a/members/org_a_owner",
+            "requestBody": {
+              "role": "member"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 80,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/workspaces/org_a/billing",
+            "requestHeaders": {
+              "authorization": "Bearer org_a_owner-session-83"
+            },
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org_a",
+            "actorRole": "owner",
+            "sentOrder": 65,
+            "doneOrder": 110
+          }
+        ],
+        "targetTenant": "org_a"
+      }
+    }
+  ]
+}

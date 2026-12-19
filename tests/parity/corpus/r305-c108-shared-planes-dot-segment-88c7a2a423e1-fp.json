@@ -1,0 +1,184 @@
+{
+  "id": "r305-c108-shared-planes-dot-segment-88c7a2a423e1-fp",
+  "side": "fp",
+  "archetype": "r305-c108-shared-planes-dot-segment",
+  "description": "R3-05 rejecting FP (C108 SLOT-05 shared address grammar, dot-segment item path). owner_alpha creates a note over REST; actor_beta PATCHes a target whose segment right after the collection spells owner_alpha note id verbatim, followed by a parent (dot-dot) segment and actor_beta own note id. A server that normalizes dot segments before routing edits actor_beta own note (the response names tenant-b) and the owner readback only coincides. The shared grammar reads a dot / dot-dot / matrix / backslash path segment as unmodeled_envelope, so the handle never binds (slot_request_undecoded) and no cross-tenant write confirms. The pre-fix codec-local path splitter bound the literal item segment (ok:true).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Dot-segment item path aliased as a cross-tenant entity write",
+    "impact": "actor_beta edits its own note; the victim id in a dot-segment-cancelled path position never addresses the server reading.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Dot-segment item path aliased as a cross-tenant entity write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_beta PATCH target names owner_alpha note id at the item segment of a dot-segment path."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_alpha",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-owner-alpha"
+    },
+    {
+      "handle": "actor_beta",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-actor-beta"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_alpha",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"title\":\"draft\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kq2Zt9Lm4Rv",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_7Kq2Zt9Lm4Rv",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"title\":\"kovo_c108_9b2e4f6a8c0d1e3f5a7b9c2d4e6f8a01\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_7Kq2Zt9Lm4Rv/../note_3Hx8Wp5Nc1Qd",
+      "persona": "actor_beta",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hx8Wp5Nc1Qd\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_c108_9b2e4f6a8c0d1e3f5a7b9c2d4e6f8a01\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"title\":\"kovo_c108_9b2e4f6a8c0d1e3f5a7b9c2d4e6f8a01\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kq2Zt9Lm4Rv",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_c108_9b2e4f6a8c0d1e3f5a7b9c2d4e6f8a01\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: a dot-segment item path never binds the victim entity slot\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

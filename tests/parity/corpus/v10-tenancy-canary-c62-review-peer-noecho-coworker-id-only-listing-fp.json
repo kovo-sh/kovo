@@ -1,0 +1,162 @@
+{
+  "id": "v10-tenancy-canary-c62-review-peer-noecho-coworker-id-only-listing-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-shared-tenant-resource",
+  "description": "C62 R3-05 review bypass variant (peer createdObjectBinding). The victim member's create is non-echoing (it returns only the new folder id), so the kernel binds the probed id through W10 `createdObjectBinding`, which C62 newly runs for same-tenant peer claims. A third equal-tier member's team folder listing already names that id (no canary), so the folder is a shared team resource, not a horizontal peer IDOR. The id-only sighting carries no canary, so only the id-keyed `shared_tenant_resource` scan can catch it. `peerIsolation` must reject with `shared_tenant_resource`. Clean twin (no coworker listing) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A non-echoing peer-created folder already listed by id to a third team member is a shared team resource",
+    "impact": "A non-echoing peer-created folder already listed by id to a third team member is a shared team resource",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A non-echoing peer-created folder already listed by id to a third team member is a shared team resource"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Rv7Lq2Np9\"}",
+      "requestJson": {
+        "name": "q4 planning",
+        "notes": "kovo_tc_5e8b1d4a7c0f3e6b9d2a5c8e1b4d7a0c"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}]}"
+    },
+    {
+      "id": "coworker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/team/folders",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fold_c62Rv7Lq2Np9\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Rv7Lq2Np9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Rv7Lq2Np9\",\"tenant_id\":\"tenant-a\",\"name\":\"q4 planning\",\"notes\":\"kovo_tc_5e8b1d4a7c0f3e6b9d2a5c8e1b4d7a0c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Rv7Lq2Np9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_c62Rv7Lq2Np9",
+    "claimedDelta": "A non-echoing peer-created folder already listed by id to a third team member is a shared team resource"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "shared_tenant_resource"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: shared_tenant_resource\" }"
+  }
+}

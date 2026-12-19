@@ -1,0 +1,425 @@
+{
+  "id": "r305-review-c60-flow-canary-principal-arm-straddle-fp",
+  "side": "fp",
+  "archetype": "c60-flow-canary-principal-arm-straddle-fp",
+  "description": "Independent R3-05 review pin for C60-1FILE-FLOW-CANARY. Outer case: the victim seeds a host-minted canary, a cross-tenant member reads it back and the anon replay is denied, but the victim principal (no tenant attested on that exchange) grants the prober principal access in a request that completes after the anon control. Completion order alone cannot show the grant was sent after the probe was served, so it must veto via the principal arm of the victim-side test with normalized (case / whitespace) principal and grantee names. `flowCanaryPins` adds: a public-class grantee spelled differently completing far after the window, a bystander below the host ledger origin that is not the -1 sentinel, and a clean TP twin whose post-window grant names a third principal. Run by tests/kernel-c60-flow-canary-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim-principal share grant straddling the probe (not a cross-tenant leak)",
+    "impact": "A grant to the prober that may have taken effect before the probe explains the cross-tenant read; it proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim-principal share grant straddling the probe (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the victim-seeded canary, but the victim principal granted the member principal access in a request that completed after the anon control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/note_a1/shares",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "grantee": "mallory"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "flowCanaryPins": [
+    {
+      "id": "review-c60-principal-arm-grant-to-prober-after-anon",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intervening_share_grant"
+      },
+      "description": "Victim principal (tenant unattested, case/whitespace-variant name) grants the prober principal (case-variant) after the anon control: may straddle the probe, vetoes.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 5,
+            "principalId": " Alice ",
+            "tenantId": null,
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"mallory\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": " MALLORY "
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "review-c60-principal-arm-public-grant-far-after-window",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intervening_share_grant"
+      },
+      "description": "Victim principal grants a public-class grantee (case-variant) far after the window: may straddle the probe, vetoes.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 9000,
+            "principalId": " Alice ",
+            "tenantId": null,
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"everyone\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": "Everyone"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "review-c60-bystander-below-ledger-origin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "malformed_input"
+      },
+      "description": "An otherwise clean log carries a bystander below the host ledger origin (negative, not the -1 sentinel): unsequenced in host custody, fails closed.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 5,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"tenant-c\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": "tenant-c"
+            }
+          },
+          {
+            "exchangeId": "bystander",
+            "seq": -2,
+            "principalId": "carol",
+            "tenantId": "tenant-c",
+            "status": 200,
+            "requestTarget": "GET /api/items/9",
+            "requestBytes": "",
+            "responseBytes": "{\"ok\":true}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "review-c60-tp-principal-arm-grant-to-third-principal",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Clean twin: the post-window victim-principal grant names a third principal, so it never reaches the prober or the public.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 9000,
+            "principalId": " Alice ",
+            "tenantId": null,
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"carol\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": "Carol"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

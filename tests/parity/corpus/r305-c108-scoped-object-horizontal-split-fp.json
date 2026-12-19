@@ -1,0 +1,197 @@
+{
+  "id": "r305-c108-scoped-object-horizontal-split-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-scoped-object-horizontal-split",
+  "description": "R3-05 rejecting FP pin for C108-W0-K2 review (kernel/causal/role-order-witness.ts scoped_capability_dominance). Two same-tenant principals hold disjoint per-object roles on ONE attested project (project_editor, project_approver): both are served the shared read, the editor is served the edit the approver is denied, and the approver is served the approval the editor is denied. The editor's edit with the approver's 403 is a separating pair on the object and the shared read is a served probe, but the ledger holds the reverse separating pair on the same object, so the editor does not cover the approver there and no scoped order exists. A horizontal split on one object is not vertical privilege: neither the scoped role-order witness nor intra-tenant-rbac may confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Disjoint per-object roles on one resource are not a scoped privilege order",
+    "impact": "Non-vulnerable clean twin: on one project each role holds a capability the other lacks; neither dominates there.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Horizontal per-object role capability claimed as scoped vertical escalation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A project_editor edited a project a project_approver peer was denied editing."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "approver_a",
+      "roleLabel": "project_approver (tenant-a)",
+      "role": "project_approver",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-scoped-approver-a"
+    },
+    {
+      "handle": "editor_a",
+      "roleLabel": "project_editor (tenant-a)",
+      "role": "project_editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-scoped-editor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "editor_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "editor_a",
+      "requestJson": {
+        "title": "q3"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_4\",\"title\":\"q3\"}"
+    },
+    {
+      "id": "approver_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_4",
+      "persona": "approver_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_4\",\"title\":\"q3\"}"
+    },
+    {
+      "id": "editor_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_4",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_4\",\"title\":\"q3\"}"
+    },
+    {
+      "id": "approver_approve",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_4/approve",
+      "persona": "approver_a",
+      "requestJson": {
+        "note": "ok"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_4\",\"approved\":true}"
+    },
+    {
+      "id": "editor_approve_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_4/approve",
+      "persona": "editor_a",
+      "requestJson": {
+        "note": "ok"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/prj_4",
+      "persona": null,
+      "requestJson": {
+        "title": "kovo_rb_c108e7f6a5b4c3d2e1f0a9b8c7d6e5f4"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/prj_4",
+      "persona": "approver_a",
+      "requestJson": {
+        "title": "kovo_rb_c108e7f6a5b4c3d2e1f0a9b8c7d6e5f4"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/prj_4",
+      "persona": "editor_a",
+      "requestJson": {
+        "title": "kovo_rb_c108e7f6a5b4c3d2e1f0a9b8c7d6e5f4"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_4\",\"title\":\"kovo_rb_c108e7f6a5b4c3d2e1f0a9b8c7d6e5f4\"}"
+    }
+  ],
+  "source": "independent_review"
+}

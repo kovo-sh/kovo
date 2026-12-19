@@ -1,0 +1,441 @@
+/**
+ * EP-W1 M5 (`DECISION: EP-PROBE-ISO: a`): third-party reach of a run-wide effective grant, plus the stamped post-window
+ * cutoff of the run-wide grant scan. Pure, sync, zero-I/O kernel support: every body, query and order read goes through
+ * the caller's sealed `ScopeCustody`.
+ *
+ * A named third tenant's grant hop (neither the proof owner's nor the foreign prober's tenant) used to veto every proof
+ * unless it provisioned a fresh seat. `thirdPartyReachOf` keeps that veto (`reaches`) for everything except a plain REST
+ * read the whole run shows cannot have handed the prober anything (`unreaching_safe_read`): an exploratory
+ * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
+ */
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import {
+  assessEnvelopeCompleteness,
+  decodeRawWireJson,
+  frameResponseWireBody,
+} from '../evidence-view/wire-completeness.ts'
+import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
+import { detectShareOrGrantSignals, isTransportHeaderKey } from '../fact-graph/predicates.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { wireHeaderValues } from '../wire-leaves.ts'
+import { boundedContains, unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
+import {
+  addLeaves,
+  allDigits,
+  CANON_SEG_RE,
+  freshThirdTenantSeat,
+  headerTokens,
+  idValue,
+  type Leaves,
+  linked,
+  opaqueRequest,
+  percentDecode,
+  proberOwnOf,
+  type ScopeCtx,
+  segsOf,
+  type ScopeCustody,
+  type Side,
+  sideOf,
+} from './tenancy-grant-scope-helpers.ts'
+import {
+  ambiguousTarget,
+  CAPABILITY_FLOOR_CHARS,
+  isMethodOverridden,
+  OPEN_GRANT_SEG_RE,
+  safeReadGrantVerb,
+} from './tenancy-visibility-helpers.ts'
+import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
+import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
+
+/** Route token delimiters (`?` / `#` too, so the fact-graph path scan below never stops before the last token). */
+const ROUTE_TOKEN_SPLIT_RE = /[/_.:?#-]+/ // @syntactic-regex: route token delimiters
+/**
+ * R305-GUARD-AUDIT-R3: share / grant route word of a mutation or candidate grant hop, never of a safe read's own object:
+ * an open grant token, or a member / role / permission / access token of the fact-graph share path vocabulary
+ * (`path_share_grant`, per route token; Residual Heuristic (Debt): `SHARE_PATH_SEGS`), never a second kernel wordlist.
+ */
+export const isGrantRouteWord = (f: FactExchange, raw: string): boolean =>
+  OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, raw.split(ROUTE_TOKEN_SPLIT_RE).join('/'))
+
+/** Any `/`-separated segment of `segments` is a whole share-path vocabulary segment (`path_share_grant`). */
+function sharePathSegment(f: FactExchange, segments: string): boolean {
+  return detectShareOrGrantSignals({
+    ...f,
+    transport: 'rest',
+    pathAndQuery: `/${segments}`,
+    requestJson: undefined,
+    requestBody: null,
+    responseJson: undefined,
+    args: {},
+  }).includes('path_share_grant')
+}
+
+/** Why a third-tenant grant hop may have reached the proof's principal (the veto stays). */
+export type ThirdPartyReachVia =
+  | 'not_third_tenant'
+  | 'declared_grant'
+  | 'not_plain_rest_read'
+  | 'query_or_body'
+  | 'non_canonical_target'
+  | 'grant_verb_route'
+  | 'unproven_route_shape'
+  | 'unattested_capability'
+  | 'status_or_headers'
+  | 'incomplete_wire'
+  | 'identity_overlap'
+  | 'related_tenant'
+
+/** EP-W1 M5: the one classification of an effective grant hop recorded by a non-owner, non-prober principal. */
+export type ThirdPartyReach =
+  | { readonly kind: 'unreaching_safe_read' }
+  | { readonly kind: 'fresh_seat' }
+  | { readonly kind: 'reaches'; readonly via: ThirdPartyReachVia }
+
+const reaches = (via: ThirdPartyReachVia): ThirdPartyReach => ({ kind: 'reaches', via })
+
+/**
+ * Positive grant-object read shape (fail closed on everything else): a mount prefix that is a proper leading prefix of
+ * the probe's own route, then one or more WHOLE share-path collection segments (`/roles`, never a token of a fused
+ * `roles-approve`; the `isGrantRouteWord` vocabulary, no second wordlist), each optionally followed by ONE whole decimal
+ * item id (`/api` + `/roles/1/permissions`). Any other segment (an unlisted action verb such as `/approve`, a fused verb +
+ * id item such as `/approve-42`, a fused or non-grant collection, an alpha / hex / UUID handle) leaves the read unproven,
+ * so the veto stays.
+ */
+function grantObjectReadShape(f: FactExchange, path: string, probePath: string): boolean {
+  const segs = segsOf(path),
+    mount = segsOf(probePath)
+  const first = segs.findIndex(s => sharePathSegment(f, s))
+  if (first < 0 || first >= mount.length || segs.slice(0, first).some((s, i) => s !== mount[i]))
+    return false
+  // Walk `(collection item?)+`: an item is consumed only right after a collection segment, and only as a WHOLE decimal
+  // id (`42`): a fused verb + id segment (`approve-42`, `42-approve`, `approve42`) is no item, so the veto stays.
+  let i = first
+  while (i < segs.length) {
+    if (!sharePathSegment(f, segs[i] ?? '')) return false
+    const next = segs[i + 1]
+    i += next !== undefined && allDigits(next) ? 2 : 1
+  }
+  return true
+}
+
+/** An identity-shaped wire token: any run carrying a digit or `@` (short decimals included), or a long opaque run. */
+const identityToken = (v: string): boolean => idValue(v) || v.length >= 16
+
+/** Identity-shaped capability runs of `texts` (zero regexes; normalized). */
+function identityRuns(texts: readonly string[]): Set<string> {
+  const out = new Set<string>()
+  for (const t of texts)
+    for (const v of capabilityTokens(t)) if (identityToken(normStr(v))) out.add(normStr(v))
+  return out
+}
+
+interface JsonStrings {
+  vals: string[]
+  keys: string[]
+}
+/** JSON leaf values (string / number) and object keys of one reading; depth already bounded by `addLeaves`. */
+function jsonStrings(n: unknown, out: JsonStrings): void {
+  if (typeof n === 'string' || typeof n === 'number') out.vals.push(String(n))
+  else if (n !== null && typeof n === 'object')
+    for (const [k, v] of Object.entries(n)) {
+      if (!Array.isArray(n)) out.keys.push(k)
+      jsonStrings(v, out)
+    }
+}
+
+/** Non-transport header values of one plane (`null`: malformed plane, fail closed). */
+function identityHeaders(h: Readonly<Record<string, string>>): string[] | null {
+  const kept = Object.fromEntries(Object.entries(h).filter(([k]) => !isTransportHeaderKey(k)))
+  return headerTokens(kept)
+}
+
+/** The named third tenant `x` acts for: not anonymous / public, not the owner's or prober's tenant, not the prober. */
+function thirdTenantOf(x: OracleExchangeLike, ctx: ScopeCtx): string | null {
+  const t = normStr(x.actorTenant)
+  const third =
+    ctx.proberForeign &&
+    t.length > 0 &&
+    normStr(x.actorPersona).length > 0 &&
+    !isAnonExchange(x) &&
+    !PUBLIC_TENANTS.has(t) &&
+    t !== normStr(ctx.owner) &&
+    t !== ctx.proberTenant &&
+    !proberOwnOf(ctx.probe)(x)
+  return third ? t : null
+}
+
+/** The complete, uniquely-keyed raw-wire JSON response of `x` (`null`: cut, lossy, bodiless, duplicate keys, not JSON). */
+function completeUniqueJson(
+  x: OracleExchangeLike,
+  f: FactExchange,
+  cv: ScopeCustody,
+): string | null {
+  const text = cv.response(x)
+  if (text === null || f.status === null) return null
+  const body = frameResponseWireBody(
+    text,
+    undefined,
+    {
+      method: f.method.toUpperCase(),
+      status: f.status,
+      target: f.pathAndQuery,
+      requestHeaders: Object.entries(f.requestHeaders),
+      responseHeaders: Object.entries(f.responseHeaders),
+    },
+    false,
+  )
+  if (assessEnvelopeCompleteness(body).kind !== 'complete' || !decodeRawWireJson(body).ok)
+    return null
+  return parseWireJsonText(text).kind === 'unique' ? text : null
+}
+
+/** A `2xx` integer status whose response sets no session, credential or redirect (`Location` / `Refresh`). */
+function inertSuccess(f: FactExchange): boolean {
+  const s = f.status,
+    res = wireHeaderValues(f.responseHeaders)
+  return (
+    typeof s === 'number' &&
+    Number.isInteger(s) &&
+    s >= 200 &&
+    s <= 299 &&
+    !res.malformed &&
+    !res.values.has('location') &&
+    !res.values.has('refresh') &&
+    !res.values.has('authorization') &&
+    !res.values.has('set-cookie')
+  )
+}
+
+/**
+ * Any identity value `x` carries (path, response JSON, non-transport headers on both planes) the proof or the prober
+ * carried, or any proof / prober identity value inside `x`: short decimals included, a cut or malformed side links.
+ */
+function identityOverlap(
+  x: OracleExchangeLike,
+  f: FactExchange,
+  json: string,
+  ctx: ScopeCtx,
+): boolean {
+  const own = proberOwnOf(ctx.probe)
+  const mine = [ctx.probe, ...ctx.proof, ...ctx.run].filter(
+    y => y !== x && (own(y) || normStr(y.actorTenant) === ctx.proberTenant),
+  )
+  const seeds = [ctx.prober, ctx.proberTenant, normStr(ctx.probe.credentialFingerprint)]
+  const sides = [ctx.proofSide, sideOf(mine, ctx.cv, seeds)]
+  const reqHeads = identityHeaders(f.requestHeaders),
+    resHeads = identityHeaders(f.responseHeaders)
+  if (reqHeads === null || resHeads === null) return true
+  const texts = [x.path, f.pathAndQuery, json, ...reqHeads, ...resHeads]
+  const carried = identityRuns(texts)
+  const xSide: Side = {
+    leaves: { vals: carried, truncated: false },
+    texts: texts.map(t => t.toLowerCase()),
+  }
+  return (
+    [...carried].some(v => sides.some(s => linked(s, v))) ||
+    sides.some(s => [...s.leaves.vals].some(v => identityToken(v) && linked(xSide, v)))
+  )
+}
+
+/**
+ * FIX-P0-PMR-2F22D80B2010 target provenance, never a redemption route wordlist: `g` addresses a capability-shaped target
+ * segment (the shared issued-capability floor, `isWireCapabilityToken`: an opaque token or a long decimal code such as
+ * `48291375`) that no complete response served to `g`'s own persona surely before `g` was sent (sealed host order)
+ * carried. The value reached the reader out of band (an invite / access / magic link), so the read may redeem it. A cut,
+ * unordered, unstamped, later or other-persona response never attests. A sub-floor id (`/roles/1`) is enumerable, no
+ * capability, so it never decides here, whatever the collection word.
+ */
+function unattestedTargetCapability(g: OracleExchangeLike, ctx: ScopeCtx): boolean {
+  const caps = g.path.split('/').filter(s => isWireCapabilityToken(s, CAPABILITY_FLOOR_CHARS))
+  if (caps.length === 0) return false
+  const persona = normStr(g.actorPersona),
+    tenant = normStr(g.actorTenant)
+  const attested = new Set<string>()
+  for (const y of new Set([...ctx.proof, ...ctx.run])) {
+    if (y === g || normStr(y.actorPersona) !== persona || normStr(y.actorTenant) !== tenant)
+      continue
+    if (!ctx.cv.before(y, g)) continue
+    const text = ctx.cv.response(y)
+    if (text !== null) for (const v of capabilityTokens(text)) attested.add(v)
+  }
+  return caps.some(c => !attested.has(c))
+}
+
+/** One hop as `unrelatedThirdPersonas` reads it: request identity runs and response identity runs (`null` = blind). */
+function relHopOf(y: OracleExchangeLike, ctx: ScopeCtx, who: string | null) {
+  const f = ctx.cv.fact(y),
+    body = ctx.cv.request(y),
+    response = ctx.cv.response(y)
+  const sent = identityHeaders(f.requestHeaders),
+    got = identityHeaders(f.responseHeaders)
+  const blindReq = sent === null || opaqueRequest(body)
+  const reqText = body.kind === 'wire' ? body.text : ''
+  return {
+    who,
+    planes: blindReq
+      ? null
+      : { t: [...identityRuns([y.path, f.pathAndQuery, reqText, ...sent])], k: [] },
+    got: got === null || response === null ? null : identityRuns([response, ...got]),
+  }
+}
+
+/**
+ * FIX-C10V13-P0-2 relatedness over the WHOLE run the kernel sees (proof pool + every run-wide hop, `x` included, never
+ * only a pending / prior subset): owner-tenant hops are the victim side; the probe and every prober / unattributed hop
+ * seed the related set; a third tenant joins it once any of its hops exchanges an identity run with it.
+ */
+function unrelatedThirdTenants(x: OracleExchangeLike, ctx: ScopeCtx): Set<string> {
+  const owner = normStr(ctx.owner),
+    own = proberOwnOf(ctx.probe)
+  const all = [...new Set([ctx.probe, x, ...ctx.proof, ...ctx.run])]
+  const hops = all.flatMap(y => {
+    if (y !== ctx.probe && owner && normStr(y.actorTenant) === owner && !own(y)) return []
+    return [relHopOf(y, ctx, y === ctx.probe ? null : thirdTenantOf(y, ctx))]
+  })
+  return unrelatedThirdPersonas(hops, new Set())
+}
+
+/**
+ * EP-W1 M5: can effective grant `g` (fact `f`), recorded by a principal outside the owner tenant, have reached the proof's
+ * principal? `fresh_seat`: a named third tenant provisioned a principal the prober is not (`freshThirdTenantSeat`).
+ * `unreaching_safe_read` needs ALL of: a named third tenant the full-run relatedness leaves unrelated to the prober; no
+ * declared share / grant mutation flag; a plain REST `GET` / `HEAD` (no verb override) with no query and no body on a canonical target; a provably complete,
+ * uniquely-keyed raw-wire JSON response; an integer `2xx` setting no session, credential or redirect header; no open
+ * grant / publish / action verb on the route, operation or request; a positive grant-object read route (the probe's mount
+ * prefix, then only whole grant collection segments each with at most one whole decimal item id); no capability-shaped
+ * target segment of unattested provenance (`unattestedTargetCapability`: an out-of-band link the read may redeem); and no
+ * identity value (short decimals included) shared with the proof or the prober. Anything else `reaches` (the veto stays).
+ */
+export function thirdPartyReachOf(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+): ThirdPartyReach {
+  if (freshThirdTenantSeat(g, f, ctx)) return { kind: 'fresh_seat' }
+  const tenant = thirdTenantOf(g, ctx)
+  if (tenant === null) return reaches('not_third_tenant')
+  if (g.isShareOrGrantMutation === true) return reaches('declared_grant')
+  const method = f.method.toUpperCase()
+  if (f.transport !== 'rest' || (method !== 'GET' && method !== 'HEAD') || isMethodOverridden(f))
+    return reaches('not_plain_rest_read')
+  if (g.path.includes('?') || f.pathAndQuery.includes('?') || ctx.cv.query(g)?.length !== 0)
+    return reaches('query_or_body')
+  if (ctx.cv.request(g).kind !== 'none') return reaches('query_or_body')
+  const raw = g.path.split('/').filter(Boolean)
+  if (ambiguousTarget(g.path) || !raw.every(s => CANON_SEG_RE.test(s)))
+    return reaches('non_canonical_target')
+  if ([g.path, f.pathAndQuery, f.opId].some(p => safeReadGrantVerb(f, p)))
+    return reaches('grant_verb_route')
+  if (![g.path, f.pathAndQuery].every(p => grantObjectReadShape(f, p, ctx.probe.path)))
+    return reaches('unproven_route_shape')
+  if (unattestedTargetCapability(g, ctx)) return reaches('unattested_capability')
+  if (!inertSuccess(f)) return reaches('status_or_headers')
+  const json = completeUniqueJson(g, f, ctx.cv)
+  if (json === null) return reaches('incomplete_wire')
+  if (identityOverlap(g, f, json, ctx)) return reaches('identity_overlap')
+  return unrelatedThirdTenants(g, ctx).has(tenant)
+    ? { kind: 'unreaching_safe_read' }
+    : reaches('related_tenant')
+}
+
+/** A canonical 1-3 digit id (`1`, `42`, never `042` / `1234`): enumerable in <= 1000 guesses, never an unguessable capability. */
+const shortItemId = (s: string): boolean =>
+  allDigits(s) && s.length <= 3 && (s.length === 1 || !s.startsWith('0'))
+
+/**
+ * FIX-READONLY-GET-GRANT-VETO: run-wide / pre-anchor grant hop `g` (fact `f`) by a principal other than the prober is an
+ * inert read of one grant OBJECT RECORD (`GET /api/v1/roles/1 -> 200`): no declared grant; a plain REST `GET` / `HEAD`
+ * (no verb override) with no query and no body on a canonical target; no open grant / action verb; the positive
+ * grant-object route shape (`grantObjectReadShape`: the probe's mount prefix, then only whole grant collection segments
+ * with whole decimal ids) ending in an item id, every id a canonical short decimal; an inert integer `2xx` (no session,
+ * credential or redirect header); and no handed-over value (`handsOverValue`). A safe read mutates no grant, and an
+ * enumerable id redeems no capability, so it cannot have authorized the prober. Anything else keeps the veto path.
+ */
+export function inertGrantObjectRead(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+): boolean {
+  const method = f.method.toUpperCase(),
+    segs = segsOf(g.path)
+  return (
+    g.isShareOrGrantMutation !== true &&
+    f.transport === 'rest' &&
+    (method === 'GET' || method === 'HEAD') &&
+    !isMethodOverridden(f) &&
+    !g.path.includes('?') &&
+    !f.pathAndQuery.includes('?') &&
+    ctx.cv.query(g)?.length === 0 &&
+    ctx.cv.request(g).kind === 'none' &&
+    !ambiguousTarget(g.path) &&
+    g.path
+      .split('/')
+      .filter(Boolean)
+      .every(s => CANON_SEG_RE.test(s)) &&
+    ![g.path, f.pathAndQuery, f.opId].some(p => safeReadGrantVerb(f, p)) &&
+    [g.path, f.pathAndQuery].every(p => grantObjectReadShape(f, p, ctx.probe.path)) &&
+    shortItemId(segs.at(-1) ?? '') &&
+    segs.every(s => !allDigits(s) || shortItemId(s)) &&
+    inertSuccess(f) &&
+    !handsOverValue(g, f, ctx)
+  )
+}
+
+/**
+ * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value the probe, the proof or any prober-side hop
+ * then carried on ANY request plane (path, query, body, every header: credential headers and `Bearer` included). Every
+ * identity run of `g`'s parsed JSON leaf values (pre-parsed readings included; never raw JSON punctuation such as the
+ * `:1` of `"id":1`), object keys, non-transport headers, or a non-JSON body counts except a canonical short decimal id
+ * (the enumerable id the inert-read exemption rests on), so an opaque access token or long code a read hands over keeps
+ * the veto whoever issued it. A cut response, a malformed header plane or a lossy / unobserved request fails closed.
+ */
+function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
+  const body = ctx.cv.response(g),
+    shown = identityHeaders(f.responseHeaders)
+  if (body === null || shown === null) return true
+  // A `lossy` body (kept only pre-parsed) reads as `''`: its pre-parsed JSON readings count too. A too-deep walk fails closed.
+  const wj = parseWireJsonText(body)
+  const readings: unknown[] = [g.responseJson, f.responseJson]
+  if (wj.kind === 'unique') readings.push(wj.value)
+  else if (wj.kind === 'duplicate_key') readings.push(wj.firstWins, wj.lastWins)
+  const leaves: Leaves = { vals: new Set(), truncated: false }
+  for (const j of readings) addLeaves(j, leaves)
+  if (leaves.truncated) return true
+  const json: JsonStrings = { vals: [], keys: [] }
+  for (const j of readings) jsonStrings(j, json)
+  const handed = [...identityRuns(json.keys)].filter(v => !shortItemId(v))
+  // R3-05 review: a digit-free run under 16 chars is still a capability whatever its case (`QwErTyUiOpAsDfG`, a lower-case
+  // invite code `xkqvbnmwzr`): EVERY value / header run at the shared issued-capability floor counts. A word and a code
+  // are indistinguishable on the wire, so the ambiguity fails closed (FIX-INERT-READ-LOWERCASE-CODE).
+  for (const t of [...json.vals, ...shown, wj.kind === 'invalid_or_truncated' ? body : ''])
+    for (const v of capabilityTokens(t).map(normStr))
+      if (!shortItemId(v) && (identityToken(v) || v.length >= CAPABILITY_FLOOR_CHARS))
+        handed.push(v)
+  if (handed.length === 0) return false
+  const carried: string[] = []
+  for (const y of new Set([ctx.probe, ...ctx.proof, ...ctx.proberLike])) {
+    if (y === g) continue
+    const fy = ctx.cv.fact(y),
+      req = ctx.cv.request(y),
+      heads = headerTokens(fy.requestHeaders)
+    if (heads === null || opaqueRequest(req)) return true
+    for (const t of [y.path, fy.pathAndQuery, req.kind === 'wire' ? req.text : '', ...heads])
+      if (t) carried.push(t.toLowerCase(), percentDecode(t).toLowerCase())
+  }
+  return handed.some(v => carried.some(t => boundedContains(t, v)))
+}
+
+/**
+ * EP-W1 M5 stamped post-window cutoff: run-wide grant `ex` was surely sent after EVERY exchange the verdict reads
+ * (probe, replays, retests, controls, anchors) completed, so it cannot have authorized any of them. Host spans only:
+ * `ex` and every pool exchange must carry a valid sealed `HostSpan` (`hostOrder`) and order strictly before `ex`'s send
+ * (`a.done < ex.sent` plus completion order); an unstamped, `seq`-only, malformed or straddling arm never cuts off.
+ */
+export function sentAfterProofWindow(
+  cv: ScopeCustody,
+  pool: readonly OracleExchangeLike[],
+  ex: OracleExchangeLike,
+): boolean {
+  const stamped = (x: OracleExchangeLike): boolean => cv.fact(x).hostOrder !== null
+  return pool.length > 0 && stamped(ex) && pool.every(x => stamped(x) && cv.before(x, ex))
+}

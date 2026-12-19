@@ -1,0 +1,4 @@
+{
+  "id": "r305-same-tenant-r2-weak-canary-preexisting-fp",
+  "signature": "proof_receipt/impact:remediation_access_denied"
+}

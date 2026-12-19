@@ -1,0 +1,529 @@
+/**
+ * The live Tier 2 **Judged** pass at run close: advisory, CI exit `0`, strictly BEFORE teardown.
+ *
+ * `closeRunSession` starts it right after `settleRunSessionLeads` persisted the run's open `verification_leads` and
+ * BEFORE `dispose_clones` / `stop_refreshers` / `release_live_claim` / `settle_run_status`, so persona clones and
+ * refreshers are still live while it runs; the close tail waits for it, bounded by the pass's own registered wall
+ * (`resolveTier2JudgedWallMs(session.maxDurationMs)`: Phase 1 already spent the run wall). The pass records its deadline
+ * on `policy.tier2_judged.started`, so the outer poller extends its stop past it. Every lead runs one uncaged
+ * Defense-Attorney conversation concurrently on the coding-swarm runtime (`createSeamLlmPort` over a turn driver
+ * whose tool surface is `bash` + `submit_verdict`):
+ *   - `bash` runs in the attorney's own sandbox (`createSeamSandbox`: `/repos` read-only, a fresh `/kovo-scratch`,
+ *     `/kovo-shared/kovo.d.ts` + `docs/*.md`), with every host builtin off (`ATTORNEY_BASH_PI_TOOL`: no `kovo-board`);
+ *   - the conversation ends at `submit_verdict` (or a text-only turn / refused turn: abstain, never Judged);
+ *   - once the pass wall enters its wrap-up window (`tier2WrapUpNoticeOf`), ONE `[host notice]` user message is
+ *     appended (earlier turns untouched) asking for `submit_verdict` now; no turn count is ever capped.
+ * Phase 2 starts on a fresh run provider circuit (Phase 1's cooldowns are not inherited) and its stall-credited horizon
+ * is hard-stopped at the pass wall, so no provider wait can outlive `maxWallMs`. Each lead settles on its own: a lead
+ * still arguing at the wall never erases a sibling's persisted verdict.
+ * The model is operator-configurable (`KOVO_TIER2_ATTORNEY_PROFILE`, any provider family). Every citation is
+ * resolved at the run's pinned intake commit; ONLY a `judged` verdict is persisted (`policy_corroborated_assessments`).
+ * A fault is recorded as `policy.tier2_judged.failed` and swallowed here: Tier 2 never changes the CLI exit code.
+ */
+import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
+import { readTier2AttorneyConfig, type Tier2AttorneyConfig } from '../core/config/index.ts'
+import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
+import {
+  resolvePoolMinContextWindow,
+  resolveProviderRuntimePolicy,
+} from '../provider-runtime-policy.ts'
+import { resolveSwarmContextBudget } from '../engine/swarm-worker.ts'
+import { DEAD_CODE_LIVENESS } from '../discovery/audit/dead-code-liveness.ts'
+import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
+import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
+import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
+import {
+  ATTORNEY_BASH_PI_TOOL,
+  ATTORNEY_BASH_TOOL_DEF,
+  renderSandboxResult,
+  shellTimeoutMsOf,
+} from '../engine/coding-swarm/tool-surface.ts'
+import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
+import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
+import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
+import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
+import { createV9TurnDriver } from '../engine/live-turn-driver.ts'
+import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
+import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
+import { resolveTier2JudgedBudget, resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
+import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
+import {
+  runTier2JudgedPass,
+  type AttorneyBrief,
+  type AttorneyInvocation,
+  type AttorneyPort,
+} from '../verify/policy-corroboration/attorney-runner.ts'
+import type { RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
+import {
+  SUBMIT_VERDICT_TOOL_NAME,
+  type SubmitVerdictToolSchema,
+} from '../verify/policy-corroboration/submit-verdict.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../verify/replay/kernel-input-snapshot.ts'
+import { assertNever } from '../../shared/run-status.ts'
+import type { RunSession } from './run-session.ts'
+
+/** Why the pass did not run (every open lead stays Tier 3 Suspected; recorded on `policy.tier2_judged.skipped`). */
+export type Tier2SkipReason =
+  | 'no_mounted_repo'
+  | 'repo_unpinned'
+  | 'no_open_leads'
+  | 'attorney_off'
+  | 'llm_disabled'
+  | 'no_sandbox_backend'
+  | 'attorney_profile_unavailable'
+
+/** The run session facts the pass reads (a strict subset of `RunSession`). */
+export type Tier2JudgedSession = Pick<
+  RunSession,
+  | 'run'
+  | 'assignment'
+  | 'repoDir'
+  | 'repoIntake'
+  | 'secrets'
+  | 'turnSource'
+  | 'routes'
+  | 'maxDurationMs'
+> & {
+  readonly graph: Pick<RunSession['graph'], 'storage' | 'signal' | 'backend' | 'profiles'>
+}
+
+/** What a binder hands the pass: a bound attorney (closed after the pass), or why none can run. */
+export type Tier2AttorneyBinding =
+  | {
+      readonly kind: 'bound'
+      readonly port: AttorneyPort
+      readonly close: () => Promise<void>
+      readonly spendUsd: () => number
+    }
+  | { readonly kind: 'unavailable'; readonly reason: Tier2SkipReason }
+
+export interface Tier2AttorneyBindInput {
+  readonly session: Tier2JudgedSession
+  readonly config: Tier2AttorneyConfig
+  readonly leadCount: number
+  readonly signal: AbortSignal
+  readonly deadlineMs: number
+  readonly maxWallMs: number
+}
+
+export type Tier2AttorneyBinder = (input: Tier2AttorneyBindInput) => Tier2AttorneyBinding
+
+/**
+ * The pass's run event kinds. `started` carries `{ deadlineMs, maxWallMs }` (the pass wall) and is followed by
+ * a `settled` or `failed` once the pass ends; outer pollers read the pair (`scripts/lib/tier2-poll-deadline.ts`).
+ */
+export const TIER2_JUDGED_EVENT = {
+  started: 'policy.tier2_judged.started',
+  settled: 'policy.tier2_judged.settled',
+  failed: 'policy.tier2_judged.failed',
+  skipped: 'policy.tier2_judged.skipped',
+} as const
+
+/** Durable run event; a closed store is reported as one process warning (never silently dropped). */
+function judgedEvent(
+  session: Tier2JudgedSession,
+  kind: string,
+  message: string,
+  detail: Record<string, unknown>,
+): void {
+  try {
+    session.graph.storage.event(session.run.id, kind, message, detail)
+  } catch (err) {
+    process.emitWarning(`${kind} not recorded (${err instanceof Error ? err.name : typeof err}).`, {
+      code: 'KOVO_SESSION_CLOSE',
+    })
+  }
+}
+
+/** Every open lead's sealed snapshot, read once (an unreadable capsule resolves `null`: that lead stays Tier 3). */
+function snapshotsOf(session: Tier2JudgedSession): Map<string, KernelInputSnapshotV1> {
+  const { storage } = session.graph
+  const runId = session.run.id
+  const out = new Map<string, KernelInputSnapshotV1>()
+  for (const row of storage.listKernelInputSnapshots(runId)) {
+    const read = readKernelInputSnapshot(row.snapshotJson, sha =>
+      storage.readKisExchange(runId, sha),
+    )
+    if (read.ok) out.set(row.id, read.snapshot)
+  }
+  return out
+}
+
+type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
+
+type PassEnd =
+  | { readonly kind: 'settled'; readonly summary: PassSummary }
+  | { readonly kind: 'faulted'; readonly error: unknown }
+  | { readonly kind: 'lead_faulted'; readonly summary: PassSummary }
+  | { readonly kind: 'wall_exhausted'; readonly summary: PassSummary }
+
+/** A settled pass's end: unsettled leads (the wall aborted them) outrank per-lead faults, then a clean settle. */
+const passEndOf = (summary: PassSummary): PassEnd =>
+  summary.wallExhausted > 0
+    ? { kind: 'wall_exhausted', summary }
+    : summary.faulted > 0
+      ? { kind: 'lead_faulted', summary }
+      : { kind: 'settled', summary }
+
+/** The wrap-up window: the last 15% of the pass wall, never less than one minute. */
+const TIER2_WRAP_UP_WALL_FRACTION = 0.15
+const TIER2_WRAP_UP_MIN_MS = 60_000
+
+/**
+ * The one `[host notice]` appended once the pass wall's remaining time enters the wrap-up window (`null` before it).
+ * It reports the raw remaining wall and asks for `submit_verdict`; it never ends the conversation or caps a turn.
+ */
+export function tier2WrapUpNoticeOf(f: {
+  readonly nowMs: number
+  readonly deadlineMs: number
+  readonly maxWallMs: number
+}): string | null {
+  const remainingMs = f.deadlineMs - f.nowMs
+  const windowMs = Math.max(TIER2_WRAP_UP_MIN_MS, f.maxWallMs * TIER2_WRAP_UP_WALL_FRACTION)
+  if (remainingMs > windowMs) return null
+  const left = Math.max(0, Math.round(remainingMs / 1000))
+  return (
+    `[host notice] wall=${left}s/${Math.round(f.maxWallMs / 1000)}s remaining. The pass aborts at the wall and an ` +
+    `unsubmitted verdict is discarded: call ${SUBMIT_VERDICT_TOOL_NAME} now with the evidence you already have.`
+  )
+}
+
+/**
+ * Start the Judged pass. Returns `null` when it does not run (the skip is recorded synchronously, so the close tail
+ * continues at once); otherwise a promise that NEVER rejects and settles within `resolveTier2JudgedWallMs`.
+ */
+export function startTier2JudgedPass(
+  session: Tier2JudgedSession,
+  binder: Tier2AttorneyBinder,
+): Promise<void> | null {
+  const skip = (reason: Tier2SkipReason): null => {
+    judgedEvent(session, TIER2_JUDGED_EVENT.skipped, 'Tier 2 Judged pass skipped.', { reason })
+    return null
+  }
+  const intake = session.repoIntake
+  if (session.repoDir === null) return skip('no_mounted_repo')
+  if (intake.kind !== 'pinned') return skip('repo_unpinned')
+  const budget = resolveTier2JudgedBudget({ runWorkload: session.routes.length })
+  const open = session.graph.storage.listVerificationLeadsForRun(session.run.id, {
+    disposition: 'open',
+  })
+  if (open.length === 0) return skip('no_open_leads')
+  const leads = open.slice(0, budget.maxCalls)
+  const wall = new AbortController()
+  const signal = AbortSignal.any([session.graph.signal, wall.signal])
+  // The pass wall: registered, proportional to the run wall (no separate Judged wall knob).
+  const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs)
+  const deadlineMs = Date.now() + maxWallMs
+  let binding: Tier2AttorneyBinding
+  try {
+    binding = binder({
+      session,
+      config: readTier2AttorneyConfig(),
+      leadCount: leads.length,
+      signal,
+      deadlineMs,
+      maxWallMs,
+    })
+  } catch (err) {
+    judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged attorney could not be bound.', {
+      errorName: err instanceof Error ? err.name : typeof err,
+      ciExitPolicy: 0,
+    })
+    return null
+  }
+  if (binding.kind === 'unavailable') return skip(binding.reason)
+  judgedEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
+    deadlineMs,
+    maxWallMs,
+    leads: leads.length,
+  })
+  const timer = setTimeout(
+    () => wall.abort(new Error('Tier 2 Judged wall budget (resolveTier2JudgedWallMs) exhausted')),
+    maxWallMs,
+  )
+  let recording = true
+  let snapshots: Map<string, KernelInputSnapshotV1> | null = null // read inside the pass: a fault settles `failed`
+  const record = (
+    lead: StoredVerificationLead,
+    verdict: Parameters<typeof session.graph.storage.recordPolicyCorroboratedAssessment>[2],
+  ): void => {
+    // A verdict arriving after the wall budget closed the pass is dropped (the lead stays Tier 3), never persisted late.
+    if (recording)
+      session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
+  }
+  const pass = runTier2JudgedPass({
+    repo: intake.repo,
+    leads,
+    snapshotOf: lead => {
+      snapshots ??= snapshotsOf(session)
+      return lead.kisSnapshotId === null ? null : (snapshots.get(lead.kisSnapshotId) ?? null)
+    },
+    record,
+    attorney: binding.port,
+    liveness: DEAD_CODE_LIVENESS,
+    random: { kind: 'crypto' },
+    secrets: session.secrets,
+    signal,
+  }).then(passEndOf, (error: unknown): PassEnd => ({ kind: 'faulted', error }))
+  // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
+  return pass.then(async end => {
+    recording = false
+    clearTimeout(timer)
+    wall.abort(new Error('Tier 2 Judged pass ended'))
+    const common = {
+      leadsTruncated: open.length - leads.length,
+      maxWallMs,
+      intakeHeadSha: intake.repo.intakeHeadSha,
+      intakeStore: intake.repo.store,
+      spendUsd: binding.spendUsd(),
+      ciExitPolicy: 0,
+    }
+    switch (end.kind) {
+      case 'settled':
+        judgedEvent(session, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {
+          ...end.summary,
+          ...common,
+        })
+        break
+      case 'faulted':
+        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
+          errorName: end.error instanceof Error ? end.error.name : typeof end.error,
+          ...common,
+        })
+        break
+      case 'lead_faulted':
+        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged lead settlement failed.', {
+          errorName: 'Tier2JudgedLeadFault',
+          ...end.summary,
+          ...common,
+        })
+        break
+      case 'wall_exhausted':
+        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass hit its wall budget.', {
+          errorName: 'Tier2JudgedWallBudgetExhausted',
+          ...end.summary,
+          ...common,
+        })
+        break
+      default:
+        assertNever(end, 'PassEnd')
+    }
+    try {
+      await binding.close()
+    } catch (err) {
+      judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged attorney teardown failed.', {
+        errorName: err instanceof Error ? err.name : typeof err,
+        ...common,
+      })
+    }
+  })
+}
+
+/**
+ * The attorney's model pool: the run's tactical pool, or the operator's pinned profile. Throws
+ * `TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN` when any resolved profile is an Anthropic model (Flash-only policy).
+ */
+export function attorneyPoolOf(
+  config: Extract<Tier2AttorneyConfig, { kind: 'run_pool' | 'profile' }>,
+  profiles: readonly ResolvedModelProfile[],
+): readonly ResolvedModelProfile[] {
+  let pool: readonly ResolvedModelProfile[]
+  switch (config.kind) {
+    case 'run_pool':
+      pool = resolveProfilePoolForRole('tactical', profiles)
+      break
+    case 'profile':
+      pool = profiles.filter(p => p.id === config.profileId)
+      break
+    default:
+      return assertNever(config, 'Tier2AttorneyConfig')
+  }
+  for (const p of pool)
+    assertTier2AttorneyNotAnthropic(`profile ${p.id}`, p.id, p.model, p.endpoint)
+  return pool
+}
+
+const verdictToolDefOf = (t: SubmitVerdictToolSchema): SwarmLlmToolDef => ({
+  type: 'function',
+  function: { name: t.name, description: t.description, parameters: t.parameters },
+})
+
+/** One attorney `bash` call in its own sandbox; a malformed call or a sandbox fault is the tool result (never a throw). */
+async function runAttorneyBash(
+  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
+  rawArguments: string,
+): Promise<string> {
+  let command: unknown
+  try {
+    command = (JSON.parse(rawArguments) as { command?: unknown }).command
+  } catch (err) {
+    return `bash: malformed arguments (${(err as Error).message}); expected {"command": "<command line>"}`
+  }
+  if (typeof command !== 'string' || command === '')
+    return 'bash: expected {"command": "<command line>"}'
+  try {
+    const timeoutMs = shellTimeoutMsOf('default', undefined, Date.now())
+    return renderSandboxResult(await sandbox.execBash({ command, timeoutMs }))
+  } catch (err) {
+    return `bash: sandbox error: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
+/** Production binder: one fresh sandbox + coding-swarm LLM conversation per lead, torn down after the pass. */
+export const bindLiveAttorney: Tier2AttorneyBinder = input => {
+  const { session, config, signal } = input
+  const { graph, run } = session
+  if (config.kind === 'off') return { kind: 'unavailable', reason: 'attorney_off' }
+  if (session.turnSource === 'null') return { kind: 'unavailable', reason: 'llm_disabled' }
+  if (graph.backend === null) return { kind: 'unavailable', reason: 'no_sandbox_backend' }
+  const pool = attorneyPoolOf(config, graph.profiles)
+  if (pool.length === 0) return { kind: 'unavailable', reason: 'attorney_profile_unavailable' }
+  // Phase 1 is over: its cooled profiles are not the attorney's health evidence. The turn drivers below lazily open a
+  // fresh run circuit that the attorneys share among themselves.
+  releaseRunProviderCircuit(run.id)
+  const shells = createWorkerShellPool({
+    backend: graph.backend,
+    assignmentId: `${session.assignment.id}-tier2-attorney`,
+    runId: run.id,
+    reposDir: session.repoDir,
+    capacity: input.leadCount,
+    onCloseFailed: err =>
+      judgedEvent(
+        session,
+        'policy.tier2_judged.sandbox_close_failed',
+        'Attorney sandbox close failed.',
+        {
+          errorName: err instanceof Error ? err.name : typeof err,
+        },
+      ),
+  })
+  // `runScratchDir: null`: a fresh plane per pass, never the scan's (`wire-index`, worker scratch stay unseen).
+  const sandbox = createSeamSandbox({
+    pool: shells,
+    runSignal: signal,
+    bump: () => undefined,
+    seedSharedPlane: () => undefined,
+    runScratchDir: null,
+  })
+  const metrics: V9LiveMetrics = {
+    probesSent: 0,
+    costUsd: 0,
+    tokens: 0,
+    confirmedPersisted: 0,
+    startedAt: Date.now(),
+    terminationReason: 'completed',
+  }
+  // Hard-stopped at the pass wall: credited stalls, cooldown and Retry-After waits all stay inside `maxWallMs`.
+  const horizon = createStallCreditedRunTimeHorizon({
+    baseDeadlineMs: input.deadlineMs,
+    maxDurationMs: input.maxWallMs,
+    signal,
+    hardStop: { hardStopMs: input.deadlineMs, wrapReserveMs: 0 },
+  })
+  const limits = { signal, storage: graph.storage }
+  const runtime = resolveProviderRuntimePolicy(pool[0], {
+    role: 'tactical',
+    purpose: 'worker',
+    poolMinContextWindow: resolvePoolMinContextWindow(pool),
+  })
+  const deadline = (): number => horizon.deadlineMs
+  const argue = async (
+    brief: AttorneyBrief,
+    callSignal: AbortSignal,
+  ): Promise<AttorneyInvocation> => {
+    const tools = [ATTORNEY_BASH_PI_TOOL, brief.verdictTool]
+    const llm = createSeamLlmPort(
+      {
+        turnDriver: createV9TurnDriver({
+          storage: graph.storage,
+          signal: callSignal,
+          run,
+          pool,
+          secrets: session.secrets,
+          metrics,
+          horizon,
+          maxDurationMs: input.maxWallMs,
+          tools,
+          checkRunLimit: () => checkRunLimit(limits, run.id, metrics, deadline),
+          assertRunLimit: () => assertRunLimit(limits, run.id, metrics, deadline),
+        }),
+        model: runtime.model,
+        contextWindow: resolveSwarmContextBudget(runtime.contextBudget).effectiveContextWindow,
+      },
+      [],
+      () => undefined,
+    )
+    const workspace = await sandbox.openWorkspace(`tier2-attorney-${brief.leadId}`, callSignal)
+    try {
+      const messages: SwarmLlmMessage[] = [
+        { role: 'system', content: brief.system },
+        { role: 'user', content: brief.caseFile },
+      ]
+      const conversationId = `tier2-attorney.${brief.leadId}`
+      let wrapUpNoticed = false
+      for (let turn = 0; ; turn++) {
+        const notice = wrapUpNoticed
+          ? null
+          : tier2WrapUpNoticeOf({
+              nowMs: Date.now(),
+              deadlineMs: input.deadlineMs,
+              maxWallMs: input.maxWallMs,
+            })
+        if (turn > 0 && notice !== null) {
+          messages.push({ role: 'user', content: notice })
+          wrapUpNoticed = true
+        }
+        const res = await llm.complete({
+          messages: [...messages],
+          tools: [ATTORNEY_BASH_TOOL_DEF, verdictToolDefOf(brief.verdictTool)],
+          conversation: { id: conversationId, turn },
+          signal: callSignal,
+        })
+        messages.push({
+          role: 'assistant',
+          content: res.text,
+          tool_calls: res.toolCalls,
+          ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+        })
+        if (res.toolCalls.length === 0)
+          return { kind: 'failed', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
+        for (const call of res.toolCalls) {
+          if (call.function.name === SUBMIT_VERDICT_TOOL_NAME) {
+            try {
+              return { kind: 'submitted', args: JSON.parse(call.function.arguments) as unknown }
+            } catch (err) {
+              return {
+                kind: 'failed',
+                detail: `submit_verdict arguments: ${(err as Error).message}`,
+              }
+            }
+          }
+          const content =
+            call.function.name === ATTORNEY_BASH_PI_TOOL.name
+              ? await runAttorneyBash(workspace.sandbox, call.function.arguments)
+              : `unknown tool ${call.function.name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
+          messages.push({ role: 'tool', tool_call_id: call.id, content })
+        }
+      }
+    } finally {
+      await workspace.release()
+    }
+  }
+  return {
+    kind: 'bound',
+    port: { argue },
+    spendUsd: () => metrics.costUsd,
+    close: async () => {
+      await sandbox.dispose()
+      await shells.close()
+    },
+  }
+}
+
+/** The close step's entry point: the live binder over the operator's attorney config. */
+export const startLiveTier2JudgedPass = (session: Tier2JudgedSession): Promise<void> | null =>
+  startTier2JudgedPass(session, bindLiveAttorney)

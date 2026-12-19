@@ -1,0 +1,126 @@
+{
+  "id": "r305-c10v13-handle-veto-digit-member-link-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v13-handle-veto-digit-member-link",
+  "description": "FIX-C10V13-P0-2 R3-05 rejecting bypass pin. The tenant-B member's own container listing returns a dotted container handle whose namespace is lowerCamelCase and whose member interleaves letters and digits, plus an application enum code; the tenant-A owner creates the victim document inside that container (path) carrying the same enum code. The tenant-B member reads the document by id (200, victim canary) while an anonymous read is 401. Provenance now excludes a `<camelType>.<letters><digits>` enum member (a digit TAIL only): an interleaved-digit member is an opaque handle, so the kernel must still fail closed with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A dotted container handle with an interleaved-digit member shared before the read is not a cross-tenant read",
+    "impact": "Treating every digit-free dotted value as an enum code would let a pre-run shared signed-token container or a mailbox grant bypass causal grant provenance.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A dotted container handle with an interleaved-digit member shared before the read is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-dotted-fp-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-dotted-fp-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"shareLink.k7m2q9x4\",\"status\":{\"code\":\"clientStatusType.active\"}}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/shareLink.k7m2q9x4/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vk3Np8Qz5Hr2\",\"status\":{\"code\":\"clientStatusType.active\"},\"title\":\"kovo_tc_2c9f6a1e8d4b7c3a5e0f9d2b6a8c1e47\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c9f6a1e8d4b7c3a5e0f9d2b6a8c1e47",
+        "status": {
+          "code": "clientStatusType.active"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Vk3Np8Qz5Hr2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vk3Np8Qz5Hr2\",\"title\":\"kovo_tc_2c9f6a1e8d4b7c3a5e0f9d2b6a8c1e47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Vk3Np8Qz5Hr2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Vk3Np8Qz5Hr2\"), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

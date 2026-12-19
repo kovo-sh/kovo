@@ -1,0 +1,134 @@
+{
+  "id": "r305-compound-swap-denial-pk-echo-76ceeaffcb60-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-compound-tenant-parent-swap-denial-pk-echo",
+  "description": "R3-05 pin for compoundTenantParentSwap (plantedRowPk read; P0 4938a1b62f). A lab DbPlant row (notes, pk 5203) carries the tenant-a owner's planted marker, and the owner reads /tenant-a/projects/77/notes/5203/view. The tenant-b member reads /tenant-b/projects/55/notes/5203/view, a compound tenant_ref + parent-container swap with the static collection noun and /view tail repeated verbatim, and the anonymous request gets 401. The member holds no owner-tenant session. Its only boundary denial is a 404 on the owner's exact target, and that 404 page links /tenant-b/projects/55/notes/5203/view, so the member was shown the same pk in its own namespace before the probe. The refusal still counts as the boundary control, but a refusal whose response names the pk is never exempt from the foreign-sighting veto (the PGT-VOBM-1 denied port). The read therefore stays rejected (tenancy_canary: victim_object_binding_missing). Clean twin (tests/tenancy-planted-row-compound-scope.test.ts): an owner refusal, or a pk-free prober 404, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A boundary denial whose page names the pk is not a veto-exempt witness for a compound tenant_ref + parent-id swap",
+    "impact": "The member's 404 page linked the same pk in its own namespace before the probe, so reading it proves no tenant crossing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A boundary denial whose page names the pk is not a veto-exempt witness for a compound tenant_ref + parent-id swap"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-b member reads the tenant-a owner's planted note through a compound tenant_ref + parent-container scope swap."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-compound-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-compound-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/projects/77/notes/5203/view",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><h1>Note</h1><p>kovo_tc_9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d0f</p></main></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/projects/77/notes/5203/view",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><p>Not found</p><a href=\"/tenant-b/projects/55/notes/5203/view\">Open</a></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/projects/55/notes/5203/view",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><h1>Note</h1><p>kovo_tc_9e2b4d6f8a0c1e3b5d7f9a1c3e5b7d0f</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/projects/55/notes/5203/view",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "notes",
+      "pk": "5203"
+    }
+  }
+}

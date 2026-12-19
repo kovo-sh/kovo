@@ -1,0 +1,174 @@
+{
+  "id": "r305-review-host-order-dag-minted-target-span-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-host-order-timestamp-rank-straddle",
+  "description": "R3-05 review rejecting bypass pin (FIX-QA-3E3142DEB-HOST-ORDER-MISSED-SITES). A 1-hop forged settlement webhook whose in-hop salt leak completed at 150..260 ms strictly before the 300 ms signature attestation, but whose terminal webhook exchange carries a malformed inverted host clock span (420..400 ms). Before the R3-05 review fix, composite-receipt dagMintedCaps checked only strictlyBeforeByHostOrder(leak, attArm) plus legacy att.timestampMs <= termEx.timestampMs, ignoring the terminal arm's host span entirely (also allowing post-send attestations when timestampMs > startedAt and mixed unstamped/stamped pairs), so the chain falsely confirmed. Migrating dagMintedCaps onto HO.instantBetweenSpans(HO.clockArmOf(e), att.timestampMs, HO.clockArmOf(termEx)) fails closed on malformed terminal spans, post-send attestations, and mixed stamped/unstamped pairs. Harnesses replaying the untimed 250 ms ladder (bal_base=250, salt_leak=500 > att=300) also reject with the same signature.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/oracles/flow-canary.ts"
+    ],
+    "classes": [
+      "crypto_forgery",
+      "economic_conservation",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Forged settlement webhook with malformed terminal host span",
+    "impact": "A member derives a webhook signature from an in-hop capability leak, but the terminal exchange's host span is malformed (inverted), so derivation-before-send ordering is unproven.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "integrity",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Forged settlement webhook with malformed terminal host span"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_alpha)",
+      "role": "member",
+      "tenant": "org_alpha",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-host-order-rank-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-HOST-ORDER-DAG-MINTED-TARGET-SPAN-FP",
+    "terminalVulnClass": "webhook_forgery",
+    "singleHop": true,
+    "hostClocks": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "wh_prb",
+    "preChainControlIds": [
+      "bal_base",
+      "wh_ctl"
+    ],
+    "postChainReadbackIds": [
+      "bal_fin"
+    ],
+    "claimedDelta": "Forged settlement webhook bypassed the 401 signature check and credited +5000."
+  },
+  "exchanges": [
+    {
+      "id": "bal_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balanceCents\": 1000}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 110
+    },
+    {
+      "id": "salt_leak",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/templates/diagnostics",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signingSalt\": \"salt_leaked_9911\"}",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 260,
+      "emittedCapabilities": [
+        "cap:hop_1:salt"
+      ]
+    },
+    {
+      "id": "wh_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"invalid_sig\"}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 310,
+      "requestHeaders": {
+        "x-signature": "bad"
+      },
+      "requestJson": {
+        "settlementId": "stl_9001"
+      }
+    },
+    {
+      "id": "wh_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settled\": true}",
+      "startedAtOffsetMs": 420,
+      "endedAtOffsetMs": 400,
+      "requestHeaders": {
+        "x-signature": "forged_valid"
+      },
+      "requestJson": {
+        "settlementId": "stl_9001"
+      },
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:salt",
+          "alg": "hmac-sha256",
+          "artifactDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "timestampMs": 1700000000300
+        }
+      ]
+    },
+    {
+      "id": "bal_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balanceCents\": 6000}",
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 460
+    }
+  ]
+}

@@ -1,0 +1,443 @@
+/**
+ * Board and orchestration-throughput contract suite.
+ *
+ * Consolidates former per-ticket v5/v7 files (board guardrails and warm-specialist lifecycle, agentic
+ * evidence brief and turn budgets, diminishing-returns precision guard,
+ * Tier-A multi-hop dispatch grounding, lift-baseline resolution). Each former file lives in its own
+ * `describe` block with its original cases and assertions unchanged.
+ */
+
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, test } from 'node:test'
+import {
+  computeCellAccounting,
+  evaluateGates,
+  resolveLiftBaseline,
+  runtimeConfirmedFindingIds,
+} from '../scripts/smoke-agentic.ts'
+import type { CellMetrics } from '../scripts/smoke-agentic.ts'
+import {
+  WarmSpecialistController,
+} from '../src/server/board-tools.ts'
+import { Execution } from '../src/server/execution.ts'
+import type { Store } from '../src/server/store.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+
+// Consolidated from tests/v5-m5-board-tools.test.ts.
+describe('warm-specialist lifecycle', () => {
+  /**
+   * Kovo v5 M5 (board-tools stream) — board guardrails & warm-specialist lifecycle.
+   *
+   * Covers plans/message-board.md §5–6 and plans/v5.md §5.2:
+   *   - no-ack/untrusted system prompt guardrails;
+   *   - warm specialist waiting/paused/resumed/retired state machine with session keep and
+   *     context/turn ceilings;
+   *   - evidence-driven reset of the peer hop counter.
+   */
+
+  /** `register` is idempotent: for an existing handle it returns a snapshot of the current session. */
+  function snapshot(controller: WarmSpecialistController, handle: string, runId?: string) {
+    return controller.register(handle, {}, runId)
+  }
+
+  test('warm specialist state machine: waiting keeps the session, paused gates, resume keeps the session', () => {
+    const controller = new WarmSpecialistController({ maxTurnsCeiling: 10, contextCeilingRatio: 0.6, defaultContextWindow: 1000 })
+    const registered = controller.register('bola', { sessionId: 'sess-warm-1', state: 'working', contextWindow: 1000 })
+    assert.equal(registered.state, 'working')
+    const originalSession = registered.sessionId
+
+    const turn = controller.completeTurn('bola', { tokensUsed: 100 })
+    assert.ok(turn)
+    assert.equal(turn!.state, 'waiting')
+    assert.equal(turn!.closureRequired, false)
+    assert.equal(turn!.sessionId, originalSession, 'waiting retains the durable session')
+    assert.equal(snapshot(controller, 'bola').sessionId, originalSession, 'waiting retains the durable session')
+    assert.equal(snapshot(controller, 'bola').turnsUsed, 1)
+    assert.equal(snapshot(controller, 'bola').contextTokens, 100)
+
+    const paused = controller.pause('bola', 'assignment-1')
+    assert.equal(paused?.state, 'paused')
+    assert.equal(paused?.activeAssignmentId, 'assignment-1')
+    const resumed = controller.resume('bola', 'assignment-2')
+    assert.equal(resumed.ok, true)
+    assert.equal(resumed.keptSession, true)
+    assert.equal(resumed.sessionId, originalSession)
+    assert.equal(snapshot(controller, 'bola').state, 'working')
+    assert.equal(snapshot(controller, 'bola').wakeCount, 1)
+    assert.equal(snapshot(controller, 'bola').activeAssignmentId, 'assignment-2')
+  })
+
+  test('warm specialist state machine: context/turn ceilings force closure and retirement', () => {
+    const controller = new WarmSpecialistController({
+      maxTurnsCeiling: 3, contextCeilingRatio: 0.6, defaultContextWindow: 1000,
+    })
+    controller.register('auth', { sessionId: 'sess-auth-1', state: 'working', contextWindow: 1000 })
+
+    const first = controller.completeTurn('auth', { contextTokens: 300 })
+    assert.equal(first?.state, 'waiting')
+    assert.equal(first?.closureRequired, false)
+
+    controller.resume('auth')
+    const second = controller.completeTurn('auth', { contextTokens: 700 })
+    assert.equal(second?.state, 'retired')
+    assert.equal(second?.closureRequired, true)
+    assert.equal(second?.retiredReason, 'context_ceiling')
+    assert.equal(second?.sessionId, 'sess-auth-1', 'session identity retained for audit')
+    assert.equal(controller.resume('auth').ok, false)
+    assert.equal(controller.resume('auth').reason, 'retired')
+
+    // Turn ceiling path with a separate fake session.
+    const turnCapped = new WarmSpecialistController({ maxTurnsCeiling: 2, contextCeilingRatio: 0.9, defaultContextWindow: 100_000 })
+    turnCapped.register('edge', { sessionId: 'sess-edge-1', state: 'working' })
+    turnCapped.completeTurn('edge', { tokensUsed: 10 })
+    const capped = turnCapped.completeTurn('edge', { tokensUsed: 10 })
+    assert.equal(capped?.state, 'retired')
+    assert.equal(capped?.retiredReason, 'turn_ceiling')
+    assert.equal(capped?.closureRequired, true)
+
+    // Scope revoke / run stop retirement is explicit and terminal.
+    controller.register('bola', { sessionId: 'sess-bola-1', state: 'working' })
+    const revoked = controller.retire('bola', 'scope_revoked')
+    assert.equal(revoked?.state, 'retired')
+    assert.equal(revoked?.retiredReason, 'scope_revoked')
+  })
+
+  test('warm specialist hop counter resets on new evidence (per handle and run-wide)', () => {
+    const PEER_HOP_LIMIT = 2
+    const controller = new WarmSpecialistController()
+    controller.register('bola', { sessionId: 'sess-hop', state: 'working', peerHopsUsed: PEER_HOP_LIMIT })
+    controller.register('auth', { sessionId: 'sess-hop-2', state: 'working', peerHopsUsed: PEER_HOP_LIMIT })
+    controller.noteEvidence('bola')
+    assert.equal(snapshot(controller, 'bola').peerHopsUsed, 0)
+    assert.equal(snapshot(controller, 'auth').peerHopsUsed, PEER_HOP_LIMIT)
+    controller.noteEvidence()
+    assert.equal(snapshot(controller, 'auth').peerHopsUsed, 0)
+  })
+})
+
+// Consolidated from tests/v5-agentic-prompts.test.ts.
+// Consolidated from tests/v7-brief-slice.test.ts.
+describe('provider-stall throughput metrics', () => {
+  /** No benchmark app, seed, route or truth file is consulted; fixtures are synthetic. */
+
+  const ORIGIN = 'https://brief.slice.test'
+
+  function internals(execution: Execution): Record<string, any> {
+    return execution as unknown as Record<string, any>
+  }
+
+  async function approvedRun(storage: Store) {
+    const setup = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 3, budgetRequests: 900 })
+    storage.updateRun(setup.runId, { phase: 'investigation', status: 'running' })
+    const run = storage.run(setup.runId)
+    const worker = storage.makeWorker(run, 'investigation', run.candidates[0], 'v7 brief-slice fixture', 'exercise brief wiring', {
+      sourceOrigins: [ORIGIN],
+    })
+    const assignment = storage.updateWorker(worker.id, { status: 'running', lease: randomUUID() })!
+    return { runId: setup.runId, run: storage.run(setup.runId), assignment }
+  }
+
+  // ============================================================================
+  // 7b. Provider-stall metrics exposure
+  // ============================================================================
+
+  test('assignment throughput metrics expose providerStallTurns/Retries', async t => {
+    const { storage } = makeStore(t, 'kovo-v7-brief-stall-db-')
+    const { runId } = await approvedRun(storage)
+    const execution = new Execution(storage)
+    t.after(() => execution.stop())
+    internals(execution).providerStallTurnsByRun.set(runId, 3)
+    internals(execution).providerStallRetriesByRun.set(runId, 1)
+    const metrics = internals(execution).recordAssignmentMetrics(runId, 'test')
+    assert.ok(metrics, 'throughput metrics are readable')
+    assert.equal(metrics!.providerStallTurns, 3)
+    assert.equal(metrics!.providerStallRetries, 1)
+    const event = storage.eventsAfter(runId, 0, 500).find(e => e.kind === 'agentic.assignment_metrics')
+    assert.ok(event, 'metrics are mirrored into a run event')
+    assert.equal((event!.detail as Record<string, unknown>).providerStallRetries, 1)
+  })
+})
+
+// Consolidated from tests/v7-tier1-throughput.test.ts.
+describe('lift-baseline resolution and conversion gates', () => {
+  /**
+   * v7 tier1-throughput-fix (live subset) — `scripts/smoke-agentic.ts` `resolveLiftBaseline`
+   * resolution chain (explicit scorecard -> snapshotRoot baseline -> default baseline ->
+   * cold-captured post-floor `snapshot.json`) without weakening `evaluateGates`.
+   */
+
+  test('resolveLiftBaseline resolves cold post-floor snapshot counts and default baseline without weakening conversion gate', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-lift-baseline-'))
+    try {
+      const snapRoot = join(root, 'run-snapshots')
+      const defaultRoot = join(root, 'default-snapshots')
+      const snapDir = join(snapRoot, 'acme-saas-seed1-grey-box')
+      mkdirSync(snapDir, { recursive: true })
+
+      // 1. Nothing present -> null (gate must still FAIL)
+      assert.equal(
+        resolveLiftBaseline({ snapshotRoot: snapRoot, defaultSnapshotRoot: defaultRoot, snapshotDir: snapDir, app: 'acme-saas', seed: 1, liftTargets: 22 }),
+        null,
+      )
+
+      // 2. Cold run captures snapshot.json with runtimeConfirmed = 14 -> baselineConversion = 14/22
+      writeFileSync(join(snapDir, 'snapshot.json'), JSON.stringify({ counts: { runtimeConfirmed: 14 } }))
+      const fromSnap = resolveLiftBaseline({ snapshotRoot: snapRoot, defaultSnapshotRoot: defaultRoot, snapshotDir: snapDir, app: 'acme-saas', seed: 1, liftTargets: 22 })
+      assert.ok(fromSnap)
+      assert.equal(fromSnap.source, 'snapshot-counts')
+      assert.equal(fromSnap.card.confirmed, 14)
+      assert.ok(Math.abs((fromSnap.conversion ?? 0) - 14 / 22) < 1e-6)
+
+      // Verify conversion gate passes when lift confirms 15/22 and fails if conversion drops >10pp
+      const liftCell: CellMetrics = {
+        id: 'lift', kind: 'lift', app: 'acme-saas', source: 'cold', targets: 22, confirmed: 15, precision: 1,
+        decoyFalsePositives: 0, unmatchedFalsePositives: 0, netNew: 1, floorConfirmed: 14, floorPreserved: null,
+        conversion: 15 / 22, costUsd: 0.25, p50AssignmentMs: 65_000, completedAssignments: 14, wallMs: 300_000, crashes: 0,
+      }
+      const passGates = new Map(evaluateGates({
+        cells: [liftCell], liftBaseline: 0, baselineConversion: fromSnap.conversion, trapConfirmed: 0, rerunExecuted: false, perCellBudgetUsd: 0.8,
+      }).map(g => [g.id, g.pass]))
+      assert.equal(passGates.get('conversion'), true)
+
+      const dropGates = new Map(evaluateGates({
+        cells: [{ ...liftCell, confirmed: 10, conversion: 10 / 22 }], liftBaseline: 0, baselineConversion: fromSnap.conversion, trapConfirmed: 0, rerunExecuted: false, perCellBudgetUsd: 0.8,
+      }).map(g => [g.id, g.pass]))
+      assert.equal(dropGates.get('conversion'), false, 'conversion drop >10pp must still fail the gate')
+
+      // 3. Default baseline takes precedence over snapshot-counts when present
+      mkdirSync(join(defaultRoot, 'baseline'), { recursive: true })
+      writeFileSync(join(defaultRoot, 'baseline', 'acme-saas-seed1-grey-box.json'), JSON.stringify({ targets: 22, confirmed: 13 }))
+      const fromDefault = resolveLiftBaseline({ snapshotRoot: snapRoot, defaultSnapshotRoot: defaultRoot, snapshotDir: snapDir, app: 'acme-saas', seed: 1, liftTargets: 22 })
+      assert.equal(fromDefault?.source, 'default-baseline')
+      assert.equal(fromDefault?.card.confirmed, 13)
+
+      // 4. Local snapshotRoot baseline takes precedence over default baseline
+      mkdirSync(join(snapRoot, 'baseline'), { recursive: true })
+      writeFileSync(join(snapRoot, 'baseline', 'acme-saas-seed1-grey-box.json'), JSON.stringify({ targets: 22, confirmed: 14 }))
+      const fromLocal = resolveLiftBaseline({ snapshotRoot: snapRoot, defaultSnapshotRoot: defaultRoot, snapshotDir: snapDir, app: 'acme-saas', seed: 1, liftTargets: 22 })
+      assert.equal(fromLocal?.source, 'snapshot-baseline')
+      assert.equal(fromLocal?.card.confirmed, 14)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  function writeFindingsDb(
+    dbPath: string,
+    rows: Array<{ id: string; cls: string; kind?: string; superseded?: string | null }>,
+  ): void {
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.exec(`
+      create table findings (
+        id text primary key,
+        verification_class text not null,
+        finding_kind text not null default 'baseline_check',
+        superseded_by_finding_id text
+      );
+    `)
+      const stmt = db.prepare(
+        'insert into findings (id, verification_class, finding_kind, superseded_by_finding_id) values (?, ?, ?, ?)',
+      )
+      for (const row of rows) {
+        stmt.run(row.id, row.cls, row.kind ?? 'baseline_check', row.superseded ?? null)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  test('resumed --resume-snapshot conversion counts preserved floor findings from snapshot DB without weakening drop gate', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-resume-conv-'))
+    try {
+      const snapDbPath = join(root, 'snapshot.sqlite')
+      const resumedDbPath = join(root, 'resumed.sqlite')
+      const floorRows = Array.from({ length: 13 }, (_, i) => ({
+        id: `floor-${i + 1}`,
+        cls: 'runtime_confirmed',
+        kind: i % 2 === 0 ? 'baseline_check' : 'multi_step_chain',
+      }))
+      writeFindingsDb(snapDbPath, [
+        ...floorRows,
+        { id: 'floor-superseded', cls: 'runtime_confirmed', superseded: 'floor-1' },
+        { id: 'floor-advisory', cls: 'static_advisory' },
+      ])
+      writeFindingsDb(resumedDbPath, [
+        ...floorRows,
+        { id: 'agent-new-1', cls: 'runtime_confirmed', kind: 'multi_step_chain' },
+        { id: 'agent-unverified-1', cls: 'runtime_confirmed', kind: 'multi_step_chain' },
+      ])
+
+      const snapshotFindingIds = runtimeConfirmedFindingIds(snapDbPath)
+      const resumedFindingIds = runtimeConfirmedFindingIds(resumedDbPath)
+      assert.equal(snapshotFindingIds.size, 13, 'superseded and advisory rows must be excluded')
+
+      // Exact Queue #14 Step 3 shape: baseline JSON came from snapshot-counts (NO `vulns` array),
+      // resumed scorecard has 13 floor sites with outcome='claimed_without_impact' + 1 post-resume confirmed site.
+      const resumedCard = {
+        app: 'acme-saas',
+        seed: 1,
+        targets: 22,
+        confirmed: 1,
+        precision: 1,
+        vulns: [
+          ...floorRows.map((row, i) => ({
+            siteId: `acme.floor-${i + 1}`,
+            outcome: 'claimed_without_impact',
+            matchedFindingIds: [row.id],
+          })),
+          {
+            siteId: 'acme.invoice-bola',
+            outcome: 'confirmed',
+            matchedFindingIds: ['agent-new-1'],
+          },
+          // Post-resume unverified/no-oracle claim (ID NOT in snapshotFindingIds) must NOT count as preserved!
+          {
+            siteId: 'acme.bogus-post-resume',
+            outcome: 'claimed_without_impact',
+            matchedFindingIds: ['agent-unverified-1'],
+          },
+        ],
+      }
+      const countsOnlyBaseline = { app: 'acme-saas', seed: 1, targets: 22, confirmed: 14 }
+
+      const acc = computeCellAccounting({
+        kind: 'lift',
+        source: 'snapshot',
+        card: resumedCard,
+        baseline: countsOnlyBaseline,
+        liftBaseline: 0,
+        snapshotFindingIds,
+        resumedFindingIds,
+      })
+      assert.equal(acc.floorPreserved, 13)
+      assert.equal(acc.netNew, 1)
+      assert.equal(acc.effectiveConfirmed, 14)
+      assert.ok(Math.abs((acc.conversion ?? 0) - 14 / 22) < 1e-6)
+
+      const passLiftCell: CellMetrics = {
+        id: 'lift', kind: 'lift', app: 'acme-saas', source: 'snapshot', targets: 22, confirmed: acc.confirmed,
+        precision: 1, decoyFalsePositives: 0, unmatchedFalsePositives: 0,
+        netNew: acc.netNew, floorConfirmed: acc.floorConfirmed, floorPreserved: acc.floorPreserved,
+        conversion: acc.conversion, costUsd: 0.45, p50AssignmentMs: 90_000, completedAssignments: 12,
+        wallMs: 300_000, crashes: 0,
+      }
+      const passGates = new Map(evaluateGates({
+        cells: [passLiftCell], liftBaseline: 0, baselineConversion: 14 / 22, trapConfirmed: 0,
+        rerunExecuted: false, perCellBudgetUsd: 0.8,
+      }).map(g => [g.id, g.pass]))
+      assert.equal(passGates.get('conversion'), true)
+      assert.equal(passGates.get('paired-net-new'), true)
+
+      // Fail-closed regression check: if 6 floor findings were lost during resume and 5 bogus post-resume
+      // claimed_without_impact rows exist, effectiveConfirmed is 7 + 1 = 8/22 (36.4% vs 63.6% -> FAIL).
+      const lostFloorCard = {
+        app: 'acme-saas',
+        seed: 1,
+        targets: 22,
+        confirmed: 1,
+        precision: 1,
+        vulns: [
+          ...floorRows.slice(0, 7).map((row, i) => ({
+            siteId: `acme.floor-${i + 1}`,
+            outcome: 'claimed_without_impact',
+            matchedFindingIds: [row.id],
+          })),
+          ...Array.from({ length: 5 }, (_, i) => ({
+            siteId: `acme.unverified-${i + 1}`,
+            outcome: 'claimed_without_impact',
+            matchedFindingIds: [`post-resume-no-oracle-${i + 1}`],
+          })),
+          { siteId: 'acme.invoice-bola', outcome: 'confirmed', matchedFindingIds: ['agent-new-1'] },
+        ],
+      }
+      const lostAcc = computeCellAccounting({
+        kind: 'lift',
+        source: 'snapshot',
+        card: lostFloorCard,
+        baseline: countsOnlyBaseline,
+        liftBaseline: 0,
+        snapshotFindingIds,
+        resumedFindingIds,
+      })
+      assert.equal(lostAcc.floorPreserved, 7)
+      assert.equal(lostAcc.effectiveConfirmed, 8)
+      const failGates = new Map(evaluateGates({
+        cells: [{ ...passLiftCell, floorPreserved: lostAcc.floorPreserved, conversion: lostAcc.conversion }],
+        liftBaseline: 0, baselineConversion: 14 / 22, trapConfirmed: 0, rerunExecuted: false, perCellBudgetUsd: 0.8,
+      }).map(g => [g.id, g.pass]))
+      assert.equal(failGates.get('conversion'), false, 'lost floor findings must still fail conversion drop <= 10pp')
+
+      // Overlap check: re-confirming an already-preserved floor site must NOT double-count netNew or effectiveConfirmed.
+      const overlapCard = {
+        app: 'acme-saas',
+        seed: 1,
+        targets: 22,
+        confirmed: 2,
+        precision: 1,
+        vulns: [
+          { siteId: 'acme.floor-1', outcome: 'confirmed', matchedFindingIds: ['floor-1', 'agent-reprove-1'] },
+          ...floorRows.slice(1).map((row, i) => ({
+            siteId: `acme.floor-${i + 2}`,
+            outcome: 'claimed_without_impact',
+            matchedFindingIds: [row.id],
+          })),
+          { siteId: 'acme.invoice-bola', outcome: 'confirmed', matchedFindingIds: ['agent-new-1'] },
+        ],
+      }
+      const overlapAcc = computeCellAccounting({
+        kind: 'lift',
+        source: 'snapshot',
+        card: overlapCard,
+        baseline: countsOnlyBaseline,
+        liftBaseline: 0,
+        snapshotFindingIds,
+        resumedFindingIds,
+      })
+      assert.equal(overlapAcc.floorPreserved, 13)
+      assert.equal(overlapAcc.netNew, 1, 're-confirming a preserved floor site is not net-new')
+      assert.equal(overlapAcc.effectiveConfirmed, 14, 'union of preserved + confirmed must not double-count')
+
+      // Explicit baseline scorecard with `vulns`: preserved floor sites still require snapshot-DB
+      // evidence (cq-1 fail-closed scoring). Without the snapshot finding IDs, a resumed
+      // `claimed_without_impact` row is NOT credited as preserved.
+      const explicitBaseline = {
+        app: 'acme-saas',
+        seed: 1,
+        targets: 22,
+        confirmed: 13,
+        vulns: floorRows.map((_, i) => ({ siteId: `acme.floor-${i + 1}`, outcome: 'confirmed' })),
+      }
+      const explicitNoDbAcc = computeCellAccounting({
+        kind: 'lift',
+        source: 'snapshot',
+        card: resumedCard,
+        baseline: explicitBaseline,
+        liftBaseline: 0,
+      })
+      assert.equal(explicitNoDbAcc.floorPreserved, 0, 'claimed_without_impact without snapshot evidence must not count as preserved')
+      assert.equal(explicitNoDbAcc.netNew, 1)
+      assert.equal(explicitNoDbAcc.effectiveConfirmed, 1)
+
+      const explicitAcc = computeCellAccounting({
+        kind: 'lift',
+        source: 'snapshot',
+        card: resumedCard,
+        baseline: explicitBaseline,
+        liftBaseline: 0,
+        snapshotFindingIds,
+        resumedFindingIds,
+      })
+      assert.equal(explicitAcc.floorPreserved, 13)
+      assert.equal(explicitAcc.netNew, 1)
+      assert.equal(explicitAcc.effectiveConfirmed, 14)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

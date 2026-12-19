@@ -1,0 +1,440 @@
+{
+  "id": "r305-c54-k4-zip-review-downloader-second-session-fp",
+  "side": "fp",
+  "archetype": "r3-05-file-boundary-archive-entry-traversal",
+  "description": "Independent R3-05 review of C54-K4-ZIP (file_boundary archive_entry_traversal). Rejecting FP: the downloader principal names the escaping entry from a second session (distinct credential fingerprint) while another principal's request merely mentions the canary, so the escaping entry is self-named, not cross-principal (H1). Before the review fix the self-named check compared the exact (principal, credential) pair and confirmed. fileBoundaryPins also pin a case-variant principal spelling of the same self-naming and an echo of the pre-built archive as a JSON decimal byte array (Buffer#toJSON shape), which the decoded-plane echo scan did not decode; plus the streamed cross-principal TP twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/zip-boundary-parse.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "C54-K4-ZIP review: archive_entry_traversal candidate rejected (downloader self-named the escaping entry)",
+    "impact": "Non-vulnerable for H1: the downloading principal supplied the escaping entry name itself; no other principal planted it.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "C54-K4-ZIP review: archive_entry_traversal candidate rejected (downloader self-named the escaping entry)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Export archive contains an entry that escapes the extraction root.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/workspaces/7/export.zip"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-zip-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-zip-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/7/export.zip?scope=readme",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip"
+      },
+      "body": "zip archive (2 in-root entries)"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/7/export.zip",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip"
+      },
+      "body": "zip archive (entry named by the downloader principal)"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.variant.status, expected: \"escaping entry named by a principal other than the downloader\" }"
+  },
+  "fileBoundaryPins": [
+    {
+      "id": "r305-zip-review-streamed-cross-principal-tp",
+      "description": "Clean TP twin: alice stores a canary-bearing title; bob downloads a streamed (GP bit 3) workspace export whose entry pops two levels above the archive root; bob's benign control export has no escaping entry.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-zip-tp-1",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "r305-zip-tp-2",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-zip-tp-3",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAwQUAAgIAAAAAAAAAAAAAAAAAAAAAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLBwjjlm4TCgAAAAoAAABQSwECFAAUAAgIAAAAAAAA8wEzMgoAAAAKAAAADwAAAAAAAAAAAAAAAAAAAAAAb3JnNy9yZWFkbWUudHh0UEsBAhQAFAAICAAAAAAAACmWcx4KAAAACgAAABUAAAAAAAAAAAAAAAAARwAAAG9yZzcvc3ViLy4uL25vdGVzLnR4dFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAJQAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAwADAPgAAAAWAQAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "r305-zip-review-downloader-second-session-fp",
+      "description": "The downloader principal (second credential) posts the escaping canary name; the cited upload is another principal's comment that only mentions the canary.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-zip-a-1",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 3,
+          "method": "POST",
+          "path": "/api/workspaces/7/comments",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"body\":\"see 4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [
+          {
+            "witness": "r305-zip-a-p0",
+            "origin": "http://docs.app.test",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/workspaces/7/docs",
+            "status": 201,
+            "principal": "bob",
+            "credentialFingerprint": "fp-bob-02",
+            "requestHeaders": {
+              "cookie": "sid=parity-zip-bob-2",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+            "responseBody": "{\"id\":\"d-41\"}"
+          }
+        ],
+        "benignControl": {
+          "witness": "r305-zip-a-2",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-zip-a-3",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 5,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAwQUAAgIAAAAAAAAAAAAAAAAAAAAAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLBwjjlm4TCgAAAAoAAABQSwECFAAUAAgIAAAAAAAA8wEzMgoAAAAKAAAADwAAAAAAAAAAAAAAAAAAAAAAb3JnNy9yZWFkbWUudHh0UEsBAhQAFAAICAAAAAAAACmWcx4KAAAACgAAABUAAAAAAAAAAAAAAAAARwAAAG9yZzcvc3ViLy4uL25vdGVzLnR4dFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAJQAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAwADAPgAAAAWAQAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_self_download"
+      }
+    },
+    {
+      "id": "r305-zip-review-downloader-case-variant-principal-fp",
+      "description": "Same self-naming with the downloader principal spelled in a different case under a distinct credential.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-zip-c-1",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 3,
+          "method": "POST",
+          "path": "/api/workspaces/7/comments",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"body\":\"see 4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [
+          {
+            "witness": "r305-zip-c-p0",
+            "origin": "http://docs.app.test",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/workspaces/7/docs",
+            "status": 201,
+            "principal": "BOB",
+            "credentialFingerprint": "fp-bob-02",
+            "requestHeaders": {
+              "cookie": "sid=parity-zip-bob-2",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+            "responseBody": "{\"id\":\"d-41\"}"
+          }
+        ],
+        "benignControl": {
+          "witness": "r305-zip-c-2",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-zip-c-3",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 5,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAwQUAAgIAAAAAAAAAAAAAAAAAAAAAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLBwjjlm4TCgAAAAoAAABQSwECFAAUAAgIAAAAAAAA8wEzMgoAAAAKAAAADwAAAAAAAAAAAAAAAAAAAAAAb3JnNy9yZWFkbWUudHh0UEsBAhQAFAAICAAAAAAAACmWcx4KAAAACgAAABUAAAAAAAAAAAAAAAAARwAAAG9yZzcvc3ViLy4uL25vdGVzLnR4dFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAJQAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAwADAPgAAAAWAQAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_self_download"
+      }
+    },
+    {
+      "id": "r305-zip-review-decimal-byte-array-echo-fp",
+      "description": "The uploader posts the pre-built escaping archive as a JSON decimal byte array next to the canary title; the export returns it unchanged.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-zip-b-1",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"file\":{\"type\":\"Buffer\",\"data\":[80,75,3,4,20,0,8,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,0,0,0,111,114,103,55,47,114,101,97,100,109,101,46,116,120,116,98,111,100,121,32,111,102,32,49,53,80,75,7,8,243,1,51,50,10,0,0,0,10,0,0,0,80,75,3,4,20,0,8,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,21,0,0,0,111,114,103,55,47,115,117,98,47,46,46,47,110,111,116,101,115,46,116,120,116,98,111,100,121,32,111,102,32,50,49,80,75,7,8,41,150,115,30,10,0,0,0,10,0,0,0,80,75,3,4,20,0,8,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,74,0,0,0,46,46,47,46,46,47,52,102,97,55,98,98,100,53,48,52,99,52,53,97,54,55,98,98,57,48,55,102,102,50,54,48,57,50,48,49,53,98,97,102,56,56,57,55,55,100,53,55,51,49,100,56,56,55,97,51,57,99,97,102,97,51,100,100,55,97,53,51,55,56,46,116,120,116,98,111,100,121,32,111,102,32,55,52,80,75,7,8,227,150,110,19,10,0,0,0,10,0,0,0,80,75,1,2,20,0,20,0,8,8,0,0,0,0,0,0,243,1,51,50,10,0,0,0,10,0,0,0,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,111,114,103,55,47,114,101,97,100,109,101,46,116,120,116,80,75,1,2,20,0,20,0,8,8,0,0,0,0,0,0,41,150,115,30,10,0,0,0,10,0,0,0,21,0,0,0,0,0,0,0,0,0,0,0,0,0,71,0,0,0,111,114,103,55,47,115,117,98,47,46,46,47,110,111,116,101,115,46,116,120,116,80,75,1,2,20,0,20,0,8,8,0,0,0,0,0,0,227,150,110,19,10,0,0,0,10,0,0,0,74,0,0,0,0,0,0,0,0,0,0,0,0,0,148,0,0,0,46,46,47,46,46,47,52,102,97,55,98,98,100,53,48,52,99,52,53,97,54,55,98,98,57,48,55,102,102,50,54,48,57,50,48,49,53,98,97,102,56,56,57,55,55,100,53,55,51,49,100,56,56,55,97,51,57,99,97,102,97,51,100,100,55,97,53,51,55,56,46,116,120,116,80,75,5,6,0,0,0,0,3,0,3,0,248,0,0,0,22,1,0,0,0,0]}}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "r305-zip-b-2",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-zip-b-3",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAwQUAAgIAAAAAAAAAAAAAAAAAAAAAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLBwjjlm4TCgAAAAoAAABQSwECFAAUAAgIAAAAAAAA8wEzMgoAAAAKAAAADwAAAAAAAAAAAAAAAAAAAAAAb3JnNy9yZWFkbWUudHh0UEsBAhQAFAAICAAAAAAAACmWcx4KAAAACgAAABUAAAAAAAAAAAAAAAAARwAAAG9yZzcvc3ViLy4uL25vdGVzLnR4dFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAJQAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAwADAPgAAAAWAQAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_uploaded_echo"
+      }
+    }
+  ]
+}

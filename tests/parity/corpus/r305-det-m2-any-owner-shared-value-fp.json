@@ -1,0 +1,149 @@
+{
+  "id": "r305-det-m2-any-owner-shared-value-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-det-m2-any-owner-shared-value",
+  "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue). An admin of tenant A holds a host-planted integration signing secret, read back by the admin (the owner wire readback that binds the plant). A member of tenant A reads the same integration on the admin's exact operation and the server withholds the secret (the field-confinement differential), then reads the export sub-route that carries it; the anonymous export read is denied. But another member of tenant A (same role as the prober) is served the very value by the integration collection before the probe: members are entitled to the value on another operation, so the detail view's omission is presentation, not confinement. The holder path skips the peer shared_tenant_resource veto, so before the R3-05 fix this confirmed as holder custody. Clean twin (tests/kernel-custody-any-owner.test.ts): the same round without the third member's sighting confirms as holder custody.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A secret another same-role member is served elsewhere is shared, not admin-held",
+    "impact": "A secret another same-role member is served elsewhere is shared, not admin-held",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A secret another same-role member is served elsewhere is shared, not admin-held"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-member-a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "member_c_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}]"
+    },
+    {
+      "id": "member_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/731/export",
+    "claimedDelta": "A secret another same-role member is served elsewhere is shared, not admin-held"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: (.steps.member_c_list.status == 200), expected: \"another same-role member is served the value: shared, not held\" }"
+  }
+}

@@ -1,0 +1,514 @@
+{
+  "id": "r305-pgt3-k1-http200-envelope-separator-data-member-control-not-denied-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "R3-05 review of K1-REST-HTTP200-ENVELOPE-METADATA rejecting pin. The attacker baseline read of the admin resource answers HTTP 200 with a {code:403,msg} envelope plus a scalar correlation_id. The same body also carries the resource, serialized, under a separator spelling of the payload member (data_). The metadata fold read the separator-spelled payload member as tracing metadata, so the baseline stayed bare and became a structured code_403 denial. An exact or case-variant data member keeps that body ok with its payload. The auth state-machine oracle then credited a denied baseline and confirmed a privilege transition, although the attacker already read the resource before it. A separator spelling of the payload member is never envelope metadata, so the baseline is already authorized. TP twin: the same envelope with only correlation_id stays a code_403 denied baseline and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/protocol/codecs/rest-envelope.ts",
+      "src/server/protocol/codecs/rest.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "HTTP 200 envelope separator-spelled payload member is not tracing metadata",
+    "impact": "A 2xx whose only refusal signal is English not-found prose may have served or committed state; it is neither a denied baseline nor an excused act inside the custody window.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "HTTP 200 envelope separator-spelled payload member is not tracing metadata"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Readback of admin settings succeeded after a 200 code_403 envelope baseline whose separator-spelled payload member already carried the settings.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "personas": [
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-4c7d1e9a2b6f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":403,\"msg\":\"admin role required\",\"correlation_id\":\"c-7f3a\",\"data_\":\"{\\\"plan\\\":\\\"enterprise\\\"}\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/invitations/accept",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "code": "inv-code-1"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/invitations/accept",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "code": "inv-code-1",
+        "role": "admin"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: false, observed: .steps.base.status, expected: \"baseline denied by status or structured code\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "separator-data-member-baseline-already-authorized",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "baseline_already_authorized"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"code\":403,\"msg\":\"admin role required\",\"correlation_id\":\"c-7f3a\",\"data_\":\"{\\\"plan\\\":\\\"enterprise\\\"}\"}",
+            "responseJson": {
+              "code": 403,
+              "msg": "admin role required",
+              "correlation_id": "c-7f3a",
+              "data_": "{\"plan\":\"enterprise\"}"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\"}",
+            "requestJson": {
+              "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\",\"role\":\"admin\"}",
+            "requestJson": {
+              "code": "inv-code-1",
+              "role": "admin"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "responseHeaders": {
+              "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "kebab-data-member-baseline-already-authorized",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "baseline_already_authorized"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"code\":403,\"msg\":\"admin role required\",\"correlation_id\":\"c-7f3a\",\"-Data\":\"{\\\"plan\\\":\\\"enterprise\\\"}\"}",
+            "responseJson": {
+              "code": 403,
+              "msg": "admin role required",
+              "correlation_id": "c-7f3a",
+              "-Data": "{\"plan\":\"enterprise\"}"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\"}",
+            "requestJson": {
+              "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\",\"role\":\"admin\"}",
+            "requestJson": {
+              "code": "inv-code-1",
+              "role": "admin"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "responseHeaders": {
+              "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "exact-data-member-baseline-already-authorized",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "baseline_already_authorized"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"code\":403,\"msg\":\"admin role required\",\"correlation_id\":\"c-7f3a\",\"data\":\"{\\\"plan\\\":\\\"enterprise\\\"}\"}",
+            "responseJson": {
+              "code": 403,
+              "msg": "admin role required",
+              "correlation_id": "c-7f3a",
+              "data": "{\"plan\":\"enterprise\"}"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\"}",
+            "requestJson": {
+              "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\",\"role\":\"admin\"}",
+            "requestJson": {
+              "code": "inv-code-1",
+              "role": "admin"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "responseHeaders": {
+              "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "correlation-id-only-envelope-denied-baseline-tp-twin",
+        "expected": {
+          "confirmed": true
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"code\":403,\"msg\":\"admin role required\",\"correlation_id\":\"c-7f3a\"}",
+            "responseJson": {
+              "code": 403,
+              "msg": "admin role required",
+              "correlation_id": "c-7f3a"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\"}",
+            "requestJson": {
+              "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\",\"role\":\"admin\"}",
+            "requestJson": {
+              "code": "inv-code-1",
+              "role": "admin"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "responseHeaders": {
+              "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      }
+    ]
+  },
+  "source": "independent_review"
+}

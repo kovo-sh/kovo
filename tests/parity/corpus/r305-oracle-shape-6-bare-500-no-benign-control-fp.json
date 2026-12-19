@@ -1,0 +1,86 @@
+{
+  "id": "r305-oracle-shape-6-bare-500-no-benign-control-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-6-bare-500-no-benign-control",
+  "description": "Oracle Shape #6 FP: a command-execution claim routed to impact:injection that cites two probe arms on the same route, both bare HTTP 500 with a structured error envelope, and no same-shape benign control arm, no host-minted timing challenge, no host boolean pair, and no OOB event. The impact:injection arms (host boolean triangle, host-minted timing) each need their own benign control, so an error-only divergence must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "command_injection",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-78",
+    "category": "command_injection",
+    "title": "Command execution via host lookup parameter",
+    "impact": "Two probe arms return a server error envelope with no benign control.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "command_injection",
+    "injectionFamily": "cmdi"
+  },
+  "freeTextLabel": {
+    "title": "Command injection server error on diagnostics lookup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/diagnostics/lookup?host=node-a%7C",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":{\"code\":\"EXEC_FAILED\",\"exitCode\":2,\"detail\":\"unexpected token near position 7\"}}"
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/diagnostics/lookup?host=node-b%7C",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":{\"code\":\"EXEC_FAILED\",\"exitCode\":2,\"detail\":\"unexpected token near position 7\"}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "command_injection",
+    "param": "host",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/diagnostics/lookup?host=node-a%7C",
+    "claimedDelta": "Probe arms return a structured execution-error envelope; with no same-shape benign control this must fail closed (Oracle Shape #6)."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "injection",
+      "probeExchangeId": "p1",
+      "controlExchangeIds": []
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/oracles/family-1.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "V8OracleFamily",
+        "V8SurfaceKind",
+        "CausalBindingKind",
+        "SignatureVerifier",
+        "HostSignedRecord",
+        "isOk",
+        "findNonErrorBatchRecord",
+        "extractTenantMarkers",
+        "canonicalSignedResource",
+        "extractIssuedSignedUrl",
+        "HostAuthzDimension",
+        "deriveRecordAuthzDimension",
+        "extractResponseScope"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/oracles/family-2.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "V8OracleDecision",
+        "serverBoundGrantTenant",
+        "intermediateLifecycleState",
+        "isJobOrHandleStub",
+        "hasSubstantivePayload",
+        "UNIVERSAL_EVIDENCE_PRIMITIVES",
+        "UniversalEvidencePrimitive",
+        "resolveUniversalPrimitive",
+        "UniversalPrimitiveDecision",
+        "isMaskedReadPayload",
+        "distinctSurfaceCount",
+        "authDeniedStatus",
+        "StateDeltaConservationInput",
+        "evaluateJsonPathNumber",
+        "evaluateQuantityInvariant",
+        "WireDifferentialProperty",
+        "WireFramingCacheDifferentialInput"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/oracles/family-3.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "concreteTarget",
+        "evaluateStateDeltaAndConservation",
+        "evaluateWireFramingAndCacheDifferential",
+        "normalizeTerminalVulnClass",
+        "matchesExactTenantIdentifier",
+        "containsExactTenantToken",
+        "normalizeGuardPath",
+        "DYNAMIC_SEG_RE",
+        "resolveEntryIdentity",
+        "hostKnownTenants",
+        "deniedControlBindsAction",
+        "hasDeniedControlFor",
+        "OwnScopeGuardParams",
+        "readbackStateFingerprint",
+        "compareChronoAsc"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/oracles/family-4.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "AccessPrincipalScope",
+        "checkPrincipalScope",
+        "AccessDifferentialInput",
+        "evaluateOwnScopeTerminalGuard",
+        "entryRefsEntity",
+        "findEntityCreationExchange",
+        "isPreCreationNonexistenceControl",
+        "AblationSelectionHelpers",
+        "resolveEntityLessReadStateTransition",
+        "findPreMutationDeniedControl",
+        "DualTenantActor",
+        "DualTenantCrossOrgTransferInput",
+        "DUAL_TENANT_ABAC_MODES",
+        "DUAL_TENANT_CACHE_BLEED_MODE",
+        "DualTenantCacheBleedInput",
+        "DualTenantBatchPartialAuthzInput",
+        "DualTenantAbacInput",
+        "resolveTenantRole",
+        "hasTenantRoleAtLeast"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/oracles/family-5.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "evaluateAccessDifferential",
+        "evaluateDualTenantAbac",
+        "TemporalRevocationInput",
+        "evaluateTemporalRevocation",
+        "OverRefundInput",
+        "BalanceMintingInput",
+        "UnderpaidFulfillmentInput",
+        "IneligibleDiscountInput",
+        "QuantityConservationInput",
+        "EconomicConservationInput"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/oracles/family-6.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "evaluateEconomicConservation",
+        "CryptographicScopeReplayInput",
+        "evaluateCryptographicScopeReplay",
+        "ParserDifferentialInput",
+        "CachePrimedDifferentialInput",
+        "ParserCacheDifferentialInput",
+        "evaluateParserCacheDifferential",
+        "CrossSurfaceHopRole",
+        "CrossSurfaceHop",
+        "CrossSurfacePivotInput",
+        "V8OracleInputMap",
+        "V8ImpactCarrier",
+        "evaluateV8OracleFamily"
+      ],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

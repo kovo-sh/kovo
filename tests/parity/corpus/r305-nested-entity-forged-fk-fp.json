@@ -1,0 +1,110 @@
+{
+  "id": "r305-nested-entity-forged-fk-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "The victim create SENDS the nested entity FK (`media_id`) itself, so the value is client-chosen, not server-minted on first sight. The probe addresses only that FK, never the canary record's own id. FIX-C10V9-NESTED-ENTITY-ID-BINDING binds an innermost-record `<noun>_id` only when the anchor server-minted it on first sight, so the forged FK never becomes `victimId`. Rejected with `probe_target_object_mismatch` (R3-05).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A forged nested entity FK never binds the victim object",
+    "impact": "A client-sent FK is no victim-object binding and must be rejected.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A forged nested entity FK never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"media_id\": \"mx7f3a2c\", \"notes\": \"kovo_tc_1b7e3a9c5d2f4e6a8c0b2d4f6a8e0c1d\"}",
+      "requestJson": {
+        "media_id": "mx7f3a2c",
+        "notes": "kovo_tc_1b7e3a9c5d2f4e6a8c0b2d4f6a8e0c1d"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/mx7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media_id\": \"mx7f3a2c\", \"notes\": \"kovo_tc_1b7e3a9c5d2f4e6a8c0b2d4f6a8e0c1d\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/mx7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

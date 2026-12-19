@@ -1,0 +1,126 @@
+{
+  "id": "r305-qa-6bade8aad-review-conflicting-baseline-charge-aliases-fp",
+  "side": "fp",
+  "archetype": "underpaid-fulfillment-conflicting-baseline-charge-aliases",
+  "description": "R3-05 independent review near-miss (QA-6BADE8AAD, underpaid_fulfillment observed baseline): the baseline order record already shows it fulfilled, but carries conflicting charge aliases (a captured amount below the total and an authorized amount equal to it) and conflicting total aliases. The in-window action only adds a note and the final readback shows the same captured shortfall. The baseline must resolve fail-closed toward the larger pre-existing shortfall (min charge, max total), so the shortfall predates the window and must not confirm. A first-wins / max-charge / min-total reading would make the baseline look fully paid and re-open the absent-baseline delta.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/observed-baseline.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "underpaid_fulfillment",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Underpaid fulfillment false positive via conflicting baseline charge aliases",
+    "impact": "The order was already fulfilled short-paid before the action; nothing changed in the window.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Order note on an already fulfilled order with an authorization hold"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"paid_amount\":100,\"amount_paid\":50,\"order_total\":60,\"total\":100,\"status\":\"fulfilled\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/notes",
+      "persona": "member_a",
+      "requestJson": {
+        "note": "gift wrap"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"ok\":true}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"amount_paid\":50,\"total\":100,\"status\":\"fulfilled\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-6BADE8AAD-REVIEW-CONFLICTING-BASELINE-CHARGE-ALIASES-FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A paid order was fulfilled for less than its value.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin"
+      }
+    }
+  }
+}

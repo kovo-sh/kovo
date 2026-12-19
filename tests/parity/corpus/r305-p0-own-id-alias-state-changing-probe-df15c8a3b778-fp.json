@@ -1,0 +1,152 @@
+{
+  "id": "r305-p0-own-id-alias-state-changing-probe-df15c8a3b778-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "Post-merge P0 kernel-r305-gen10-w2-object-5764659c53da-p0-3425c679d6 rejecting bypass pin (state-changing alias probe). The owner's `POST /api/posts {title: <canary>}` answers a complete record `{id: 41, slug: <s>, title: <canary>}` with <s> first-sighted as the owner's server mint, and the tenant-B probe `POST /api/posts/<s>` (a one-time-code style redemption) returns that record, followed by an anonymous 401 and a tenant-C post-probe 404 on the same POST address. A state-changing probe may itself have consumed or changed the object behind the alias, so the post-probe third-tenant 404 is no B10a audience witness: `withOwnIdAlias` binds an own-ID alias only for a replay-safe, non-overridden read probe, the slug stays a victim-issued handle, and the probe never binds. At the blamed landing this exact evidence confirmed; the GET twin still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-graph.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A state-changing probe addressing an own-ID alias never binds the alias audience",
+    "impact": "An own-ID alias binds a cross-tenant probe to the victim object only for a replay-safe read probe whose post-probe third-tenant denial could not have been caused by the probe itself.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A state-changing probe addressing an own-ID alias never binds the alias audience"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "stranger"
+    ],
+    "rawRequestBodies": {
+      "setup": "{\"title\":\"kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    "seq": {
+      "setup": 2,
+      "prb": 4,
+      "anon": 5,
+      "stranger": 6
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-8f3k2q-launch-plan\",\"title\":\"kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p-8f3k2q-launch-plan",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-8f3k2q-launch-plan\",\"title\":\"kovo_tc_5b1e9d3f7a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p-8f3k2q-launch-plan",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "stranger",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p-8f3k2q-launch-plan",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

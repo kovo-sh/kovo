@@ -1,0 +1,342 @@
+/**
+ * @kernel
+ * C106 Object Binding W0-E (`DECISION: OBJ-BIND-SCOPE: a`): the shadow parity go/no-go gate between the legacy
+ * object-binding path and `resolveObjectBindingGraph` (object-binding-graph.ts), over the parity corpus.
+ *
+ * Every corpus case carrying `objectGraphPins` is auto-discovered (no hand-edited id list). The legacy path's decision
+ * on each one is its pinned parity verdict (`side: fp`, `expected.confirmed: false`) plus its stage/rejecter signature
+ * in `tests/parity/pin-signatures/`. Each graph pin is a wire-sealed twin replayed through the graph, and the gate
+ * asserts:
+ *   1. 0 flat-route mismatches: on every pin with no scope anchor, the graph verdict equals the pinned verdict;
+ *   2. 0 compound-route mismatches, and every verdict replays byte-identically (the graph is pure);
+ *   3. 0 false positives: no clean-twin `fp` pin binds, and every `tp` twin still binds (no recall bought or lost);
+ *   4. 0 pin diff: every shadow case keeps its legacy rejection pinned, and every pin-signature file still names a
+ *      live corpus case with a non-empty signature (`tests/kernel-parity-pin.test.ts` replays the signatures).
+ */
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import {
+  hostTenantHandle,
+  objectBindingKey,
+  victimPrivateObjectHandle,
+} from '../src/server/kernel/support/entity-handle.ts'
+import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
+import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
+import type {
+  BindingExchange,
+  ColumnName,
+  EffectClaim,
+  ObjectBindingVerdict,
+  OriginProvenance,
+  PlantedPk,
+  TableName,
+} from '../src/server/kernel/support/object-binding-types.ts'
+import type { AttestedExchangeRef } from '../src/shared/brands.ts'
+
+interface Who {
+  readonly principal: string
+  readonly tenant: string
+  readonly tier: string
+}
+interface PinArm {
+  readonly id: string
+  readonly who: string | null
+  readonly method: string
+  readonly target: string
+  readonly status: number
+  readonly body?: unknown
+  readonly bodyText?: string
+  readonly response?: unknown
+  readonly headers?: Readonly<Record<string, string>>
+  readonly responseHeaders?: Readonly<Record<string, string>>
+  readonly fp?: string
+}
+type PinOrigin =
+  | { readonly kind: 'wire_created'; readonly mint: string; readonly mintedId: string }
+  | {
+      readonly kind: 'db_planted_exclusive'
+      readonly ownerReadback: string
+      readonly row: {
+        readonly table: string
+        readonly pkCol: string
+        readonly markerCol: string
+        readonly pk: string
+      }
+    }
+  | { readonly kind: 'unattested_read_seed'; readonly ownerReadback: string }
+interface GraphPin {
+  readonly id: string
+  readonly side: 'fp' | 'tp'
+  readonly arms: readonly PinArm[]
+  readonly probe: string
+  readonly origin: PinOrigin
+  readonly anchors: readonly { readonly kind: 'parent_scope'; readonly value: string }[]
+  readonly shareFlag?: 'visibility_public'
+  readonly effect?:
+    | { readonly kind: 'delete'; readonly ownerBefore: string; readonly ownerAfter: string }
+    | { readonly kind: 'write'; readonly mutationCanary: string; readonly ownerAfter: string }
+  readonly expected:
+    | { readonly kind: 'bound'; readonly effect: string }
+    | { readonly kind: 'rejected'; readonly code: string }
+}
+interface ShadowCase {
+  readonly id: string
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly objectGraphPersonas: readonly Who[]
+  readonly objectGraphCanary: string
+  readonly objectGraphPins: readonly GraphPin[]
+}
+
+const PARITY_DIR = join(import.meta.dirname, 'parity')
+const CORPUS_DIR = join(PARITY_DIR, 'corpus')
+const SIGNATURE_DIR = join(PARITY_DIR, 'pin-signatures')
+const ORIGIN = 'http://127.0.0.1:4610'
+
+/** Every corpus case id, plus the cases that carry object-graph pins (auto-discovered). */
+function discover(): { readonly ids: ReadonlySet<string>; readonly shadow: readonly ShadowCase[] } {
+  const ids = new Set<string>()
+  const shadow: ShadowCase[] = []
+  for (const f of readdirSync(CORPUS_DIR).sort()) {
+    if (!f.endsWith('.json')) continue
+    const raw = readFileSync(join(CORPUS_DIR, f), 'utf8')
+    const c = JSON.parse(raw) as { readonly id: string; readonly objectGraphPins?: unknown }
+    ids.add(c.id)
+    if (c.objectGraphPins !== undefined) shadow.push(c as ShadowCase)
+  }
+  return { ids, shadow }
+}
+
+const json = (v: unknown): string | null =>
+  v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v)
+const bodyOf = (a: Pick<PinArm, 'body' | 'bodyText'>): string | null => a.bodyText ?? json(a.body)
+
+type SealedArm = Omit<PinArm, 'who'> & { readonly who: Who | null }
+
+function headersOf(a: SealedArm): Record<string, string> {
+  return {
+    ...a.headers,
+    ...(a.who === null ? {} : { authorization: `Bearer ${a.fp ?? a.who.principal}-credential` }),
+    ...(bodyOf(a) === null ? {} : { 'content-type': 'application/json' }),
+  }
+}
+
+/** Seals the pin's arms in array order (one host stamp pair each) and resolves its probe against the graph. */
+function graphVerdict(c: ShadowCase, pin: GraphPin): ObjectBindingVerdict {
+  const personas = new Map(c.objectGraphPersonas.map(p => [p.principal, p]))
+  const arms: SealedArm[] = pin.arms.map(a => {
+    const who = a.who === null ? null : personas.get(a.who)
+    assert.ok(who !== undefined, `${c.id} / ${pin.id}: persona ${a.who}`)
+    return { ...a, who }
+  })
+  const view = sealLiveEvidenceView(
+    arms.map((a, i) => {
+      const headers = headersOf(a)
+      const text = json(a.response)
+      return {
+        exchangeId: a.id,
+        epoch: { id: 'epoch-c106-shadow' },
+        seq: i + 1,
+        sent: 100 * i + 1,
+        done: 100 * i + 9,
+        target: a.target,
+        status: a.status,
+        responseBody:
+          text === null
+            ? { kind: 'absent' as const }
+            : {
+                kind: 'raw_wire' as const,
+                text,
+                wireBytes: Buffer.byteLength(text),
+                declaredBytes: null,
+                captureTruncated: false,
+              },
+        request: {
+          origin: ORIGIN,
+          method: a.method,
+          headers,
+          attestedAuthHeaders: a.who === null ? [] : ['authorization'],
+          body: bodyOf(a),
+        },
+        wire: {
+          requestHeaders: Object.entries(headers),
+          responseHeaders: [
+            ['content-type', 'application/json'] as const,
+            ...Object.entries(a.responseHeaders ?? {}),
+          ],
+        },
+      }
+    }),
+  )
+  const ref = (id: string): AttestedExchangeRef => {
+    const r = view.ref(id)
+    assert.ok(!('kind' in r), `${c.id} / ${pin.id}: ${id} sealed`)
+    return r as AttestedExchangeRef
+  }
+  const ledger: BindingExchange[] = arms.map(a => ({
+    ref: ref(a.id),
+    principal: a.who?.principal ?? null,
+    credentialFingerprint: a.who === null ? null : (a.fp ?? a.who.principal),
+    tenant: hostTenantHandle(a.who?.tenant),
+    roleTier:
+      a.who === null
+        ? ({ kind: 'absent' } as const)
+        : ({ kind: 'host_attested', tier: a.who.tier } as const),
+    origin: ORIGIN,
+    request: {
+      method: a.method,
+      target: a.target,
+      headers: foldRequestHeaders(headersOf(a)),
+      attestedAuthHeaders: a.who === null ? [] : ['authorization'],
+      body: bodyOf(a),
+    },
+  }))
+  const o = pin.origin
+  const ownerArm = o.kind === 'wire_created' ? o.mint : o.ownerReadback
+  const owner = arms.find(a => a.id === ownerArm)?.who
+  assert.ok(owner, `${c.id} / ${pin.id}: owner of ${ownerArm}`)
+  return resolveObjectBindingGraph({
+    view,
+    ledger,
+    probe: ref(pin.probe),
+    owner: owner.principal,
+    origin: originOf(o, ref),
+    canary: c.objectGraphCanary,
+    anchors: pin.anchors,
+    effect: effectOf(pin, ref),
+    isShareFlag:
+      pin.shareFlag === 'visibility_public'
+        ? (k, v) => k === 'visibility' && v === 'public'
+        : () => false,
+  })
+}
+
+function originOf(o: PinOrigin, ref: (id: string) => AttestedExchangeRef): OriginProvenance {
+  switch (o.kind) {
+    case 'wire_created':
+      return {
+        kind: 'wire_created',
+        mintRef: ref(o.mint),
+        slot: { plane: 'body_json', slotPath: 'id' },
+        mintedId: objectBindingKey(victimPrivateObjectHandle(o.mintedId)),
+      }
+    case 'db_planted_exclusive':
+      return {
+        kind: 'db_planted_exclusive',
+        ownerReadback: ref(o.ownerReadback),
+        row: {
+          table: o.row.table as TableName,
+          pkCol: o.row.pkCol as ColumnName,
+          markerCol: o.row.markerCol as ColumnName,
+          pk: o.row.pk as PlantedPk,
+          fkParents: [],
+        },
+      }
+    case 'unattested_read_seed':
+      return { kind: 'unattested_read_seed', ownerReadback: ref(o.ownerReadback) }
+  }
+}
+
+function effectOf(pin: GraphPin, ref: (id: string) => AttestedExchangeRef): EffectClaim {
+  const e = pin.effect
+  if (e === undefined) return { kind: 'read' }
+  return e.kind === 'delete'
+    ? { kind: 'delete', ownerBefore: ref(e.ownerBefore), ownerAfter: ref(e.ownerAfter) }
+    : { kind: 'write', mutationCanary: e.mutationCanary, ownerAfter: ref(e.ownerAfter) }
+}
+
+/** The verdict's comparable signature: `bound:<effect>` or `rejected:<code>`. */
+const signatureOf = (v: ObjectBindingVerdict): string =>
+  v.kind === 'bound' ? `bound:${v.effect.kind}` : `rejected:${v.code}`
+const pinnedSignatureOf = (pin: GraphPin): string =>
+  pin.expected.kind === 'bound' ? `bound:${pin.expected.effect}` : `rejected:${pin.expected.code}`
+
+interface ShadowRow {
+  readonly caseId: string
+  readonly pin: GraphPin
+  readonly flat: boolean
+  readonly graph: string
+  readonly replay: string
+  readonly detail: string
+}
+
+const { ids: corpusIds, shadow } = discover()
+const rows: readonly ShadowRow[] = shadow.flatMap(c =>
+  c.objectGraphPins.map(pin => {
+    const v = graphVerdict(c, pin)
+    return {
+      caseId: c.id,
+      pin,
+      flat: pin.anchors.length === 0,
+      graph: signatureOf(v),
+      replay: signatureOf(graphVerdict(c, pin)),
+      detail: v.kind === 'rejected' ? v.detail : '',
+    }
+  }),
+)
+const fmt = (r: ShadowRow): string =>
+  `${r.caseId} / ${r.pin.id} (${r.pin.side}): pinned ${pinnedSignatureOf(r.pin)}, graph ${r.graph} ${r.detail}`
+
+test('shadow corpus: object-graph cases are auto-discovered and pin both sides', () => {
+  assert.ok(shadow.length > 0, 'no corpus case carries objectGraphPins')
+  for (const c of shadow) {
+    assert.ok(c.objectGraphPins.length > 0, `${c.id}: empty objectGraphPins`)
+    for (const pin of c.objectGraphPins)
+      assert.equal(
+        pin.side === 'tp',
+        pin.expected.kind === 'bound',
+        `${c.id} / ${pin.id}: side vs expected`,
+      )
+  }
+  assert.ok(
+    rows.some(r => r.flat),
+    'the shadow corpus covers no flat route',
+  )
+  assert.ok(
+    rows.some(r => !r.flat),
+    'the shadow corpus covers no compound route',
+  )
+})
+
+test('shadow parity: 0 flat-route mismatches between the legacy pins and the graph', () => {
+  const mismatches = rows.filter(r => r.flat && r.graph !== pinnedSignatureOf(r.pin)).map(fmt)
+  assert.deepEqual(mismatches, [])
+})
+
+test('shadow parity: 0 compound-route mismatches, and every graph verdict replays identically', () => {
+  const mismatches = rows.filter(r => !r.flat && r.graph !== pinnedSignatureOf(r.pin)).map(fmt)
+  assert.deepEqual(mismatches, [])
+  const drift = rows.filter(r => r.replay !== r.graph).map(fmt)
+  assert.deepEqual(drift, [])
+})
+
+test('shadow parity: 0 clean-twin false positives and 0 lost true positives', () => {
+  const falsePositives = rows.filter(r => r.pin.side === 'fp' && r.graph.startsWith('bound:'))
+  assert.deepEqual(falsePositives.map(fmt), [])
+  const lost = rows.filter(r => r.pin.side === 'tp' && !r.graph.startsWith('bound:'))
+  assert.deepEqual(lost.map(fmt), [])
+})
+
+test('shadow parity: the legacy path still rejects every shadow case (0 pin diff)', () => {
+  const signatures = new Map<string, string>()
+  for (const f of readdirSync(SIGNATURE_DIR).sort()) {
+    assert.ok(f.endsWith('.json'), `non-JSON pin signature ${f}`)
+    const pin = JSON.parse(readFileSync(join(SIGNATURE_DIR, f), 'utf8')) as {
+      readonly id: unknown
+      readonly signature: unknown
+    }
+    assert.ok(typeof pin.id === 'string', `${f}: pin id`)
+    assert.ok(typeof pin.signature === 'string' && pin.signature.length > 0, `${f}: signature`)
+    signatures.set(pin.id, pin.signature)
+  }
+  const orphans = [...signatures.keys()].filter(id => !corpusIds.has(id))
+  assert.deepEqual(orphans, [], 'pin signatures with no corpus case')
+  for (const c of shadow) {
+    assert.equal(c.side, 'fp', `${c.id}: legacy side`)
+    assert.equal(c.expected.confirmed, false, `${c.id}: legacy verdict`)
+    assert.ok(signatures.has(c.id), `${c.id}: legacy rejecter signature is pinned`)
+  }
+})

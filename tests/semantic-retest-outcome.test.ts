@@ -1,0 +1,144 @@
+/**
+ * Typed semantic protocol outcomes (C8-S2) for retest health and session expiry.
+ *
+ *   - GraphQL / tRPC `200` FORBIDDEN / UNAUTHENTICATED envelopes are denials (patched), never a served bypass;
+ *   - a 302 to the auth target (codec-recognized or calibrated against the anon control) is a healed boundary;
+ *   - 429 throttling is inconclusive, never fixed;
+ *   - session expiry covers protocol UNAUTHENTICATED + SPA soft-200 login shells, never RBAC FORBIDDEN;
+ *   - re-auth returns a typed `ReauthOutcome` instead of an erased `false`.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { assessRetestHealth, calibrateAnonRedirects, classifyRetestArmOutcome, observeRetestArm } from '../src/server/retest-health.ts'
+import { detectSessionExpiry, fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
+import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
+import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
+
+const ORIGIN = 'https://gql.example.test'
+const GQL_PATH = '/graphql'
+const GQL_REQ = { query: 'query Doc($id: ID!) { doc(id: $id) { id owner title } }', variables: { id: '42' }, operationName: 'Doc' }
+const DOC = { data: { doc: { id: '42', owner: 'tenant-b', title: 'Quarterly plan' } } }
+const gqlDenied = (code: string) => ({ data: { doc: null }, errors: [{ message: code === 'FORBIDDEN' ? 'Forbidden' : 'Not authenticated', path: ['doc'], extensions: { code } }] })
+
+/* ───────────── classifier ───────────── */
+
+test('classifyRetestArmOutcome decodes protocol envelopes, auth redirects, and throttling', () => {
+  const gql = (json: unknown) => classifyRetestArmOutcome({ status: 200, method: 'POST', pathAndQuery: GQL_PATH, requestBody: GQL_REQ, json })
+  assert.equal(gql(gqlDenied('FORBIDDEN')).outcome, 'forbidden')
+  assert.equal(gql(gqlDenied('UNAUTHENTICATED')).outcome, 'unauthenticated')
+  assert.equal(gql(DOC).outcome, 'served')
+  assert.equal(gql({ data: { doc: { id: '42' } }, errors: [{ message: 'nope', extensions: { code: 'FORBIDDEN' } }] }).outcome, 'envelope_error', 'partial data + denial is ambiguous (never served, never a denial)')
+  const trpc = classifyRetestArmOutcome({ status: 200, method: 'GET', pathAndQuery: '/api/trpc/doc.get?input=%7B%22id%22%3A42%7D', json: { error: { json: { message: 'UNAUTHORIZED', code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } } } })
+  assert.equal(trpc.transport, 'trpc'); assert.equal(trpc.outcome, 'unauthenticated')
+  assert.equal(classifyRetestArmOutcome({ status: 200, method: 'GET', pathAndQuery: '/api/docs/42', json: { error: 'not found' } }).outcome, 'served', 'REST 2xx error envelopes are not a typed contract')
+  const login = classifyRetestArmOutcome({ status: 302, responseHeaders: { Location: '/login?next=%2Fdocs' } })
+  assert.equal(login.outcome, 'auth_redirect'); assert.equal(login.redirectTarget, '/login')
+  assert.equal(classifyRetestArmOutcome({ status: 302, responseHeaders: { location: '/dashboard' } }).outcome, 'redirect')
+  assert.equal(classifyRetestArmOutcome({ status: 429 }).outcome, 'throttled')
+  assert.equal(classifyRetestArmOutcome({ status: null }).outcome, 'transport_error')
+})
+
+/* ───────────── assessRetestHealth ───────────── */
+
+test('assessRetestHealth: 302 auth redirect on an anon probe is a healed denial, not an unhealthy redirect', () => {
+  const control = observeRetestArm({ role: 'entitled', authenticated: true }, { status: 200 })
+  const probe = observeRetestArm({ role: 'probe', authenticated: false, method: 'GET' }, { status: 302, responseHeaders: { location: 'https://gql.example.test/sign-in' } })
+  const health = assessRetestHealth({ controlArms: [control] }, { arms: [probe], requireDefinitiveDenial: true }, {})
+  assert.equal(health.healthy, true, health.reason ?? '')
+  const redirect = observeRetestArm({ role: 'probe', authenticated: false }, { status: 302, responseHeaders: { location: '/home' } })
+  assert.equal(assessRetestHealth({ controlArms: [control] }, { arms: [redirect] }, {}).code, 'probe_status_unhealthy', 'a non-auth redirect stays unhealthy')
+  const drifted = observeRetestArm({ role: 'probe', authenticated: true }, { status: 302, responseHeaders: { location: '/login' } })
+  assert.equal(assessRetestHealth({ controlArms: [control] }, { arms: [drifted] }, {}).code, 'session_drifted', 'an authenticated arm bounced to login is session drift')
+})
+
+test('assessRetestHealth: calibrated anon-control redirect equivalence', () => {
+  const anonControl = observeRetestArm({ role: 'denied_control', authenticated: false, expectDenied: true }, { status: 302, responseHeaders: { location: '/portal/gate?r=1' } })
+  const probe = observeRetestArm({ role: 'probe', authenticated: false }, { status: 302, responseHeaders: { location: 'https://gql.example.test/portal/gate/' } })
+  assert.equal(probe.outcome, 'redirect')
+  assert.equal(calibrateAnonRedirects([anonControl], [probe])[0]!.outcome, 'auth_redirect')
+  assert.equal(calibrateAnonRedirects([anonControl], [anonControl])[0]!.outcome, 'redirect', 'a calibration source never self-justifies')
+  assert.equal(assessRetestHealth({ controlArms: [anonControl] }, { arms: [probe], requireDefinitiveDenial: true }, {}).healthy, true)
+  const elsewhere = observeRetestArm({ role: 'probe', authenticated: false }, { status: 302, responseHeaders: { location: '/promo' } })
+  assert.equal(assessRetestHealth({ controlArms: [anonControl] }, { arms: [elsewhere], requireDefinitiveDenial: true }, {}).healthy, false)
+  assert.equal(assessRetestHealth({ controlArms: [anonControl] }, { arms: [probe], allowRedirect: true, requireDefinitiveDenial: true }, {}).healthy, false, 'redirect-class retests never calibrate')
+})
+
+test('assessRetestHealth: GraphQL 200 UNAUTHENTICATED on an authenticated arm is session drift; 429 is inconclusive', () => {
+  const control = observeRetestArm({ role: 'control', authenticated: true, allowDenied: true }, { status: 200, method: 'POST', pathAndQuery: GQL_PATH, requestBody: GQL_REQ, json: DOC })
+  const unauth = observeRetestArm({ role: 'probe', authenticated: true }, { status: 200, method: 'POST', pathAndQuery: GQL_PATH, requestBody: GQL_REQ, json: gqlDenied('UNAUTHENTICATED') })
+  assert.equal(assessRetestHealth({ controlArms: [control] }, { arms: [unauth] }, {}).code, 'session_drifted')
+  const throttled = observeRetestArm({ role: 'probe', authenticated: true }, { status: 429 })
+  const h = assessRetestHealth({ controlArms: [control] }, { arms: [throttled] }, {})
+  assert.equal(h.healthy, false); assert.equal(h.code, 'probe_status_unhealthy'); assert.match(h.reason ?? '', /throttled/)
+  const entitledDenied = observeRetestArm({ role: 'entitled_read', authenticated: true }, { status: 200, method: 'POST', pathAndQuery: GQL_PATH, requestBody: GQL_REQ, json: gqlDenied('FORBIDDEN') })
+  const forbiddenProbe = observeRetestArm({ role: 'probe', authenticated: true }, { status: 200, method: 'POST', pathAndQuery: GQL_PATH, requestBody: GQL_REQ, json: gqlDenied('FORBIDDEN') })
+  assert.equal(assessRetestHealth({ controlArms: [entitledDenied] }, { arms: [forbiddenProbe] }, {}).code, 'control_status_unhealthy', 'a 200 GraphQL denial on the entitled control is not a served baseline')
+})
+
+/* ───────────── Verify Fix predicate (GraphQL) ───────────── */
+
+/** `controlStatus` 200 = denial carried only by the GraphQL envelope; 403 = GraphQL server that also sets the HTTP status. */
+test('detectSessionExpiry: GraphQL/tRPC 200 UNAUTHENTICATED expires; FORBIDDEN (RBAC) never does', () => {
+  const body = (j: unknown) => JSON.stringify(j)
+  assert.deepEqual(detectSessionExpiry({ status: 200, body: body(gqlDenied('UNAUTHENTICATED')) }), { expired: true, reason: 'protocol_unauthenticated' })
+  assert.equal(detectSessionExpiry({ status: 200, body: body(gqlDenied('FORBIDDEN')) }).expired, false)
+  assert.equal(detectSessionExpiry({ status: 200, body: body(gqlDenied('UNAUTHENTICATED')), request: { method: 'POST', pathAndQuery: GQL_PATH, body: GQL_REQ } }).reason, 'protocol_unauthenticated')
+  assert.equal(detectSessionExpiry({ status: 200, body: body({ error: { json: { message: 'x', code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } } }) }).reason, 'protocol_unauthenticated')
+  assert.equal(detectSessionExpiry({ status: 200, body: body(DOC) }).expired, false)
+  assert.equal(detectSessionExpiry({ status: 200, body: body({ errors: ['not authenticated'], items: [1] }), request: { pathAndQuery: '/api/items' } }).expired, false, 'REST envelopes never trigger re-auth')
+  assert.equal(detectSessionExpiry({ status: 401 }).reason, 'http_401')
+  assert.equal(detectSessionExpiry({
+    status: 302, headers: { location: '/login' }, requestOrigin: ORIGIN, loginUrl: `${ORIGIN}/login`,
+  }).reason, 'login_redirect')
+  assert.equal(detectSessionExpiry({ status: 403, body: 'role admin required' }).expired, false)
+})
+
+test('detectSessionExpiry: calibrated SPA soft-200 login shell triggers re-auth; the login page itself does not', () => {
+  const shell = (nonce: string) => `<!doctype html><html><head><script nonce="${nonce}">window.__b="${nonce}"</script><title>Sign in</title></head><body><div id="root"></div><form action="/session"><input type="password" name="pw"><input type="hidden" name="csrf" value="${nonce}"></form></body></html>`
+  const fp = fingerprintLoginShell(shell('aaa'))
+  assert.ok(fp); assert.equal(fingerprintLoginShell(shell('bbb')), fp, 'nonce/csrf/inline-script churn normalizes away')
+  assert.equal(detectSessionExpiry({ status: 200, body: shell('ccc'), loginShellFingerprint: fp, request: { pathAndQuery: '/app/settings' } }).reason, 'spa_login_shell')
+  assert.equal(detectSessionExpiry({ status: 200, body: shell('ccc'), loginShellFingerprint: fp, loginUrl: 'https://gql.example.test/signin', requestOrigin: ORIGIN, request: { pathAndQuery: '/signin' } }).expired, false)
+  assert.equal(
+    detectSessionExpiry({ status: 200, body: shell('ddd'), request: { method: 'GET', pathAndQuery: '/api/me' } }).expired,
+    false, 'an uncalibrated HTML form on a data route is insufficient',
+  )
+  assert.equal(detectSessionExpiry({ status: 200, body: shell('ddd'), request: { method: 'GET', pathAndQuery: '/settings/password' } }).expired, false, 'an uncalibrated HTML page with a password field is not expiry')
+  assert.equal(detectSessionExpiry({ status: 200, body: '<!doctype html><html><body>dashboard</body></html>', loginShellFingerprint: fp }).expired, false)
+})
+
+test('requestReauthOutcome returns typed outcomes instead of an erased false', async () => {
+  const mgr = new PersonaAuthManager()
+  const allowlist = ['https://app.example.test']
+  const session = (value: string) => ({ headerType: 'bearer', value, adapterUsed: 'json' }) as MintedPersonaSession
+  try {
+    assert.deepEqual(await mgr.requestReauthOutcome('ghost'), { kind: 'skipped', reason: 'no_handler' })
+    const boom = Object.assign(new Error('secret-bearing message sk_live_abc'), { name: 'IdpTimeoutError' })
+    mgr.registerSession('alice', { session: session('tok-a'), allowlist, refresh: async () => { throw boom } })
+    const failed = await mgr.requestReauthOutcome('alice')
+    assert.deepEqual(failed, { kind: 'failed', reason: 'refresh_failed' })
+    assert.ok(!JSON.stringify(failed).includes('sk_live'), 'error messages never leak into the outcome')
+    assert.deepEqual(await mgr.requestReauthOutcome('alice'), { kind: 'skipped', reason: 'paced' })
+    assert.equal(await mgr.requestReauthOutcome('alice').then(reauthSucceeded), false, 'reauthSucceeded derives from the typed outcome')
+    mgr.registerSession('bob', { session: session('tok-b'), allowlist, refresh: async () => session('tok-b2') })
+    assert.deepEqual(await mgr.requestReauthOutcome('bob'), { kind: 'refreshed' })
+    const ac = new AbortController(); ac.abort()
+    assert.deepEqual(await mgr.requestReauthOutcome('bob', undefined, undefined, ac.signal), { kind: 'skipped', reason: 'aborted' })
+    assert.equal(reauthSucceeded(poolRefreshToReauthOutcome('already-fresh')), true)
+    assert.deepEqual(poolRefreshToReauthOutcome('circuit-open'), { kind: 'skipped', reason: 'circuit_open' })
+    assert.deepEqual(poolRefreshToReauthOutcome('failed'), { kind: 'failed', reason: 'refresh_failed' })
+  } finally {
+    mgr.stopAll()
+  }
+})
+
+test('reauth has one authoritative path: no raw registerReauth handler side-channel survives', () => {
+  const mgr = new PersonaAuthManager()
+  try {
+    for (const removed of ['registerReauth', 'importSession', 'bootstrapEphemeralRunSessions', 'withEphemeralRunSessions']) {
+      assert.equal(removed in mgr, false, `${removed} was deleted with its zero-caller path`)
+    }
+  } finally {
+    mgr.stopAll()
+  }
+})

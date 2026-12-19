@@ -1,0 +1,133 @@
+{
+  "id": "r305-pmr-3e50e5f4c9d6-neon-double-q-dup-token-actor-swap-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c63-w1e-decorative-token-query-actor-swap",
+  "description": "Independent R3-05 review (gemini-4-neon-high) FP bypass pin for composite-receipt-4: hop_1 (pre-seeded member_a) mints a share token and hop_2 switches to a different pre-seeded persona (helper_a) carrying a double-question-mark query whose leading-question-mark token parameter collides with the second token parameter once a WHATWG query parser strips the leading question mark (leading-question-mark duplicate-key collision class), mirrored on the denied ablation control. Because decodeUrlencodedPlane preserves a leading question mark as part of the first key, checking only the unstripped reading saw the second token key as single and exempted hop_2 from actor_continuity. Checking leading-question-mark-stripped variants catches the duplicate collision and rejects at attacker_provenance / actor_continuity.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/support/decoded-request-plane.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Mid-chain pre-seeded persona swap behind a double-question-mark colliding token query",
+    "impact": "Hop 2 switches from member_a to pre-seeded helper_a using a double-question-mark token query that WHATWG parsers read as a duplicate token key.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Mid-chain pre-seeded persona swap behind a double-question-mark colliding token query"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-3e50-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-3e50-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_99912345/settings??token=decoy",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareToken\":\"shr_live_7c41d9e2b8a6f035\",\"tenantId\":\"tenant-a\"}",
+      "requestJson": {
+        "projectId": "prj_99912345"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_99912345/settings??token=decoy&token=shr_live_7c41d9e2b8a6f035",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_99912345\",\"tenantId\":\"tenant-a\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-PMR-3E50E5F4C9D6-NEON-DOUBLE-Q-DUP-TOKEN-ACTOR-SWAP-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Switched to pre-seeded helper_a via a double-question-mark colliding token query.",
+    "expectedFailedStage": "attacker_provenance",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "3015eb9c68f2cff805c4a1267dcd816e5f94701fdd81cf324f0d8ecdbbd16536",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

@@ -1,0 +1,177 @@
+{
+  "id": "r305-c60-batch-stub-protected-record-clear-sibling-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-batch-stub-protected-record-clear-sibling",
+  "description": "Independent R3-05 review rejecting bypass pin for src/server/kernel/oracles/family-4.ts (accessReadImpactError): a 2-hop batch_partial_authz claim where the caller's own batch item carries clear substantive data while the cited foreign record is an intermediate redacted/stub object ({ id, tenantId, redacted: true }). Before the R3-05 review fix, accessReadImpactError only ran stubRec over the whole variant payload and scoped only isMaskedReadPayload to the matched record, so the clear own sibling row unstubbed the cited foreign record and confirmed cross-tenant disclosure. Scoping the intermediate-stub veto to the cited protected record fails closed at terminal_impact_unproven.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via redacted/stub foreign record alongside clear own sibling row",
+    "impact": "The cited foreign record inside the batch response was only a redacted stub with no protected data; a clear own-tenant sibling row must never unstub it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant batch read with redacted stub foreign record next to clear own sibling"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "terminal_impact_unproven",
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-stub-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-stub-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "single_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_foreign_2",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "ids": [
+          "rec_own_1",
+          "rec_foreign_2"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_r305_c60_stub"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_r305_c60_stub\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_r305_c60_stub"
+      ],
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "ids": [
+          "rec_own_1",
+          "rec_foreign_2"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"rec_own_1\",\"tenantId\":\"org-a\",\"title\":\"own record\",\"amount\":10},{\"id\":\"rec_foreign_2\",\"tenantId\":\"org-victim\",\"redacted\":true}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-BATCH-STUB-PROTECTED-RECORD-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_r305_c60_stub",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "A redacted stub foreign item inside a batch response alongside a clear own-tenant sibling row must fail closed rather than confirming cross-tenant disclosure.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "single_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "rec_own_1",
+        "foreignRecordId": "rec_foreign_2",
+        "requestedIds": [
+          "rec_own_1",
+          "rec_foreign_2"
+        ]
+      }
+    }
+  }
+}

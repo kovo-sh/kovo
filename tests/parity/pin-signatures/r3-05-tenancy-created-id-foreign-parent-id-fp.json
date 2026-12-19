@@ -1,0 +1,4 @@
+{
+  "id": "r3-05-tenancy-created-id-foreign-parent-id-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}

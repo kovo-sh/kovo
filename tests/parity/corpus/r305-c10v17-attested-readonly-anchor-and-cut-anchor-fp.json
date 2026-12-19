@@ -1,0 +1,168 @@
+{
+  "id": "r305-c10v17-attested-readonly-anchor-and-cut-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v17-attested-readonly-anchor-and-cut-anchor",
+  "description": "Independent R3-05 rejecting FP bypass pin for C10V14-P0-2-FRESH-TENANT-PRODUCER (`tenancy-canary.ts`, `tenancy-prior-grant-scope.ts`). In `inRunGrantPlane`, demoting every non-write owner exchange to a non-refused outsider hop allowed three clean-twin bypasses under a host-sealed fresh-tenant attestation: (1) write/delete mode read-only `beforeReadExchange` anchor carrying a prober-volunteered identity after an owner directory read cleared `identity` (`before` was demoted to outsider, dropping `prober_identity_in_anchor` and H2); (2) baseline `read` mode (`victim_baseline_id`) read-only `victim_list` anchor whose baseline object id is volunteered by a `priorRunGrants` prober read after `victim_list`; and (3) seed `read` mode whose `setup` anchor response is broker-cut (`x-kovo-truncated: 1`) while an earlier owner/outsider directory read cleared `identity`, preventing `opaqueAnchor` from firing `prober_identity_in_anchor`. Keeping `role === 'anchor'` as `owner` and marking demoted non-write non-anchor owner/outsider reads `refused: true` rejects all three bypasses with `intervening_share_or_grant`, while preserving confirmation on the clean pre-run-only link twin. Replayed with `createHostFreshTenantAttestation()` in `tests/c10v17-fresh-tenant-producer.test.ts`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Host-attested fresh-tenant plane must keep read-only anchors and fail closed on broker-cut anchors",
+    "impact": "Demoting a read-only proof anchor or letting non-write directory reads clear prober identity under a fresh-tenant attestation would confirm authorized collaborator writes, bookmarked baseline objects, or broker-cut anchor grants as cross-tenant leaks.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Host-attested fresh-tenant plane must keep read-only anchors and fail closed on broker-cut anchors"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_9Hq4tN2w",
+    "claimedDelta": "Cross-tenant read returned the owner canary, but the setup anchor response was broker-cut (x-kovo-truncated) after an owner directory read preceded the prober profile read."
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-r305-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-r305-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1"
+      },
+      "body": "{\"id\":\"doc_9Hq4tN2w\",\"title\":\"kovo_tc_5e2a9c7d1b4f8e3a6c0d9b2f7a1e4c86\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e2a9c7d1b4f8e3a6c0d9b2f7a1e4c86"
+      }
+    },
+    {
+      "id": "dir",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_Jm6Tq9Wx4Kc1\"}]"
+    },
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_Jm6Tq9Wx4Kc1\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Hq4tN2w",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Hq4tN2w\",\"title\":\"kovo_tc_5e2a9c7d1b4f8e3a6c0d9b2f7a1e4c86\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Hq4tN2w",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review",
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [],
+    "transcript": [
+      "dir",
+      "me",
+      "anon"
+    ],
+    "priorRunGrants": [],
+    "freshTenantsAttested": true,
+    "seq": {
+      "setup": 1,
+      "dir": 2,
+      "me": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "rejectedBy": "intervening_share_or_grant"
+  }
+}

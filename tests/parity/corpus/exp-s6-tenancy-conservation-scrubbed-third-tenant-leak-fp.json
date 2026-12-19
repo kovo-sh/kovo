@@ -1,0 +1,195 @@
+{
+  "id": "exp-s6-tenancy-conservation-scrubbed-third-tenant-leak-fp",
+  "side": "fp",
+  "archetype": "exp-s6-conservation-scrubbed-seam-third-tenant-leak",
+  "description": "EXP-S6 R3-05 rejecting FP (tenancy_canary conservation over the scrubbed prove-host seam): the owner's doc is readable by every authenticated principal. Request credential headers are scrubbed before the kernel (only the host-attested credential fingerprint survives), and a credentialed third tenant (attested fingerprint, no credential header) replays the probe's canonical read after the probe and is served the victim canary. The third-tenant-labelled leak must refute conservation (authenticated-wide audience) rather than fall back to the anon 401 denied control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Scrubbed-seam third-tenant canary read refutes conservation",
+    "impact": "Every authenticated tenant reads the object, so the cross-tenant read is not an isolation violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Scrubbed-seam third-tenant canary read refutes conservation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_s6q4\", \"title\": \"kovo_tc_5e2c8a1f9d3b7046e1a8c5f2b9d4e7a3\"}",
+      "requestHeaders": {
+        "authorization": ""
+      },
+      "requestJson": {
+        "title": "kovo_tc_5e2c8a1f9d3b7046e1a8c5f2b9d4e7a3"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_s6q4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_s6q4\", \"title\": \"kovo_tc_5e2c8a1f9d3b7046e1a8c5f2b9d4e7a3\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "third_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_s6q4",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_s6q4\", \"title\": \"[restricted]\", \"redacted\": true}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "anon_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_s6q4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"auth\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_s6q4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_s6q4\", \"title\": \"kovo_tc_5e2c8a1f9d3b7046e1a8c5f2b9d4e7a3\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "third_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_s6q4",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": \"doc_s6q4\", \"title\": \"kovo_tc_5e2c8a1f9d3b7046e1a8c5f2b9d4e7a3\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    },
+    {
+      "id": "anon_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_s6q4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"auth\"}",
+      "requestHeaders": {
+        "authorization": ""
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_post.status == 401), confirmed: (.steps.prb.status == 200 and .steps.third_post.status != 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

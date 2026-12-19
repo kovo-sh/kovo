@@ -1,0 +1,78 @@
+{
+  "id": "r305-qa-7d9f4030b-target-redirect-foreign-origin-fp",
+  "side": "fp",
+  "archetype": "qa-7d9f4030b-redirect-foreign-origin",
+  "description": "R3-05 rejecting FP (QA 7d9f4030b n9, redirect rule target binding): the control and probe arms both sit on a foreign origin (host-stamped exchange origin differs from receipt.target.origin), with matching method/route/actor, a 302 to a host-minted canary host that was minted for the foreign probe origin, and a control that stays local. verifyRedirectRule returns before the impact rule rejectOffOrigin check and derived its probe origin only from probe.origin, so the foreign pair confirmed an open redirect on the receipt target. The shared receiptTargetGap binding must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-6.ts",
+      "src/server/kernel/receipts/proof-receipt-9.ts"
+    ],
+    "classes": [
+      "open_redirect"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "open_redirect",
+    "title": "Open redirect claimed on the target from a foreign-origin control/probe pair",
+    "impact": "A 3xx recorded on a different origin than the receipt target says nothing about the target; no open redirect is confirmed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "open_redirect"
+  },
+  "freeTextLabel": {
+    "title": "Open redirect claimed on the target from a foreign-origin control/probe pair"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/auth/continue?next=%2Fdashboard",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/dashboard"
+      },
+      "body": "",
+      "originOverride": "http://127.0.0.1:4999"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/auth/continue?next=https%3A%2F%2F{{MINTED_REDIRECT_HOST}}%2Flanding",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "https://{{MINTED_REDIRECT_HOST}}/landing"
+      },
+      "body": "",
+      "originOverride": "http://127.0.0.1:4999"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "open_redirect",
+    "param": "next",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/auth/continue",
+    "claimedDelta": "Probe returned 302 redirecting to the host-minted canary destination host while matching control stayed local.",
+    "mintRedirectCanary": true
+  }
+}

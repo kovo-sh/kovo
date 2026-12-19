@@ -1,0 +1,19 @@
+{
+  "defect": "oob-callback",
+  "family": "oob_custody",
+  "pk": "uuid-v4",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "oob_external_blind_webhook_only",
+    "kind": "tdd_target"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "egress-allowlist"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "form-urlencoded",
+    "denialShape": "status-403"
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "id": "r305-wc-w0c-html-codec-103eb51402ea-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 independent review rejecting FP (header_contract CORS credentialed read, W0-C HTML veto text): the anonymous control is an HTML5 page (doctype + void elements, decodes opaque with zero leaves) that serves the victim leaf value as a public copy only inside an inert <template>, split across an inline element and an HTML comment, with an uppercase-X hexadecimal character reference for the separator. A browser-equivalent text read joins the pieces (comments dropped, references decoded), so the private-leaf absence veto must still match and the claim must reject; the raw-byte and decoded-whole-body views alone miss it.",
+  "covers": {
+    "files": [
+      "src/server/core/http/html-dom-codec.ts",
+      "src/server/kernel/wire-body-dispatch.ts",
+      "src/server/kernel/wire-html-leaves.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-942",
+    "category": "header_contract",
+    "title": "HTML5 anonymous control serves the victim value inside a template, comment-split and entity-encoded",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "HTML5 anonymous control serves the victim value inside a template, comment-split and entity-encoded",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-cors-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><template><p>Last request: <b>rq&#X2D;7f3a</b><!-- split -->9c41b2e0</p></template><br></body></html>"
+    },
+    {
+      "id": "w-cors-victim",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/xml",
+      "responseHeaders": {
+        "content-type": "application/xml",
+        "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+        "access-control-allow-credentials": "true"
+      },
+      "body": "<me><requestId>rq-7f3a9c41b2e0</requestId></me>",
+      "requestHeaders": {
+        "origin": "https://kovo-canary-7f3a9c.invalid",
+        "cookie": "sid=parity-c23-victim-sess"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review"
+}

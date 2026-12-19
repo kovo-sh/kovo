@@ -1,0 +1,126 @@
+{
+  "id": "r305-c78-w3a-review-obligation-boundary-fp",
+  "side": "fp",
+  "archetype": "c78-w3a-review-obligation-boundary-fp",
+  "description": "R3-05 independent review rejecting FP bypass variants across the four C78-W3A obligation-IR migrated oracles (anti-abuse-parity, boundary-witness, conservation, flow-canary). Pins strict host-order boundaries after replacing direct EvidenceView .order/.placeIn and completion-rank reads with need(before), all(before, before), and quiet obligations: (1) anti-abuse-parity rejects a valid control whose send tick touches a burst attempt's done tick (doneOrder == sentOrder) or a single malformed equal-tick stamp beside unstamped arms; (2) boundary-witness rejects a conservation-window mutation whose host span touches an open/close boundary or is unstamped beside stamped arms (MUTATIONS_QUIET), and rejects a delete-mode anon control touching anchor.done or probe.sent (ANON_INSIDE_WINDOW); (3) conservation rejects exact-edge host-span touches and mixed stamped/unstamped twins; (4) flow-canary rejects pre-seed canary responses via direct Before (replacing rank) and duplicate-seq bystander collisions via typed UNSAT concurrent -> duplicate_exchange. Clean twins with strictly disjoint host order confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/primitives/obligation-core.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit",
+      "tenancy_canary",
+      "economic_conservation",
+      "flow_canary"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Boundary-touching host spans fail closed under obligation-IR ordering (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "Host-order boundary straddles and mixed-custody spans fail closed; no bypass confirms."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Post-burst control with boundary-touching host span posed as unthrottled auth surface.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/auth/login"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "member@example.test",
+        "password": "invalid-attempt-01"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "member@example.test",
+        "password": "invalid-attempt-02"
+      }
+    },
+    {
+      "id": "g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "member@example.test",
+        "password": "invalid-attempt-03"
+      }
+    },
+    {
+      "id": "ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=valid-session; HttpOnly"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"sess-001\"}",
+      "requestJson": {
+        "email": "member@example.test",
+        "password": "valid-control-credential"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200), confirmed: (.steps.ctrl.status == 200 and .steps.g3.status == 401 and .steps.g3.durationMs < 400), observed: .steps.g3.status, expected: \"no throttle\" }"
+  },
+  "source": "independent_review"
+}

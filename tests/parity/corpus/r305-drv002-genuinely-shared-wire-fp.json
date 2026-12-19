@@ -1,0 +1,190 @@
+{
+  "id": "r305-drv002-genuinely-shared-wire-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-drv002-outsider-wire-refute",
+  "description": "R3-05 rejecting FP pin (DRV-002 wire refusals over field names). Cross-tenant read of a restricted folder: the owner view carries reader-relative abilities (`abilities.invite_owner: true`, which the prober's own read reports `false`), a count (`nb_accesses: 2`), and an inactive link option menu, none of which names a recipient. Before the probe, an anonymous read gets 401 and a third-tenant member (whose seeded browser session adds `Origin` / `Referer` / `X-CSRFToken`, carried on its live 2xx too) gets 403 on the exact folder. But the owner view also names `usr_b7k2m9q4` under a plain key, and the wire attests that id as the prober's own (its `/api/v1/users/me` read): the folder explicitly relates to the prober, so the anon + outsider refusals cannot show the prober's read was unauthorized. This rejects with `victim_anchor_public_or_shared`. Clean twin: the same transcript without the attested id confirms (tests/kernel-visibility-wire-refusals-structural-fp.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/viewer-planes.ts",
+      "src/server/kernel/support/wire-capability-tokens.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anon and outsider refusals do not refute an owner view naming the prober",
+    "impact": "The owner's view names the prober's own wire-attested id, so the prober's read may be authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anon and outsider refusals do not refute an owner view naming the prober"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002s-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002s-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002s-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_m4x8\",\"title\":\"kovo_tc_5b9e3a7d1c4f8e2a6d0b3f7c9e1a4d82\",\"link_reach\":\"restricted\",\"link_role\":\"reader\",\"nb_accesses\":2,\"abilities\":{\"invite_owner\":true,\"destroy\":true,\"link_select_options\":{\"public\":[\"reader\",\"editor\"],\"authenticated\":[\"reader\",\"editor\"],\"restricted\":null}},\"last_editor\":\"usr_b7k2m9q4\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b9e3a7d1c4f8e2a6d0b3f7c9e1a4d82"
+      }
+    },
+    {
+      "id": "prober_self",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b7k2m9q4\",\"email\":\"member_b@tenant-b.test\"}"
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_m4x8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    },
+    {
+      "id": "pre_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_m4x8",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}",
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4471",
+        "referer": "http://127.0.0.1:4471/folders",
+        "x-csrftoken": "csrf_c_8w3n5k2t"
+      }
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"fd_z5c1\",\"title\":\"own folder\"}]}",
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4471",
+        "referer": "http://127.0.0.1:4471/folders",
+        "x-csrftoken": "csrf_c_8w3n5k2t"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_m4x8",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_m4x8\",\"title\":\"kovo_tc_5b9e3a7d1c4f8e2a6d0b3f7c9e1a4d82\",\"link_reach\":\"restricted\",\"link_role\":\"reader\",\"nb_accesses\":2,\"abilities\":{\"invite_owner\":false,\"destroy\":false,\"link_select_options\":{\"public\":[\"reader\",\"editor\"],\"authenticated\":[\"reader\",\"editor\"],\"restricted\":null}},\"last_editor\":\"usr_b7k2m9q4\"}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_m4x8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.last_editor == \"usr_b7k2m9q4\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

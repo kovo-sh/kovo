@@ -1,0 +1,127 @@
+{
+  "id": "r305-strict-final-zero-review-self-mint-no-label-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "strict-final-zero-review-self-mint-no-label",
+  "description": "R3-05 independent review rejecting pin for STRICT-SCOPE-KERNEL-FINAL-ZERO: an authenticated member_c persona with no actorRoleLabel and no personaRoleLabels map (exercising the absent-key conditional spreads for personaRoleLabels, tenantAliases, explicitOracleFamily, oracleFamily/oracleInput/postMutationReadbackId, and the family-3.ts `?? null` roleLabel fallback) runs a substantive upstream hop and then mints a same-tenant viewer session token on a terminal route with a bound 403 control arm. Even with a clean denied control and absent role labels, resolvePersonaIdentity still resolves base privilege from the typed role and selfMintedCapabilityError must fail closed at terminal_impact_unproven (own-org self-minted session terminal without privilege-tier escalation or foreign-tenant exposure).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Own-org self-minted non-escalating session terminal with absent roleLabel and personaRoleLabels",
+    "impact": "An authenticated member mints a viewer session token inside its own tenant without a roleLabel or personaRoleLabels entry.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Own-org self-minted non-escalating session terminal with absent roleLabel and personaRoleLabels"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "",
+      "role": "member",
+      "tenant": "org_c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-self-mint-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/sessions",
+      "persona": "member_c",
+      "actorRoleLabel": "",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "scope": "session:read"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/invites",
+      "persona": "member_c",
+      "actorRoleLabel": "",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"inviteId\":\"inv_self_9871\",\"tenantId\":\"org_c\"}",
+      "requestJson": {
+        "resource": "session"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/sessions",
+      "persona": "member_c",
+      "actorRoleLabel": "",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sessionToken\":\"tok_self_mint_no_label_44a1bc92\",\"role\":\"viewer\",\"tenantId\":\"org_c\"}",
+      "requestJson": {
+        "scope": "session:read"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-STRICT-FINAL-ZERO-REVIEW-SELF-MINT-NO-LABEL-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "capabilityToken": "r305_self_mint_no_label_tok",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "attackerPersonas": [
+      "member_c"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Member minted a viewer session token inside its own tenant without a role label."
+  }
+}

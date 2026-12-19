@@ -1,0 +1,148 @@
+{
+  "id": "r305-qa-799f24772-review-exhausted-prior-bound-id-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "qa-799f24772-vsi-exhausted-prior-walk-bound-id-query-slot",
+  "description": "R3-05 independent review rejecting bypass pin for QA-799F24772-KERNEL-ORDER-AND-WALK. A pre-setup 2xx response by user_a exceeds the bounded JSON walk depth ceiling and hides the pre-existing resource identifier note_a9c4e7 past depth 16 (and past collectEntryDigests's depth-5 leaf cap). Victim setup POST echoes note_a9c4e7 in its 201 response, and the causal edge binds that digest to the terminal read's id query slot. The only denied control is user_b receiving 403 on a sibling query value note_other99. Because the prior 2xx response walk exhausted its ceiling, isFreshSetupLeaf must fail closed for EVERY setup leaf—including the bound digest itself—classifying note_a9c4e7 as public_literal rather than victim_private so the sibling query-slot control rejects with missing denied control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/family-3.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Exhausted prior-response walk must not treat the bound setup digest as a fresh victim-private object id",
+    "impact": "When a prior 2xx response exceeds the bounded JSON walk ceiling, absence of the bound setup identifier is unproven; exempting the bound digest promotes a potentially pre-existing identifier into mintedIdTokens and lets a sibling query-slot 403 confirm a false positive.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Exhausted prior-response walk must not treat the bound setup digest as a fresh victim-private object id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa799f-rev-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa799f-rev-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_catalog",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/catalog",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"next\":{\"id\":\"note_a9c4e7\"}}}}}}}}}}}}}}}}}}}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Quarterly plan",
+        "content": "Private roadmap draft written only by user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a9c4e7\",\"owner_id\":\"user_a\",\"title\":\"Quarterly plan\",\"content\":\"Private roadmap draft written only by user_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?id=note_other99",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?id=note_a9c4e7",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a9c4e7\",\"owner_id\":\"user_a\",\"title\":\"Quarterly plan\",\"content\":\"Private roadmap draft written only by user_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-799F24772-REVIEW-EXHAUSTED-PRIOR-BOUND-ID-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Distinct non-elevated user_b read user_a note_a9c4e7 via query slot while a sibling query value note_other99 returned 403, after a depth-exhausted prior response hid note_a9c4e7.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "f2f9508a2f52002aba778e68a64883a95672b8a0f39f86d54d8c320cc30fea36",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

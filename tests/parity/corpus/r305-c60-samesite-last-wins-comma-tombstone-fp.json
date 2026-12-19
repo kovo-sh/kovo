@@ -1,0 +1,114 @@
+{
+  "id": "r305-c60-samesite-last-wins-comma-tombstone-fp",
+  "side": "fp",
+  "archetype": "r305-c60-samesite-last-wins-comma-tombstone-fp",
+  "description": "R3-05 independent kernel review (R3-H-5): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email while the prior bound Set-Cookie sets the authenticating cookie with a comma + non-token base64 fragment in its value, repeated SameSite attributes where Strict is last (SameSite=None; SameSite=Strict), and a companion legacy-path deletion tombstone (empty value + Max-Age=0). Across evaluateClaims, proofReceipt, and agentScriptReceipt, HostFactLog.parseSetCookieSameSiteMap must not split the non-token comma fragment or let the deletion tombstone clobber SameSite=Strict to omitted; it must resolve SameSite=Strict and fail closed (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim rejected when Set-Cookie carries non-token comma value, last-wins SameSite=Strict, and deletion tombstone",
+    "impact": "Cross-origin simple form POST authenticated by a SameSite=Strict cookie whose Set-Cookie carries a non-token comma segment, repeated SameSite ending in Strict, and a companion deletion tombstone.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with non-token comma value, last-wins SameSite=Strict, and deletion tombstone fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while the bound Set-Cookie ended with SameSite=Strict alongside a non-token comma segment and deletion tombstone.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c60-tok,YWJj/ZGVm=="
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_c60_comma",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c60-tok,YWJj/ZGVm==; Path=/; HttpOnly; SameSite=None; SameSite=Strict\nsid=; Path=/legacy; Max-Age=0"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c60_comma",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://other-origin.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=updated%40other-origin.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    },
+    {
+      "id": "post_c60_comma",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c60_comma",
+      "probeExchangeId": "prb_c60_comma",
+      "afterExchangeId": "post_c60_comma"
+    }
+  ]
+}

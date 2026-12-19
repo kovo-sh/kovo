@@ -1,0 +1,162 @@
+{
+  "id": "r305-bh90-review-tenancy-post-probe-coworker-prg-archive-before-controls-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh90-post-probe-owner-mutation-window",
+  "description": "R3-05 review of BH90 (bypass variant). The tenant-B member reads the tenant-A note and gets it back. A different tenant-A persona (an admin, not the note's owner) then archives the note through a body-addressed form endpoint that answers 303 (post/redirect/get: the archive may have committed, but the response is neither 2xx nor addressed by path). Only afterwards do the anonymous control and a named third-tenant control read the same note and get 404. Both controls witness the post-archive state, not the state the probe saw, so neither may count as proof the note was private. Exercises the owner-tenant (any persona) clause, the commit-uncertain 3xx clause and the body-addressed exact-target clause together, across both the boundary-witness anon pool and the denied-control pool. Pre-fix this confirmed through the anonymous control; it must reject with `missing_same_object_anon_control`. Clean twin: the archive lands strictly after both controls and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/host-window.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Denials after a co-owner's redirecting archive of the probed note are not privacy controls",
+    "impact": "The probed note may have been readable when probed; the later 404s only reflect the archive.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Denials after a co-owner's redirecting archive of the probed note are not privacy controls"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r-owner-a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r-admin-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}"
+    },
+    {
+      "id": "coworker_archive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/archive",
+      "persona": "admin_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/notes"
+      },
+      "body": "",
+      "requestJson": {
+        "id": "note_3Hv8sK2wQm5T"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "third_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

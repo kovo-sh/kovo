@@ -1,0 +1,250 @@
+/**
+ * Self-describing tenancy parity pins (Golden Architecture Law #8, zero-contention registries).
+ *
+ * `tests/kernel-parity-pin.test.ts` replays tenancy-canary corpus cases with a per-case `TenancyPin` that picks
+ * which recorded exchanges feed the oracle. A new case embeds that pin as a typed top-level `tenancyPin` block
+ * in its own `tests/parity/corpus/<id>.json` instead of growing the shared `TENANCY_PINS` table (whose size is
+ * pinned shrink-only by `scripts/check-zero-contention-registries.ts`). The validator below fails closed on any
+ * unknown key, wrong value type, or a case pinned in both places.
+ */
+
+export interface TenancyPin {
+  mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
+  /** Same-tenant peer mode (`peerIsolation: true` on the oracle input). */
+  peerIsolation?: boolean
+  purpose?: 'victim_seed' | 'victim_baseline_id'
+  secondaryFkField?: string
+  anchor?: string
+  attackerBaseline?: string
+  before?: string
+  mintedIn?: string
+  after?: string
+  anon?: readonly string[]
+  controls?: readonly string[]
+  victimCanary?: string
+  mutationCanary?: string
+  /** C-7: the ledger also lists the victim canary as a mint for the probe (requesting) persona, after the victim record. */
+  requesterOwnedMint?: 'victim_seed' | 'attacker_mutation'
+  /** C-7 R3-05: record the requester-owned mint under the victim (anchor) tenant, e.g. a multi-org requester persona. */
+  requesterMintInVictimTenant?: boolean
+  /** R305-GRANT-01: exchanges a sibling worker recorded run-wide (kernel `priorRunGrants`, never in the proof transcript). */
+  priorRunGrants?: readonly string[]
+  /** R3-05 review: re-id a `priorRunGrants` fixture (proof-id collision with different content must still veto). */
+  priorRunGrantIds?: Readonly<Record<string, string>>
+  /** R3-05 review: re-id recorded corpus exchanges after lookup (models bare exchangeId reuse across distinct seq facts). */
+  exchangeIdOverrides?: Readonly<Record<string, string>>
+  seq?: Readonly<Record<string, number>>
+  /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
+  factLogSeq?: Readonly<Record<string, number>>
+  /** BH90 R3-05 review: prove-host send/done stamps (`sentOrder` / `doneOrder`) per exchange id. */
+  hostOrder?: Readonly<Record<string, readonly [number, number]>>
+  /** TENANCY-HTML-PRG-CREATED-ID: broker credential fingerprints (`TenancyCanaryExchange.credentialFingerprint`) per exchange id. */
+  fingerprints?: Readonly<Record<string, string>>
+  /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
+  strayMintFormat?: string
+  /** FIX-C10V9-HANDLE-VETO-READONLY-EMPTY R3-05 review: host-decoded `responseJson` per exchange id (framed non-JSON wire body). */
+  hostDecodedJson?: Readonly<Record<string, unknown>>
+  /** FIX-C10V10-TENANCY-VAULT-AUTH-HEADERS: broker-attested auth header names (`attestedAuthHeaders`) per exchange id. */
+  attestedAuthHeaders?: Readonly<Record<string, readonly string[]>>
+  /** C69-W1-K2-ANON-VETO: persona-labelled exchange ids whose persona credential header the broker never injected. */
+  credentialFree?: readonly string[]
+  /** pmr-b3a0256e7095 R3-05 review: a smuggled runtime `freshTenantAttestation` object (retracted hollow input). */
+  smuggledFreshTenantAttestation?: {
+    readonly kind: 'attested'
+    readonly freshTenantsAttested: true
+    readonly noPreRunCrossTenantLinks: true
+  }
+  /** QA-A1A78DA5D R3-05 review: raw wire request body strings per exchange id (preserves duplicate JSON keys). */
+  rawRequestBodies?: Readonly<Record<string, string>>
+  /** SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row on the victim mint record (`plantedRow`). */
+  plantedRow?: { readonly table: string; readonly pk: string }
+  /** PGT-E0B R3-05 review: host binary response custody (`responseBinary`) per exchange id (base64 export bytes). */
+  responseBinary?: Readonly<
+    Record<string, { readonly bodyBase64: string; readonly truncated: boolean }>
+  >
+}
+
+type FieldKind =
+  | 'string'
+  | 'boolean'
+  | 'stringArray'
+  | 'stringRecord'
+  | 'numberRecord'
+  | 'orderRecord'
+  | 'stringArrayRecord'
+  | 'unknownRecord'
+  | 'mode'
+  | 'purpose'
+  | 'requesterOwnedMint'
+  | 'freshTenantAttestation'
+  | 'plantedRow'
+  | 'binaryRecord'
+
+/** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
+const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
+  mode: 'mode',
+  peerIsolation: 'boolean',
+  purpose: 'purpose',
+  secondaryFkField: 'string',
+  anchor: 'string',
+  attackerBaseline: 'string',
+  before: 'string',
+  mintedIn: 'string',
+  after: 'string',
+  anon: 'stringArray',
+  controls: 'stringArray',
+  victimCanary: 'string',
+  mutationCanary: 'string',
+  requesterOwnedMint: 'requesterOwnedMint',
+  requesterMintInVictimTenant: 'boolean',
+  priorRunGrants: 'stringArray',
+  priorRunGrantIds: 'stringRecord',
+  exchangeIdOverrides: 'stringRecord',
+  seq: 'numberRecord',
+  factLogSeq: 'numberRecord',
+  hostOrder: 'orderRecord',
+  fingerprints: 'stringRecord',
+  strayMintFormat: 'string',
+  hostDecodedJson: 'unknownRecord',
+  attestedAuthHeaders: 'stringArrayRecord',
+  credentialFree: 'stringArray',
+  smuggledFreshTenantAttestation: 'freshTenantAttestation',
+  rawRequestBodies: 'stringRecord',
+  plantedRow: 'plantedRow',
+  responseBinary: 'binaryRecord',
+}
+
+const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
+  'read',
+  'write',
+  'delete',
+  'secondary_fk_write',
+  'derived_copy',
+]
+const TENANCY_PIN_PURPOSES: readonly NonNullable<TenancyPin['purpose']>[] = [
+  'victim_seed',
+  'victim_baseline_id',
+]
+const REQUESTER_OWNED_MINTS: readonly NonNullable<TenancyPin['requesterOwnedMint']>[] = [
+  'victim_seed',
+  'attacker_mutation',
+]
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+const isStringArray = (v: unknown): boolean =>
+  Array.isArray(v) && v.every(x => typeof x === 'string')
+const isRecordOf = (v: unknown, each: (x: unknown) => boolean): boolean =>
+  isPlainObject(v) && Object.values(v).every(each)
+
+function fieldMatches(kind: FieldKind, v: unknown): boolean {
+  switch (kind) {
+    case 'string':
+      return typeof v === 'string'
+    case 'boolean':
+      return typeof v === 'boolean'
+    case 'stringArray':
+      return isStringArray(v)
+    case 'stringRecord':
+      return isRecordOf(v, x => typeof x === 'string')
+    case 'numberRecord':
+      return isRecordOf(v, x => typeof x === 'number' && Number.isFinite(x))
+    case 'orderRecord':
+      return isRecordOf(
+        v,
+        x =>
+          Array.isArray(x) &&
+          x.length === 2 &&
+          x.every(n => typeof n === 'number' && Number.isFinite(n)),
+      )
+    case 'stringArrayRecord':
+      return isRecordOf(v, isStringArray)
+    case 'unknownRecord':
+      return isPlainObject(v)
+    case 'mode':
+      return TENANCY_PIN_MODES.some(m => m === v)
+    case 'purpose':
+      return TENANCY_PIN_PURPOSES.some(m => m === v)
+    case 'requesterOwnedMint':
+      return REQUESTER_OWNED_MINTS.some(m => m === v)
+    case 'freshTenantAttestation':
+      return (
+        isPlainObject(v) &&
+        Object.keys(v).length === 3 &&
+        v.kind === 'attested' &&
+        v.freshTenantsAttested === true &&
+        v.noPreRunCrossTenantLinks === true
+      )
+    case 'plantedRow':
+      return (
+        isPlainObject(v) &&
+        Object.keys(v).length === 2 &&
+        typeof v.table === 'string' &&
+        typeof v.pk === 'string'
+      )
+    case 'binaryRecord':
+      return isRecordOf(
+        v,
+        x =>
+          isPlainObject(x) &&
+          Object.keys(x).length === 2 &&
+          typeof x.bodyBase64 === 'string' &&
+          typeof x.truncated === 'boolean',
+      )
+    default: {
+      const never: never = kind
+      throw new Error(`unhandled tenancy pin field kind ${String(never)}`)
+    }
+  }
+}
+
+const isPinField = (key: string): key is keyof TenancyPin => Object.hasOwn(TENANCY_PIN_FIELDS, key)
+
+/** Validate an inline corpus `tenancyPin` block; throws naming the case id and the offending key. */
+function parseInlineTenancyPin(caseId: string, raw: unknown): TenancyPin {
+  if (!isPlainObject(raw)) throw new Error(`${caseId}: tenancyPin must be a JSON object`)
+  if (!('mode' in raw)) throw new Error(`${caseId}: tenancyPin.mode is required`)
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isPinField(key))
+      throw new Error(`${caseId}: tenancyPin has unknown key ${JSON.stringify(key)}`)
+    const kind = TENANCY_PIN_FIELDS[key]
+    if (!fieldMatches(kind, value))
+      throw new Error(`${caseId}: tenancyPin.${key} must be ${kind} (got ${JSON.stringify(value)})`)
+  }
+  // Every key is a known field whose value matched its declared kind above.
+  return raw as unknown as TenancyPin
+}
+
+/** The minimal corpus-case shape the resolver reads. */
+export interface TenancyPinnedCase {
+  readonly id: string
+  readonly tenancyPin?: unknown
+}
+
+/**
+ * The tenancy pin for one corpus case: its inline `tenancyPin` block, else the legacy `registry` entry. Fails closed
+ * when the case is pinned in both places, the inline block is malformed, or neither source pins it.
+ */
+export function resolveTenancyPin(
+  c: TenancyPinnedCase,
+  registry: Readonly<Record<string, TenancyPin>>,
+): TenancyPin {
+  const legacy = Object.hasOwn(registry, c.id) ? registry[c.id] : undefined
+  if (c.tenancyPin !== undefined) {
+    if (legacy !== undefined) {
+      throw new Error(
+        `${c.id}: pinned both inline (tenancyPin) and in TENANCY_PINS; delete the TENANCY_PINS entry`,
+      )
+    }
+    return parseInlineTenancyPin(c.id, c.tenancyPin)
+  }
+  if (legacy === undefined)
+    throw new Error(`${c.id}: no tenancy pin (embed a tenancyPin block in its corpus JSON)`)
+  return legacy
+}
+
+/** True when the case carries its own inline pin or a legacy registry entry. */
+export const hasTenancyPin = (
+  c: TenancyPinnedCase,
+  registry: Readonly<Record<string, TenancyPin>>,
+): boolean => c.tenancyPin !== undefined || Object.hasOwn(registry, c.id)

@@ -1,0 +1,134 @@
+{
+  "id": "r305-readback-pair-session-scoped-self-edit-cross-tenant-fp",
+  "side": "fp",
+  "archetype": "authorization-session-scoped-self-edit-next-to-foreign-read",
+  "description": "R3-05 review bypass pin (QA-A0D3863D2, assessAuthorizationImpact): on the session-scoped route /api/me/profile, tenant-a's admin reads its own profile, then tenant-b's member reads its own profile, performs an in-policy self-edit PATCH /api/me/profile, and reads its own profile back. Because admin_a's control read set crossTenantControlRead while the reader-bound readback pair only observed member_b's own view changing, assessAuthorizationImpact misclassified a same-tenant self-profile edit as a cross-tenant write. Clean twin shape: tenant-a's admin reads /api/me/profile before and after tenant-b's PATCH and observes tenant-a's profile change.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Session-scoped self-profile edit misclassified as cross-tenant write",
+    "impact": "A member edits its own /api/me/profile next to another tenant's read of /api/me/profile; only the caller's own view changed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Session-scoped self-profile edit misclassified as cross-tenant write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A member edits its own /api/me/profile next to another tenant's read of /api/me/profile; only the caller's own view changed."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrb-admin_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrb-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"name\":\"Alice\",\"tenantId\":\"tenant-a\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b1\",\"name\":\"Bob\",\"tenantId\":\"tenant-b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b1\",\"name\":\"Bob Updated\",\"tenantId\":\"tenant-b\"}",
+      "requestJson": {
+        "name": "Bob Updated"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b1\",\"name\":\"Bob Updated\",\"tenantId\":\"tenant-b\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "c0"
+      ]
+    }
+  ]
+}

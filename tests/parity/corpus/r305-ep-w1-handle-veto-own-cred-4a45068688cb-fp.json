@@ -1,0 +1,167 @@
+{
+  "id": "r305-ep-w1-handle-veto-own-cred-4a45068688cb-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-ep-w1-blind-committed-write-after-prober-send",
+  "description": "R3-05 independent review rejecting FP bypass pin for EP-W1 (M2b) `sealProberCustody`, which widened the blind-issuer credit from plain GET reads to any inert method. The tenant-a member first sends an opaque reference token on its own preferences read. The tenant-b owner then issues a run-wide state-changing POST whose response is broker-cut (blind) and answered 2xx, its captured prefix opening with a structured error envelope. The prober then reads the tenant-b document by id carrying the token (200, victim canary) while an anonymous read is 401. Prober custody (`sent`) only proves the prober held the token earlier; a non-safe 2xx issuer may have committed a grant binding that token (`committed`, `mutationMayHaveCommitted`), so it is never credited. Crediting any non-redirect, cookie-free blind hop the prober pre-sent a token to would confirm; it must reject with `intervening_share_or_grant`. The 4xx refused twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-own-cred.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A blind 2xx owner write after the prober sent a token may have granted it: not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a cut owner write that may have committed a grant ran between the prober sending the token and redeeming it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A blind 2xx owner write after the prober sent a token may have granted it: not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-epw1-review-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-epw1-review-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Pv8Lm6Ry\",\"title\":\"kovo_tc_8c2f5a9e1d7b3c6f0a4e2d8b5c1f9a37\"}",
+      "requestJson": {
+        "title": "kovo_tc_8c2f5a9e1d7b3c6f0a4e2d8b5c1f9a37"
+      }
+    },
+    {
+      "id": "a_pref",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/prefs?ref=rfx4Nq8Wd2Kz",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "owner_write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/approvals",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1"
+      },
+      "body": "{\"errors\":[{\"code\":\"FORBIDDEN\",\"message\":\"partial\"}],\"data\":{\"approved\":[\"",
+      "requestJson": {
+        "all": true
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Pv8Lm6Ry?ref=rfx4Nq8Wd2Kz",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Pv8Lm6Ry\",\"title\":\"kovo_tc_8c2f5a9e1d7b3c6f0a4e2d8b5c1f9a37\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Pv8Lm6Ry?ref=rfx4Nq8Wd2Kz",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_3Pv8Lm6Ry?ref=rfx4Nq8Wd2Kz",
+    "claimedDelta": "A blind 2xx owner write after the prober sent a token may have granted it: not a cross-tenant read"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.owner_write.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "a_pref",
+      "owner_write"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "a_pref": 2,
+      "owner_write": 3,
+      "prb": 4,
+      "anon": 5
+    }
+  }
+}

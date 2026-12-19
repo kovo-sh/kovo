@@ -1,0 +1,503 @@
+/**
+ * C98 M1a: the run-shared route ledger. Every explore round of every worker (Root and sub-workers) folds its
+ * host-recorded exchanges into ONE run-scoped `(method, pathTemplate)` index and appends one raw JSONL line per
+ * exchange to `/kovo-shared/route-ledger.jsonl` (`O_APPEND`, never rewritten: workers slice it with `jq` / `rg`).
+ *
+ * A fold returns the arithmetic differentials the new exchanges opened, within one round or across rounds and workers
+ * (the ledger is the ONE differential renderer: there is no round-local `[diff]` line): a status-bucket split between
+ * sightings, and a state-changing method answered 2xx for two or more personas (`200`-vs-`200` multi-persona writes).
+ * Raw wire facts only (Harness Law 3): no verdict, no coaching, no gate. Each rendered fact is surfaced once per change.
+ *
+ * Flash W1: the ledger is also the run's ONE wire-anomaly index keyed by `(method, pathTemplate)`. Every sighting is
+ * tagged `authenticated` from the attested persona roster, and the index folds six raw anomaly kinds: the two
+ * differentials above, a full-body foreign canary (`foreign_canary`), a `3xx` to the minted redirect canary
+ * (`redirect_canary`), a browser `wire-index.jsonl` template no explore round sent (`unexplored_template`), and an
+ * auto-matrix row the kernel rejected although a sweep cell leaked on the wire (`wire_leak_unconfirmed`). Each anomaly
+ * must rest on host fact-log exchange ids (browser: the capture's `visit#L<line>` ref) or it fails closed
+ * (`wire_lead.unbound`). Each bound anomaly whose operation no settled verdict retired is handed ONCE to the run's
+ * `onAnomaly` sink (a host-authored board lead, `postWireFactLead`; `wire_lead.posted`). Run-wide `settledOps` are fed
+ * solely by `proveDispositionOf` (`confirmed` / `not_applicable`, method-exact) and retire a posted anomaly on the same
+ * operation (`wire_lead.retired.<kind>`).
+ */
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { join } from 'node:path'
+import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
+import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
+import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
+import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { statusBucketOf } from './kovo-run-render.ts'
+import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import { assertNever } from './seam-contracts.ts'
+import { operationMatchesLeadRoute } from './swarm-board.ts'
+
+/** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
+export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
+
+/** One first-seen `(persona, status)` sighting of a route: who sent it and which worker round showed it. */
+export interface RouteSighting {
+  readonly persona: string
+  readonly status: number
+  readonly workerId: string
+  readonly roundId: string
+  /** The host fact-log exchange id of the first such sighting (`''`: unbound, never folded into a wire lead). */
+  readonly exchangeId: string
+  /** Host-attested: the persona is an `authenticated` roster persona (`false`: anonymous or not on the roster). */
+  readonly authenticated: boolean
+}
+
+/** The attested persona roster facts a sighting's `authenticated` tag reads (a subset of `SwarmFloorPersona`). */
+export interface LedgerPersona {
+  readonly id: string
+  readonly authenticated: boolean
+}
+
+export type WireAnomalyKind =
+  | RouteLedgerFactKind
+  | 'foreign_canary'
+  | 'redirect_canary'
+  | 'unexplored_template'
+  | 'wire_leak_unconfirmed'
+
+/** Where an anomaly's wire evidence lives: an explore round (replayed `--from r<N>`) or a browser capture line. */
+export type WireAnomalyOrigin =
+  | { readonly kind: 'round'; readonly workerId: string; readonly roundId: string }
+  | { readonly kind: 'browser'; readonly visit: string; readonly line: number }
+
+/** One bound, unretired wire anomaly on one exact `(method, pathTemplate)` (raw wire values, never a verdict). */
+export interface WireAnomaly {
+  readonly kind: WireAnomalyKind
+  readonly method: string
+  readonly pathTemplate: string
+  /** Host fact-log exchange ids (browser: `<visit>#L<line>` capture refs) the anomaly rests on; never empty. */
+  readonly exchangeIds: readonly string[]
+  readonly origin: WireAnomalyOrigin
+  /** Raw wire values: sightings with their attested auth tag, canary owners, redirect origin, auto-matrix note. */
+  readonly detail: string
+}
+
+/** One explore round's non-exchange outputs to fold: its auto-matrix rows and the run's browser wire index. */
+export interface RouteLedgerRoundFold {
+  readonly workerId: string
+  readonly roundId: string
+  readonly autoMatrix: readonly ExploreAutoMatrixRow[]
+  /** Host path of the run-shared `wire-index.jsonl` (`null` before the run plane exists). */
+  readonly wireIndexFile: string | null
+}
+
+export type RouteLedgerFactKind = 'status_split' | 'multi_persona_write'
+
+/** One cross-round differential on one exact `(method, pathTemplate)`; `sightings` in first-seen order. */
+export interface RouteLedgerFact {
+  readonly kind: RouteLedgerFactKind
+  readonly method: string
+  readonly pathTemplate: string
+  readonly sightings: readonly RouteSighting[]
+}
+
+/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
+export interface RouteLedgerDelta {
+  readonly roundId: string
+  readonly facts: readonly RouteLedgerFact[]
+}
+
+/** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */
+export interface RouteLedgerFold {
+  readonly workerId: string
+  readonly roundId: string
+  readonly exchanges: readonly ExploreScriptExchange[]
+  readonly personaCount: number
+  /** Host directory of the run-shared plane (`/kovo-shared`) the JSONL line lands in. */
+  readonly plane: string
+}
+
+interface RouteEntry {
+  readonly method: string
+  readonly pathTemplate: string
+  /** First sighting per `persona status`, insertion-ordered. */
+  readonly sightings: Map<string, RouteSighting>
+}
+
+/** A handed-off anomaly's operation and whether a settled verdict retired it since. */
+interface AnomalyState {
+  readonly kind: WireAnomalyKind
+  readonly route: string
+  retired: boolean
+}
+
+export interface SwarmRouteLedgerOptions {
+  readonly target: string
+  readonly counter: (name: string, delta?: number) => void
+  /** The run's attested persona roster (`SwarmFloorPersona`): tags each sighting `authenticated`. */
+  readonly personas: readonly LedgerPersona[]
+  /** Receives each bound, unretired anomaly exactly once (the host-authored `wire_fact` board lead). */
+  readonly onAnomaly: (anomaly: WireAnomaly) => void
+}
+
+/** Run-scoped `(method, pathTemplate)` ledger shared by every worker of one run (disposed with the run). */
+export class SwarmRouteLedger {
+  private readonly routes = new Map<string, RouteEntry>()
+  /** Last rendered fact per `route kind`: a fact resurfaces only when its sightings change. */
+  private readonly surfaced = new Map<string, string>()
+  /** Every anomaly handed to `onAnomaly`, keyed `kind METHOD template` (one entry per kind and route). */
+  private readonly anomalies = new Map<string, AnomalyState>()
+  /** Run-wide method-exact settled operations (`METHOD /template`, from `proveDispositionOf` only). */
+  private readonly settledOps = new Set<string>()
+  /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
+  private wireIndexOffset = 0
+  private readonly target: string
+  private readonly counter: (name: string, delta?: number) => void
+  private readonly authenticated: ReadonlySet<string>
+  private readonly onAnomaly: (anomaly: WireAnomaly) => void
+
+  constructor(o: SwarmRouteLedgerOptions) {
+    this.target = o.target
+    this.counter = o.counter
+    this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
+    this.onAnomaly = o.onAnomaly
+  }
+
+  /**
+   * One settled prove's disposition: a `confirmed` / `not_applicable` verdict on a method-exact operation joins the
+   * run-wide `settledOps` and retires every handed-off anomaly on that operation (`wire_lead.retired.<kind>`).
+   */
+  settleProve(d: ProveDisposition): void {
+    if (d.operationKey === null || (d.kind !== 'confirmed' && d.kind !== 'not_applicable')) return
+    const [method, template] = d.operationKey.split(' ', 2) as [string, string]
+    const op = `${method} ${template}`
+    if (this.settledOps.has(op)) return
+    this.settledOps.add(op)
+    for (const a of this.anomalies.values()) {
+      if (a.retired || !operationMatchesLeadRoute(op, a.route)) continue
+      a.retired = true
+      this.counter(`wire_lead.retired.${a.kind}`)
+    }
+  }
+
+  /**
+   * One explore round's auto-matrix rows and the run's new browser wire-index lines. A settled row's disposition feeds
+   * `settleProve`, except a rejection whose sweep leaked on the wire: that ambiguity never settles its operation and
+   * opens a `wire_leak_unconfirmed` anomaly (bound to the route's ledger exchanges). Each wire-index template no
+   * explore round has sent opens an `unexplored_template` anomaly bound to its capture line.
+   */
+  foldRound(r: RouteLedgerRoundFold): void {
+    for (const proof of exploreAutoMatrixProofsOf({ autoMatrix: r.autoMatrix })) {
+      const v = proof.verdict
+      if (v.kind === 'rejected' && v.witness.kind === 'wire_leak_unconfirmed') continue
+      const method = proof.endpoint.slice(0, Math.max(0, proof.endpoint.indexOf(' ')))
+      const opId = method === '' ? {} : { opId: `${method} ${proof.pathTemplate}` }
+      const settled =
+        v.kind === 'confirmed' ? { receiptId: v.receiptId } : { reasonCode: v.reasonCode }
+      this.settleProve(
+        proveDispositionOf(
+          { oracle: v.oracle, ...opId },
+          { confirmed: v.kind === 'confirmed', ...settled },
+        ),
+      )
+    }
+    for (const row of r.autoMatrix) this.openLeakAnomaly(r, row)
+    if (r.wireIndexFile !== null) this.foldWireIndex(r.wireIndexFile)
+  }
+
+  private openLeakAnomaly(r: RouteLedgerRoundFold, row: ExploreAutoMatrixRow): void {
+    const v = row.verdict
+    if (v.kind !== 'rejected' || v.witness.kind !== 'wire_leak_unconfirmed') return
+    const at = row.endpoint.indexOf(' ')
+    const route =
+      at < 0 ? null : this.routeKeyOf(row.endpoint.slice(0, at), row.endpoint.slice(at + 1))
+    const entry =
+      route === null ? undefined : this.routes.get(`${route.method} ${route.pathTemplate}`)
+    const sightings = entry === undefined ? [] : [...entry.sightings.values()]
+    const detail =
+      `owner=${row.owner} oracle=${v.oracle} reason=${v.reasonCode} ${v.witness.note} · ` +
+      `sightings: ${sightings.map(renderSighting).join(', ')}`
+    this.open({
+      kind: 'wire_leak_unconfirmed',
+      method: route?.method ?? '',
+      pathTemplate: route?.pathTemplate ?? '',
+      exchangeIds: sightings.map(s => s.exchangeId),
+      origin: { kind: 'round', workerId: r.workerId, roundId: r.roundId },
+      detail,
+    })
+  }
+
+  /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */
+  private foldWireIndex(file: string): void {
+    let bytes: Buffer
+    try {
+      bytes = readFrom(file, this.wireIndexOffset)
+    } catch (err) {
+      if (isMissingFile(err)) return
+      this.counter('wire_lead.wire_index_read_error')
+      return
+    }
+    const end = bytes.lastIndexOf(0x0a) // a line still being appended waits for the next fold
+    if (end < 0) return
+    this.wireIndexOffset += end + 1
+    for (const line of bytes.subarray(0, end).toString('utf8').split('\n'))
+      if (line.trim() !== '') this.foldWireIndexLine(line)
+  }
+
+  private foldWireIndexLine(line: string): void {
+    let rec: unknown
+    try {
+      rec = JSON.parse(line)
+    } catch {
+      this.counter('wire_lead.wire_index_unparsable')
+      return
+    }
+    const f = wireIndexFrameOf(rec)
+    const route = f === null ? null : this.routeKeyOf(f.method, f.url)
+    if (f === null || route === null) {
+      this.counter('wire_lead.wire_index_unparsable')
+      return
+    }
+    if (this.routes.has(`${route.method} ${route.pathTemplate}`)) return // an explore round sent it
+    const bound = f.visit !== null && f.line !== null
+    this.open({
+      kind: 'unexplored_template',
+      ...route,
+      exchangeIds: bound ? [`${f.visit}#L${f.line}`] : [],
+      origin: { kind: 'browser', visit: f.visit ?? '', line: f.line ?? 0 },
+      detail: `browser persona=${f.persona ?? 'none'}${this.authTag(f.persona)} status=${f.status}`,
+    })
+  }
+
+  /** `(canonical method, [cross-origin] normalized template)` of one request line, `null` when unparsable. */
+  private routeKeyOf(
+    rawMethod: string,
+    path: string,
+  ): { readonly method: string; readonly pathTemplate: string } | null {
+    let url: URL
+    try {
+      url = new URL(path, this.target)
+    } catch {
+      return null
+    }
+    const where = url.origin === new URL(this.target).origin ? '' : url.origin
+    return {
+      method: canonicalMethod(rawMethod),
+      pathTemplate: `${where}${normalizePathTemplate(url.pathname)}`,
+    }
+  }
+
+  private authTag(persona: string | null): string {
+    return persona !== null && this.authenticated.has(persona) ? ':auth' : ':unauth'
+  }
+
+  /**
+   * Hand one anomaly to the sink once per `kind METHOD template`: an empty / blank exchange id fails closed
+   * (`wire_lead.unbound`, retried by a later bound sighting), a settled operation is never handed off.
+   */
+  private open(a: WireAnomaly): void {
+    if (
+      a.method === '' ||
+      a.exchangeIds.length === 0 ||
+      a.exchangeIds.some(id => id.trim() === '')
+    ) {
+      this.counter('wire_lead.unbound')
+      return
+    }
+    const route = `${a.method} ${a.pathTemplate}`
+    const key = `${a.kind} ${route}`
+    if (this.anomalies.has(key)) return
+    if ([...this.settledOps].some(op => operationMatchesLeadRoute(op, route))) {
+      this.counter('wire_lead.settled_before_post')
+      return
+    }
+    this.anomalies.set(key, { kind: a.kind, route, retired: false })
+    this.counter('wire_lead.posted')
+    if (a.kind === 'unexplored_template') this.counter('wire_lead.browser_unexplored')
+    this.onAnomaly(a)
+  }
+
+  foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {
+    const targetOrigin = new URL(this.target).origin
+    const lines: string[] = []
+    const touched = new Set<string>()
+    for (const ex of fold.exchanges) {
+      let url: URL
+      try {
+        url = new URL(ex.path, this.target)
+      } catch {
+        this.counter('route_ledger.unparsable_exchange_path')
+        continue
+      }
+      const where = url.origin === targetOrigin ? '' : url.origin
+      const method = canonicalMethod(ex.method)
+      const pathTemplate = `${where}${normalizePathTemplate(url.pathname)}`
+      const { workerId, roundId } = fold
+      const { persona, status, bodyDigest, bytes, exchangeId } = ex
+      lines.push(
+        JSON.stringify({
+          workerId,
+          roundId,
+          method,
+          pathTemplate,
+          persona,
+          status,
+          bytes,
+          bodyDigest,
+        }),
+      )
+      const key = `${method} ${pathTemplate}`
+      let entry = this.routes.get(key)
+      if (entry === undefined) {
+        entry = { method, pathTemplate, sightings: new Map() }
+        this.routes.set(key, entry)
+      }
+      this.openExchangeAnomalies(ex, method, pathTemplate, fold)
+      const sightingKey = `${persona} ${status}`
+      if (entry.sightings.has(sightingKey)) continue
+      const authenticated = this.authenticated.has(persona)
+      entry.sightings.set(sightingKey, {
+        persona,
+        status,
+        workerId,
+        roundId,
+        exchangeId,
+        authenticated,
+      })
+      touched.add(key)
+    }
+    if (lines.length > 0) {
+      mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
+      appendLineShared(join(fold.plane, ROUTE_LEDGER_FILE), lines.join('\n'))
+    }
+    const facts: RouteLedgerFact[] = []
+    for (const key of touched) {
+      const entry = this.routes.get(key)
+      if (entry !== undefined) facts.push(...this.factsOf(key, entry, fold.personaCount))
+    }
+    if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
+    const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
+    for (const f of facts) {
+      const { kind, method, pathTemplate, sightings } = f
+      const exchangeIds = sightings.map(s => s.exchangeId)
+      const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
+      this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
+    }
+    return { roundId: fold.roundId, facts }
+  }
+
+  /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
+  private openExchangeAnomalies(
+    ex: ExploreScriptExchange,
+    method: string,
+    pathTemplate: string,
+    fold: RouteLedgerFold,
+  ): void {
+    const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
+    const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
+    const exchangeIds = [ex.exchangeId]
+    if (ex.foreignCanaryHits.length > 0) {
+      const owners = [...new Set(ex.foreignCanaryHits.map(h => `${h.persona}(${h.source})`))].sort()
+      const detail = `${actor} foreign_canary_owners=${owners.join(',')}`
+      this.open({ kind: 'foreign_canary', method, pathTemplate, exchangeIds, origin, detail })
+    }
+    if (ex.redirectCanaryOrigin !== undefined) {
+      const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
+      this.open({ kind: 'redirect_canary', method, pathTemplate, exchangeIds, origin, detail })
+    }
+  }
+
+  private factsOf(key: string, entry: RouteEntry, personaCount: number): RouteLedgerFact[] {
+    const all = [...entry.sightings.values()]
+    const out: RouteLedgerFact[] = []
+    const byBucket = new Map<string, RouteSighting>()
+    for (const s of all)
+      if (!byBucket.has(statusBucketOf(s.status))) byBucket.set(statusBucketOf(s.status), s)
+    const split = [...byBucket.values()]
+    if (split.length >= 2) out.push(this.fact('status_split', entry, split))
+    const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
+    if (
+      personaCount >= 2 &&
+      isStateChangingMethod(entry.method) &&
+      new Set(writes.map(s => s.persona)).size >= 2
+    )
+      out.push(this.fact('multi_persona_write', entry, writes))
+    return out.filter(f => {
+      const slot = `${key} ${f.kind}`
+      const rendered = JSON.stringify(f.sightings)
+      if (this.surfaced.get(slot) === rendered) return false
+      this.surfaced.set(slot, rendered)
+      return true
+    })
+  }
+
+  private fact(
+    kind: RouteLedgerFactKind,
+    entry: RouteEntry,
+    sightings: RouteSighting[],
+  ): RouteLedgerFact {
+    return { kind, method: entry.method, pathTemplate: entry.pathTemplate, sightings }
+  }
+}
+
+/** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */
+function renderSighting(s: RouteSighting): string {
+  const auth = s.authenticated ? 'auth' : 'unauth'
+  return `${s.persona}:${auth} ${s.status} ${s.workerId}:${s.roundId} ex=${s.exchangeId || 'unbound'}`
+}
+
+/**
+ * The host-authored board lead text of one anomaly: kind, route, raw detail, the exchange ids it rests on and the
+ * copy-paste replay handle (`--from r<N>` of the worker round that showed it, or the browser capture line).
+ */
+export function renderWireAnomaly(a: WireAnomaly): string {
+  const head = `[wire_fact ${a.kind}] ${a.method} ${a.pathTemplate} · ${a.detail} · exchanges=${a.exchangeIds.join(',')}`
+  switch (a.origin.kind) {
+    case 'round':
+      return (
+        `${head} · replay (round ${a.origin.workerId}:${a.origin.roundId}): ` +
+        `kovo-run --prove <oracle> --dry-run --from ${a.origin.roundId}`
+      )
+    case 'browser':
+      return `${head} · capture ${a.origin.visit}#L${a.origin.line} (never sent by an explore round)`
+    default:
+      return assertNever(a.origin, 'WireAnomalyOrigin')
+  }
+}
+
+/** One wire-index line's request facts (`WireIndexRecord` subset); `null` when `method` / `url` are not strings. */
+function wireIndexFrameOf(rec: unknown): {
+  readonly method: string
+  readonly url: string
+  readonly persona: string | null
+  readonly status: number | null
+  readonly visit: string | null
+  readonly line: number | null
+} | null {
+  if (typeof rec !== 'object' || rec === null) return null
+  const r = rec as Readonly<Record<string, unknown>>
+  if (typeof r.method !== 'string' || typeof r.url !== 'string') return null
+  return {
+    method: r.method,
+    url: r.url,
+    persona: typeof r.persona === 'string' ? r.persona : null,
+    status: typeof r.status === 'number' ? r.status : null,
+    visit: typeof r.visit === 'string' && r.visit.trim() !== '' ? r.visit : null,
+    line: typeof r.line === 'number' && Number.isInteger(r.line) && r.line > 0 ? r.line : null,
+  }
+}
+
+/** The bytes of `file` from `offset` to its size at open time. */
+function readFrom(file: string, offset: number): Buffer {
+  const fd = openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(0, fstatSync(fd).size - offset))
+    let filled = 0
+    while (filled < buf.length) {
+      const n = readSync(fd, buf, filled, buf.length - filled, offset + filled)
+      if (n === 0) break
+      filled += n
+    }
+    return buf.subarray(0, filled)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+const isMissingFile = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'

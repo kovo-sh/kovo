@@ -1,0 +1,487 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/schema.ts",
+      "to": "src/server/storage/schema.ts",
+      "kind": "move",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/store-session.ts",
+      "to": "src/server/storage/store-session.ts",
+      "kind": "split",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/store-session.ts",
+      "to": "src/server/storage/run-events.ts",
+      "kind": "split",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/store-projects.ts",
+      "to": "src/server/storage/store-projects.ts",
+      "kind": "move",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/store-reports.ts",
+      "to": "src/server/storage/store-reports.ts",
+      "kind": "move",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/storage-maintenance.ts",
+      "to": "src/server/storage/storage-maintenance.ts",
+      "kind": "move",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/artifact-ttl.ts",
+      "to": "src/server/storage/artifact-ttl.ts",
+      "kind": "move",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/oob-relay.ts",
+      "to": "src/server/storage/oob-relay.ts",
+      "kind": "split",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/oob-relay.ts",
+      "to": "src/server/storage/repos/oob-relay-repo.ts",
+      "kind": "split",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D"
+    },
+    {
+      "from": "src/server/subdomain-discovery.ts",
+      "to": "src/server/discovery/surface/subdomain-discovery.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "f61cc4f608fbea710bd97c6d7701e7da63ffa5e46ff617a3e2b54f8454c66b1f"
+    },
+    {
+      "from": "src/server/scoped-browser.ts",
+      "to": "src/server/boundary/browser/scoped-browser.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "a8fa8db889705951072f63811b386646b8339ae28eaf0ef98bc74cce4e0efe2f"
+    },
+    {
+      "from": "src/server/route-template.ts",
+      "to": "src/server/core/url/route-template.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "3eeb67985ca410ff839fcf6bba35eba2bd5b0038619ac1fb3aa7919e1be5af2d"
+    },
+    {
+      "from": "src/passive-dns.ts",
+      "to": "src/shared/passive-dns.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "a93529546a8afc7bd98e1d4492163c33f04aac1852e84e2303775ac6f3b242d6"
+    },
+    {
+      "from": "src/server/scope-policy.ts",
+      "to": "src/server/core/scope/policy.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/egress-gateway.ts",
+      "to": "src/server/boundary/egress/gateway.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/egress-sanitizer.ts",
+      "to": "src/server/boundary/egress/sanitizer.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/derived-custody.ts",
+      "to": "src/server/boundary/custody/derived.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/principal-custody.ts",
+      "to": "src/server/boundary/custody/principal.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/persona-vault.ts",
+      "to": "src/server/boundary/custody/vault.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/chromium-launch.ts",
+      "to": "src/server/boundary/browser/launch.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/persona-auth.ts",
+      "to": "src/server/boundary/auth/persona-auth.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/browser-session-auth.ts",
+      "to": "src/server/boundary/auth/browser-session-auth.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/provider.ts",
+      "to": "src/server/runtime/llm/provider.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/provider-stream.ts",
+      "to": "src/server/runtime/llm/provider-stream.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/model-settings.ts",
+      "to": "src/server/runtime/llm/model-settings.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/token-telemetry.ts",
+      "to": "src/server/runtime/llm/token-telemetry.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/worker-backend.ts",
+      "to": "src/server/runtime/sandbox/worker-backend.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/untrusted-compute-pool.ts",
+      "to": "src/server/runtime/sandbox/untrusted-compute-pool.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/container-supervisor.ts",
+      "to": "src/server/runtime/sandbox/container-supervisor.ts",
+      "wave": "W1",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/phase0-recon.ts",
+      "to": "src/server/discovery/providers/phase0-recon.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/deterministic-engine.ts",
+      "to": "src/server/discovery/detectors/deterministic-engine.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/coverage-gaps.ts",
+      "to": "src/server/discovery/audit/coverage-gaps.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/broker.ts",
+      "to": "src/server/boundary/transport/broker.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "6a735cb1d15ded8e3fe81430820b4c9c4a674a7c72c7df77f1aeb8131e5edf51"
+    },
+    {
+      "from": "src/server/request-admission.ts",
+      "to": "src/server/boundary/transport/request-admission.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/approval-judge.ts",
+      "to": "src/server/boundary/transport/approval-judge.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/canary-broker.ts",
+      "to": "src/server/boundary/transport/canary-broker.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/transport.ts",
+      "to": "src/server/boundary/transport/transport.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/composite-chain-dedup.ts",
+      "to": "src/server/core/dedup/composite-chain-dedup.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/dedupe.ts",
+      "to": "src/server/core/dedup/dedupe.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/finding-codec.ts",
+      "to": "src/server/core/dedup/finding-codec.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/finding-fingerprint.ts",
+      "to": "src/server/core/dedup/finding-fingerprint.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/store-runs.ts",
+      "to": "src/server/storage/repos/runs.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/store-findings.ts",
+      "to": "src/server/storage/repos/findings.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/patch-workflow.ts",
+      "to": "src/server/remediation/patch-workflow.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/github-connector.ts",
+      "to": "src/server/remediation/github-connector.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/github-repo-sync.ts",
+      "to": "src/server/remediation/github-repo-sync.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/ptc-rpc.ts",
+      "to": "src/server/runtime/tools/ptc-rpc.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/agent-session.ts",
+      "to": "src/server/runtime/agent/agent-session.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/agent-prompts.ts",
+      "to": "src/server/runtime/agent/agent-prompts.ts",
+      "wave": "W2",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/exec-recon-planner.ts",
+      "to": "src/server/orchestration/planner/exec-recon-planner.ts",
+      "wave": "W3",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "e08f2aab1133c363c8ae05da3cac85ecfd454286051ca72d830e97529c223130"
+    },
+    {
+      "from": "src/server/exec-board.ts",
+      "to": "src/server/orchestration/frontier/exec-board.ts",
+      "wave": "W3",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "91253414637b41654f26134385fe9095d366851e26a7454f55d1a0e2b8fa2aa5"
+    },
+    {
+      "from": "src/server/exec-dispatch.ts",
+      "to": "src/server/orchestration/assignments/exec-dispatch.ts",
+      "wave": "W3",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "6a23d3a2db0d577e1933acd5f10027c887fc0e238b6c0702db11233b1858c8f0"
+    },
+    {
+      "from": "src/server/exec-worker-runner.ts",
+      "to": "src/server/orchestration/assignments/exec-worker-runner.ts",
+      "wave": "W3",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "6e9a601b985785f1ac92d5e48b658e6fd22c46fe5d6f7a9c7dc3079eca8fb325"
+    },
+    {
+      "from": "src/server/oob-drain.ts",
+      "to": "src/server/orchestration/assignments/oob-drain.ts",
+      "wave": "W3",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "e3c4aa3a097fe727b31b6c891e90c5306131367f41d1bd9ec823db110cc187a6"
+    },
+    {
+      "from": "src/server/exec-exchange.ts",
+      "to": "src/server/orchestration/exec-exchange.ts",
+      "wave": "W3",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "97a1187532484805bec8bffa11e7c1e9cdf50516b26950a82af9e7410add56e9"
+    },
+    {
+      "from": "src/server/replay-verifier.ts",
+      "to": "src/server/verify/replay/replay-verifier.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "1a6c5a397f010e835cd93bb564c7daef4947e24c5969b4747eaac5f3378b6fad"
+    },
+    {
+      "from": "src/server/exec-verify.ts",
+      "to": "src/server/verify/inline/exec-verify.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move",
+      "astFingerprint": "eb3f0bcf03f5d08b3b93813b47171bb49c0063921308a50bfd64ed46867e6487"
+    },
+    {
+      "from": "src/server/experiments/coding-swarm-minimal/worker-loop.ts",
+      "to": "src/server/engine/coding-swarm/worker-loop.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/experiments/coding-swarm-minimal/worker-loop.ts",
+      "to": "src/server/engine/coding-swarm/tool-surface.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/experiments/swarm-shared.ts",
+      "to": "src/server/engine/coding-swarm/swarm-floor.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/experiments/transcript-tool-calls.ts",
+      "to": "src/server/engine/coding-swarm/transcript-tool-calls.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/engine/sca-lockfile-parsers.ts",
+      "to": "src/server/core/sca/lockfile-parsers.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/experiments/coding-swarm-coordinator/coordinator-engine.ts",
+      "to": "src/server/engine/coding-swarm/coordinator-engine.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts",
+      "to": "src/server/engine/coding-swarm/coordinator-prompts.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/experiments/coding-swarm-coordinator/swarm-worker-loop.ts",
+      "to": "src/server/engine/coding-swarm/swarm-worker-loop.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/experiments/swarm-prompt-doctrine.ts",
+      "to": "src/server/engine/coding-swarm/swarm-prompt-doctrine.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/compute-expr-wire.ts",
+      "to": "src/server/kernel/support/compute-expr-wire.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    }
+  ]
+}

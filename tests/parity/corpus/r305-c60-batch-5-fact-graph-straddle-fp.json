@@ -1,0 +1,240 @@
+{
+  "id": "r305-c60-batch-5-fact-graph-straddle-fp",
+  "side": "fp",
+  "archetype": "c60-batch-5-fact-graph-straddle-fp",
+  "description": "C60 batch 5 fact-graph EvidenceView custody (C60-BATCH-5-FACT-GRAPH-TYPES-BUILDER) rejecting FP pin. Outer case: a cross-tenant member reads the victim-seeded note and the anon replay is denied, but the victim share grant naming the prober tenant carries a host stamp pair the builder must not credit (sent == done), so the fact graph keeps it unstamped and a stamped window can never place it before the probe. `factGraphPins` carry builder -> sealFactCustodyView pins: a grant whose stamps are degenerate / inverted / negative / one-sided stays unstamped and the stamped window holds it (fail closed); a grant sent before the probe completed straddles it; a clean twin grant that completed before the seed was sent is placed outside. Run by tests/kernel-c60-batch-5-fact-graph-ev.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Unstamped victim share grant inside a stamped probe window (not a cross-tenant leak)",
+    "impact": "A grant to the prober that may have taken effect before the probe explains the cross-tenant read; it proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Unstamped victim share grant inside a stamped probe window (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the victim-seeded canary, but the victim granted the member tenant access in a request that completed after the anon control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/note_a1/shares",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "grantee": "tenant-b"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "factGraphPins": [
+    {
+      "id": "grant-degenerate-stamp",
+      "side": "fp",
+      "grant": {
+        "exchangeId": "grant",
+        "seq": 3,
+        "sentOrder": 6,
+        "doneOrder": 6
+      },
+      "expected": {
+        "grantHostOrder": null,
+        "mayLieIn": true
+      }
+    },
+    {
+      "id": "grant-inverted-stamp",
+      "side": "fp",
+      "grant": {
+        "exchangeId": "grant",
+        "seq": 3,
+        "sentOrder": 7,
+        "doneOrder": 6
+      },
+      "expected": {
+        "grantHostOrder": null,
+        "mayLieIn": true
+      }
+    },
+    {
+      "id": "grant-negative-stamp",
+      "side": "fp",
+      "grant": {
+        "exchangeId": "grant",
+        "seq": 3,
+        "sentOrder": -1,
+        "doneOrder": 6
+      },
+      "expected": {
+        "grantHostOrder": null,
+        "mayLieIn": true
+      }
+    },
+    {
+      "id": "grant-one-sided-stamp",
+      "side": "fp",
+      "grant": {
+        "exchangeId": "grant",
+        "seq": 3,
+        "sentOrder": 5,
+        "doneOrder": null
+      },
+      "expected": {
+        "grantHostOrder": null,
+        "mayLieIn": true
+      }
+    },
+    {
+      "id": "grant-straddles-probe",
+      "side": "fp",
+      "grant": {
+        "exchangeId": "grant",
+        "seq": 3,
+        "sentOrder": 3,
+        "doneOrder": 8
+      },
+      "expected": {
+        "grantHostOrder": {
+          "sent": 3,
+          "done": 8
+        },
+        "mayLieIn": true
+      }
+    },
+    {
+      "id": "grant-before-seed-clean-twin",
+      "side": "tp",
+      "grant": {
+        "exchangeId": "grant",
+        "seq": 0,
+        "sentOrder": 0,
+        "doneOrder": 1
+      },
+      "expected": {
+        "grantHostOrder": {
+          "sent": 0,
+          "done": 1
+        },
+        "mayLieIn": false
+      }
+    }
+  ],
+  "factGraphWindow": {
+    "open": {
+      "exchangeId": "seed",
+      "seq": 1,
+      "sentOrder": 2,
+      "doneOrder": 3
+    },
+    "close": {
+      "exchangeId": "prb",
+      "seq": 2,
+      "sentOrder": 4,
+      "doneOrder": 5
+    }
+  }
+}

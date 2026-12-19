@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "guard": "tests/kernel-seq-window-guard.test.ts",
+  "primitive": "src/server/kernel/support/host-window.ts",
+  "residuals": {}
+}

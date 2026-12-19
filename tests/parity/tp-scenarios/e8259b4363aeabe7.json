@@ -1,0 +1,19 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "hex16",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "victim_anchor_public_or_shared",
+    "kind": "tdd_target"
+  },
+  "substrate": "rsc-flight",
+  "twins": [
+    "deny-404"
+  ],
+  "v": 2,
+  "wire": {
+    "denialShape": "status-404",
+    "idLocation": "format-suffix"
+  }
+}

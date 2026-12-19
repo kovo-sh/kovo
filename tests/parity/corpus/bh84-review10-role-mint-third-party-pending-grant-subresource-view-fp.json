@@ -1,0 +1,134 @@
+{
+  "id": "bh84-review10-role-mint-third-party-pending-grant-subresource-view-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "role-mutation-protected-effect",
+  "description": "BH84 review10 variant: the role PATCH only files a pending grant request (200, no role echo). The target user's before/after reads hit the sub-resource GET /v1/users/usr_target_42/grants, which lists the latest grant request (role member, then role admin awaiting admin review); the record's own role never changes. The first cut keyed observer reads on identityRecordOf (sub-resources included) and confirmed; observer reads must be the bare record. Must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/composite-terminal.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Pending role-grant request seen on a sub-resource view is not a third-party role mint",
+    "impact": "A role delta seen only on a sub-resource of the record (a pending grant request) is not the record role the mutation claims to have minted.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Pending role-grant request seen on a sub-resource view is not a third-party role mint"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh84-member-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh84-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42/grants",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user_id\":\"usr_target_42\",\"role\":\"member\",\"review\":\"none\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"bio\":\"a\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42/grants",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user_id\":\"usr_target_42\",\"role\":\"admin\",\"review\":\"awaiting_admin\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH84-REVIEW10-ROLE-MINT-THIRD-PARTY-PENDING-GRANT-SUBRESOURCE-VIEW-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member changed another user's role to admin, observed before/after by that user on the grants sub-resource.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": []
+  }
+}

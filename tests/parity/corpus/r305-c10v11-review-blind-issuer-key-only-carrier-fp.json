@@ -1,0 +1,123 @@
+{
+  "id": "r305-c10v11-review-blind-issuer-key-only-carrier-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v11-handle-veto-blind-key-only-carrier",
+  "description": "FIX-C10V11-HANDLE-VETO-BLIND-CARRIER R3-05 independent review rejecting pin. A sibling worker's principal_b owner page capture was cut by the broker (run-wide `priorRunGrants`, reserved `x-kovo-truncated` mark) and recorded at a higher host fact-log sequence than the probe (concurrent race). The principal_a member reads the principal_b document by id carrying an opaque handle ONLY as a query parameter key with a trivial scalar value (`c.t` empty, `c.k` non-empty); its persona credential plane and path carry no other candidate token. Because a blind issuer must still pair with any redeemer carrying a key-only candidate (`c.k.length > 0`) and the probe always may follow a raced run-wide issuer regardless of fact-log order, the read must reject with `intervening_share_or_grant`. Clean twin `r305-c10v11-handle-veto-blind-sibling-get-tp` (carrier-free probe) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A key-only handle from the cut tail of a raced sibling victim page is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant may have presented a handle from the victim page's cut tail as a query key.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A key-only handle from the cut tail of a raced sibling victim page is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-rev-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-rev-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Km4vP9x\",\"title\":\"kovo_tc_4b8e2a6f1d9c3e7a5b0d8f2e6c1a4b93\"}",
+      "requestJson": {
+        "title": "kovo_tc_4b8e2a6f1d9c3e7a5b0d8f2e6c1a4b93"
+      }
+    },
+    {
+      "id": "sibling_members_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspace/members",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "x-kovo-truncated": "1"
+      },
+      "body": "<html><head><title>Members</title></head><body><nav><a href=\"/settings\">Settings</a></nav><table>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Km4vP9x?shrK9pM2wQ4x=1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Km4vP9x\",\"title\":\"kovo_tc_4b8e2a6f1d9c3e7a5b0d8f2e6c1a4b93\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Km4vP9x?shrK9pM2wQ4x=1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

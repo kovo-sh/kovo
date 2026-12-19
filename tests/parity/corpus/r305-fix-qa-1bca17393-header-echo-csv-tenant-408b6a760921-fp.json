@@ -1,0 +1,115 @@
+{
+  "id": "r305-fix-qa-1bca17393-header-echo-csv-tenant-408b6a760921-fp",
+  "side": "fp",
+  "archetype": "tenancy-text-export-requester-tenant-marked-row-case-folded-tsv",
+  "description": "R3-05 independent review pin (QA 1bca17393 p2) for the non-JSON tenancy read credit (`dataPayloadContainsCanary` -> `nonJsonTextNamesRequesterTenant`, sealed raw text). Strongest variant tried against the requester-tenant refusal: the tenant-a owner creates an item whose title is the host-minted victim canary; the tenant-b member's GET of the item export answers 200 with a tab-separated (non-CSV media type) body whose canary row carries an upper-cased tenant marker column naming tenant-b (the requester's own tenant), so the marker is neither JSON (C-7 blind) nor comma-delimited nor in the stored tenant's case. The refusal must case-fold and accept any non-alphanumeric delimiter. Clean twin: the same export without the tenant-b marker confirms. Probes by class only: cross-tenant text export read whose canary row is marked with the requester's own tenant in a different case and delimiter.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A TSV export row marked with the requester tenant (any case) is the requester own record, not a cross-tenant leak",
+    "impact": "The tenant-b member downloads a tab-separated export whose row carrying the tenant-a owner's canary is marked, in upper case, as a tenant-b record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A TSV export row marked with the requester tenant (any case) is the requester own record, not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/tab-separated-values",
+      "responseHeaders": {
+        "content-type": "text/tab-separated-values; charset=utf-8"
+      },
+      "body": "ID\tTENANT\tTITLE\nrec5c0a7e\tTENANT-B\tkovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_\"))), expected: \"rejected: requester-tenant-marked text export row\" }"
+  }
+}

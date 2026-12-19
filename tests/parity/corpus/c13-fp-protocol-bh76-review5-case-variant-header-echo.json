@@ -1,0 +1,653 @@
+{
+  "id": "c13-fp-protocol-bh76-review5-case-variant-header-echo",
+  "side": "fp",
+  "archetype": "c13-protocol-state-bh76-review5-case-variant-header-echo-fp",
+  "description": "Fifth R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The changed-header echo veto exempts headers shared with the before-readback, but folded request header names into a last-wins map: a before-readback recording two case-variant keys for one header (sent as ONE combined wire field, so a clean reader taking the first value did not reflect the marker and value_preexisting passed) let an after-readback carrying only the marker under that name read as 'shared', and a clean reflecting reader CONFIRMED. Header identity is now the combined wire field per lower-cased name (RFC 9110 5.3). FP pins: (1) before combines a decoy and the marker, after sends the marker alone (CONFIRMS before this review fix); (2) near-miss kept rejecting: after adds a case-variant key carrying the marker next to the before-readback's own field. TP pins: a plain after-readback, a byte-identical case-variant header set, and a case-only respelling of an unchanged header still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "prototype_pollution"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1321",
+    "category": "prototype_pollution",
+    "title": "Protocol-state prototype_pollution candidate rejected (after-readback case-variant header echo)",
+    "vulnClass": "prototype_pollution",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "prototype_pollution",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/settings"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "pp-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"light\",\"locale\":\"en\"}",
+      "requestHeaders": {
+        "X-Client-Context": "none",
+        "x-client-context": "kovo-pp-canary-91c2d4e8b7"
+      }
+    },
+    {
+      "id": "pp-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "theme": "dark"
+      }
+    },
+    {
+      "id": "pp-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\",\"locale\":\"en\"}"
+    },
+    {
+      "id": "pp-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "__proto__": {
+          "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+        }
+      }
+    },
+    {
+      "id": "pp-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\",\"locale\":\"en\",\"kovoPolluted\":\"kovo-pp-canary-91c2d4e8b7\"}",
+      "requestHeaders": {
+        "x-client-context": "kovo-pp-canary-91c2d4e8b7"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"pp-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "bh76-review5-case-variant-combined-before-echo-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "kovoPolluted"
+        ],
+        "restrictedReadPath": [
+          "kovoPolluted"
+        ],
+        "attackerValue": "kovo-pp-canary-91c2d4e8b7",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light",
+            "locale": "en"
+          },
+          "requestHeaders": {
+            "X-Client-Context": "none",
+            "x-client-context": "kovo-pp-canary-91c2d4e8b7"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en",
+            "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+          },
+          "requestHeaders": {
+            "x-client-context": "kovo-pp-canary-91c2d4e8b7"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo"
+    },
+    {
+      "id": "bh76-review5-case-variant-added-key-echo-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "kovoPolluted"
+        ],
+        "restrictedReadPath": [
+          "kovoPolluted"
+        ],
+        "attackerValue": "kovo-pp-canary-91c2d4e8b7",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light",
+            "locale": "en"
+          },
+          "requestHeaders": {
+            "x-client-context": "none"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en",
+            "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+          },
+          "requestHeaders": {
+            "X-Client-Context": "none",
+            "x-client-context": "kovo-pp-canary-91c2d4e8b7"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo"
+    },
+    {
+      "id": "bh76-review5-plain-after-readback-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "kovoPolluted"
+        ],
+        "restrictedReadPath": [
+          "kovoPolluted"
+        ],
+        "attackerValue": "kovo-pp-canary-91c2d4e8b7",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light",
+            "locale": "en"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en",
+            "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "bh76-review5-identical-case-variant-headers-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "kovoPolluted"
+        ],
+        "restrictedReadPath": [
+          "kovoPolluted"
+        ],
+        "attackerValue": "kovo-pp-canary-91c2d4e8b7",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light",
+            "locale": "en"
+          },
+          "requestHeaders": {
+            "X-Client-Context": "none",
+            "x-client-context": "en"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en",
+            "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+          },
+          "requestHeaders": {
+            "X-Client-Context": "none",
+            "x-client-context": "en"
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "bh76-review5-case-respelled-header-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "kovoPolluted"
+        ],
+        "restrictedReadPath": [
+          "kovoPolluted"
+        ],
+        "attackerValue": "kovo-pp-canary-91c2d4e8b7",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light",
+            "locale": "en"
+          },
+          "requestHeaders": {
+            "x-client-context": "none"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "locale": "en",
+            "kovoPolluted": "kovo-pp-canary-91c2d4e8b7"
+          },
+          "requestHeaders": {
+            "X-Client-Context": "none"
+          }
+        },
+        "transcript": []
+      }
+    }
+  ]
+}

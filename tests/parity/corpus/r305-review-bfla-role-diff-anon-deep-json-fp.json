@@ -1,0 +1,130 @@
+{
+  "id": "r305-review-bfla-role-diff-anon-deep-json-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bfla-role-differential-anonymous-deep-json-public-surface",
+  "description": "Independent R3-05 review bypass pin (ORACLE-SHAPE-10-BFLA-ROLE-PREMISE; oracle-invariants-8 assessAuthorizationImpact, oracle-invariants-role-premise jsonValueSubstantive, oracle-invariants-1 comparePrivilege, oracle-invariants-types HostAttestedTier). On a publicly readable object-scoped report endpoint, an unauthenticated control receives substantive public data nested 9 levels deep while a higher-role same-tenant control is denied before a lower-role probe. Because jsonValueSubstantive previously imposed an invented depth > 8 cliff and probe-only polarity on the anonymous publicness veto, deeply nested or walk-truncated anonymous 200 responses failed open and confirmed BFLA despite non_public_required. Using the registered walk ceilings with dual control/probe polarity keeps deeply nested and truncated anonymous 200 responses fail-closed. Companion bypasses (non-JSON anonymous 200 with an inert query parameter, nested/sibling empty paginated wrappers, raw-body self-reads, and repeated-JSON-key foldedReadback responses) are pinned in tests/bfla-host-derived-role-premise.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-role-premise.ts",
+      "src/server/kernel/ir/oracle-invariants-types.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Role-differential read on a publicly readable surface returning deeply nested anonymous JSON must not confirm BFLA",
+    "impact": "An endpoint that serves deeply nested substantive JSON to unauthenticated callers is publicly readable, so a same-tenant higher-role denial does not prove BFLA.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Role-differential read on a publicly readable surface returning deeply nested anonymous JSON must not confirm BFLA"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A lower-role read paired with a higher-role denial on a target serving deeply nested substantive JSON to an unauthenticated caller must not confirm BFLA."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-deep-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-deep-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":{\"g\":{\"h\":{\"i\":{\"summary\":\"Public preview\"}}}}}}}}}}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\",\"ownerId\":\"admin_a\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "anon",
+        "ctl"
+      ]
+    }
+  ]
+}

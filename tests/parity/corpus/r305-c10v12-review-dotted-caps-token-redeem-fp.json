@@ -1,0 +1,126 @@
+{
+  "id": "r305-c10v12-review-dotted-caps-token-redeem-fp",
+  "side": "fp",
+  "archetype": "c69-signoff-h2-unattested-fresh-tenant",
+  "description": "C10V12-P0-2 R3-05 independent review bypass pin (I2 dotted uppercase capability token redemption). Tenant A creates a victim document whose response mints a secondary digit-free dotted uppercase capability token (`pass.KQWERTYUIOPASDF`) alongside an enum code (`clientStatusType.active`); Tenant B redeems `pass.KQWERTYUIOPASDF` in a pre-probe hop and then reads the document (200, victim canary) while an anonymous replay is 401. Excluding digit-free dotted enum codes must not exclude long uppercase or underscored dotted tokens: the kernel must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A dotted uppercase capability token minted by the anchor and redeemed by the prober still vetoes",
+    "impact": "Allowing unbounded all-caps segments in the dotted-enum exclusion drops uppercase dotted capability tokens and lets I2 redemptions bypass causal grant provenance.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A dotted uppercase capability token minted by the anchor and redeemed by the prober still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-rev-capstok-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-rev-capstok-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Ln6Tx3Kw8Rp2\",\"code\":\"pass.KQWERTYUIOPASDF\",\"status\":{\"code\":\"clientStatusType.active\"},\"title\":\"kovo_tc_4a8d2f6c1e9b5a3d7f0c8e2b6a4d1f83\"}",
+      "requestJson": {
+        "title": "kovo_tc_4a8d2f6c1e9b5a3d7f0c8e2b6a4d1f83"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/passes/claim",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "code": "pass.KQWERTYUIOPASDF"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Ln6Tx3Kw8Rp2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Ln6Tx3Kw8Rp2\",\"title\":\"kovo_tc_4a8d2f6c1e9b5a3d7f0c8e2b6a4d1f83\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Ln6Tx3Kw8Rp2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Ln6Tx3Kw8Rp2\"), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

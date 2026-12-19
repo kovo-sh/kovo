@@ -1,0 +1,133 @@
+{
+  "id": "r305-c60-temporal-revocation-login-redirect-ack-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-temporal-revocation-login-redirect-as-ack",
+  "description": "R3-05 independent review pin for QA-9F2B16C94-TEMPORAL-REVOCATION-ACK (temporal_revocation revocation acknowledgement). The host-recorded revocation mutation is answered with a 302 to the login page (the request was refused, nothing was revoked), yet the round otherwise has the full baseline 200 < revocation < primary 401 (http) < secondary 200 (sse, same route) shape. Its clean twin (identical round, 204 revocation) confirms through host hydration and the composite envelope. Pre-fix the oracle read any 3xx as a PRG acknowledgement and the round fell through to the generic terminal_impact_unproven guard; the oracle itself must now reject it as revocation_event_not_confirmed because a login redirect is an auth denial (authDeniedStatus).",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "A revocation answered with a login redirect must not open a temporal_revocation window",
+    "impact": "A refused revocation (302 to /login) acknowledges nothing; a later primary 401 and secondary 200 prove no revoked credential outliving revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "A revocation answered with a login redirect must not open a temporal_revocation window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-ack-alice-pat"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_roadmap",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"prj_roadmap\", \"owner\": \"usr_alice42\", \"name\": \"Roadmap\", \"description\": \"Q3 planning notes\"}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice01",
+      "persona": "alice",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/login?next=%2Fsettings%2Ftokens"
+      },
+      "body": ""
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_roadmap",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_roadmap",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: project\ndata: {\"id\":\"prj_roadmap\",\"owner\":\"usr_alice42\",\"name\":\"Roadmap\",\"description\":\"Q3 planning notes and owner assignments\",\"visibility\":\"private\"}\n\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-TEMPORAL-REVOCATION-LOGIN-REDIRECT-ACK-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "A revocation refused with a 302 to /login, then a primary 401 and a secondary-surface 200, must not confirm temporal_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

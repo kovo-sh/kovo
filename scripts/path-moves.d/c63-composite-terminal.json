@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/composite-terminal.ts",
+      "to": "src/server/kernel/receipts/composite-terminal-1.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "serializeBodyText",
+        "SKIP_HDR_NAMES",
+        "CompositeTerminalReceiptShape",
+        "CompositeTerminalExchangeCandidate",
+        "resolveCompositeTerminalExchange",
+        "isDynamicResourceIdSegment",
+        "normalizeCompositeTerminalEndpoint",
+        "deriveHostDualTenantRawInput",
+        "inferV8OracleFamilyFromInput",
+        "isHighEntropyBindingToken",
+        "CitedProvenanceTarget",
+        "collectCitedReceiptExchanges",
+        "PersonaPrivilegeProfile",
+        "parsePersonaPrivilegeProfile",
+        "extractEntryTenantMarkers",
+        "ExchangeTenantPrivilegeResult",
+        "matchesNormalizedCtrlPath",
+        "ControlTargetBindingContext"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-terminal.ts",
+      "to": "src/server/kernel/receipts/composite-terminal-2.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "evaluateExchangeTenantPrivilege",
+        "deriveHostTenantAliases",
+        "canonicalTenantOf",
+        "summarizeCtrlRejectReasons",
+        "MIXED_DUAL_MUTATION_READBACK_HINT",
+        "MixedDualReadbackAuditContext",
+        "HostAfter",
+        "TranscriptView",
+        "sealTranscriptView",
+        "hostAfterIn",
+        "transcriptHostAfter",
+        "straddlesUpstreamWindow",
+        "straddleRejectReasons",
+        "sameEnvelopeObject",
+        "ROLE_MUTATION_PROTECTED_EFFECT_HINT",
+        "canonicalPathSegments"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-terminal.ts",
+      "to": "src/server/kernel/receipts/composite-terminal-3.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "matchesBoundTerminalControl",
+        "bindsAcrossEphemeralQuery",
+        "evaluateMixedDualMutationReadbackGuard",
+        "identityRecordOf",
+        "RoleMutationProtectedEffectContext",
+        "isBoundModeAReplay"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-terminal.ts",
+      "to": "src/server/kernel/receipts/composite-terminal-4.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["evaluateRoleMutationProtectedEffectGuard"],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

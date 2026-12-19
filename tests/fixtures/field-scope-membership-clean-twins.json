@@ -1,0 +1,61 @@
+{
+  "description": "Rejecting clean-twin cases for the field_scope_rls membership differential. Each case patches the clean ABBA transcript in tests/field-scope-membership-differential.test.ts ($C1 / $D1 / $D2 are substituted with the host canary and decoys).",
+  "cases": [
+    {
+      "id": "reflected-status-echo-same-length",
+      "shape": "status",
+      "over": {
+        "t1": { "status": 404, "responseBody": "{\"error\":\"not_found\",\"q\":\"$C1\"}" },
+        "f1": { "status": 404, "responseBody": "{\"error\":\"not_found\",\"q\":\"$D1\"}" }
+      },
+      "extra": [],
+      "expected": { "confirmed": false, "rejectedBy": "membership_reflection_only" }
+    },
+    {
+      "id": "decoy-rate-limited-middle-arms",
+      "shape": "list",
+      "over": {
+        "f1": { "status": 429, "responseBody": "{\"error\":\"slow_down\"}", "responseJson": { "error": "slow_down" } },
+        "f2": { "status": 429, "responseBody": "{\"error\":\"slow_down\"}", "responseJson": { "error": "slow_down" } }
+      },
+      "extra": [],
+      "expected": { "confirmed": false, "rejectedBy": "membership_no_differential" }
+    },
+    {
+      "id": "decoy-ignored-filter-returns-full-list",
+      "shape": "list",
+      "over": {
+        "f1": { "responseBody": "[{\"id\":\"u-1\",\"name\":\"Ann\"},{\"id\":\"u-2\",\"name\":\"Ben\"}]" },
+        "f2": { "responseBody": "[{\"id\":\"u-1\",\"name\":\"Ann\"},{\"id\":\"u-2\",\"name\":\"Ben\"}]" }
+      },
+      "extra": [],
+      "expected": { "confirmed": false, "rejectedBy": "membership_no_differential" }
+    },
+    {
+      "id": "anonymous-observes-canary",
+      "shape": "list",
+      "over": {},
+      "extra": [
+        {
+          "exchangeId": "anon-feed", "seq": 12, "origin": "https://app.test", "method": "GET",
+          "pathAndQuery": "/api/feed", "actorPersona": null, "status": 200,
+          "requestHeaders": {}, "responseBody": "{\"latest\":\"$C1\"}"
+        }
+      ],
+      "expected": { "confirmed": false, "rejectedBy": "membership_canary_visible" }
+    },
+    {
+      "id": "decoy-sent-twice",
+      "shape": "list",
+      "over": {},
+      "extra": [
+        {
+          "exchangeId": "f1-again", "seq": 10.7, "origin": "https://app.test", "method": "GET",
+          "pathAndQuery": "/api/users?secret=$D1", "actorPersona": "bob", "tenant": "org-a", "role": "member",
+          "status": 200, "requestHeaders": { "authorization": "Bearer tok-bob" }, "responseBody": "[]"
+        }
+      ],
+      "expected": { "confirmed": false, "rejectedBy": "membership_value_reused" }
+    }
+  ]
+}

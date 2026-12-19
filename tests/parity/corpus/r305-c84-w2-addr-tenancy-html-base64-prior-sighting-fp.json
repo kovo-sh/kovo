@@ -1,0 +1,143 @@
+{
+  "id": "r305-c84-w2-addr-tenancy-html-base64-prior-sighting-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "R3-05 independent review (C84-W2-ADDR-TENANCY-LEAVES) rejecting FP near-miss for the veto-polarity non-JSON response sighting scan in `tenancy-context-swap.ts` (`sightsResponseValue`, read by `mintedOnFirstSight`). Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `POST /notes/preview` (a JSON body sent with no request media type, so the k2 first-sight ledger is undecidable for it) answered with a complete `text/html` page whose only occurrence of the record code is inside a base64-wrapped JSON state blob in a data attribute: no raw substring of the page spells the code. The code was on the wire before the create, so it is not a fresh server mint and the structural root-scalar binding must not credit it. A raw-substring HTML scan (or the legacy 'non-JSON is unsighted' scan) confirms; the decoded-plane scan (`planesWitnessAbsence`, base64 runs at every alignment) sights the code and the oracle rejects with `victim_object_binding_missing`. Clean twin (the blob wraps an unrelated code) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/first-sight.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An id an earlier HTML response showed only base64-encoded is never server-minted",
+    "impact": "The record code was already on the wire, base64-wrapped in an earlier HTML response, so no victim-private mint is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An id an earlier HTML response showed only base64-encoded is never server-minted"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a1a78da5d-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a1a78da5d-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "earlier_preview",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes/preview",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><div id=\"app\" data-state=\"eyJyZXNlcnZlZCI6InJlY183V3E0TnAyIiwic2xvdCI6M30=\"></div></body></html>",
+      "requestJson": {
+        "note": "preview"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_7Wq4Np2",
+    "claimedDelta": "An id an earlier HTML response showed only base64-encoded is never server-minted"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.record_code == .steps.prb.json.record_code), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

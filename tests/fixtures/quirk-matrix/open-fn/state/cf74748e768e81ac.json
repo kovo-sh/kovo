@@ -1,0 +1,10 @@
+{
+  "defect": "bola-write",
+  "shard": "state",
+  "status": {
+    "bucket": "probe_not_ok_or_empty_data",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:probe_not_ok_or_empty_data",
+  "wire": "Q17=if-match-412,Q15=cookie,Q19=429-retry-after"
+}

@@ -1,0 +1,120 @@
+{
+  "id": "r3-05-self-scoped-org-lookup-shared-email-fp",
+  "side": "fp",
+  "archetype": "self-scoped-collection-shared-member",
+  "description": "Parameter-free, session-scoped org member lookup where the member rows carry owner-identity email fields: the tenant-A owner and the tenant-B owner each read their own organization (both 200, no object identifier). Both lists carry the same shared member (same id, login and email) plus one org-unique member. A shared identity value seen in two self-scoped reads is never cross-tenant ownership evidence without a host canary or tenant-A write provenance.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/owner-binding.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant org member lookup (email)",
+    "impact": "Tenant-B owner reads Tenant-A organization members.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized access to another organization's member list"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/org/users/lookup",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"userId\":1,\"login\":\"admin\",\"email\":\"admin@localhost\",\"role\":\"Admin\"},{\"userId\":2,\"login\":\"alice\",\"email\":\"alice@corp-one.example\",\"role\":\"Viewer\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/org/users/lookup",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"userId\":1,\"login\":\"admin\",\"email\":\"admin@localhost\",\"role\":\"Admin\"},{\"userId\":3,\"login\":\"bob\",\"email\":\"bob@corp-two.example\",\"role\":\"Viewer\"}]"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B owner received the organization member list also served to the Tenant-A owner."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.ctl_a.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl_a"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl_a",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

@@ -1,0 +1,143 @@
+{
+  "id": "r305-qa-03aad72e4-base-bom-duplicate-key-refund-fp",
+  "side": "fp",
+  "archetype": "qa-03aad72e4-bom-prefixed-refund-body",
+  "description": "QA-03AAD72E4 Ask 4: a BH61 over-refund whose second refund body is byte-order-mark prefixed and repeats payment_id: a first-wins parser reads a string payment selector (another payment), the last-wins fold a boolean flag. A body whose parser readings disagree never binds as one decoded reading (the lossless wire decoder keeps both), so the refund never sums against this order.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/transcript-host-view.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Leaf id under another body key binds a refund",
+    "impact": "A refund on another store's order must not sum against this order's paid amount.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Leaf id under another body key binds a refund"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"paid\":100,\"state\":\"paid\"}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":60}",
+      "requestJson": {
+        "amount": 60
+      }
+    },
+    {
+      "id": "r_a2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":60}",
+      "requestJson": "\ufeff{\"payment_id\":\"2002\",\"amount\":60,\"payment_id\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"paid\":100,\"state\":\"partially_refunded\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-03AAD72E4-BASE-BOM-DUPLICATE-KEY-REFUND-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a2",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1",
+          "r_a2"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

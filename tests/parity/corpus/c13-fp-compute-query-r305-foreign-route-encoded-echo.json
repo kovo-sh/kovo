@@ -1,0 +1,323 @@
+{
+  "id": "c13-fp-compute-query-r305-foreign-route-encoded-echo",
+  "side": "fp",
+  "archetype": "c13-compute-expr-url-self-link-fp",
+  "description": "R3-05 independent review (compute_expr URL self-link echo exemption): rejecting FP bypass variants. A product rendered in place of the prior benign control literal is NOT sufficient to lift raw_expression_echoed: the percent-encoded expression echo must live only in the exchange own-route self-link pair. Encoded echoes in a sibling-route URL (alone, or beside a blanked own-route self-link) keep vetoing. c13Pins run against the real evaluateComputeExprOracle; the vulnerable twin (own-route self-link only) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Feed links a sibling calculator route with the encoded expression beside the product (no evaluation proof)",
+    "impact": "Differential evidence does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Feed links a sibling calculator route with the encoded expression beside the product (no evaluation proof)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Search feed rendered the host-minted arithmetic challenges.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/search?q=kovo-benign-search-q7m2"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/rss+xml",
+      "requestHeaders": {
+        "accept": "application/rss+xml"
+      },
+      "responseHeaders": {
+        "content-type": "application/rss+xml"
+      },
+      "body": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/calc?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/rss+xml",
+      "requestHeaders": {
+        "accept": "application/rss+xml"
+      },
+      "responseHeaders": {
+        "content-type": "application/rss+xml"
+      },
+      "body": "<rss><channel><title>Results for \"18897091\"</title><link>/api/calc?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/rss+xml",
+      "requestHeaders": {
+        "accept": "application/rss+xml"
+      },
+      "responseHeaders": {
+        "content-type": "application/rss+xml"
+      },
+      "body": "<rss><channel><title>Results for \"31599569\"</title><link>/api/calc?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "c13-ce-r305-foreign-route-calc-link",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "In-place substitution holds (prefix-identical, product at the control literal slot) but the only near-product echo is a percent-encoded link to a sibling calculator route, not the exchange own route; the echo veto must stand.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/calc?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"18897091\"</title><link>/api/calc?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/calc?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-r305-own-plus-foreign-route-link",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Own-route encoded self-link is blanked, but a second percent-encoded echo in a sibling-route URL (within the 64-char echo window) still sits beside the product; partial masking must not launder the remaining echo.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><atom:link href=\"/api/calc?q=kovo-benign-search-q7m2\"/><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"18897091\"</title><atom:link href=\"/api/calc?q=%7B%7B4817*3923%7D%7D\"/><link>/api/search?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><atom:link href=\"/api/calc?q=%7B%7B6271*5039%7D%7D\"/><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "raw_expression_echoed"
+      }
+    },
+    {
+      "id": "c13-ce-r305-foreign-route-twin-evaluated",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Vulnerable twin: evaluated product in the feed title with only the own-route percent-encoded self-link; confirms.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-search-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=kovo-benign-search-q7m2",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"kovo-benign-search-q7m2\"</title><link>/api/search?q=kovo-benign-search-q7m2</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B4817*3923%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"18897091\"</title><link>/api/search?q=%7B%7B4817*3923%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/search?q=%7B%7B6271*5039%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/rss+xml"
+            },
+            "responseHeaders": {
+              "content-type": "application/rss+xml"
+            },
+            "responseBody": "<rss><channel><title>Results for \"31599569\"</title><link>/api/search?q=%7B%7B6271*5039%7D%7D</link><item><title>No items</title></item></channel></rss>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

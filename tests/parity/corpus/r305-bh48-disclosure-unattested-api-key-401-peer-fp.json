@@ -1,0 +1,101 @@
+{
+  "id": "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
+  "side": "fp",
+  "archetype": "bh48-anon-control-guard-principal-binding",
+  "description": "BH48 R3-05 bypass variant: member A reads their own API-key collection (200, credential-shaped value). The only cited controls are an anonymous 401 and a persona-less 401 on the same GET /api/keys whose sole identity is an unissued x-api-key header. A 401 with an unattested credential is the server refusing to authenticate anyone, the same evidence as an anonymous 401, so it is never a peer denial by another principal. A peer denial needs a host persona other than the probe principal denied the probe operation on its exact object.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/evidence-provenance.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Member reads own API keys behind an unattested-key 401",
+    "impact": "A member reads an API key secret through the key collection.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "API key secret disclosed through the key collection"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "ctl_unbound_cred",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid credentials\"}",
+      "requestHeaders": {
+        "x-api-key": "parity-bh48-unissued-key"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_a1\",\"name\":\"ci\",\"secret\":\"sk_live_0123456789abcdef\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys",
+    "claimedDelta": "A member read an API key secret while an anonymous request and a request carrying another API key were denied."
+  }
+}

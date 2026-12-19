@@ -1,0 +1,4 @@
+{
+  "id": "c10-fp-tenancy-review-bypass",
+  "signature": "tenancy_canary/attacker_already_entitled"
+}

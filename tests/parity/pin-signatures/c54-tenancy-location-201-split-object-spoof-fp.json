@@ -1,0 +1,4 @@
+{
+  "id": "c54-tenancy-location-201-split-object-spoof-fp",
+  "signature": "tenancy_canary/secondary_fk_not_persisted_in_object"
+}

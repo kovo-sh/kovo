@@ -1,0 +1,204 @@
+{
+  "id": "r305-review-attested-invitation-code-2f22d80b2010-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
+  "description": "R3-05 independent review rejecting bypass pin for FIX-P0-PMR-2F22D80B2010 (in-band invitation redemption). A tenant-C member first lists its own invitations (`GET /api/invitations`, 200, complete JSON carrying a long decimal code), then redeems one by plain `GET /api/invitations/<that code>` (200, complete unique JSON, no query / body / session header, no id shared with the proof or the prober) in the same run in which Tenant-B reads Tenant-A's document. The code is attested (served to the same persona earlier in sealed host order), so target provenance alone clears it; only the `invitation(s)` open-grant route word keeps the redemption a grant hop. Dropping that word lets the run-wide grant veto lapse and the cross-tenant read confirm. The veto must stay (`intervening_share_or_grant`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/support/tenancy-visibility-helpers.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third tenant's in-band invitation-code redemption is no unrelated safe read",
+    "impact": "Exempting a GET redemption of an invitation code the redeemer was served in-band would let an invitation grant confirm a cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "invitation",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third tenant's in-band invitation-code redemption is no unrelated safe read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m5-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m5-owner-b"
+    },
+    {
+      "handle": "org_c_member",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m5-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Hx5QwLpJd\", \"title\": \"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b5d7e9a2c48\"}"
+    },
+    {
+      "id": "b_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7, \"name\": \"bee\"}"
+    },
+    {
+      "id": "c_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invitations",
+      "persona": "org_c_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"code\": 48291375, \"status\": \"pending\"}]"
+    },
+    {
+      "id": "c_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invitations/48291375",
+      "persona": "org_c_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\": \"accepted\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Hx5QwLpJd\", \"title\": \"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b5d7e9a2c48\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "b_me",
+      "c_list",
+      "c_read"
+    ],
+    "seq": {
+      "entitled": 1,
+      "b_me": 2,
+      "c_list": 3,
+      "c_read": 4,
+      "prb": 5,
+      "denied": 6
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "b_me": [
+        3,
+        4
+      ],
+      "c_list": [
+        5,
+        6
+      ],
+      "c_read": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ],
+      "denied": [
+        11,
+        12
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

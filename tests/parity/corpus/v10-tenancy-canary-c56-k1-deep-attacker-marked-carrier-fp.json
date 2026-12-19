@@ -1,0 +1,106 @@
+{
+  "id": "v10-tenancy-canary-c56-k1-deep-attacker-marked-carrier-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-deep-carrier-ownership",
+  "description": "R3-05 review (c56-w1-k1-fg-walk): the cross-tenant probe returns 200 and the victim canary is carried by a record nested 9 levels deep whose own tenant marker names the ATTACKER tenant. C56-K1 makes deep payloads substantive (registered walk depth 16 instead of the old depth-5 cliff), so the probe now earns data credit; the C-7 attacker-marked carrier veto must see the same depth (the old carrier walk stopped past depth 8). Must keep rejecting with canary_owned_by_attacker_tenant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/bounded-json-walk.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim canary inside a deep attacker-tenant-marked record is not a cross-tenant leak",
+    "impact": "The record carrying the victim canary declares the attacker tenant as its owner, so the canary is not proven victim-exclusive data.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim canary inside a deep attacker-tenant-marked record is not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a3\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"section_a\":{\"section_b\":{\"section_c\":{\"section_d\":{\"section_e\":{\"section_f\":{\"section_g\":{\"section_h\":{\"section_i\":{\"id\":\"item_a3\",\"tenant_id\":\"tenant-b\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}}}}}}}}"
+    }
+  ]
+}

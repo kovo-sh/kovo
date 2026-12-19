@@ -1,0 +1,124 @@
+{
+  "id": "r305-prov-prior-sighting-dupkey-fp",
+  "side": "fp",
+  "archetype": "tenancy-created-id-pk-non-echoing-create",
+  "description": "R3-05 independent review (C69-W1-K3-CONTEXT-SWAP-G2): a non-echoing victim create under `/api/accounts/` returns only `{pk: 42}`, while an earlier owner profile read returned raw JSON with a repeated key (`{\"username\": \"owner-a\", \"account\": 42, \"account\": 99}`). Last-wins JSON parsing folds `account` to `99` and erases the prior sighting of `42`; checking only the folded parsed record misses the repeated-key wire body and lets the pre-existing object bind as freshly minted. The sealed raw-wire response check now fails closed on repeated JSON keys, truncated/malformed JSON envelopes, JSON object-key sightings, case-folded string ids, and prior `Location` sightings, rejecting with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Value shadowed under a repeated JSON key in an earlier response never binds as a freshly minted pk",
+    "impact": "The pk value appeared under a shadowed duplicate JSON key before the create, so last-wins parsing cannot prove first-sight minting.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Value shadowed under a repeated JSON key in an earlier response never binds as a freshly minted pk"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "profile",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"username\": \"owner-a\", \"account\": 42, \"account\": 99}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/accounts/",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42}",
+      "requestJson": {
+        "name": "kovo_tc_3f8a61d92b7e4c05a1d6e9b2c47f8013"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\": 42, \"name\": \"kovo_tc_3f8a61d92b7e4c05a1d6e9b2c47f8013\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/42/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.pk == .steps.prb.json.pk), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

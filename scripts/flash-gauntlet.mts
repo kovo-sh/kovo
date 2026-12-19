@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+/**
+ * flash-gauntlet: zero-Docker, real-host gauntlet over autopsied cases (`scripts/lib/flash-gauntlet/cases/<id>.mts`,
+ * auto-discovered). Each case is a vulnerable / adversarial clean-twin pair of route modules mounted inside a noisy
+ * 45-80 file repo with 40-100 benign decoy routes (`scripts/lib/flash-gauntlet/repo-noise.mts`); the server imports
+ * the written repo's own `src/app.mjs`, so what the scanner reads under `--repo` is exactly what runs.
+ *
+ *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
+ *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
+ *
+ * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
+ *   owner-scoped decoy of the clean twin is probed cross-principal (it must hold).
+ * live: one `node scripts/cli.ts scan --local-lab --worker-concurrency 1` child per (case x variant) with 0600 bearer
+ *   persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
+ *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
+ *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
+ *
+ * Gate (fail closed): exit 1 on ANY clean-twin finding (`twin_fp`), any inconclusive clean twin (`twin_inconclusive`),
+ * a leaking decoy (`decoy_leak`), zero discovered cases (`no_cases`), a smoke contrast that did not show
+ * (`fixture_contrast_missing`) or 0 live recall (`recall_zero`). Exit 2 = usage. Reports are stamped
+ * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
+ */
+import { randomUUID } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  assertNever,
+  type CaseSelection,
+  DEFAULT_CASES_DIR,
+  DEFAULT_KOVO_CLI,
+  type GateReason,
+  type GauntletCell,
+  type GauntletMode,
+  type GauntletOptions,
+  type GauntletReport,
+  interruptGauntlet,
+  runGauntlet,
+} from './lib/flash-gauntlet/runner.mts'
+
+const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
+  cases:  [--cases <csv> | --pick <n>] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
+  live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
+          [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]`
+
+type Parsed =
+  | { readonly kind: 'run'; readonly opts: GauntletOptions }
+  | { readonly kind: 'usage'; readonly message: string }
+
+function positive(flag: string, raw: string): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} needs a positive number (got ${raw})`)
+  return n
+}
+
+function parseGauntletArgs(argv: readonly string[]): Parsed {
+  let mode: GauntletMode | null = null
+  let json = false
+  let selection: CaseSelection = { kind: 'all' }
+  let seed = 1
+  let concurrency = 4
+  let budgetUsd = 0.05
+  let timeoutSec = 60
+  let kovoCli = DEFAULT_KOVO_CLI
+  let casesDir = DEFAULT_CASES_DIR
+  let dataDir = process.env.KOVO_DATA_DIR || join(homedir(), 'guardian-data')
+  let outDir: string | null = null
+  try {
+    for (let i = 0; i < argv.length; i += 1) {
+      const flag = argv[i]
+      const value = (): string => {
+        const v = argv[++i]
+        if (v === undefined) throw new Error(`${flag} needs a value`)
+        return v
+      }
+      if (flag === '--mode') {
+        const m = value()
+        if (m !== 'smoke' && m !== 'live')
+          throw new Error(`--mode must be smoke or live (got ${m})`)
+        mode = m
+      } else if (flag === '--json') json = true
+      else if (flag === '--cases') {
+        if (selection.kind === 'pick') throw new Error('--cases and --pick are exclusive')
+        const ids = value()
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+        if (!ids.length) throw new Error('--cases needs at least one case id')
+        selection = { kind: 'ids', ids }
+      } else if (flag === '--pick') {
+        if (selection.kind === 'ids') throw new Error('--cases and --pick are exclusive')
+        selection = { kind: 'pick', count: Math.floor(positive(flag, value())) }
+      } else if (flag === '--seed') {
+        const n = Number(value())
+        if (!Number.isSafeInteger(n) || n < 0)
+          throw new Error(`--seed needs a non-negative integer`)
+        seed = n
+      } else if (flag === '--concurrency') concurrency = Math.floor(positive(flag, value()))
+      else if (flag === '--budget-usd') budgetUsd = positive(flag, value())
+      else if (flag === '--timeout-sec') timeoutSec = Math.floor(positive(flag, value()))
+      else if (flag === '--kovo-cli') kovoCli = resolve(value())
+      else if (flag === '--cases-dir') casesDir = resolve(value())
+      else if (flag === '--data-dir') dataDir = resolve(value())
+      else if (flag === '--out-dir') outDir = resolve(value())
+      else if (flag === '-h' || flag === '--help') return { kind: 'usage', message: USAGE }
+      else throw new Error(`unknown flag ${flag}`)
+    }
+  } catch (err) {
+    return {
+      kind: 'usage',
+      message: `${err instanceof Error ? err.message : String(err)}\n${USAGE}`,
+    }
+  }
+  if (mode === null) return { kind: 'usage', message: `--mode is required\n${USAGE}` }
+  return {
+    kind: 'run',
+    opts: {
+      mode,
+      json,
+      selection,
+      seed,
+      concurrency,
+      budgetUsd,
+      timeoutSec,
+      kovoCli,
+      casesDir,
+      dataDir,
+      outDir,
+    },
+  }
+}
+
+function reasonText(r: GateReason): string {
+  switch (r.code) {
+    case 'twin_fp':
+    case 'twin_inconclusive':
+    case 'decoy_leak':
+    case 'fixture_contrast_missing':
+      return `${r.code}:${r.caseId}`
+    case 'recall_zero':
+      return `RECALL_ZERO:0/${r.vulnTotal}`
+    case 'no_cases':
+      return 'NO_CASES'
+    default:
+      return assertNever(r)
+  }
+}
+
+function cellText(c: GauntletCell | undefined): string {
+  if (c === undefined) return '-'
+  const o = c.outcome
+  if (o.kind === 'inconclusive') return `inconclusive (${o.fault})`
+  return `${o.value.confirmed} confirmed / ${o.value.reportable} reportable`
+}
+
+function formatGauntletMarkdown(r: GauntletReport): string {
+  const rows = [...new Set(r.cells.map(c => c.caseId))].map(id => {
+    const vuln = r.cells.find(c => c.caseId === id && c.variant === 'vulnerable')
+    const twin = r.cells.find(c => c.caseId === id && c.variant === 'clean_twin')
+    const repo = vuln?.repo ?? twin?.repo ?? null
+    const shape = repo === null ? '-' : `${repo.files} files / ${repo.decoyRoutes} decoy routes`
+    const wall = Math.max(vuln?.wallMs ?? 0, twin?.wallMs ?? 0) / 1000
+    return `| ${id} | ${cellText(vuln)} | ${cellText(twin)} | ${shape} | ${wall.toFixed(1)} |`
+  })
+  const gate =
+    r.gate.kind === 'pass' ? 'PASS' : `FAIL (${r.gate.reasons.map(reasonText).join(', ')})`
+  const spend = r.spentUsd === null ? 'unknown' : `$${r.spentUsd.toFixed(3)}`
+  return [
+    `## Flash gauntlet (${r.mode}, seed ${r.seed})`,
+    '',
+    '| case | vulnerable | clean twin | repo | wall s |',
+    '|---|---|---|---|---|',
+    ...rows,
+    '',
+    `Recall ${r.vulnConfirmed}/${r.vulnTotal} · clean-twin FPs ${r.cleanTwinFps} · inconclusive ${r.inconclusive}` +
+      ` · wall ${(r.wallMs / 1000).toFixed(1)}s · spend ${spend} · fp gate ${r.fpGate.toUpperCase()} · gate ${gate}`,
+    '',
+  ].join('\n')
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  const parsed = parseGauntletArgs(argv)
+  if (parsed.kind === 'usage') {
+    console.error(parsed.message)
+    return 2
+  }
+  const opts = parsed.opts
+  process.once('SIGINT', interruptGauntlet)
+  process.once('SIGTERM', interruptGauntlet)
+  const report = await runGauntlet(opts, () =>
+    join(homedir(), '.cache', 'kovo', 'flash-gauntlet', `gauntlet-${randomUUID().slice(0, 8)}`),
+  )
+  const md = formatGauntletMarkdown(report)
+  if (report.runDir !== null) writeFileSync(join(report.runDir, 'report.md'), md, { mode: 0o600 })
+  if (opts.json) {
+    process.stderr.write(md)
+    process.stdout.write(`${JSON.stringify(report)}\n`)
+  } else process.stdout.write(md)
+  return report.gate.kind === 'pass' ? 0 : 1
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code
+    },
+    (err: unknown) => {
+      console.error(
+        `[flash-gauntlet] fatal: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+      )
+      process.exitCode = 1
+    },
+  )
+}

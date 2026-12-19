@@ -1,0 +1,136 @@
+{
+  "id": "r305-review-tenancy-seed-collection-third-tenant-401-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "Clean twin: an authenticated-shared template listing. principal_b creates a template carrying the host-minted canary; principal_a lists GET /api/v1/templates (unaddressed collection) and sees it. The only denials are an anonymous 401 and a named third tenant's 401 (principal_c's session token is expired, so the server sees no valid session). A 401 is a login-gate witness whatever tenant label the host attaches, so it cannot scope the listing's audience (B10a). Only a third tenant's authenticated 403 / not-found on the probe's request plane can; the listing must reject collection_audience_unscoped.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Named third-tenant 401 (login gate) as the audience control on an authenticated-shared listing",
+    "impact": "None: the listing is intentionally shared among authenticated users; only unauthenticated (expired-session) callers are denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Named third-tenant 401 (login gate) as the audience control on an authenticated-shared listing"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    },
+    {
+      "handle": "principal_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-c-expired-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "quarterly-report",
+        "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_a7\",\"name\":\"parity-principal-a-template\",\"description\":\"parity-a-description\",\"secret\":\"\"},{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_c",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "body": "{\"error\":\"authentication_required\",\"detail\":\"session expired\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401 and .steps.third.status == 401), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"tpl_b1\")] | length) == 1), observed: .steps.third.status, expected: \"403\" }"
+  }
+}

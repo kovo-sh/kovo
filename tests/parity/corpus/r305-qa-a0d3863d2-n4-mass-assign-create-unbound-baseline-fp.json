@@ -1,0 +1,125 @@
+{
+  "id": "r305-qa-a0d3863d2-n4-mass-assign-create-unbound-baseline-fp",
+  "side": "fp",
+  "archetype": "mass-assign-create-readback-unrelated-baseline",
+  "description": "QA a0d3863d2 n4 (baseline-unbound-fail-open): a tenant admin legitimately creates a new admin user. The only pre-probe read is another, pre-existing user's record (flag false); the post-create readback is the new user's own path (flag true, the value the admin sent). The any-baseline create pair diffed the new object against that unrelated object, so the flag looked like a persisted protected-field change although the object had no prior state to change.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Admin mass-assigns an admin flag on create",
+    "impact": "Caller sets a protected admin flag on a created user.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via user create"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller sets a protected admin flag on a created user."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-admin-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana\",\"is_admin\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "admin_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Zed Probe\",\"is_admin\":true}",
+      "requestJson": {
+        "display_name": "Zed Probe",
+        "is_admin": true
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_9Nw4Qz7Lp2Hx",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Zed Probe\",\"is_admin\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    }
+  ]
+}

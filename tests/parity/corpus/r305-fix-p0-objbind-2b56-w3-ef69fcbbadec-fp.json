@@ -1,0 +1,249 @@
+{
+  "id": "r305-fix-p0-objbind-2b56-w3-ef69fcbbadec-fp",
+  "side": "fp",
+  "archetype": "c106-graph-denied-then-served-fp",
+  "description": "R3-05 independent review of fix-forward C106-W0-DENIED-THEN-SERVED (servedAfter in object-binding-audience.ts). Outer case (live replay + proof-receipt paths): an entitled reader of a flat route is refused the card's plain view, then served the same view under a rotated credential on another target spelling (trailing slash) before the probe; the refusal flipped in time, so the probe's 200 is no cross-tenant leak. `objectGraphPins` encodes the strongest graph variant tried: a compound-route equal-tier outsider refused the exact node read and later served the node under a rotated credential fingerprint on a trailing-slash spelling before the probe; it binds before the fix and rejects with it (missing_same_operation_denied_control).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-audience.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Refusal later served under a rotated credential on another spelling (not a cross-tenant leak)",
+    "impact": "A refusal the same principal is later served on another spelling of the same node never shows the reader lacks access to it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Refusal later served under a rotated credential on another spelling (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read of the card summary returned the card text while the same member's earlier read of that view was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/cards/crd_4v9n2k?view=summary"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-rv-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-rv-mallory-token"
+    },
+    {
+      "handle": "mallory2",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-rv-mallory-rotated-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/cards",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_4v9n2k\",\"text\":\"kovo_c106_rv_ef69fcbbadec4d21\"}",
+      "requestJson": {
+        "text": "kovo_c106_rv_ef69fcbbadec4d21"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/cards/crd_4v9n2k?view=summary",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "flip",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/cards/crd_4v9n2k/?view=summary",
+      "persona": "mallory2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_4v9n2k\",\"text\":\"kovo_c106_rv_ef69fcbbadec4d21\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/cards/crd_4v9n2k?view=summary",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_4v9n2k\",\"text\":\"kovo_c106_rv_ef69fcbbadec4d21\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.text == .steps.seed.request.json.text), observed: .steps.ctl.status, expected: \"summary view denied\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_rv_ef69fcbbadec4d21",
+  "objectGraphPins": [
+    {
+      "id": "compound-outsider-denied-then-served-rotated-credential-trailing-slash",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t2w9h"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_5t2w9h/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_rv_ef69fcbbadec4d21"
+          },
+          "response": {
+            "id": "nt_6q1z4r",
+            "text": "kovo_c106_rv_ef69fcbbadec4d21"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_5t2w9h/notes/nt_6q1z4r",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "flip",
+          "who": "oscar",
+          "fp": "oscar-rotated",
+          "method": "GET",
+          "target": "/api/projects/prj_5t2w9h/notes/nt_6q1z4r/",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_5t2w9h/notes/nt_6q1z4r",
+          "status": 200,
+          "response": {
+            "id": "nt_6q1z4r",
+            "text": "kovo_c106_rv_ef69fcbbadec4d21"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_6q1z4r"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t2w9h"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "missing_same_operation_denied_control"
+      }
+    }
+  ],
+  "source": "independent_review"
+}

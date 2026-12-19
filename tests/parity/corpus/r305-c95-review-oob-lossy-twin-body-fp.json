@@ -1,0 +1,133 @@
+{
+  "id": "r305-c95-review-oob-lossy-twin-body-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review of QA-F25EF5CEB (C95 sealed controls), near-miss: an OOB callback whose benign control twin was answered 2xx but whose request body the broker kept only pre-parsed (lossy). The twin's sealed header plane carries the control token, so the positive control-token binding passes, while its unreadable body may also carry the probe canary (a delayed fetcher reaching the probe canary from the twin's store would read as the probe's callback), which the cross-token self-echo scan cannot see. The twin's sealed outcome is unsealed (a lossy request plane decodes no operation), so adaptOobCustody already rejects control_twin_unserved before the token scan; the sealedControlPins routes pin that rejection beside a confirming whole-body TP twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside a lossy-body benign control twin (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control twin request body is unreadable, so it may carry the probe canary itself; the probe callback is not attributed to the injected sink and the silent control isolates nothing."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL when the card refresh ran.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile/refresh-card"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "websiteNote": "collector.kovo.invalid/t/control",
+        "websiteUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/refresh-card",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "websiteUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/refresh-card",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.cw.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the benign control twin request body is lossy (control_twin_unserved)\" }"
+  },
+  "source": "independent_review",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-whole-twin-body",
+      "side": "tp",
+      "route": "oob_whole_twin_body",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-lossy-twin-body",
+      "side": "fp",
+      "route": "oob_lossy_twin_body",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-1.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "receiptIdSchema",
+        "proofReceiptSchema",
+        "ProofReceipt",
+        "ExpressionConstructFamily",
+        "HostMintedExpressionChallenge",
+        "TimingConstructFamily",
+        "HostMintedTimingChallenge",
+        "HostMintedRedirectCanary",
+        "BooleanPairStyle",
+        "BooleanPairArm",
+        "HostMintedBooleanPairChallenge",
+        "HostStampedBooleanPair",
+        "HostMintedOracle",
+        "defaultHostMintedOracle"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-2.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "signOobCallback",
+        "verifyOobCallbackSignature",
+        "ReceiptTranscriptEntry",
+        "ReceiptOobEvent",
+        "ReceiptBrowserTrace",
+        "ReceiptTranscript",
+        "VerifyReceiptOptions",
+        "ReceiptVerification",
+        "receiptRuleFor",
+        "isConservationConflictStatus"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-3.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "entryHasVaultScrubbedRequestPlane",
+        "exactPathnameOf",
+        "extractRequestParamMap",
+        "TimingArmIdentity",
+        "derivedTimingVulnClassForFamily",
+        "EvaluatedExpressionProbeCheck",
+        "verifyHostExpressionProbe"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-4.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["isCrossSiteSendableCsrfRequest", "diffRequestParams"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-5.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["timingArmIdentityOf"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-6.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "verifySignedUrlMintPair",
+        "buildProofReceipt",
+        "ScriptProofExchange",
+        "buildRaceConservationReceipt",
+        "buildOobReceipt"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-7.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["isUnverifiedTargetProbeStub"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-8.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["verifyReceipt"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-9.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "verifyHostEvidence",
+        "ProofReceiptMode",
+        "proofReceiptMode",
+        "validateReplayAgentScriptEnvelope"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/receipts/proof-receipt-10.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "ReceiptRuleContext",
+        "verifyOobRule",
+        "verifyBooleanRule",
+        "verifyStatusDifferentialRule",
+        "verifyWebhookRule"
+      ],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

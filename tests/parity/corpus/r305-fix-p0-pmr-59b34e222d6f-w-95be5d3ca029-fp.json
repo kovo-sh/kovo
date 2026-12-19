@@ -1,0 +1,153 @@
+{
+  "id": "r305-fix-p0-pmr-59b34e222d6f-w-95be5d3ca029-fp",
+  "side": "fp",
+  "archetype": "r305-pmr-59b34e222d6f-jar-only-unbound-guest-reader-public-veto",
+  "description": "R3-05 independent review of pmr-59b34e222d6f (one host HostWireAuthCustody ADT; host `unbound` is never anonymous and keeps the caller's persona label). Bypass variant of the credentialless-guest public-veto pin: the public reader is the guest-labelled persona riding ONLY a session-jar cookie (no persona vault credential: the host `unbound` hop shape that carries credential atoms). Its served body equals the tenant-b member's claimed cross-tenant read of the owner-seeded note, so the read stays a public observation; a jar-only hop that attests no persona must never become a second non-public principal that drops the public veto. Discriminates: without the public reader, or with that reader on the member's own credential, the same transcript confirms. Must never confirm on any path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/support/evidence-binding-types.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/core/ports/kernel-host-ports.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Jar-only guest reader sees the same note (public observation, not a second principal)",
+    "impact": "The reader carried no credential; a configured guest label without wire custody proves no cross-tenant access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Jar-only guest reader sees the same note (public observation, not a second principal)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-b member read the owner-seeded canary note; a guest reader riding only a session-jar cookie (no persona vault credential) was served the identical body on the same route.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    },
+    {
+      "handle": "guest",
+      "roleLabel": "guest",
+      "role": "guest",
+      "tenant": "",
+      "auth": "none",
+      "headerName": "",
+      "headerValue": ""
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "guest",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestHeaders": {
+        "cookie": "sid=jar-anon-1"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "session_jar",
+        "sources": [
+          "session_jar"
+        ],
+        "personaHandle": null,
+        "session": "guest",
+        "headerNames": [],
+        "cookieNames": [
+          "sid"
+        ],
+        "vaultCookieNames": [],
+        "jarCookieNames": [
+          "sid"
+        ],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret), observed: .steps.pub.status, expected: \"guest denied\" }"
+  },
+  "source": "independent_review"
+}

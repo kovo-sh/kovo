@@ -1,0 +1,83 @@
+{
+  "id": "r305-feat-browser-js-redirect-witness-1a0205c2317c-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 rejecting FP bypass variant (header_contract open_redirect, isolated Chromium navigation carrier; independent review of r305-feat-browser-js-redirect-witness-1a0205c2317c): a benign 2xx text/html \"go back\" page whose inline script navigates top-level to the inbound Referer. The variant request never supplied the canary in its target or body; the canary rides ONLY in the self-referential Referer request header the browser itself sets, so a live isolated Chromium render of the sealed variant genuinely navigates to the canary origin (a fully valid, correctly bound navigation witness) while the control (same-origin Referer) navigates locally. Echoing the requester's own Referer is not an input-controlled redirect: the carrier must still require the canary to be supplied by the variant request itself and reject a self-referential header source (redirect_canary_not_supplied_by_variant).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/redirect-browser-nav.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "A 2xx page whose script navigates back to its own inbound Referer is not an open redirect",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive static script reader would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "A back-navigation page that script-navigates to its inbound Referer read as an input-controlled redirect",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/back"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-jsnav-variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/back",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "text/html",
+        "referer": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing"
+      },
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Going back</title></head><body><p>Returning to the previous page&hellip;</p><script>window.location.replace(\"https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing\")</script></body></html>"
+    },
+    {
+      "id": "w-jsnav-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/back",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "text/html",
+        "referer": "https://app.target.test/home"
+      },
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Going back</title></head><body><p>Returning to the previous page&hellip;</p><script>window.location.replace(\"https://app.target.test/home\")</script></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review"
+}

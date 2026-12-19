@@ -1,0 +1,424 @@
+/**
+ * Pre-enqueue results that carry no verdict: a plain skip, and an infra-inconclusive skip deferred to the merge
+ * gate (which runs every check on the merged tree). `preEnqueueDeferral` is the one reader of the deferral tag.
+ *
+ * Every verdict-bearing check of an enqueue (job-done `preEnqueueCheckJob`, `merge-train-queue.mjs enqueue`) ledgers its
+ * head's FINAL outcome (a first-try FAIL whose isolated flake retry recovered is a pass: `recordFlakeRecoveredPass`)
+ * as one typed row per branch + head, `<queue dir>/pre-enqueue-verdicts/<branch>@<sha>.json` (latest only, atomic
+ * rename; a read is one O(1) file, never a scan of history). Each row records the train main it was computed against
+ * (`trainMainAnchor`). The queue's ONE admission point (`enqueueBranch`) reads it back through `preEnqueueStanding`:
+ *   - a head whose standing verdict is a FAIL against the CURRENT train main is refused
+ *     (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`), whichever producer enqueues it (remerge, orphan repair, discovery,
+ *     `--skip-check`); a new head re-checks, and a main move re-arms the same head (`PRE_ENQUEUE_FAIL_REARMED`);
+ *   - otherwise the ticket carries the typed `PreEnqueueFact` of its head's latest check (`preEnqueue` on the queue
+ *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo, and only an
+ *     emergency critical-lane claim proceeds while it is in flight (merge-train-critical-scope.mts `unverifiedHold`);
+ *   - a torn / malformed row (read, then failed to parse) is logged once (`PRE_ENQUEUE_VERDICT_UNREADABLE`, ledgered
+ *     for `--status`) and replaced by an `inconclusive` row: that key re-checks (gates solo), never a pass, and no
+ *     other key is blocked;
+ *   - a row that could not be READ (EACCES, EMFILE, EIO, ...) is no fact about the head: the ledger is left untouched
+ *     (a standing FAIL survives) and the head is not admitted (`ENQUEUE_REFUSED_PRE_ENQUEUE_UNREADABLE`, logged with
+ *     the error): a re-enqueue re-reads it.
+ * Rows of the retired append-only `pre-enqueue-verdicts.jsonl` carried no main: they are not read (their heads
+ * re-check).
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { dirname, join } from 'node:path'
+import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
+import type { InfraFault } from './merge-infra-verdict.mts'
+import { assertNever } from './merge-infra-verdict.mts'
+import type { PreEnqueueResult } from './pre-enqueue-check.mts'
+
+const INCONCLUSIVE_SKIP = 'infra-inconclusive:'
+
+export const skippedResult = (why: string, elapsedMs = 0): PreEnqueueResult => ({
+  ok: true,
+  skipped: why,
+  tsc: 'skipped',
+  elapsedMs,
+  selected: 0,
+  deferredBuild: 0,
+  selection: why,
+})
+
+/** A skipped advisory check carries no test attestation. The merge train runs the full gate. */
+export function deferredResult(
+  fault: InfraFault,
+  detail: string,
+  elapsedMs: number,
+): PreEnqueueResult {
+  return skippedResult(
+    `${INCONCLUSIVE_SKIP}${fault} ${detail.replace(/\s+/g, ' ').trim()}`,
+    elapsedMs,
+  )
+}
+
+/**
+ * The `<fault> <detail>` of a check that reached no verdict (deferred to the merge gate), else null. A head-bound
+ * R3-05 overlap folds it into a typed merge-train deferral that keeps the review attestation, never a throw.
+ */
+export function preEnqueueDeferral(r: PreEnqueueResult): string | null {
+  return r.ok && r.skipped?.startsWith(INCONCLUSIVE_SKIP)
+    ? r.skipped.slice(INCONCLUSIVE_SKIP.length)
+    : null
+}
+
+/** One check's verdict on one branch head (a ledger row). */
+export type PreEnqueueVerdict =
+  | { readonly kind: 'passed' }
+  /** `failedFiles`: the check's failing files (`PreEnqueueFailure.failedFiles`; a recovered flake must match them). */
+  | { readonly kind: 'failed'; readonly reason: string; readonly failedFiles: readonly string[] }
+  | { readonly kind: 'inconclusive'; readonly diagnostic: string }
+
+/** The pre-enqueue fact a queue ticket carries (`preEnqueue`): its head's latest check. */
+export type PreEnqueueFact =
+  | { readonly kind: 'verified' }
+  /** The check reached no verdict (deferred to the merge gate): the ticket gates solo. */
+  | { readonly kind: 'unverified'; readonly diagnostic: string }
+  /** No check recorded for this head (`--skip-check`, a disabled check, discovery, a ticket written before). */
+  | { readonly kind: 'unchecked' }
+
+/** `enqueueBranch`'s admission of one branch head. */
+export type PreEnqueueStanding =
+  | { readonly kind: 'admitted'; readonly fact: PreEnqueueFact }
+  | { readonly kind: 'refused'; readonly line: string }
+
+/** The train's main when a verdict was ledgered / read (`trainMainAnchor`). */
+type MainAnchor =
+  | { readonly kind: 'main'; readonly sha: string }
+  /** No train checkout resolves `refs/heads/main` (a ledger dir outside any train checkout). */
+  | { readonly kind: 'unresolved' }
+
+/** One ledger row: the latest standing verdict of `branch` @ `sha`, computed against `main`. */
+interface LedgerRow {
+  readonly at: string
+  readonly branch: string
+  readonly sha: string
+  readonly main: MainAnchor
+  readonly verdict: PreEnqueueVerdict
+}
+
+/** A key's ledger row as read: absent, a row, torn (read but unparseable: logged once, the key re-checks), or a
+ * read error (the file could not be read: no fact about the head, the ledger is left untouched). */
+type LedgerRead =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'row'; readonly row: LedgerRow }
+  | { readonly kind: 'torn'; readonly file: string; readonly error: string }
+  | { readonly kind: 'read-error'; readonly file: string; readonly error: string }
+
+/** Ledger dir under the queue dir: one `<branch>@<sha>.json` row per head (latest only; read cost O(1) per key). */
+const PRE_ENQUEUE_VERDICTS_DIR = 'pre-enqueue-verdicts'
+const SHA_RE = /^[0-9a-f]{40}$/
+const UNREADABLE_LINE = 'PRE_ENQUEUE_VERDICT_UNREADABLE'
+const READ_ERROR_REFUSAL = 'ENQUEUE_REFUSED_PRE_ENQUEUE_UNREADABLE'
+
+/** The verdict a result carries; null for a plain skip (`disabled`, `no-changes`, `no-branch`): no check ran. */
+export function preEnqueueVerdictOf(r: PreEnqueueResult): PreEnqueueVerdict | null {
+  if (!r.ok) return { kind: 'failed', reason: r.reason, failedFiles: r.failedFiles }
+  const diagnostic = preEnqueueDeferral(r)
+  if (diagnostic !== null) return { kind: 'inconclusive', diagnostic }
+  return r.skipped ? null : { kind: 'passed' }
+}
+
+const rowPath = (queueDir: string, branch: string, sha: string) =>
+  join(queueDir, PRE_ENQUEUE_VERDICTS_DIR, `${encodeURIComponent(branch)}@${sha}.json`)
+
+/** `refs/heads/main` of the checkout at `cwd`, or null (no checkout / no main). */
+function mainOf(cwd: string): string | null {
+  if (!existsSync(cwd)) return null
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, ...env } = process.env // discover from `cwd`, never an inherited repo
+  const r = spawnSync(
+    'git',
+    ['-C', cwd, 'rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}'],
+    {
+      encoding: 'utf8',
+      env,
+    },
+  )
+  const out = (r.stdout ?? '').trim()
+  return r.status === 0 && SHA_RE.test(out) ? out : null
+}
+
+/** The `repo` of `<queueDir>/merge-train-host.json` when it names THIS host (merge-train-host.mts), else null. */
+function thisHostTrainRepo(queueDir: string): string | null {
+  const file = join(queueDir, 'merge-train-host.json')
+  if (!existsSync(file)) return null
+  let rec: { host?: unknown; repo?: unknown }
+  try {
+    rec = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (err) {
+    // A malformed record: the queue CLI refuses on it (merge-train-host.mts); here the anchor names no train repo.
+    process.stderr.write(
+      `merge-train-queue: PRE_ENQUEUE_MAIN_ANCHOR record=${file} error=${(err as Error).message}\n`,
+    )
+    return null
+  }
+  return rec?.host === hostname() && typeof rec.repo === 'string' ? rec.repo : null
+}
+
+/**
+ * The main the queue at `queueDir` trains: `refs/heads/main` of the train checkout this host's train record names,
+ * else of the checkout holding `queueDir` (a state root inside the checkout), else `unresolved`. Writers and readers
+ * of the ledger resolve it the same way, so a FAIL refuses exactly while this main is unchanged.
+ */
+function trainMainAnchor(queueDir: string): MainAnchor {
+  const repo = thisHostTrainRepo(queueDir)
+  const sha = (repo === null ? null : mainOf(repo)) ?? mainOf(queueDir)
+  return sha === null ? { kind: 'unresolved' } : { kind: 'main', sha }
+}
+
+const sameMain = (a: MainAnchor, b: MainAnchor): boolean =>
+  a.kind === 'main' ? b.kind === 'main' && a.sha === b.sha : b.kind === 'unresolved'
+
+function parseVerdict(v: unknown): PreEnqueueVerdict {
+  const o = (v ?? {}) as {
+    kind?: unknown
+    reason?: unknown
+    failedFiles?: unknown
+    diagnostic?: unknown
+  }
+  if (o.kind === 'passed') return { kind: 'passed' }
+  const files = o.failedFiles
+  const isFiles = Array.isArray(files) && files.every(f => typeof f === 'string')
+  if (o.kind === 'failed' && typeof o.reason === 'string' && isFiles)
+    return { kind: 'failed', reason: o.reason, failedFiles: files as string[] }
+  if (o.kind === 'inconclusive' && typeof o.diagnostic === 'string')
+    return { kind: 'inconclusive', diagnostic: o.diagnostic }
+  throw new Error(`malformed verdict ${JSON.stringify(v)}`)
+}
+
+function parseMain(v: unknown): MainAnchor {
+  const o = (v ?? {}) as { kind?: unknown; sha?: unknown }
+  if (o.kind === 'unresolved') return { kind: 'unresolved' }
+  if (o.kind === 'main' && typeof o.sha === 'string' && SHA_RE.test(o.sha))
+    return { kind: 'main', sha: o.sha }
+  throw new Error(`malformed main ${JSON.stringify(v)}`)
+}
+
+function readRow(queueDir: string, branch: string, sha: string): LedgerRead {
+  const file = rowPath(queueDir, branch, sha)
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' }
+    return { kind: 'read-error', file, error: (err as Error).message }
+  }
+  try {
+    const o = JSON.parse(text) as { at?: unknown; branch?: unknown; sha?: unknown }
+    if (o.branch !== branch || o.sha !== sha) throw new Error('row names another branch / head')
+    const row = o as { main?: unknown; verdict?: unknown }
+    return {
+      kind: 'row',
+      row: {
+        at: String(o.at),
+        branch,
+        sha,
+        main: parseMain(row.main),
+        verdict: parseVerdict(row.verdict),
+      },
+    }
+  } catch (err) {
+    return { kind: 'torn', file, error: (err as Error).message }
+  }
+}
+
+const readErrorText = (
+  head: { readonly branch: string; readonly sha: string },
+  bad: { readonly file: string; readonly error: string },
+) =>
+  `branch=${head.branch} sha=${head.sha.slice(0, 12)} file=${bad.file} error=${JSON.stringify(bad.error)}`
+
+/** Atomic replace of a key's row (write a sibling, rename over): a reader never sees a torn row from this writer. */
+function writeRow(queueDir: string, row: LedgerRow): void {
+  const file = rowPath(queueDir, row.branch, row.sha)
+  mkdirSync(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, `${JSON.stringify(row)}\n`)
+  renameSync(tmp, file)
+}
+
+/**
+ * Ledger `verdict` on `branch` @ `sha` against the current train main. An inconclusive re-check never clears a FAIL
+ * computed against the SAME main (the FAIL stands); any other verdict replaces the key's row.
+ */
+function ledgerVerdict(
+  queueDir: string,
+  head: { readonly branch: string; readonly sha: string | null },
+  verdict: PreEnqueueVerdict,
+  now: () => Date,
+): void {
+  const { branch, sha } = head
+  if (sha === null || !SHA_RE.test(sha))
+    throw new Error(`pre-enqueue verdict: ${branch} needs a 40-hex sha, got ${sha}`)
+  const main = trainMainAnchor(queueDir)
+  if (verdict.kind === 'inconclusive') {
+    const cur = readRow(queueDir, branch, sha)
+    if (cur.kind === 'read-error') {
+      // The standing row is unknown (it may be a FAIL): an inconclusive check never overwrites it blind.
+      const at = readErrorText({ branch, sha }, cur)
+      process.stderr.write(
+        `merge-train-queue: PRE_ENQUEUE_VERDICT_NOT_LEDGERED ${at} (row left untouched)\n`,
+      )
+      return
+    }
+    if (cur.kind === 'row' && cur.row.verdict.kind === 'failed' && sameMain(cur.row.main, main))
+      return
+  }
+  writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict })
+}
+
+/** Ledger `result`'s final verdict on `branch` @ `sha` in the queue dir (a plain skip records nothing). */
+export function recordPreEnqueueVerdict(
+  queueDir: string,
+  /** `sha`: the checked head; an unresolved head (null) throws: a verdict is never ledgered on a guessed head. */
+  row: { readonly branch: string; readonly sha: string | null; readonly result: PreEnqueueResult },
+  now: () => Date = () => new Date(),
+): void {
+  const verdict = preEnqueueVerdictOf(row.result)
+  if (verdict !== null) ledgerVerdict(queueDir, row, verdict, now)
+}
+
+/** `recordFlakeRecoveredPass`'s outcome: the pass was ledgered, or the head keeps its row (`why`). */
+export type FlakePassLedger =
+  | { readonly kind: 'ledgered' }
+  | { readonly kind: 'not-ledgered'; readonly why: string }
+
+/**
+ * A first-try FAIL whose $0 isolated flake retry RECOVERED (kovo-dispatch-auto-merge.mts) is a pass: its final
+ * outcome replaces the first-try FAIL row, so the train admits the head job-done enqueues (`mergePending`). Only a
+ * row the FULL check ledgered on completion qualifies: a `fast-test` FAIL against the current train main whose
+ * failing files are exactly the `recovered` files. Anything else (no row: the full check crashed or never ran; a
+ * row naming other failures; an unreadable row) leaves the ledger untouched: the head never gains a pass it was
+ * not checked to.
+ */
+export function recordFlakeRecoveredPass(
+  queueDir: string,
+  head: { readonly branch: string; readonly sha: string },
+  recovered: { readonly files: readonly string[] },
+  now: () => Date = () => new Date(),
+): FlakePassLedger {
+  const cur = readRow(queueDir, head.branch, head.sha)
+  const notLedgered = (why: string): FlakePassLedger => ({ kind: 'not-ledgered', why })
+  switch (cur.kind) {
+    case 'absent':
+      return notLedgered('no-full-check-verdict')
+    case 'torn':
+    case 'read-error':
+      return notLedgered(`verdict-row-${cur.kind} error=${JSON.stringify(cur.error)}`)
+    case 'row':
+      break
+    default:
+      return assertNever(cur)
+  }
+  const { verdict, main } = cur.row
+  if (verdict.kind !== 'failed') return notLedgered(`full-check-verdict=${verdict.kind}`)
+  if (verdict.reason !== 'fast-test') return notLedgered(`full-check-reason=${verdict.reason}`)
+  if (!sameMain(main, trainMainAnchor(queueDir))) return notLedgered('full-check-on-another-main')
+  const want = [...recovered.files].sort()
+  const got = [...verdict.failedFiles].sort()
+  if (want.length !== got.length || want.some((f, i) => f !== got[i]))
+    return notLedgered(`full-check-failed-files=${got.join(',') || '-'}`)
+  ledgerVerdict(queueDir, head, { kind: 'passed' }, now)
+  return { kind: 'ledgered' }
+}
+
+/**
+ * A torn / malformed row is logged once: it is replaced by an `inconclusive` row naming the error (the key re-checks
+ * and gates solo; never a pass) and ledgered on the `--status` dispatch-rejection ledger. Other keys are unaffected.
+ */
+function settleUnreadable(
+  queueDir: string,
+  head: { readonly branch: string; readonly sha: string },
+  bad: { readonly file: string; readonly error: string },
+): PreEnqueueFact {
+  const diagnostic = `verdict row unreadable: ${bad.error}`
+  const line = `${UNREADABLE_LINE} branch=${head.branch} sha=${head.sha.slice(0, 12)} file=${bad.file} error=${JSON.stringify(bad.error)} (the head re-checks)`
+  process.stderr.write(`merge-train-queue: ${line}\n`)
+  const ts = new Date().toISOString()
+  const ledgerErr = appendDispatchRejection(queueDir, {
+    ts,
+    kind: UNREADABLE_LINE,
+    ...head,
+    file: bad.file,
+    error: bad.error,
+  })
+  if (ledgerErr)
+    process.stderr.write(`merge-train-queue: ${UNREADABLE_LINE} ledger_write_failed=${ledgerErr}\n`)
+  writeRow(queueDir, {
+    at: ts,
+    ...head,
+    main: { kind: 'unresolved' },
+    verdict: { kind: 'inconclusive', diagnostic },
+  })
+  return { kind: 'unverified', diagnostic }
+}
+
+/**
+ * Admission of `branch` @ `sha` from the ledger in `queueDir` (one O(1) row read): refused while its standing verdict
+ * is a FAIL computed against the CURRENT train main; a FAIL against an older main is re-armed (`unchecked`: the head
+ * re-checks); else admitted with the fact of its latest check. A torn row never blocks: the key re-checks. A row that
+ * could not be read is no fact: the ledger is left untouched and the head is refused until a re-enqueue reads it.
+ */
+export function preEnqueueStanding(
+  queueDir: string,
+  branch: string,
+  sha: string,
+): PreEnqueueStanding {
+  const read = readRow(queueDir, branch, sha)
+  switch (read.kind) {
+    case 'absent':
+      return { kind: 'admitted', fact: { kind: 'unchecked' } }
+    case 'torn':
+      return { kind: 'admitted', fact: settleUnreadable(queueDir, { branch, sha }, read) }
+    case 'read-error':
+      return {
+        kind: 'refused',
+        line:
+          `${READ_ERROR_REFUSAL} ${readErrorText({ branch, sha }, read)} ` +
+          '(verdict row could not be read; ledger untouched, re-enqueue re-checks)',
+      }
+    case 'row':
+      break
+    default:
+      return assertNever(read)
+  }
+  const { row } = read
+  if (row.verdict.kind !== 'failed') return { kind: 'admitted', fact: factOf(row.verdict) }
+  const main = trainMainAnchor(queueDir)
+  const at = `branch=${branch} sha=${sha.slice(0, 12)} reason=${row.verdict.reason} at=${row.at}`
+  if (sameMain(row.main, main))
+    return {
+      kind: 'refused',
+      line:
+        `ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL ${at} main=${anchorText(main)} ` +
+        '(the head failed its pre-enqueue check against this main; push a fix, or main moving re-arms it)',
+    }
+  process.stderr.write(
+    `merge-train-queue: PRE_ENQUEUE_FAIL_REARMED ${at} failed_main=${anchorText(row.main)} main=${anchorText(main)}\n`,
+  )
+  return { kind: 'admitted', fact: { kind: 'unchecked' } }
+}
+
+const anchorText = (m: MainAnchor) => (m.kind === 'main' ? m.sha.slice(0, 12) : 'unresolved')
+
+function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
+  switch (latest.kind) {
+    case 'passed':
+      return { kind: 'verified' }
+    case 'inconclusive':
+      return { kind: 'unverified', diagnostic: latest.diagnostic }
+    case 'failed': // a failed head is refused before any fact is read
+      throw new Error('pre-enqueue fact: a failed head has no admission fact')
+    default:
+      return assertNever(latest)
+  }
+}
+
+/** Does this queue entry carry the `unverified` fact (its head's latest pre-enqueue check reached no verdict)? */
+export function isUnverifiedTicket(entry: { readonly preEnqueue?: unknown }): boolean {
+  const fact = entry.preEnqueue as { kind?: unknown } | null | undefined
+  return fact?.kind === 'unverified'
+}

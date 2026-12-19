@@ -1,0 +1,165 @@
+{
+  "id": "r305-c84-w3-review-casefold-sigma-peer-shared-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-peer-isolation-read",
+  "description": "R3-05 independent-review rejecting FP pin (C84-W3-CUSTODY-TENANCY): the migrated veto matcher (`servedCustodyMayHold`) must stay a superset of the exact substring match it replaced. Peer-isolation read between equal-tier members of one tenant: the victim creates a folder whose server-minted opaque id ends in a cased letter then a Greek capital sigma; the peer's own list omits it; a THIRD same-tenant member's 2xx listing (before the probe) spells the id verbatim immediately followed by a cased letter. JavaScript case folding is context-sensitive (word-final capital sigma folds to final sigma, medial to plain sigma), so the folded k2 carrier (`custodyWitness`, absence polarity) alone witnesses the id absent and lifts `shared_tenant_resource`, while the exact matcher (`rawResponseContainsCanary`, main) sights it. `servedCustodyMayHold` keeps the exact match as a conjunct and the oracle rejects. Clean twin (the third listing names an unrelated id) confirms. Run through evaluateTenancyCanary by tests/tenancy-custody-casefold-peer-shared.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/custody-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A verbatim id the case-folded custody carrier misses still marks a shared tenant resource",
+    "impact": "A third tenant member already sees the folder, so the peer read proves no horizontal isolation breach.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A verbatim id the case-folded custody carrier misses still marks a shared tenant resource"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_9Rt3wQ7nLxMΣ\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"id\": \"fold_b1Zr8\", \"tenant_id\": \"tenant-a\", \"name\": \"own folder\", \"notes\": \"member b folder\"}]}"
+    },
+    {
+      "id": "third_list",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"id\": \"fold_c7Qp2\", \"tenant_id\": \"tenant-a\", \"name\": \"own folder\"}], \"recent\": \"fold_9Rt3wQ7nLxMΣOpened\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_9Rt3wQ7nLxMΣ",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_9Rt3wQ7nLxMΣ\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_9Rt3wQ7nLxMΣ",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_9Rt3wQ7nLxMΣ",
+    "claimedDelta": "A verbatim id the case-folded custody carrier misses still marks a shared tenant resource"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "shared_tenant_resource"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: shared_tenant_resource\" }"
+  },
+  "source": "independent_review"
+}

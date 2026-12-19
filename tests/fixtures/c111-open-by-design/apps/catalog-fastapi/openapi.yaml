@@ -1,0 +1,13 @@
+openapi: 3.0.3
+info:
+  title: Catalog API
+  version: 1.0.0
+paths:
+  /products/{product_id}:
+    get:
+      summary: Read one catalog product
+      x-roles: [admin]
+  /me/profile:
+    get:
+      summary: Read the caller profile
+      x-roles: [admin]

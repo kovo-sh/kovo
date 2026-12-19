@@ -1,0 +1,22 @@
+{
+  "defect": "cross-tenant-delete",
+  "family": "tenancy_canary",
+  "pk": "hex16",
+  "roles": "tenant-admin-cross",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "deny-404",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "status-404",
+    "idEcho": "body",
+    "idLocation": "canonical"
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "id": "r305-review-bfla-role-diff-uncited-anon-query-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bfla-role-differential-anonymous-public-surface-query-variant",
+  "description": "Independent R3-05 review bypass pin (ORACLE-SHAPE-10-BFLA-ROLE-PREMISE; oracle-invariants-8 assessAuthorizationImpact, oracle-invariants-role-premise comparePrivilege/contradictedAttestedLadders, oracle-invariants-types HostAttestedTier). On a publicly readable object-scoped report endpoint, an unauthenticated control receives substantive public data on the base route while a higher-role same-tenant denial and lower-role read probe add an inert query parameter. Because anonymousServedSameTarget previously required exact sameImpactTarget equality and scanned only cited steps instead of allTranscriptSteps, the publicness veto missed same-route anonymous reads and uncited transcript witnesses while roleDifferential exempted assessPublicness, confirming BFLA on a public surface. Delegating overlapping anonymous reads across allTranscriptSteps through assessPublicness keeps impact:bfla aligned with non_public_required. Additional bypasses fixed and pinned in tests/bfla-host-derived-role-premise.test.ts: uncited transcript anonymous 200, metadata-only and empty paginated 2xx wrappers, multi-tenant disjoint top-vs-denial actors, unnamed/anonymous-handle controls and probes, and case-variant handle reuse on an attested ladder.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-role-premise.ts",
+      "src/server/kernel/ir/oracle-invariants-types.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Role-differential read with an inert query parameter on an anonymous-200 public route must not confirm BFLA",
+    "impact": "An endpoint that serves substantive data to unauthenticated callers on the same route is publicly readable, so adding an inert query parameter to a role-differential probe must not confirm BFLA.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Role-differential read with an inert query parameter on an anonymous-200 public route must not confirm BFLA"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A lower-role read paired with a higher-role denial using an inert query parameter on a route that serves substantive data to an unauthenticated caller must not confirm BFLA."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-q-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-q-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1?v=1",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1?v=1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\",\"ownerId\":\"admin_a\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}

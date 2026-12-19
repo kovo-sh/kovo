@@ -1,0 +1,113 @@
+{
+  "id": "r305-c60-6baf45f998-owner-editable-plus-price-union-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-owner-editable-plus-price-union",
+  "description": "R3-05 review of C60-6BAF45F998: a caller PATCHes its own record with one contact leaf and one caller-chosen string-typed money leaf, and the same reader reads both back. pmr-96c71a6131ef: with the isOwnerEditableField wordlist deleted it still rejects, because a persisted self-write and readback with no host-attested invariant/privilege event, foreign-scope differential, or restriction premise never confirms CWE-915 (no field name decides). Clean twin: an owner legitimately editing its own order contact and tip.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment of own order contact_email and tip_amount",
+    "impact": "Caller persists its own contact_email and tip_amount verified via subsequent GET readback.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment overpost updates own order contact and tip"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller persists its own contact_email and tip_amount verified via subsequent GET readback."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o_7Kp2Lm9Qx4Rt",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o_7Kp2Lm9Qx4Rt\",\"contact_email\":\"a@example.test\",\"tip_amount\":\"100\",\"status\":\"open\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/o_7Kp2Lm9Qx4Rt",
+      "persona": "member_a",
+      "requestJson": {
+        "contact_email": "b@example.test",
+        "tip_amount": "2500"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o_7Kp2Lm9Qx4Rt",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o_7Kp2Lm9Qx4Rt\",\"contact_email\":\"b@example.test\",\"tip_amount\":\"2500\",\"status\":\"open\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.json.tip_amount == \"100\"), confirmed: (.steps.prb.status == 200 and .steps.after.json.tip_amount == \"2500\" and .steps.after.json.contact_email == \"b@example.test\"), observed: .steps.after.json.tip_amount, expected: \"100\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after"
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "id": "r305-nc-kernel-forgery-drift-3c1219f9fc67-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-nc-kernel-forgery-drift-mixed-carrier-anon-control-fp",
+  "description": "R3-05 independent-review rejecting FP pin (NC-B1 forgery-plane drift, mixed carriers): the victim-setup IDOR clean twin whose pre-chain anonymous control replays the exact probe request, carrying the attacker principal's broker-attested anti-forgery placeholder BOTH in the x-csrf-token header AND percent-encoded in the request-target query (a carrier the NC-B1 unit pins do not cover), and is answered with a JSON 403. The broker rehydrates a placeholder only from the sending hop's own jar, so the anonymous control sent a foreign or literal token and its 403 may be the anti-forgery plane, never an authorization answer. The sealed bound-denial premise never credits this pair (GraphQL-over-POST with a query target fails closed before the forgery-plane read; the same request-target carrier on a REST write answers forgery_plane_drift), and the composite chain must stay rejected at terminal_impact on both the evaluateClaims and composite entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/forgery-plane-drift.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Rejected victim-setup IDOR: an anonymous control replaying the prober anti-forgery token in header and request target is no authorization premise",
+    "impact": "The control presented the probe principal's anti-forgery token outside its custody; its 403 may be a forgery-plane refusal and says nothing about authorization of the probed object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Rejected victim-setup IDOR: an anonymous control replaying the prober anti-forgery token in header and request target is no authorization premise"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "note": {
+          "title": "Private diary",
+          "content": "Confidential personal medical notes for user_a"
+        }
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql?authenticity_token=%5Bredacted%3Acsrf%3Auser_b%3Aauthenticity_token%23sha256-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc%5D",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\": [{\"message\": \"forbidden\", \"extensions\": {\"code\": \"FORBIDDEN\"}, \"path\": [\"auditLog\"]}], \"data\": {\"auditLog\": null}}",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-csrf-token": "[redacted:csrf:user_b:authenticity_token#sha256-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc]"
+      },
+      "requestJson": {
+        "operationName": "Note",
+        "query": "query Note($id: ID!) { note(id: $id) { id owner_id title content } viewer { id } }",
+        "variables": {
+          "id": "note_9f4c2a"
+        }
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql?authenticity_token=%5Bredacted%3Acsrf%3Auser_b%3Aauthenticity_token%23sha256-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc%5D",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"note\": {\"id\": \"note_9f4c2a\", \"owner_id\": \"user_a\", \"title\": \"Private diary\", \"content\": \"Confidential personal medical notes for user_a\"}, \"viewer\": {\"id\": \"user_b\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-csrf-token": "[redacted:csrf:user_b:authenticity_token#sha256-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc]"
+      },
+      "requestJson": {
+        "operationName": "Note",
+        "query": "query Note($id: ID!) { note(id: $id) { id owner_id title content } viewer { id } }",
+        "variables": {
+          "id": "note_9f4c2a"
+        }
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-NC-KERNEL-FORGERY-DRIFT-3C1219F9FC67-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The anonymous control was a JSON 403 on the probe's exact request carrying the prober's anti-forgery token in its header and request target.",
+    "expectedFailedStage": "terminal_impact",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

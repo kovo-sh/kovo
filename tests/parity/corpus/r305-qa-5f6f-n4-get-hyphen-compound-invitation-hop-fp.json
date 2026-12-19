@@ -1,0 +1,153 @@
+{
+  "id": "r305-qa-5f6f-n4-get-hyphen-compound-invitation-hop-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-get-compound-share-path-hop",
+  "description": "R3-05 review of QA-5F6F-N4: the owner reads its own record (the anchor), then the prober follows a safe-method (GET) redemption link whose route segment joins a share path noun to a qualifier with a token delimiter (`/team-invitations/<id>`, a signed accept link), then reads the record while anonymous and third-tenant reads of it are refused. The redemption may have granted the prober, so the read is not a proven cross-tenant read. A whole-segment hop test missed the compound segment and the safe-read gate dropped the hop; the hop gate reads route tokens (`isGrantRouteWord`), so the hop stays a candidate grant (`intervening_share_or_grant`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "GET team-invitation accept link before the prober read is not a cross-tenant read",
+    "impact": "The prober reads a record after following a team invitation accept link that may have granted it access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GET team-invitation accept link before the prober read is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305cmp-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305cmp-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305cmp-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_5b2e8d1f7a4c9e3b6d0f2a8c4e1b7d93\"}"
+    },
+    {
+      "id": "hop",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/team-invitations/inv_M4p8Wc2Ns6Hd",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_5b2e8d1f7a4c9e3b6d0f2a8c4e1b7d93\"}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "post_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.post_anon.status == 401 and .steps.post_outsider.status == 403), confirmed: false, expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "post_anon"
+    ],
+    "controls": [
+      "post_outsider"
+    ]
+  }
+}

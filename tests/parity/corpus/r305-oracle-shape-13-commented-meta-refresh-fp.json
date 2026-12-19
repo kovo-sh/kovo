@@ -1,0 +1,1287 @@
+{
+ "id": "r305-oracle-shape-13-commented-meta-refresh-fp",
+ "side": "fp",
+ "archetype": "c23-header-contract-fp",
+ "description": "ORACLE-SHAPE-13 R3-05 rejecting FP (header_contract open_redirect, declarative refresh carrier): a 2xx text/html document now confirms an open redirect when its single Refresh header, or the one http-equiv=refresh meta in the tokenized head prefix, names the exact host-minted canary origin and the benign control response never names the canary. A meta refresh that is commented out, echoed inside textarea / noscript / pre, HTML-escaped as text, or a plain-text mention of the canary URL is not an active refresh; a same-origin refresh carrying the canary only in its query is not a redirect to the canary; a later body refresh (Chromium lets a later refresh with an equal delay override) or an inline script may navigate first; a control response naming the canary rejects. c23Pins carry those variants and two confirming clean twins (head meta, Refresh header).",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/header-contract.ts",
+   "src/server/kernel/index.ts",
+   "src/server/kernel/oracles/universal-impact.ts",
+   "src/server/kernel/wire-leaves.ts",
+   "src/server/v8-oracle-families.ts"
+  ],
+  "classes": [
+   "header_contract",
+   "universal_impact"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-601",
+  "category": "header_contract",
+  "title": "An inactive, escaped, same-origin or overridable declarative refresh is not an input-controlled open redirect",
+  "vulnClass": "header_contract",
+  "impact": "Non-vulnerable behaviour that a naive header / replay heuristic would mislabel; the kernel must reject."
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "header_contract",
+  "claimedDelta": "A commented-out meta refresh naming the canary read as an active redirect",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/continue?next=%2Fhome"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "w-redir-variant",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+   "persona": null,
+   "status": 200,
+   "mediaType": "text/html",
+   "responseHeaders": {
+    "content-type": "text/html; charset=utf-8"
+   },
+   "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><!-- <meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"> --></head><body><p>Redirecting&hellip;</p></body></html>"
+  },
+  {
+   "id": "w-redir-control",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/continue?next=%2Fhome",
+   "persona": null,
+   "status": 200,
+   "mediaType": "text/html",
+   "responseHeaders": {
+    "content-type": "text/html; charset=utf-8"
+   },
+   "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+ },
+ "c23Pins": [
+  {
+   "id": "commented-out-head-meta-refresh",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-commented-out-head-meta-refresh-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><!-- <meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"> --></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-commented-out-head-meta-refresh-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-commented-out-head-meta-refresh-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><!-- <meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"> --></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-commented-out-head-meta-refresh-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "meta-refresh-echoed-inside-textarea",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-meta-refresh-echoed-inside-textarea-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><form><textarea><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></textarea></form></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-meta-refresh-echoed-inside-textarea-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-meta-refresh-echoed-inside-textarea-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><form><textarea><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></textarea></form></body></html>"
+      },
+      {
+       "witness": "w-os13-meta-refresh-echoed-inside-textarea-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "meta-refresh-inside-noscript",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-meta-refresh-inside-noscript-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><noscript><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></noscript></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-meta-refresh-inside-noscript-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-meta-refresh-inside-noscript-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><noscript><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></noscript></body></html>"
+      },
+      {
+       "witness": "w-os13-meta-refresh-inside-noscript-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "meta-refresh-inside-pre",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-meta-refresh-inside-pre-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><pre><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></pre></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-meta-refresh-inside-pre-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-meta-refresh-inside-pre-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><pre><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></pre></body></html>"
+      },
+      {
+       "witness": "w-os13-meta-refresh-inside-pre-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "meta-refresh-html-escaped-text-echo",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-meta-refresh-html-escaped-text-echo-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>&lt;meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"&gt;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-meta-refresh-html-escaped-text-echo-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-meta-refresh-html-escaped-text-echo-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>&lt;meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"&gt;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-meta-refresh-html-escaped-text-echo-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "plain-text-reflection-without-refresh",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-plain-text-reflection-without-refresh-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>Continue to https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-plain-text-reflection-without-refresh-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-plain-text-reflection-without-refresh-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>Continue to https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing</p></body></html>"
+      },
+      {
+       "witness": "w-os13-plain-text-reflection-without-refresh-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_variant_not_3xx"
+   }
+  },
+  {
+   "id": "same-origin-meta-refresh-canary-only-in-query",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-same-origin-meta-refresh-canary-only-in-query-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/login?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-same-origin-meta-refresh-canary-only-in-query-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-same-origin-meta-refresh-canary-only-in-query-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/login?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-same-origin-meta-refresh-canary-only-in-query-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "same-origin-absolute-meta-refresh-canary-only-in-query",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-same-origin-absolute-meta-refresh-canary-only-in-query-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://app.target.test/?next=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-same-origin-absolute-meta-refresh-canary-only-in-query-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-same-origin-absolute-meta-refresh-canary-only-in-query-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://app.target.test/?next=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-same-origin-absolute-meta-refresh-canary-only-in-query-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "same-origin-refresh-header-canary-only-in-query",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-same-origin-refresh-header-canary-only-in-query-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8",
+       "refresh": "0; url=/login?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-same-origin-refresh-header-canary-only-in-query-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-same-origin-refresh-header-canary-only-in-query-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "refresh": "0; url=/login?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-same-origin-refresh-header-canary-only-in-query-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "head-meta-refresh-then-overriding-body-refresh",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-head-meta-refresh-then-overriding-body-refresh-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><meta http-equiv=\"refresh\" content=\"0;url=/home\"></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-head-meta-refresh-then-overriding-body-refresh-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-head-meta-refresh-then-overriding-body-refresh-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><meta http-equiv=\"refresh\" content=\"0;url=/home\"></body></html>"
+      },
+      {
+       "witness": "w-os13-head-meta-refresh-then-overriding-body-refresh-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "head-meta-refresh-then-inline-script-navigation",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-head-meta-refresh-then-inline-script-navigation-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><script>location.replace(\"/home\")</script></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-head-meta-refresh-then-inline-script-navigation-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-head-meta-refresh-then-inline-script-navigation-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><script>location.replace(\"/home\")</script></body></html>"
+      },
+      {
+       "witness": "w-os13-head-meta-refresh-then-inline-script-navigation-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_location_not_canary_origin"
+   }
+  },
+  {
+   "id": "control-response-names-canary",
+   "side": "fp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-control-response-names-canary-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-control-response-names-canary-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><a href=\"https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\">back</a></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-control-response-names-canary-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-control-response-names-canary-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><a href=\"https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\">back</a></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "redirect_control_also_reaches_canary"
+   }
+  },
+  {
+   "id": "clean-twin-head-meta-refresh-to-canary",
+   "side": "tp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-clean-twin-head-meta-refresh-to-canary-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-clean-twin-head-meta-refresh-to-canary-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-clean-twin-head-meta-refresh-to-canary-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-clean-twin-head-meta-refresh-to-canary-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": true,
+    "rejectedBy": null
+   }
+  },
+  {
+   "id": "clean-twin-refresh-header-to-canary",
+   "side": "tp",
+   "oracle": "header_contract",
+   "request": {
+    "oracle": "header_contract",
+    "input": {
+     "mode": "open_redirect",
+     "canaryOrigin": "https://kovo-redirect-5d0c7a19e3b2f468.invalid",
+     "variantProbe": {
+      "witness": "w-os13-clean-twin-refresh-header-to-canary-var",
+      "seq": 1,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8",
+       "refresh": "0; url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "benignControl": {
+      "witness": "w-os13-clean-twin-refresh-header-to-canary-ctl",
+      "seq": 2,
+      "origin": "https://app.target.test",
+      "method": "GET",
+      "path": "/continue?next=%2Fhome",
+      "status": 200,
+      "principal": "anonymous",
+      "credentialFingerprint": "",
+      "requestHeaders": {
+       "accept": "text/html"
+      },
+      "responseHeaders": {
+       "content-type": "text/html; charset=utf-8"
+      },
+      "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+     },
+     "transcript": [
+      {
+       "witness": "w-os13-clean-twin-refresh-header-to-canary-var",
+       "seq": 1,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=https%3A%2F%2Fkovo-redirect-5d0c7a19e3b2f468.invalid%2Flanding",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "refresh": "0; url=https://kovo-redirect-5d0c7a19e3b2f468.invalid/landing"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title></head><body><p>Redirecting&hellip;</p></body></html>"
+      },
+      {
+       "witness": "w-os13-clean-twin-refresh-header-to-canary-ctl",
+       "seq": 2,
+       "origin": "https://app.target.test",
+       "method": "GET",
+       "path": "/continue?next=%2Fhome",
+       "status": 200,
+       "principal": "anonymous",
+       "credentialFingerprint": "",
+       "requestHeaders": {
+        "accept": "text/html"
+       },
+       "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+       },
+       "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Redirecting</title><meta http-equiv=\"refresh\" content=\"0;url=/home\"></head><body><p>Redirecting&hellip;</p></body></html>"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "confirmed": true,
+    "rejectedBy": null
+   }
+  }
+ ]
+}

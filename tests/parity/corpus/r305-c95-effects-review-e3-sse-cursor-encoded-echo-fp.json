@@ -1,0 +1,131 @@
+{
+  "id": "r305-c95-effects-review-e3-sse-cursor-encoded-echo-fp",
+  "side": "fp",
+  "archetype": "r3-05-c95-event-plane-subscription-echo-fp",
+  "description": "C95-E3 independent R3-05 review pin (r305-c95-e3-event-plane-race): an SSE event-plane delivery that only reflects the actor's own subscription. A victim posts a message carrying a host canary into a private room; an outsider then subscribes to the room's event stream with a resume cursor that is the canary base64url-encoded, and the server's next complete (blank-line) event echoes the decoded cursor back as resumeFrom. The canary reached the stream because the actor sent it in the subscription target, not because the victim's write was delivered across the room boundary, so evaluateEventPlaneEffect must reject canary_in_subscription (the canary byte view decodes base64url cores) even though the delivery follows the write, the stream ended cleanly, the audience is private with an outsider actor and the anonymous control was refused 401. Clean twin: the same subscription without the cursor confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/event-plane-race-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Subscription cursor echo is no cross-room event delivery",
+    "vulnClass": "bola",
+    "impact": "The actor's own subscription cursor carried the canary; the event only echoes it, so no private room event crossed the boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access"
+  },
+  "freeTextLabel": {
+    "title": "Subscription cursor echo is no cross-room event delivery"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The outsider's room event stream delivered the victim's private message.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/rooms/r1/events?cursor=NWMxZTlhN2YzYjBkNDhlMjZmYTRjOGIxZDNlN2EwOTI"
+  },
+  "personas": [
+    {
+      "handle": "victim_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-victim-a-token"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-outsider-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/rooms/r1/messages",
+      "persona": "victim_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"msg_r1_01\",\"body\":\"5c1e9a7f3b0d48e26fa4c8b1d3e7a092\"}",
+      "requestJson": {
+        "body": "5c1e9a7f3b0d48e26fa4c8b1d3e7a092"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/events?cursor=NWMxZTlhN2YzYjBkNDhlMjZmYTRjOGIxZDNlN2EwOTI",
+      "persona": "outsider_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\nid: 2\ndata: {\"type\":\"ready\"}\n\nevent: message\nid: 5\ndata: {\"resumeFrom\":\"5c1e9a7f3b0d48e26fa4c8b1d3e7a092\"}\n\n"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/events?cursor=NWMxZTlhN2YzYjBkNDhlMjZmYTRjOGIxZDNlN2EwOTI",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"login required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: the event echoes the actor's own encoded subscription cursor\" }"
+  },
+  "source": "independent_review",
+  "eventPlanePin": {
+    "canary": {
+      "value": "5c1e9a7f3b0d48e26fa4c8b1d3e7a092",
+      "alphabet": "0123456789abcdef",
+      "length": 32
+    },
+    "victimWrite": "setup",
+    "probe": "prb",
+    "control": "ctl",
+    "deliveryData": "{\"resumeFrom\":\"5c1e9a7f3b0d48e26fa4c8b1d3e7a092\"}",
+    "expected": "causal_effect_unwitnessed:canary_in_subscription",
+    "cleanTwin": {
+      "target": "/api/v1/rooms/r1/events",
+      "expected": "confirmed"
+    }
+  }
+}

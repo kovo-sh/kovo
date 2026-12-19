@@ -1,0 +1,133 @@
+{
+  "id": "r305-dj-k1-anon-read-gql-no-data-message-only-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-dj-k1-anon-replay-refusal",
+  "description": "DJ-K1 read arm, GraphQL transport. The credential-free anonymous replay of the probe query is answered 200 with an errors-only result (no data member, a root-level error carrying only message text, no extensions code, no canary). The GraphQL response grammar itself marks the operation as having produced no data, so the exact anonymous replay still witnesses the record is not public without reading the message text; the tenant-B read of the tenant-A canary confirms. A REST 200 message-only envelope stays no refusal (r305-dj-k1-anon-read-soft-200-text-denial-fp).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymous GraphQL read answered 200 with an errors-only no-data result witnesses a cross-tenant read",
+    "impact": "Anonymous GraphQL read answered 200 with an errors-only no-data result witnesses a cross-tenant read",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous GraphQL read answered 200 with an errors-only no-data result witnesses a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestJson": {
+        "secret": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"UNAUTHENTICATED\"}]}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.data.item.tenant_id == \"tenant-a\"), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "prb": 2,
+      "denied": 3
+    }
+  }
+}

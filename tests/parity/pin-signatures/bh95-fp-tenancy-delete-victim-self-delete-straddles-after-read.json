@@ -1,0 +1,4 @@
+{
+  "id": "bh95-fp-tenancy-delete-victim-self-delete-straddles-after-read",
+  "signature": "tenancy_canary/intervening_mutation"
+}

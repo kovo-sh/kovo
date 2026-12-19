@@ -1,0 +1,382 @@
+import {
+  evaluateLeaseEligibility,
+  isPrefixApprovalPattern,
+  matchesApprovedEndpointPattern,
+} from '../../approval-pattern.ts'
+import type { LeaseMatchContext } from '../../approval-pattern.ts'
+import { evaluateScopeRequest, isReadOnlyHttpMethod } from '../../core/scope/policy.ts'
+import type { EnvironmentMode, MethodOverrideDetection } from '../../core/scope/policy.ts'
+import type { ApprovedEndpointPattern } from '../../../domain.ts'
+import type { Tier3ApprovalInput } from './approval-judge.ts'
+import type {
+  ApprovalLeaseAuthorizer,
+  ApprovalRequestFacts,
+  Tier3ApprovalEvaluation,
+} from './approval-judge-types.ts'
+import {
+  detectNonOverridableEscalationReason,
+  detectRouteStructuralEscalationReason,
+  isGraphqlReadOnlyQuery,
+} from './approval-judge-request-shape.ts'
+import { filterPatternsForScopeRevision } from './approval-judge-state-change.ts'
+import {
+  isLocalLabAutoApprovalOrigin,
+  stripBracketsAndZone,
+  toValidatedIpLiteral,
+  type ValidatedIpLiteral,
+} from '../../core/ports/floor-and-load.ts'
+
+export { isLocalLabAutoApprovalOrigin }
+
+/**
+ * Local-lab redirect containment (never Tier-3 auto-approval, which stays {@link isLocalLabAutoApprovalOrigin}): a
+ * redirect hop may stay on the isolated lab network, i.e. an auto-approval lab origin, a special-use lab name
+ * (RFC 6761 `*.localhost`, RFC 6762 mDNS `*.local`, Docker Desktop's exact `host.docker.internal`), or an IPv6 ULA
+ * `fd00::/8` literal (never the AWS IPv6 IMDS `fd00:ec2::254`). Metadata names/addresses, link-local, and every
+ * public FQDN or address stay refused.
+ */
+export function isLocalLabRedirectTargetOrigin(origin: string): boolean {
+  if (isLocalLabAutoApprovalOrigin(origin)) return true
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  if (url.username || url.password) return false
+  const host = stripBracketsAndZone(url.hostname.toLowerCase())
+  const ip = toValidatedIpLiteral(host)
+  if (ip) return isLabUlaRedirectAddress(ip)
+  if (host.includes(':')) return false
+  const labLabel = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:localhost|local)$/
+  return host === 'host.docker.internal' || labLabel.test(host)
+}
+
+/** IPv6 ULA `fd00::/8` stays on the lab network, except cloud metadata (AWS IPv6 IMDS `fd00:ec2::254`). */
+function isLabUlaRedirectAddress(ip: ValidatedIpLiteral): boolean {
+  return ip.kind === 'ipv6' && ip.bytes[0] === 0xfd && !ip.isMetadata
+}
+
+/**
+ * Stage 0 of `evaluateTier3Approval`: the v6 environment contract decides every non-ephemeral run.
+ * Returns `null` when the run is ephemeral (legacy approval flow continues).
+ */
+export function evaluateEnvironmentContractStage(
+  input: Tier3ApprovalInput,
+  method: string,
+  pathAndQuery: string,
+  override: MethodOverrideDetection,
+): Tier3ApprovalEvaluation | null {
+  // 0. v6 environment contract — the primary safety decision for non-ephemeral runs.
+  //    No keyword scan, no LLM, and no blocking human popup: the environment either permits the
+  //    request shape or refuses it. Operator opt-in patterns are handled by durable leases at the
+  //    broker boundary, not by re-opening a per-request popup here.
+  if (input.mode && input.mode !== 'ephemeral_lab') {
+    const decision = evaluateScopeRequest(
+      {
+        mode: input.mode,
+        targetOrigins: [input.origin],
+        routeDenylist: input.routeDenylist ?? [],
+        ...(input.confirmedGraphqlEndpoints !== undefined
+          ? { confirmedGraphqlEndpoints: input.confirmedGraphqlEndpoints }
+          : {}),
+        tenantTag: input.tenantTag ?? null,
+      },
+      {
+        origin: input.origin,
+        method,
+        pathAndQuery,
+        body: input.bodyPreview ?? null,
+        ...(input.headers !== undefined ? { headers: input.headers } : {}),
+        hook: input.hook ?? null,
+      },
+    )
+    if (decision.allowed) {
+      if (override.hasOverride && input.policy !== 'yolo') {
+        return {
+          decision: 'escalate_human',
+          decidedBy: 'operator',
+          riskLevel: 'high',
+          reason: `HTTP method-override carriers (${override.carriers.join(', ')} -> ${override.effectiveMethod}) always require explicit human approval.`,
+          usedLlm: false,
+          stage: 'hard_escalation',
+        }
+      }
+      const readOnly =
+        !override.hasOverride &&
+        isReadOnlyHttpMethod(override.effectiveMethod, input.bodyPreview ?? null)
+      return {
+        decision: 'approve',
+        decidedBy: 'auto-review:environment',
+        riskLevel: 'low',
+        reason: readOnly
+          ? 'Read-only request permitted by the environment contract.'
+          : decision.reason,
+        usedLlm: false,
+        stage: 'environment_contract',
+      }
+    }
+    return {
+      decision: 'deny',
+      decidedBy: 'auto-review:environment',
+      riskLevel: input.mode === 'prod_readonly' ? 'high' : 'medium',
+      reason: decision.reason,
+      usedLlm: false,
+      stage: 'environment_contract',
+    }
+  }
+  return null
+}
+
+/** Stages 1-3a of `evaluateTier3Approval`: strict, yolo, and authorized local-lab policies. */
+export function evaluatePolicyStage(input: Tier3ApprovalInput): Tier3ApprovalEvaluation | null {
+  // 1. Strict policy: always escalate to human operator
+  if (input.policy === 'strict') {
+    return {
+      decision: 'escalate_human',
+      decidedBy: 'operator',
+      riskLevel: 'medium',
+      reason: 'Strict manual HITL policy enabled.',
+      usedLlm: false,
+      stage: 'strict',
+    }
+  }
+
+  // 2. YOLO policy: auto-approve all in-scope Tier 3 probes (broker invariants still apply)
+  if (input.policy === 'yolo') {
+    return {
+      decision: 'approve',
+      decidedBy: 'auto-yolo',
+      riskLevel: 'low',
+      reason: 'YOLO autonomous mode (all hard broker invariants enforced).',
+      usedLlm: false,
+      stage: 'yolo',
+    }
+  }
+
+  // 3. Auto-Review policy (Default — 2-Stage Hybrid Gate)
+
+  // 3a. Authorized local-lab auto-approval — ONLY for environment === 'local-lab' AND a
+  //     resolved loopback / lab-internal origin. The KOVO_ALLOW_LOCAL_LAB flag alone can
+  //     never relax approvals for public or unspecified environments, and an external hostname
+  //     mislabeled as local-lab falls through to the public hard-escalation rules below.
+  //     Hard broker invariants (destructive denylist, webshell filter, private-IP/metadata SSRF
+  //     guards, RPS/budget caps) stay fully enforced; this gate only replaces the human approval.
+  if (input.environment === 'local-lab' && isLocalLabAutoApprovalOrigin(input.origin)) {
+    return {
+      decision: 'approve',
+      decidedBy: 'auto-review:local-lab',
+      riskLevel: 'medium',
+      reason:
+        'Authorized local-lab auto-approval for loopback/lab-internal origin (broker destructive-payload, webshell, SSRF metadata and RPS invariants still enforced).',
+      usedLlm: false,
+      stage: 'local_lab',
+    }
+  }
+  return null
+}
+
+/**
+ * Single durable operator-lease match (`R3-03` + `R4-H-1`) shared by Judge Stage 1B and the broker
+ * fast path (`authorizeStateChange`). When `approvedPatterns` is supplied, a scope-revision-matched
+ * pattern must match AND pass `evaluateLeaseEligibility` before the live `leaseAuthorizes` check;
+ * otherwise only the live lease check applies. Returns `null` when no lease authorizes the request.
+ */
+export function matchOperatorLease(input: {
+  origin: string
+  pathAndQuery: string
+  personaHandle: string | null
+  facts: ApprovalRequestFacts
+  environmentMode: EnvironmentMode | null | undefined
+  approvedPatterns: readonly ApprovedEndpointPattern[] | undefined
+  scopeRevision: number | undefined
+  leaseAuthorizes: ApprovalLeaseAuthorizer
+}): { pattern: ApprovedEndpointPattern | null } | null {
+  const { facts, origin, pathAndQuery } = input
+  const method = facts.effectiveMethod
+  const matchContext: LeaseMatchContext = {
+    origin,
+    body: facts.bodyPreview ?? null,
+    ...(facts.headers !== undefined ? { headers: facts.headers } : {}),
+    hasMultipart: facts.hasMultipart,
+    multipartKind: facts.multipartKind,
+    isRceProof: facts.isRceProof,
+    isRaceBurst: facts.isRaceBurst,
+    hasCompressedBody: facts.hasCompressedBody,
+    hasMethodOverride: facts.hasMethodOverride,
+    effectiveMethod: method,
+    ...(facts.isStructuralMutation !== undefined
+      ? { isStructuralMutation: facts.isStructuralMutation }
+      : {}),
+    ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
+    hostFloor: facts.hostFloor,
+    ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
+    ...(facts.confirmedGraphqlEndpoints !== undefined
+      ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
+      : {}),
+    allowExplicitRouteStructural: true,
+  }
+  const leaseOk = () =>
+    input.leaseAuthorizes(origin, method, pathAndQuery, input.personaHandle, matchContext)
+  if (input.approvedPatterns === undefined) return leaseOk() ? { pattern: null } : null
+  const pattern = matchesApprovedEndpointPattern(
+    { origin, method, pathAndQuery },
+    filterPatternsForScopeRevision(input.approvedPatterns, input.scopeRevision),
+    matchContext,
+  )
+  if (!pattern) return null
+  const elig = evaluateLeaseEligibility({
+    ...matchContext,
+    scope: isPrefixApprovalPattern(pattern.pathPattern) ? 'prefix' : 'route',
+    method,
+    pathAndQuery,
+    routePattern: pattern.pathPattern,
+  })
+  return elig.eligible && leaseOk() ? { pattern } : null
+}
+
+/**
+ * Stages 1A (non-overridable) and 1B (active bounded operator approval lease) of
+ * `evaluateTier3Approval`, evaluated over the canonical host-assembled request facts.
+ */
+export function evaluateOperatorLeaseStage(
+  input: Tier3ApprovalInput,
+  facts: ApprovalRequestFacts,
+  method: string,
+  pathAndQuery: string,
+): Tier3ApprovalEvaluation | null {
+  const effectiveHostFloor = facts.hostFloor
+
+  // Stage 1A (non-overridable) — RCE proof, concurrent race bursts, method-override carriers,
+  // compressed/over-cap bodies, and malformed multipart uploads ALWAYS escalate to a human
+  // operator and can never be bypassed by an operator lease/pattern or Stage 2 normalization.
+  const nonOverridableReason = detectNonOverridableEscalationReason({
+    method,
+    pathAndQuery,
+    bodyPreview: input.bodyPreview,
+    headers: input.headers,
+    hasMultipart: facts.hasMultipart,
+    isRceProof: facts.isRceProof,
+    isRaceBurst: facts.isRaceBurst,
+    hasCompressedBody: facts.hasCompressedBody,
+    hasMethodOverride: facts.hasMethodOverride,
+  })
+  if (nonOverridableReason) {
+    return {
+      decision: 'escalate_human',
+      decidedBy: 'operator',
+      riskLevel: 'high',
+      hostFloor: effectiveHostFloor,
+      reason: nonOverridableReason,
+      usedLlm: false,
+      stage: 'hard_escalation',
+    }
+  }
+
+  // Stage 1B — Active bounded operator approval lease (`R3-03` + `R4-H-1`).
+  // Durable authorization is NEVER granted from an unbounded `approvedPatterns` list alone:
+  // every match MUST validate through `leaseAuthorizes` (checking TTL expiry, `maxUses`,
+  // persona binding, strict `scopeRevision`, and `evaluateLeaseEligibility`).
+  if (
+    !facts.isRceProof &&
+    !facts.isRaceBurst &&
+    !facts.hasMethodOverride &&
+    input.leaseAuthorizes
+  ) {
+    const match = matchOperatorLease({
+      origin: input.origin,
+      pathAndQuery,
+      personaHandle: input.personaHandle ?? null,
+      facts,
+      environmentMode: facts.environmentMode ?? input.mode ?? null,
+      approvedPatterns: input.approvedPatterns,
+      scopeRevision: input.scopeRevision,
+      leaseAuthorizes: input.leaseAuthorizes,
+    })
+    if (match) {
+      return {
+        decision: 'approve',
+        decidedBy: 'auto-review:rule',
+        riskLevel: 'low',
+        hostFloor: effectiveHostFloor,
+        reason: match.pattern
+          ? `Matched run-scoped approved endpoint pattern (${match.pattern.method} ${match.pattern.pathPattern}).`
+          : `Authorized by active bounded operator approval lease (${facts.effectiveMethod} ${pathAndQuery}).`,
+        usedLlm: false,
+        stage: 'approved_pattern',
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Stage 1A (route-level) structural escalation and Stage 1C deterministic benign fast path of
+ * `evaluateTier3Approval` (zero LLM cost).
+ */
+export function evaluateRouteAndFastPathStage(
+  input: Tier3ApprovalInput,
+  facts: ApprovalRequestFacts,
+  method: string,
+  pathAndQuery: string,
+  override: MethodOverrideDetection,
+): Tier3ApprovalEvaluation | null {
+  // Stage 1A (route-level) — Unapproved DELETE and multipart uploads escalate to a human operator
+  // until the operator approves that route (or switches to Autonomous / yolo).
+  const routeEscalationReason = detectRouteStructuralEscalationReason({
+    method,
+    pathAndQuery,
+    bodyPreview: input.bodyPreview,
+    headers: input.headers,
+    hasMultipart: input.hasMultipart,
+  })
+  if (routeEscalationReason) {
+    return {
+      decision: 'escalate_human',
+      decidedBy: 'operator',
+      riskLevel: 'high',
+      reason: routeEscalationReason,
+      usedLlm: false,
+      stage: 'hard_escalation',
+    }
+  }
+
+  // Stage 1C — Monotone deterministic fast path (zero LLM cost). Only safe HTTP methods and
+  // host-verified read-only GraphQL queries auto-approve, and only when the host-computed floor is
+  // `low`; every mutating request (any path/body vocabulary) goes to the Stage 2 Safety Judge.
+  const hostFloor = facts.hostFloor
+  if (override.hasOverride || input.isRaceBurst || hostFloor !== 'low') return null
+  if (isReadOnlyHttpMethod(method, input.bodyPreview ?? null)) {
+    return {
+      decision: 'approve',
+      decidedBy: 'auto-review:rule',
+      riskLevel: 'low',
+      hostFloor,
+      reason: `Auto-approved safe ${method} request (no state change by HTTP method semantics).`,
+      usedLlm: false,
+      stage: 'benign_fast_path',
+    }
+  }
+  if (
+    method === 'POST' &&
+    isGraphqlReadOnlyQuery(pathAndQuery, input.bodyPreview, input.headers, {
+      ...(input.confirmedGraphqlEndpoints !== undefined
+        ? { confirmedEndpoints: input.confirmedGraphqlEndpoints }
+        : {}),
+      origin: input.origin,
+      method,
+    })
+  ) {
+    return {
+      decision: 'approve',
+      decidedBy: 'auto-review:rule',
+      riskLevel: 'low',
+      hostFloor,
+      reason: 'Auto-approved read-only GraphQL query/introspection probe.',
+      usedLlm: false,
+      stage: 'benign_fast_path',
+    }
+  }
+  return null
+}

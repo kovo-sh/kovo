@@ -1,0 +1,139 @@
+{
+  "id": "r305-c84-w2-addr-tenancy-dup-query-prior-json-sighting-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "R3-05 independent review (C84-W2-ADDR-TENANCY-LEAVES) rejecting FP bypass pin for `firstSightRefutesMint` in `tenancy-context-swap.ts`. Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `GET /api/notes?tag=a&tag=b` (a repeated query parameter, so `extractRequestAddressSurface` returns `undecidable`/`duplicate_key`) answered with a `200 application/json` body carrying the record code embedded inside a string leaf (`{\"note\": \"reserved rec_7Wq4Np2\"}`). Because the legacy `sightsResponseValue` JSON path (`jsonSpells`) checks exact scalar equality only, and pre-fix `firstSightRefutesMint` ignored `firstSight`'s `unplaceable`/`unreadable_plane` outcome without scanning the earlier exchange's raw request planes or sealed response body, both checks missed the prior sighting and `evaluateTenancyCanary` confirmed a false positive. With the review fix, `firstSightRefutesMint` still runs the decoded-plane veto scan on raw request planes and the sealed response body when `firstSight` returns `unplaceable`/`unreadable_plane`, so the oracle rejects with `victim_object_binding_missing`. Clean twin (`{\"note\": \"reserved rec_none\"}` on the same repeated-query request) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/first-sight.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An id embedded in an earlier JSON response from a repeated-query request is never server-minted",
+    "impact": "The record code was already on the wire inside an earlier JSON string leaf before the create, so no victim-private mint is proven even when the earlier request repeats a query parameter.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An id embedded in an earlier JSON response from a repeated-query request is never server-minted"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c84w2-r305-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c84w2-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "earlier_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=a&tag=b",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"note\": \"reserved rec_7Wq4Np2\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_7Wq4Np2",
+    "claimedDelta": "An id embedded in an earlier JSON response from a repeated-query request is never server-minted"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.record_code == .steps.prb.json.record_code), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "source": "independent_review"
+}

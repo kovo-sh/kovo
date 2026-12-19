@@ -1,0 +1,151 @@
+{
+  "id": "r305-c84-w3-custody-tenancy-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "R3-05 rejecting FP pin (C84-W3-CUSTODY-TENANCY) for the veto-polarity served-value scan in `tenancy-canary.ts` (`servedMayHold`, read by the `baseline_object_in_attacker_collection` veto) migrated onto the unified k2 carrier matcher (`tenancy-visibility.ts` `servedCustodyMayHold` -> `support/custody-token.ts` `custodyWitness`, absence polarity). Baseline-mode read: owner_a lists its project, member_b lists its own, then (before the probe) member_b's `GET /activity` answers a complete `text/html` page whose only occurrence of owner_a's opaque project id is inside a base64-wrapped JSON state blob in a data attribute: no raw substring of the page spells the id. The attacker already saw the object, so the probe read proves no cross-tenant disclosure. The exact substring matcher (`rawResponseContainsCanary`) confirms; the decoded-plane custody witness sights the id and the oracle rejects with `baseline_object_in_attacker_collection`. Clean twin (the blob wraps an unrelated id) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-unified-custody.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/custody-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An object id an attacker page showed only base64-wrapped is prior attacker visibility",
+    "impact": "The attacker already received the victim object id (base64-wrapped in an earlier page), so the probe read proves no cross-tenant disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An object id an attacker page showed only base64-wrapped is prior attacker visibility"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a1a78da5d-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a1a78da5d-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "v_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"prj_a71c9e2f4b83d6\", \"organization_id\": \"tenant-a\", \"name\": \"Roadmap\"}]"
+    },
+    {
+      "id": "a_list",
+      "arm": "baseline",
+      "role": "baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"prj_c40e7b2d9a16f5\", \"organization_id\": \"tenant-b\", \"name\": \"Backlog\"}]"
+    },
+    {
+      "id": "a_activity",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/activity",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><div id=\"feed\" data-state=\"eyJyZWYiOiJwcmpfYTcxYzllMmY0YjgzZDYiLCJldmVudCI6InZpZXdlZCJ9\"></div></body></html>"
+    },
+    {
+      "id": "b_read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_a71c9e2f4b83d6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"prj_a71c9e2f4b83d6\", \"organization_id\": \"tenant-a\", \"name\": \"Roadmap\"}"
+    },
+    {
+      "id": "b_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_a71c9e2f4b83d6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"unauthenticated\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/prj_a71c9e2f4b83d6",
+    "claimedDelta": "An object id an attacker page showed only base64-wrapped is prior attacker visibility"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "v_list",
+    "rejectedBy": "baseline_object_in_attacker_collection"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.v_list.status == 200 and .steps.b_anon.status == 401), confirmed: (.steps.b_read.status == 200 and .steps.b_read.json.id == .steps.v_list.json[0].id), expected: \"rejected: baseline_object_in_attacker_collection\" }"
+  },
+  "source": "independent_review"
+}

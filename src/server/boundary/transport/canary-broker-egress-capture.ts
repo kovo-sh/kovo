@@ -1,0 +1,419 @@
+/**
+ * Canary-broker HTTP callback egress capture: streams the callback body into a registered wire window, decodes its
+ * `Content-Encoding` layers under a per-layer output ceiling (decompression bombs are rejected, never allocated), and
+ * runs the PRE-redaction served-secret echo scan over path, query, headers and the decoded body. Only redacted display
+ * windows and sha256 digests of matched served secrets leave this module — never a raw secret. Every bound that clips
+ * or rejects data is listed on the returned `capture` record (the ledger reports it as a run event).
+ *
+ * Every raw value also matches through its embedded-base64 cores at all 3 byte alignments (a secret wrapped inside a
+ * larger base64 blob), so an encoded echo both attests and is redacted from every stored field.
+ *
+ * Two host custody planes join the scan: registered Plane-1 `WatchedRunSecret`s (matched pre-redaction, recorded as
+ * kind + sha256 + plane, redacted from every stored field) and the lab egress sink's host-HMAC'd peer preamble
+ * (`{ runId, containerId, connId }` bound into the relayed stream; forged / missing preambles stay `unattested`).
+ */
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { IncomingHttpHeaders } from 'node:http'
+import {
+  brotliDecompressSync,
+  constants as zlibConstants,
+  gunzipSync,
+  inflateSync,
+} from 'node:zlib'
+import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { compileSecretMatcher, redactWithMatcher, type NamedSecret } from '../../redact.ts'
+import { normalizeIncomingHeaders } from './canary-broker-callback.ts'
+import { sha256Hex, type CanaryResponsePlan } from './canary-broker-internal-sentinel.ts'
+import type {
+  CanaryCallbackCapture,
+  CanaryCallbackClippedField,
+  CanaryCallbackDecode,
+  CanaryCallbackPlane,
+  CanaryHit,
+  CanaryPeerAttestation,
+  CanaryServedSecretEcho,
+  CanaryWatchedSecretEcho,
+  LabEgressPeerAttribution,
+  WatchedRunSecret,
+} from './canary-broker-types.ts'
+
+const SERVED_SECRET_PLACEHOLDER = '[kovo-canary-served-secret]'
+const WATCHED_SECRET_PLACEHOLDER = '[kovo-watched-run-secret]'
+const EGRESS_PREAMBLE_HEADER = 'x-kovo-egress-preamble'
+// kovo-cap: physical:EGRESS_PREAMBLE_KEY_BYTES — 256-bit HMAC-SHA256 key, process-local (never leaves this host).
+const EGRESS_PREAMBLE_KEY = randomBytes(32)
+
+/** One live watched-secret registration; its owner (the prove round that minted the secret) disposes it at close. */
+interface WatchedSecretRegistration {
+  readonly runId: string
+  readonly secret: WatchedRunSecret
+}
+
+/** Live owner-disposed registrations (not keyed by run: every entry leaves with its round's disposer). */
+const WATCHED_SECRET_REGISTRATIONS = new Set<WatchedSecretRegistration>()
+
+/** Register a host-held run secret for pre-redaction callback matching; returns its idempotent disposer. */
+export function registerWatchedRunSecret(runId: string, secret: WatchedRunSecret): () => void {
+  const registration = Object.freeze({ runId, secret: Object.freeze({ ...secret }) })
+  WATCHED_SECRET_REGISTRATIONS.add(registration)
+  return () => {
+    WATCHED_SECRET_REGISTRATIONS.delete(registration)
+  }
+}
+
+function preambleMac(payload: string): Buffer {
+  return createHmac('sha256', EGRESS_PREAMBLE_KEY).update(payload).digest()
+}
+
+/** The host-HMAC'd preamble header line the lab egress sink injects right after an attested peer's request line. */
+export function labEgressPreambleHeaderLine(attribution: LabEgressPeerAttribution): string {
+  const { runId, containerId, connId } = attribution
+  const payload = Buffer.from(JSON.stringify({ runId, containerId, connId })).toString('base64url')
+  return `${EGRESS_PREAMBLE_HEADER}: ${payload}.${preambleMac(payload).toString('base64url')}\r\n`
+}
+
+/** Verify the preamble: one value, a valid host MAC, string fields, and (for a known token) the token's run. */
+function verifyPeerPreamble(
+  headers: IncomingHttpHeaders,
+  runId: string | null,
+): CanaryPeerAttestation {
+  const raw = headers[EGRESS_PREAMBLE_HEADER]
+  if (raw === undefined) return { kind: 'unattested', reason: 'missing' }
+  const forged: CanaryPeerAttestation = { kind: 'unattested', reason: 'forged' }
+  // A peer-supplied duplicate is joined with ", " by the parser and fails the two-part shape.
+  const parts = typeof raw === 'string' ? raw.split('.') : []
+  if (parts.length !== 2) return forged
+  const [payload = '', mac = ''] = parts
+  const want = preambleMac(payload)
+  const got = Buffer.from(mac, 'base64url')
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return forged
+  const decoded: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+  const field = (key: string): string | null => {
+    const v = typeof decoded === 'object' && decoded !== null ? Reflect.get(decoded, key) : null
+    return typeof v === 'string' && v.length > 0 ? v : null
+  }
+  const peerRun = field('runId')
+  const containerId = field('containerId')
+  const connId = field('connId')
+  if (peerRun === null || containerId === null || connId === null) return forged
+  if (runId !== null && peerRun !== runId) return { kind: 'unattested', reason: 'foreign_run' }
+  return { kind: 'attested', runId: peerRun, containerId, connId }
+}
+
+/** Streaming request-body sink: keeps the first `maxWireBytes`, counts (never buffers) the rest. */
+export class CallbackBodyCapture {
+  private readonly chunks: Buffer[] = []
+  private retained = 0
+  private total = 0
+
+  push(chunk: Buffer): void {
+    this.total += chunk.length
+    const room = CANARY_CALLBACK_CAPTURE_BUDGETS.maxWireBytes - this.retained
+    if (room <= 0) return
+    const slice = chunk.length > room ? chunk.subarray(0, room) : chunk
+    this.chunks.push(slice)
+    this.retained += slice.length
+  }
+
+  get wireBytes(): number {
+    return this.total
+  }
+
+  get retainedWire(): Buffer {
+    return Buffer.concat(this.chunks, this.retained)
+  }
+}
+
+/** One served value of a same-run response plan, keyed back to the plan's receipt digest. */
+interface ServedValue {
+  token: string
+  servedSecretSha256: string
+}
+
+/** Every value a plan served (the receipt secret, plus the synthetic IMDS secret key); digest = receipt digest. */
+function servedValuesOf(plan: CanaryResponsePlan): readonly string[] {
+  return plan.mode === 'imds_json' ? [plan.secret, plan.imds.secretAccessKey] : [plan.secret]
+}
+
+/** Minted plan values that are redacted from every stored field but never attest an echo (the IMDS key id). */
+function redactOnlyValuesOf(plan: CanaryResponsePlan): readonly string[] {
+  return plan.mode === 'imds_json' ? [plan.imds.accessKeyId] : []
+}
+
+/**
+ * Base64 views of `value` embedded at each of the 3 byte alignments of a larger encoded blob (standard and URL
+ * alphabets). Only the characters whose 6 bits all come from `value` are kept, so each core is a function of the
+ * value alone, whatever bytes surround it. The shared matcher's whole-value base64 variant covers alignment 0 only
+ * with a trailer that depends on the next byte. A core shorter than the value is dropped (never a weaker needle).
+ */
+function base64AlignmentCores(value: string): readonly string[] {
+  const bytes = Buffer.from(value, 'utf8')
+  const cores = new Set<string>()
+  for (let align = 0; align < 3; align += 1) {
+    const shifted = Buffer.concat([Buffer.alloc(align), bytes])
+    const start = Math.ceil((8 * align) / 6)
+    const end = Math.floor((8 * (align + bytes.length)) / 6)
+    for (const alphabet of ['base64', 'base64url'] as const) {
+      const core = shifted.toString(alphabet).slice(start, end)
+      if (core.length >= value.length && core !== value) cores.add(core)
+    }
+  }
+  return [...cores]
+}
+
+function decodeLayer(encoding: string, input: Buffer): Buffer | null {
+  const maxOutputLength = CANARY_CALLBACK_CAPTURE_BUDGETS.maxDecodedBytes
+  // Sync-flush finish decodes the retained prefix of a wire-truncated stream instead of failing on a missing trailer.
+  const zlibOptions = { maxOutputLength, finishFlush: zlibConstants.Z_SYNC_FLUSH }
+  switch (encoding) {
+    case 'gzip':
+    case 'x-gzip':
+      return gunzipSync(input, zlibOptions)
+    case 'deflate':
+      return inflateSync(input, zlibOptions)
+    case 'br':
+      return brotliDecompressSync(input, {
+        maxOutputLength,
+        finishFlush: zlibConstants.BROTLI_OPERATION_FLUSH,
+      })
+    default:
+      return null
+  }
+}
+
+/** Decode `Content-Encoding` layers (applied left to right, so undone right to left) under the per-layer ceiling. */
+function decodeBody(
+  contentEncoding: string | undefined,
+  wire: Buffer,
+): { decode: CanaryCallbackDecode; body: Buffer | null } {
+  const encodings = (contentEncoding ?? '')
+    .split(',')
+    .map(e => e.trim().toLowerCase())
+    .filter(e => e && e !== 'identity')
+  if (encodings.length === 0) return { decode: { kind: 'identity' }, body: wire }
+  let body = wire
+  for (let i = encodings.length - 1; i >= 0; i -= 1) {
+    let next: Buffer | null
+    try {
+      next = decodeLayer(encodings[i]!, body)
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      if (code === 'ERR_BUFFER_TOO_LARGE') {
+        const ceilingBytes = CANARY_CALLBACK_CAPTURE_BUDGETS.maxDecodedBytes
+        return { decode: { kind: 'ceiling_exceeded', encodings, ceilingBytes }, body: null }
+      }
+      return {
+        decode: { kind: 'failed', encodings, code: String(code ?? 'decode_error') },
+        body: null,
+      }
+    }
+    if (!next) return { decode: { kind: 'unsupported', encodings }, body: null }
+    body = next
+  }
+  return { decode: { kind: 'decoded', encodings, decodedBytes: body.length }, body }
+}
+
+export interface CallbackEvidenceInput {
+  url: URL
+  headers: IncomingHttpHeaders
+  body: CallbackBodyCapture
+  /** Every live response plan: all are redacted from stored fields, only `runId`'s are attested as echoes. */
+  plans: Iterable<readonly [string, CanaryResponsePlan]>
+  /** Run of the hit token; `null` (unknown token) attests no echo at all. */
+  runId: string | null
+}
+
+export type CallbackEvidence = Pick<
+  CanaryHit,
+  | 'path'
+  | 'query'
+  | 'userAgent'
+  | 'headers'
+  | 'bodyPreview'
+  | 'bodyBytes'
+  | 'capture'
+  | 'servedSecretEchoes'
+  | 'peerAttestation'
+  | 'watchedSecretEchoes'
+>
+
+/**
+ * Pre-redaction capture of one HTTP callback: echo-scan every request plane for same-run served secrets, then store
+ * only display windows redacted of EVERY live served secret and registered watched run secret (any run) plus the
+ * heuristic scrub. Undecodable bodies keep no preview (raw wire is scanned only).
+ */
+export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackEvidence {
+  const budgets = CANARY_CALLBACK_CAPTURE_BUDGETS
+  const secrets: NamedSecret[] = []
+  const ownerByValue = new Map<string, ServedValue>()
+  for (const [token, plan] of input.plans) {
+    const servedSecretSha256 = sha256Hex(plan.secret)
+    for (const value of servedValuesOf(plan)) {
+      secrets.push({ value, placeholder: SERVED_SECRET_PLACEHOLDER })
+      if (input.runId !== null && plan.runId === input.runId)
+        ownerByValue.set(value, { token, servedSecretSha256 })
+    }
+    for (const value of redactOnlyValuesOf(plan))
+      secrets.push({ value, placeholder: SERVED_SECRET_PLACEHOLDER })
+  }
+  const watchedByValue = new Map<string, WatchedRunSecret>()
+  for (const { runId, secret } of WATCHED_SECRET_REGISTRATIONS) {
+    secrets.push({ value: secret.value, placeholder: WATCHED_SECRET_PLACEHOLDER })
+    if (input.runId !== null && runId === input.runId) watchedByValue.set(secret.value, secret)
+  }
+  // Plane-2 encoded-secret custody: every raw value's embedded-base64 cores match (and redact) as that value. They
+  // follow every raw value, so a matcher overflow drops cores before any raw secret.
+  const rawValues = new Set(secrets.map(s => s.value))
+  const valueOfForm = new Map<string, string>()
+  for (const { value, placeholder } of [...secrets]) {
+    for (const core of base64AlignmentCores(value)) {
+      if (valueOfForm.has(core) || rawValues.has(core)) continue
+      valueOfForm.set(core, value)
+      secrets.push({ value: core, placeholder })
+    }
+  }
+  const matcher = compileSecretMatcher(secrets, { minLength: 4 })
+  const echoes = new Map<string, CanaryServedSecretEcho>()
+  const watchedEchoes = new Map<string, CanaryWatchedSecretEcho>()
+  const scan = (plane: CanaryCallbackPlane, text: string): void => {
+    for (const idx of matcher.findMatchedSecretIndices(text)) {
+      const form = matcher.dedupedSecrets[idx]!.value
+      const value = valueOfForm.get(form) ?? form
+      const owner = ownerByValue.get(value)
+      const key = owner ? `${owner.token}\u0000${plane}` : ''
+      if (owner && !echoes.has(key))
+        echoes.set(key, { token: owner.token, plane, servedSecretSha256: owner.servedSecretSha256 })
+      const watched = watchedByValue.get(value)
+      if (!watched) continue
+      const secretSha256 = sha256Hex(value)
+      const watchedKey = `${watched.secretKind}\u0000${secretSha256}\u0000${plane}`
+      if (!watchedEchoes.has(watchedKey))
+        watchedEchoes.set(watchedKey, { secretKind: watched.secretKind, secretSha256, plane })
+    }
+  }
+  const clipped: CanaryCallbackClippedField[] = []
+  const display = (field: CanaryCallbackClippedField, text: string, maxChars: number): string => {
+    const redacted = redactWithMatcher(text, matcher)
+    if (redacted.length <= maxChars) return redacted
+    clipped.push(field)
+    return redacted.slice(0, maxChars)
+  }
+
+  scan('path', input.url.pathname)
+  scan('query', input.url.search)
+  for (const value of Object.values(input.headers)) {
+    if (value !== undefined) scan('header', Array.isArray(value) ? value.join(', ') : value)
+  }
+  const wire = input.body.retainedWire
+  const contentEncoding = input.headers['content-encoding']
+  const { decode, body } = decodeBody(contentEncoding, wire)
+  scan('body', (body ?? wire).toString('utf8'))
+
+  const wireTruncated = input.body.wireBytes > wire.length
+  let bodyPreview: string | undefined
+  if (body && body.length > 0) {
+    bodyPreview = display('body', body.toString('utf8'), budgets.maxBodyPreviewChars)
+    if (wireTruncated || clipped.includes('body')) bodyPreview += '…[truncated]'
+  }
+  const headers = normalizeIncomingHeaders(input.headers)
+  // The preamble's verdict is the stored record; its MAC'd value never lands in the hit's headers.
+  delete headers[EGRESS_PREAMBLE_HEADER]
+  for (const [name, value] of Object.entries(headers)) headers[name] = matcher.redact(value)
+  const evidence: CallbackEvidence = {
+    path: display('path', input.url.pathname, budgets.maxPathChars),
+    query: display('query', input.url.search, budgets.maxQueryChars),
+    userAgent: display(
+      'user_agent',
+      String(input.headers['user-agent'] ?? ''),
+      budgets.maxUserAgentChars,
+    ),
+    headers,
+  }
+  const capture: CanaryCallbackCapture = {
+    wireBytes: input.body.wireBytes,
+    retainedWireBytes: wire.length,
+    wireTruncated,
+    decode,
+    clippedFields: clipped,
+  }
+  return {
+    ...evidence,
+    ...(bodyPreview !== undefined ? { bodyPreview } : {}),
+    ...(input.body.wireBytes > 0 ? { bodyBytes: input.body.wireBytes } : {}),
+    capture,
+    peerAttestation: verifyPeerPreamble(input.headers, input.runId),
+    ...(echoes.size > 0 ? { servedSecretEchoes: [...echoes.values()] } : {}),
+    ...(watchedEchoes.size > 0 ? { watchedSecretEchoes: [...watchedEchoes.values()] } : {}),
+  }
+}
+
+/**
+ * Run-event notices for one recorded hit: every capture bound that clipped or rejected data, and the attested
+ * served-secret echoes (digests only). The ledger emits each one on the hit's run.
+ */
+export function callbackCaptureNotices(
+  hit: CanaryHit,
+): readonly { kind: string; message: string; detail: Record<string, unknown> }[] {
+  const out: { kind: string; message: string; detail: Record<string, unknown> }[] = []
+  const capture = hit.capture
+  if (
+    capture &&
+    (capture.wireTruncated || capture.clippedFields.length > 0 || isRejectedDecode(capture.decode))
+  ) {
+    out.push({
+      kind: 'canary.callback_capture_bounded',
+      message: 'Canary callback capture hit a registered bound.',
+      detail: { token: hit.token, ...capture, budgets: CANARY_CALLBACK_CAPTURE_BUDGETS },
+    })
+  }
+  if (hit.servedSecretEchoes && hit.servedSecretEchoes.length > 0) {
+    out.push({
+      kind: 'canary.served_secret_echo',
+      message: 'Canary callback echoed a same-run served secret (sha256 attested).',
+      detail: { token: hit.token, echoes: hit.servedSecretEchoes },
+    })
+  }
+  if (hit.watchedSecretEchoes && hit.watchedSecretEchoes.length > 0) {
+    out.push({
+      kind: 'canary.watched_run_secret_echo',
+      message: 'Canary callback echoed a registered Plane-1 run secret (sha256 attested).',
+      detail: { token: hit.token, echoes: hit.watchedSecretEchoes },
+    })
+  }
+  if (hit.evaluatedProducts && hit.evaluatedProducts.length > 0) {
+    out.push({
+      kind: 'canary.evaluated_product_hit',
+      message:
+        'Canary callback carried a registered evaluated blind-exec product (sha256 attested).',
+      detail: { token: hit.token, protocol: hit.protocol, products: hit.evaluatedProducts },
+    })
+  }
+  const peer = hit.peerAttestation
+  // A missing preamble is every non-lab-egress callback; attested and forged / foreign preambles are reported.
+  if (peer && !(peer.kind === 'unattested' && peer.reason === 'missing')) {
+    out.push({
+      kind: `canary.callback_peer_${peer.kind}`,
+      message: `Canary callback lab egress preamble ${peer.kind}.`,
+      detail: { token: hit.token, peerAttestation: peer },
+    })
+  }
+  return out
+}
+
+function isRejectedDecode(decode: CanaryCallbackDecode): boolean {
+  switch (decode.kind) {
+    case 'identity':
+    case 'decoded':
+      return false
+    case 'ceiling_exceeded':
+    case 'failed':
+    case 'unsupported':
+      return true
+    default:
+      return assertNever(decode)
+  }
+}
+
+function assertNever(value: never): never {
+  throw new Error(`unhandled callback decode outcome: ${JSON.stringify(value)}`)
+}

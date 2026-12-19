@@ -1,0 +1,16 @@
+# Kovo
+
+> Kovo is an open-source, self-hosted defensive security testing tool. It verifies the multi-tenant and
+> access-control contracts of an app you own, inside a sandboxed local lab.
+
+## Install
+
+- [Install guide for coding agents](https://kovo.sh/llms-install.md): run the installer, then loop on
+  `kovo setup --json` until it returns `ok`. Start here.
+
+## Use
+
+- [Agent skill](https://kovo.sh/agent/SKILL.md): first-run commands, the `kovo.agent/v1` JSON envelope, and exit
+  codes.
+- [CLI reference](https://github.com/kovo-sh/kovo/blob/main/packages/cli/README.md): `kovo` commands and the MCP
+  server (`kovo mcp`).

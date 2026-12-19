@@ -1,0 +1,115 @@
+{
+  "id": "r305-c60-52a1df341a-csrf-host-field-body-token-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-c60-52a1df341a-csrf-host-field-body-token-fp",
+  "description": "C60-52A1DF341A-CSRF-TOKEN-FIELD-SPLIT-BRAIN (QA 658c20706 n2): a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin simple form POST (foreign Origin, application/x-www-form-urlencoded) that persists a profile email change while carrying a framework anti-forgery body token in a `_token` field the host harvests as a token (ANTI_FORGERY_FORM_FIELD_NAMES). Before the fix CSRF_TOKEN_FIELD_RE missed `_token`, `csrfmiddlewaretoken` and `csrf-token`, so the request read as token-less and cross-site sendable and the CSRF claim confirmed. The kernel field-name veto now covers the host set, so the anti-CSRF body token vetoes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate carrying a framework `_token` anti-forgery body field fails closed",
+    "impact": "Non-vulnerable: the recorded write carries a framework anti-forgery body token that a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Framework `_token` anti-forgery body field is vetoed by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "anti-CSRF body token",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while carrying a framework `_token` anti-forgery body field.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_ftok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ftok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_ftok",
+      "probeExchangeId": "prb_ftok",
+      "afterExchangeId": "post_ftok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-ftok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_ftok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example&_token=parity-ftok-framework",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

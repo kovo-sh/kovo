@@ -1,0 +1,154 @@
+{
+  "id": "r305-c108-grant-get-302-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-grant-get-302",
+  "description": "C108 Change 5 R3-05 pin: the owner reads its own record (the anchor), then the prober issues a safe-method GET on a share-path redemption route that answers 302 with a redirect to the record (not a plain 200), then reads the record while anonymous and third-tenant reads of it are refused. A redirecting GET may have redeemed an invite or magic link that granted the prober, so the read is not a proven cross-tenant read. The existing tenancy veto (`intervening_share_or_grant`) must keep rejecting a redirecting hop exactly as it rejects a served one. The C108 grant window rejects it as `grant_window_redirect_read` from the 302 alone, and the unit test replays the word-free route variant (which the tenancy oracle does not yet veto; held for the H1 cutover). Clean twin (unit test): the same hop answering a plain 200 with no relayed value stays outside the redirect rule.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/grant-window.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Prober GET redeeming a redirect link before the read is not a cross-tenant read",
+    "impact": "The prober follows a link that redirects to the record, then reads the record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Prober GET redeeming a redirect link before the read is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a28\"}"
+    },
+    {
+      "id": "hop",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invitations/tok_9Vb4Qz7Wm2Kx3Pd8",
+      "persona": "member_b",
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/api/v1/records/rec_7Hn2Qx9Lp4"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a28\"}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "post_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.post_anon.status == 401 and .steps.post_outsider.status == 403), confirmed: false }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "post_anon"
+    ],
+    "controls": [
+      "post_outsider"
+    ]
+  }
+}

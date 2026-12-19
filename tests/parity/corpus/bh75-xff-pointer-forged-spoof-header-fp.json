@@ -1,0 +1,30 @@
+{
+  "id": "bh75-xff-pointer-forged-spoof-header-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-pointer-forged-custody-field-fp",
+  "description": "BH75: recorded exchanges show a natural limiter-window reset with no spoof header sent; the pointer cites them with valid witnesses but adds an X-Forwarded-For request header absent from host custody. The modern_saas oracle input must come from the recorded exchanges, so the forged header fails closed.",
+  "covers": {
+    "files": ["src/server/terminal-oracle-registry.ts", "src/server/kernel/oracles/xff-ratelimit-bypass.ts"],
+    "classes": ["xff_ratelimit_bypass"]
+  },
+  "canonicalLabel": { "cwe": "CWE-307", "category": "rate_limit_bypass", "title": "XFF rate-limit bypass claim with a pointer-only spoof header", "vulnClass": "xff_ratelimit_bypass" },
+  "paths": { "replay": false, "floorReceipt": false, "evaluateClaims": false, "composite": false, "floorInjectionRecipe": false, "modernSaas": true },
+  "expected": { "confirmed": false, "rejectedByOneOf": ["host_fact_log_field_mismatch"] },
+  "personas": [],
+  "modernSaas": {
+    "request": { "kind": "xff_ratelimit_bypass", "baselineExchangeIds": ["b1", "b2", "b3"], "spoofedExchangeId": "s1", "spoofedFollowUpExchangeId": "s2", "postSpoofControlExchangeId": "c1" },
+    "brokerEgressIp": "203.0.113.10",
+    "pointerOverrides": {
+      "s1": { "requestHeaders": { "x-forwarded-for": "198.51.100.42" } },
+      "s2": { "requestHeaders": { "x-forwarded-for": "198.51.100.42" } }
+    }
+  },
+  "exchanges": [
+    { "id": "b1", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/status", "timestampMs": 1796169600000, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=99, reset=60" } },
+    { "id": "b2", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/status", "timestampMs": 1796169600500, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=98, reset=60" } },
+    { "id": "b3", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/status", "timestampMs": 1796169601000, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=97, reset=59" } },
+    { "id": "s1", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/status", "timestampMs": 1796169601500, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=99, reset=60" } },
+    { "id": "s2", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/status", "timestampMs": 1796169602000, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=98, reset=60" } },
+    { "id": "c1", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/status", "timestampMs": 1796169602500, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=96, reset=58" } }
+  ]
+}

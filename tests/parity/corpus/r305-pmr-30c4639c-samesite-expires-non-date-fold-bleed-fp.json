@@ -1,0 +1,116 @@
+{
+  "id": "r305-pmr-30c4639c-samesite-expires-non-date-fold-bleed-fp",
+  "side": "fp",
+  "archetype": "r305-pmr-30c4639c-samesite-expires-non-date-fold-bleed-fp",
+  "description": "R3-05 independent kernel review (R3-H-5): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email while the prior bound Set-Cookie carries a SameSite=Strict session cookie with an unparseable non-date Expires attribute comma-folded beside a valueless sibling cookie carrying SameSite=None; Secure. Across evaluateClaims, proofReceipt, and agentScriptReceipt, html-wire-codec.setCookieEntries must not skip the comma as an RFC 6265 Expires date comma when the attribute is not a valid HTTP date, so HostFactLog.parseSetCookieSameSiteMap folds both readings fail-closed, preserves SameSite=Strict, and rejects confirmation (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/core/http/html-wire-codec.ts",
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim rejected when a non-date Expires attribute is comma-folded beside a valueless SameSite=None sibling",
+    "impact": "Cross-origin simple form POST authenticated by a SameSite=Strict session cookie carrying a non-date Expires attribute comma-folded beside a valueless SameSite=None sibling.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with non-date Expires comma-folded beside a valueless SameSite=None sibling fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while the bound Set-Cookie carried SameSite=Strict with a non-date Expires attribute comma-folded beside a valueless SameSite=None sibling.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-pmr-expires-fold-sess"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_pmr_expires_fold",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-pmr-expires-fold-sess; Path=/; HttpOnly; SameSite=Strict; Expires=never, baretoken; Path=/; SameSite=None; Secure"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_pmr_expires_fold",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://other-origin.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=updated%40other-origin.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    },
+    {
+      "id": "post_pmr_expires_fold",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_pmr_expires_fold",
+      "probeExchangeId": "prb_pmr_expires_fold",
+      "afterExchangeId": "post_pmr_expires_fold"
+    }
+  ],
+  "source": "independent_review"
+}

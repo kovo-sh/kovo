@@ -1,0 +1,113 @@
+{
+  "id": "c54-tenancy-location-id-client-slug-echo-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "A non-JSON victim create (`POST /api/items`, `201 Created`, empty body) names its object only via `Location: /api/items/<id>`, but the id is client-chosen: the create request carries it in a `Slug` header. A client-chosen id is not server-minted, so the Location-named id never binds as the created victim object and the oracle rejects with `victim_object_binding_missing`. Without the `Slug` header the same transcript confirms (C54 M3).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Client-chosen Location id is not a server-minted created object",
+    "impact": "The probed id was supplied by the create request itself, so it does not prove the victim's server-minted object binding.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Client-chosen Location id is not a server-minted created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "requestHeaders": {
+        "slug": "r7Kq2mXv9pLw"
+      },
+      "responseHeaders": {
+        "location": "/api/items/r7Kq2mXv9pLw"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "kovo_tc_8c3f1a6e9d2b47c5a0e7d4b1f9c2e635"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/r7Kq2mXv9pLw",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"r7Kq2mXv9pLw\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_8c3f1a6e9d2b47c5a0e7d4b1f9c2e635\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/r7Kq2mXv9pLw",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "id": "r305-det-m2-any-owner-unattested-plant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-tenancy-canary-det-m2-any-owner-unattested-plant",
+  "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue). A host plant writes a fresh canary into tenant A's integration signing secret, but the admin's only wire readback of it happens AFTER the member's export probe. A plant is never evidence on its own: without a host-attested owner readback sequenced before the probe there is no held value and no owner read for the field-confinement differential to anchor on, so the member's earlier withheld view proves nothing. Must reject fail-closed. Clean twin (tests/kernel-custody-any-owner.test.ts): the admin readback before the member's reads confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A DB-planted secret with no owner readback before the probe is not attested custody",
+    "impact": "A DB-planted secret with no owner readback before the probe is not attested custody",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A DB-planted secret with no owner readback before the probe is not attested custody"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "member_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/731/export",
+    "claimedDelta": "A DB-planted secret with no owner readback before the probe is not attested custody"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: (.steps.setup.status == 200), expected: \"owner readback after the probe never binds the plant\" }"
+  }
+}

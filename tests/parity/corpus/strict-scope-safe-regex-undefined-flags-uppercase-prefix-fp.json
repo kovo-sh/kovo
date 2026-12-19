@@ -1,0 +1,93 @@
+{
+  "id": "strict-scope-safe-regex-undefined-flags-uppercase-prefix-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "safe-regex-undefined-flags-uppercase-prefix-own-tenant-fp",
+  "description": "Independent kernel review FP pin for exactOptionalPropertyTypes type annotations in src/server/safe-regex.ts (SafeRegexCompileOptions.flags/maxLength: T | undefined) and src/server/nonce-ledger.ts (#persistence: NonceLedgerPersistence | undefined). On an own-tenant disclosure probe where a same-tenant viewer control is denied (403) and a member probe (200) returns an uppercase-prefixed token inside the safe-regex haystack cap (without any host-minted nonce stamp), runUntrustedRegex passes { flags: undefined, maxLength: 200 } into compileSafeClaimRegex. Undefined flags must resolve strictly to '' (never case-insensitive 'i'), so the uppercase prefix fails to match the lowercase host credential pattern and the disclosure oracle fails closed (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/nonce-ledger.ts",
+      "src/server/safe-regex.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "sensitive_data_exposure"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "sensitive_data_exposure",
+    "title": "Uppercase-prefixed token inside haystack cap on own-tenant read with undefined regex flags",
+    "impact": "An uppercase-prefixed token inside the safe-regex haystack cap must not match a lowercase host credential shape when compile options pass flags: undefined.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "sensitive_data_exposure"
+  },
+  "freeTextLabel": {
+    "title": "Own-tenant disclosure claim with uppercase token prefix rejected under strict case-sensitive safe-regex flags"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "sensitive_data_exposure",
+    "claimedDelta": "Member reads a record containing an uppercase-prefixed identifier where a same-tenant viewer was denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-strict-scope-member-a"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-strict-scope-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_viewer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/items/42",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb_uppercase_prefix_inside_cap",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/items/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item-42\",\"tenantId\":\"tenant-a\",\"reference\":\"PK_QA_0123456789abcdef\"}"
+    }
+  ]
+}

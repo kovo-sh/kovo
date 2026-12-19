@@ -1,0 +1,476 @@
+// @kernel @fixes R4-H-8
+import assert from 'node:assert/strict'
+import { execFileSync, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import test from 'node:test'
+import {
+  cleanupOrphanedRepoDirs,
+  cloneGithubRepos,
+  measureDirectoryBytes,
+  projectReposDir,
+} from '../src/server/remediation/github-repo-sync.ts'
+import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
+import {
+  LinuxWorkerBackend,
+  type DockerRunner,
+} from '../src/server/runtime/sandbox/worker-backend.ts'
+
+function makeTempDir(t: test.TestContext, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+function runGitSync(cwd: string, args: string[]): string {
+  return execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+}
+
+function createBareOriginRepo(
+  workDir: string,
+  owner: string,
+  repo: string,
+  files: Record<string, string | Buffer | { content: string | Buffer; mode?: number }>,
+): { originRoot: string; barePath: string } {
+  const originRoot = join(workDir, 'git-origin')
+  const sourcePath = join(workDir, `src-${owner}-${repo}-${randomUUID().slice(0, 6)}`)
+  const barePath = join(originRoot, owner, `${repo}.git`)
+  mkdirSync(sourcePath, { recursive: true })
+  mkdirSync(join(originRoot, owner), { recursive: true })
+
+  execFileSync('git', ['init', '-b', 'main', sourcePath], { stdio: 'ignore' })
+  runGitSync(sourcePath, ['config', 'user.email', 'qa@example.test'])
+  runGitSync(sourcePath, ['config', 'user.name', 'QA Bot'])
+
+  for (const [relPath, spec] of Object.entries(files)) {
+    const fullPath = join(sourcePath, relPath)
+    mkdirSync(join(fullPath, '..'), { recursive: true })
+    if (typeof spec === 'string' || Buffer.isBuffer(spec)) {
+      writeFileSync(fullPath, spec)
+    } else {
+      writeFileSync(fullPath, spec.content)
+      if (spec.mode !== undefined) chmodSync(fullPath, spec.mode)
+    }
+  }
+  runGitSync(sourcePath, ['add', '-A'])
+  runGitSync(sourcePath, ['commit', '-m', 'init'])
+
+  rmSync(barePath, { recursive: true, force: true })
+  execFileSync('git', ['clone', '--bare', sourcePath, barePath], { stdio: 'ignore' })
+  return { originRoot, barePath }
+}
+
+function writeTestPat(dir: string): string {
+  const patPath = join(dir, 'test-github.pat')
+  writeFileSync(patPath, 'github_pat_11TEST_R4_REPO_ISO_0123456789\n', { mode: 0o600 })
+  chmodSync(patPath, 0o600)
+  return patPath
+}
+
+function makeFakeSessionSpawner(onStop?: Map<string, () => void>) {
+  const started: string[] = []
+  const spawner = (name: string): ChildProcess => {
+    started.push(name)
+    const emitter = new EventEmitter() as EventEmitter & {
+      stdin: PassThrough
+      stdout: PassThrough
+      stderr: PassThrough
+      kill: () => boolean
+    }
+    emitter.stdin = new PassThrough()
+    emitter.stdout = new PassThrough()
+    emitter.stderr = new PassThrough()
+    let closed = false
+    const finish = () => {
+      if (closed) return
+      closed = true
+      emitter.emit('close', 0)
+    }
+    emitter.kill = () => { finish(); return true }
+    onStop?.set(name, finish)
+    return emitter as unknown as ChildProcess
+  }
+  return { spawner, started }
+}
+
+function makeDockerStub(onStop?: Map<string, () => void>) {
+  const states = new Map<string, { status: string; instance: string; mountDir?: string }>()
+  const created: Array<{ name: string; mountDir?: string; contentAtCreate?: string }> = []
+  const startedSnapshots: Array<{ name: string; mountDir?: string; content?: string }> = []
+
+  const runner: DockerRunner = async (args, _signal, input) => {
+    const verb = args[0] === 'container' ? args[1] : args[0]
+    if (verb === 'create') {
+      const name = args[args.indexOf('--name') + 1]!
+      const instArg = args.find(a => a.startsWith('dev.kovo.pool_instance=')) ?? ''
+      const instance = instArg.slice('dev.kovo.pool_instance='.length)
+      const mountArg = args.find(a => a.includes('target=/repos,readonly')) ?? ''
+      const match = /^type=bind,source=([^,]+),target=\/repos,readonly$/.exec(mountArg)
+      const mountDir = match?.[1]
+      const markerPath = mountDir ? join(mountDir, 'acme', 'app', 'handler.ts') : ''
+      const contentAtCreate = markerPath && existsSync(markerPath) ? readFileSync(markerPath, 'utf8') : undefined
+      states.set(name, { status: 'created', instance, mountDir })
+      created.push({ name, mountDir, contentAtCreate })
+      return 'created'
+    }
+    if (verb === 'inspect') {
+      const name = args[args.length - 1]!
+      const entry = states.get(name)
+      if (!entry) throw new Error(`No such container: ${name}`)
+      const fmtIdx = args.indexOf('-f')
+      const fmt = fmtIdx >= 0 ? args[fmtIdx + 1] ?? '' : ''
+      if (fmt.includes('\\t')) return `${entry.status}\t${entry.instance}\n`
+      return `${entry.status}\n`
+    }
+    if (verb === 'stop') {
+      const name = args[args.length - 1]!
+      const entry = states.get(name)
+      if (entry) entry.status = 'exited'
+      onStop?.get(name)?.()
+      return ''
+    }
+    if (verb === 'start') {
+      const name = args[args.length - 1]!
+      const entry = states.get(name)
+      const markerPath = entry?.mountDir ? join(entry.mountDir, 'acme', 'app', 'handler.ts') : ''
+      const content = markerPath && existsSync(markerPath) ? readFileSync(markerPath, 'utf8') : undefined
+      startedSnapshots.push({ name, mountDir: entry?.mountDir, content })
+      return JSON.stringify({ exitCode: 0, stdout: content ?? 'ok', stderr: '', outputs: {} })
+    }
+    if (verb === 'rm') {
+      for (const arg of args.slice(args.indexOf('--force') + 1)) states.delete(arg)
+      return ''
+    }
+    return ''
+  }
+  return { runner, created, startedSnapshots, states }
+}
+
+async function waitFor(predicate: () => boolean, label: string, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.fail(`Timed out waiting for: ${label}`)
+}
+
+test('R4-H-8: overlapping concurrent policies and host re-sync never mount Run A stale snapshot for Run B', async t => {
+  const work = makeTempDir(t, 'kovo-r4-h8-concurrent-')
+  const reposDir = join(work, 'repos')
+  const appFile = join(reposDir, 'acme', 'app', 'handler.ts')
+  mkdirSync(join(reposDir, 'acme', 'app'), { recursive: true, mode: 0o755 })
+  writeFileSync(appFile, 'export const state = "VULNERABLE_V1"\n', { mode: 0o644 })
+
+  const stopHooks = new Map<string, () => void>()
+  const docker = makeDockerStub(stopHooks)
+  const { spawner, started } = makeFakeSessionSpawner(stopHooks)
+
+  const backend = new LinuxWorkerBackend({
+    workspace: { id: 'ws-r4-h8', directory: work },
+    cell: 'cell-r4-h8',
+    dockerRunner: docker.runner,
+    sessionSpawner: spawner,
+  })
+  t.after(() => backend.close())
+
+  const runA = `run-a-${randomUUID().slice(0, 8)}`
+  const runB = `run-b-${randomUUID().slice(0, 8)}`
+  const policyA = `${runA}:mounts1`
+  const policyB = `${runB}:mounts1`
+
+  // 1. Run A installs warm policy and stages VULNERABLE_V1 snapshot.
+  backend.setWarmPoolPolicy(policyA, { reposDir })
+  await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 1, 'Run A warm pool ready')
+  const runAContainer = docker.created[0]!.name
+  const runASnapDir = docker.created[0]!.mountDir!
+  assert.equal(docker.created[0]!.contentAtCreate, 'export const state = "VULNERABLE_V1"\n')
+
+  // 2. Host repo is re-synced with the fix (FIXED_V2) while Run A is active.
+  writeFileSync(appFile, 'export const state = "FIXED_V2"\n', { mode: 0o644 })
+
+  // 3. Run B installs its warm policy and stages FIXED_V2 snapshot.
+  backend.setWarmPoolPolicy(policyB, { reposDir })
+  await waitFor(() => backend.getWarmPoolStats(policyB)?.idle === 1, 'Run B warm pool ready')
+  const runBContainer = docker.created[1]!.name
+  const runBSnapDir = docker.created[1]!.mountDir!
+  assert.notEqual(runBSnapDir, runASnapDir)
+  assert.equal(docker.created[1]!.contentAtCreate, 'export const state = "FIXED_V2"\n')
+
+  // 4. Run A touches setWarmPoolPolicy again so backend-global activeWarmPoolPolicy flips back to Run A.
+  backend.setWarmPoolPolicy(policyA, { reposDir })
+
+  // 5. Run B backend.run() MUST mount Run B's FIXED_V2 snapshot.
+  const runResB = await backend.run(
+    { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
+    AbortSignal.timeout(5_000),
+    { reposDir, runId: runB },
+  )
+  assert.equal(runResB.stdout, 'export const state = "FIXED_V2"\n')
+  assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runBSnapDir)
+
+  // 6. Run B openSession with runId (without warmPoolPolicy) MUST take Run B's warm container, NOT Run A's!
+  const sessB = await backend.openSession('asgn-sess-b', AbortSignal.timeout(5_000), { reposDir, runId: runB })
+  assert.equal(started.at(-1), runBContainer, 'Run B openSession must use Run B warm container, never Run A')
+  assert.notEqual(started.at(-1), runAContainer)
+  await sessB.close()
+
+  // 7. Mismatched { runId: runB, warmPoolPolicy: policyA } MUST NOT take Run A's container or snapshot!
+  const sessMismatch = await backend.openSession('asgn-mismatch', AbortSignal.timeout(5_000), {
+    reposDir,
+    runId: runB,
+    warmPoolPolicy: policyA,
+  })
+  assert.notEqual(started.at(-1), runAContainer, 'mismatched runId vs warmPoolPolicy must never acquire Run A container')
+  assert.equal(docker.created.at(-1)?.mountDir, runBSnapDir, 'mismatched call resolves snapshot from explicit runId=runB')
+  await sessMismatch.close()
+
+  // 8. Run A backend.run() STILL reads Run A's own immutable VULNERABLE_V1 snapshot.
+  const runResA = await backend.run(
+    { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
+    AbortSignal.timeout(5_000),
+    { reposDir, runId: runA },
+  )
+  assert.equal(runResA.stdout, 'export const state = "VULNERABLE_V1"\n', 'Run A retains its own immutable V1 snapshot')
+  assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runASnapDir)
+})
+
+test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private single-call snapshot instead of using activeWarmPoolPolicy', async t => {
+  const work = makeTempDir(t, 'kovo-r4-h8-failclosed-')
+  const reposDir = join(work, 'repos')
+  const appFile = join(reposDir, 'acme', 'app', 'handler.ts')
+  mkdirSync(join(reposDir, 'acme', 'app'), { recursive: true, mode: 0o755 })
+  writeFileSync(appFile, 'export const state = "VULNERABLE_V1"\n', { mode: 0o644 })
+
+  const stopHooks = new Map<string, () => void>()
+  const docker = makeDockerStub(stopHooks)
+  const { spawner, started } = makeFakeSessionSpawner(stopHooks)
+
+  const backend = new LinuxWorkerBackend({
+    workspace: { id: 'ws-r4-h8-fc', directory: work },
+    cell: 'cell-r4-h8-fc',
+    dockerRunner: docker.runner,
+    sessionSpawner: spawner,
+  })
+  t.after(() => backend.close())
+
+  const runA = `run-a-${randomUUID().slice(0, 8)}`
+  const policyA = `${runA}:mounts1`
+  backend.setWarmPoolPolicy(policyA, { reposDir })
+  await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 1, 'Run A warm pool ready')
+  const runAContainer = docker.created[0]!.name
+  const runASnapDir = docker.created[0]!.mountDir!
+
+  // Update host repo to V2 after Run A staged V1.
+  writeFileSync(appFile, 'export const state = "FIXED_V2"\n', { mode: 0o644 })
+
+  // 1. backend.run() omitting runId MUST stage a private snapshot of V2 and delete it on exit.
+  const runNoRun = await backend.run(
+    { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
+    AbortSignal.timeout(5_000),
+    { reposDir },
+  )
+  const runPrivateMount = docker.startedSnapshots.at(-1)?.mountDir!
+  assert.equal(runNoRun.stdout, 'export const state = "FIXED_V2"\n')
+  assert.notEqual(runPrivateMount, runASnapDir)
+  assert.equal(existsSync(runPrivateMount), false, 'private single-call snapshot cleaned up after run()')
+
+  // 2. openSession() omitting runId & warmPoolPolicy MUST bypass Run A's warm pool and stage a private V2 snapshot.
+  const sessNoRun = await backend.openSession('asgn-norun-sess', AbortSignal.timeout(5_000), { reposDir })
+  const sessPrivateMount = docker.created.at(-1)?.mountDir!
+  assert.notEqual(started.at(-1), runAContainer, 'omitted-runId openSession must never take Run A warm container')
+  assert.notEqual(sessPrivateMount, runASnapDir, 'omitted-runId openSession must stage a private snapshot')
+  assert.equal(docker.created.at(-1)?.contentAtCreate, 'export const state = "FIXED_V2"\n')
+  assert.equal(existsSync(sessPrivateMount), true, 'private snapshot stays live while session is open')
+  await sessNoRun.close()
+  assert.equal(existsSync(sessPrivateMount), false, 'private snapshot cleaned up when session closes')
+  assert.equal(existsSync(runASnapDir), true, 'Run A snapshot remains intact')
+})
+
+test('R4-H-8: production callers thread explicit runId into verifyBaselineJob', async () => {
+  // exec-verify.ts: verifyBaselineJob threads runId: run.id into backend.run().
+  const execVerifySrc = readFileSync(join(process.cwd(), resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(process.cwd()))), 'utf8')
+  assert.match(
+    execVerifySrc,
+    /reposDir\s*\?\s*\{\s*reposDir,\s*runId:\s*run\.id\s*\}\s*:\s*\{\s*runId:\s*run\.id\s*\}/,
+    'exec-verify.ts verifyBaselineJob must thread runId: run.id into backend.run()',
+  )
+})
+
+test('R4-H-18: ident / working-tree-encoding / macro .gitattributes sync with raw blob bytes and zero amplification', async t => {
+  const work = makeTempDir(t, 'kovo-r4-h18-raw-')
+  const patPath = writeTestPat(work)
+  const reposDir = projectReposDir(work, 'proj-r4-h18')
+
+  // 20 KiB of `$Id$\n`: under `ident` + `working-tree-encoding=UTF-16LE` + `eol=crlf` a git checkout would expand
+  // this ~38x past the 64 KiB cap; raw `cat-file --batch` materialization must write the exact committed bytes.
+  const idPayload = '$Id$\n'.repeat(4_000)
+  // Commit payload first, then the `.gitattributes` files (git applies working-tree-encoding at `add` time).
+  const { originRoot, barePath } = createBareOriginRepo(work, 'acme', 'amp-combo', {
+    'payload.txt': idPayload,
+    'doc.md': '$Id$\n'.repeat(1_000),
+    'sub/data.txt': 'A'.repeat(4_000),
+  })
+  const ampStage = join(work, 'src-amp-commit2')
+  execFileSync('git', ['clone', barePath, ampStage], { stdio: 'ignore' })
+  runGitSync(ampStage, ['config', 'user.email', 'qa@example.test'])
+  runGitSync(ampStage, ['config', 'user.name', 'QA Bot'])
+  writeFileSync(join(ampStage, '.gitattributes'), '*.txt ident working-tree-encoding=UTF-16LE eol=crlf\n[attr]boom ident\n*.md boom\n')
+  writeFileSync(join(ampStage, 'sub', '.gitattributes'), '*.txt working-tree-encoding=UTF-32LE\n')
+  runGitSync(ampStage, ['add', '.gitattributes', 'sub/.gitattributes'])
+  runGitSync(ampStage, ['commit', '-m', 'add amplifying gitattributes'])
+  runGitSync(ampStage, ['push', 'origin', 'main:main'])
+
+  const synced = await cloneGithubRepos(['acme/amp-combo'], reposDir, undefined, {
+    patPath,
+    gitBaseUrl: `file://${originRoot}`,
+    allowLocalFileProtocol: true,
+    maxRepoDiskBytes: 64 * 1024,
+  })
+  assert.equal(synced.length, 1)
+  const repoDir = join(reposDir, 'acme', 'amp-combo')
+  assert.equal(readFileSync(join(repoDir, 'payload.txt'), 'utf8'), idPayload, 'ident/UTF-16LE/crlf never applied')
+  assert.equal(readFileSync(join(repoDir, 'doc.md'), 'utf8'), '$Id$\n'.repeat(1_000), 'macro-expanded ident never applied')
+  assert.equal(readFileSync(join(repoDir, 'sub', 'data.txt'), 'utf8'), 'A'.repeat(4_000), 'nested UTF-32LE never applied')
+  const measuredBytes = await measureDirectoryBytes(repoDir)
+  assert.ok(measuredBytes <= 64 * 1024, `total repo bytes (${measuredBytes}) must remain <= 64 KiB cap`)
+})
+
+test('R4-H-18: eol=crlf / text / filter .gitattributes is neutralized with zero byte amplification, .git/info/attributes written, and quota respected', async t => {
+  const work = makeTempDir(t, 'kovo-r4-h18-neutralize-')
+  const patPath = writeTestPat(work)
+  const reposDir = projectReposDir(work, 'proj-r4-h18-ok')
+
+  // 45,000 LF bytes: `eol=crlf` would double this to 90,000 bytes (plus ~28 KiB .git = ~118 KiB > 80 KiB cap).
+  // Neutralized streaming checkout must write the exact 45,000 raw blob bytes with zero CR expansion.
+  const rawNewlines = '\n'.repeat(45_000)
+  const { originRoot } = createBareOriginRepo(work, 'acme', 'crlf-neutral', {
+    '.gitattributes': '* text eol=crlf filter=customboom\n',
+    'lines.txt': rawNewlines,
+    'empty.txt': '',
+    'scripts/run.sh': { content: '#!/bin/sh\necho ok\n', mode: 0o755 },
+  })
+
+  const synced = await cloneGithubRepos(['acme/crlf-neutral'], reposDir, undefined, {
+    patPath,
+    gitBaseUrl: `file://${originRoot}`,
+    allowLocalFileProtocol: true,
+    maxRepoDiskBytes: 80 * 1024,
+    stripGitMetadata: false,
+  })
+  assert.equal(synced.length, 1)
+
+  const repoDir = join(reposDir, 'acme', 'crlf-neutral')
+  const checkedOut = readFileSync(join(repoDir, 'lines.txt'))
+  assert.equal(checkedOut.length, 45_000, 'eol=crlf must NOT amplify LF bytes on checkout')
+  assert.equal(checkedOut.includes(0x0d), false, 'zero CR bytes injected')
+
+  assert.equal(statSync(join(repoDir, 'empty.txt')).size, 0, 'zero-byte blob materialized accurately')
+  assert.equal(readFileSync(join(repoDir, 'scripts', 'run.sh'), 'utf8'), '#!/bin/sh\necho ok\n')
+  assert.equal(statSync(join(repoDir, 'scripts', 'run.sh')).mode & 0o777, 0o644, 'walkClonedRepo normalizes mounted files to 0o644')
+
+  const infoAttrs = readFileSync(join(repoDir, '.git', 'info', 'attributes'), 'utf8')
+  assert.match(infoAttrs, /\* -text -crlf -ident -working-tree-encoding -filter -eol/)
+
+  const measuredBytes = await measureDirectoryBytes(repoDir)
+  assert.ok(measuredBytes <= 80 * 1024, `total repo bytes (${measuredBytes}) must remain <= 80 KiB cap`)
+})
+
+
+type PreflightFailureCase = {
+  label: string
+  fetchImpl: typeof fetch
+  status: number
+  causeCode?: string
+}
+
+function jsonResponse(body: string, status = 200): Response {
+  return new Response(body, { status, headers: { 'content-type': 'application/json' } })
+}
+
+test('repo size preflight fails closed before git clone on HTTP errors, transport errors, and unusable metadata', async t => {
+  const work = makeTempDir(t, 'kovo-preflight-fail-closed-')
+  const patPath = writeTestPat(work)
+  const reposDir = projectReposDir(work, 'proj-preflight')
+  const transportError = Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' })
+  const cases: PreflightFailureCase[] = [
+    { label: '403', fetchImpl: async () => jsonResponse('{"message":"Forbidden"}', 403), status: 403 },
+    { label: '429', fetchImpl: async () => jsonResponse('{}', 429), status: 429 },
+    { label: '500', fetchImpl: async () => jsonResponse('upstream', 500), status: 500 },
+    { label: '503', fetchImpl: async () => jsonResponse('', 503), status: 503 },
+    {
+      label: 'transport',
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed', { cause: transportError })
+      },
+      status: 502,
+      causeCode: 'ECONNREFUSED',
+    },
+    { label: 'bad-json', fetchImpl: async () => jsonResponse('{not json'), status: 502 },
+    { label: 'no-size', fetchImpl: async () => jsonResponse('{"full_name":"acme/repo"}'), status: 502 },
+    { label: 'string-size', fetchImpl: async () => jsonResponse('{"size":"12"}'), status: 502 },
+    { label: 'negative-size', fetchImpl: async () => jsonResponse('{"size":-1}'), status: 502 },
+    { label: 'json-null', fetchImpl: async () => jsonResponse('null'), status: 502 },
+  ]
+  for (const c of cases) {
+    await assert.rejects(
+      () => cloneGithubRepos([`acme/${c.label}`], reposDir, undefined, {
+        patPath,
+        apiBaseUrl: 'https://api.github.test',
+        gitBaseUrl: 'https://github.test',
+        fetchImpl: c.fetchImpl,
+        maxRepoDiskBytes: 512 * 1024,
+      }),
+      (err: unknown) => {
+        const typed = err as Error & { code?: string; status?: number; cause?: unknown }
+        assert.equal(typed.code, 'REPO_SIZE_PREFLIGHT_FAILED', `${c.label}: typed preflight failure`)
+        assert.equal(typed.status, c.status, `${c.label}: status preserved for failure classification`)
+        assert.ok(typed.message.includes('refusing to clone'), `${c.label}: fail-closed message`)
+        assert.ok(!typed.message.includes('github_pat_'), `${c.label}: no credential material in message`)
+        if (c.causeCode) {
+          const rootCause = (typed.cause as { cause?: { code?: string } } | undefined)?.cause
+          assert.equal(rootCause?.code, c.causeCode, `${c.label}: transport cause chain kept`)
+        }
+        return true
+      },
+    )
+    assert.equal(existsSync(join(reposDir, 'acme', c.label)), false, `${c.label}: nothing materialized`)
+  }
+  assert.equal(await measureDirectoryBytes(reposDir), 0, 'zero bytes on disk after fail-closed preflight')
+})
+
+test('repo size preflight propagates the caller abort reason instead of a preflight failure', async t => {
+  const work = makeTempDir(t, 'kovo-preflight-abort-')
+  const controller = new AbortController()
+  const abortReason = new Error('run aborted')
+  const fetchImpl: typeof fetch = async () => {
+    controller.abort(abortReason)
+    throw abortReason
+  }
+  await assert.rejects(
+    () => cloneGithubRepos(['acme/aborted'], projectReposDir(work, 'proj-abort'), controller.signal, {
+      patPath: writeTestPat(work),
+      apiBaseUrl: 'https://api.github.test',
+      gitBaseUrl: 'https://github.test',
+      fetchImpl,
+      maxRepoDiskBytes: 512 * 1024,
+    }),
+    (err: unknown) => err === abortReason,
+  )
+})

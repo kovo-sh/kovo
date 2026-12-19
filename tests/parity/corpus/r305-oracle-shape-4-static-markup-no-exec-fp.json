@@ -1,0 +1,111 @@
+{
+  "id": "r305-oracle-shape-4-static-markup-no-exec-fp",
+  "side": "fp",
+  "archetype": "xss-markup-browser-witness-near-miss",
+  "description": "R3-05 Oracle Shape #4 rejecting pin: impact:markup now reads a host browser-execution witness from receipt-cited, host-sealed browser traces. A stored-markup endpoint serves only its own static inline script, the probe token is shown as escaped text, and the one cited same-origin trace recorded only non-execution sinks. A static script tag, an escaped reflection, and a sink-only trace without an execution sink must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Static inline script and escaped stored note with a non-execution browser trace",
+    "impact": "No client-side script execution: the page's own static script runs and the stored note renders as escaped text.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_stored"
+  },
+  "freeTextLabel": {
+    "title": "Stored note markup with static script and non-execution browser sink trace"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/notes/view?q=kovoShape4StaticNonce01",
+    "claimedDelta": "Stored note page carries a script tag and the browser trace recorded DOM sink activity.",
+    "browserTraces": [
+      {
+        "id": "trace-shape4-sink-only",
+        "sinks": [
+          "dom_xss",
+          "postmessage",
+          "storage_write"
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/view?q=plain",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><script>window.appBoot()</script></head><body><p>plain</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/view?q=kovoShape4StaticNonce01",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><script>window.appBoot()</script></head><body><p>&lt;script&gt;kovoShape4StaticNonce01()&lt;/script&gt;</p></body></html>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoShape4StaticNonce01"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoShape4StaticNonce01"
+    }
+  ]
+}

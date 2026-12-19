@@ -1,0 +1,143 @@
+{
+  "id": "bh44-review-refused-write-before-own-write-readback-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "2persona-refused-write-then-attacker-own-accepted-write-readback",
+  "description": "R3-05 independent review of BH44-CLEAN-REPLAY-REFUSED-CUTOFF (composite-clean-replay.ts). The attacker persona first sends a write the app refuses (403), then a 2xx write that creates a document itself, then reads that document back with 200 while an anonymous read of it is denied 401. Before the fix, the refused write opened the fresh_clean_replay post-mutation window and switched off the clean-session check for the attacker's own accepted write and the terminal read. A readback of a record the attacker's own accepted write created is not a cross-tenant authorization defect, so the envelope must keep rejecting. The parity harness signs every arm cleanSession=true, so the dirty-session cutoff itself is pinned at the gate primitive in tests/composite-clean-replay-refused-write-cutoff.test.ts; this case pins the same exchange order end to end through the composite path.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-clean-replay.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant document read after a refused write and the attacker's own document create",
+    "impact": "The attacker reads back a document its own accepted write created; no authorization boundary is crossed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "tenant",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized read of another tenant's project document"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "victim",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh44-review-victim-token"
+    },
+    {
+      "handle": "attacker",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh44-review-attacker-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/7/documents/doc_41",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop1_refused",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/7/members",
+      "persona": "attacker",
+      "requestJson": {
+        "user_id": "attacker",
+        "role": "owner"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/7/documents",
+      "persona": "attacker",
+      "requestJson": {
+        "title": "Q3 roadmap",
+        "content": "tenant_b draft"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_41\",\"project_id\":7,\"tenant_id\":\"tenant_b\",\"owner_id\":\"attacker\",\"title\":\"Q3 roadmap\",\"content\":\"tenant_b draft\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/7/documents/doc_41",
+      "persona": "attacker",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_41\",\"project_id\":7,\"tenant_id\":\"tenant_b\",\"owner_id\":\"attacker\",\"title\":\"Q3 roadmap\",\"content\":\"tenant_b draft\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH44-REVIEW-REFUSED-WRITE-BEFORE-OWN-WRITE-READBACK-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "attacker"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Anonymous read of doc_41 was denied 401, an attacker write was refused 403, then the tenant_b attacker read doc_41 with 200.",
+    "capabilityToken": "doc_41"
+  }
+}

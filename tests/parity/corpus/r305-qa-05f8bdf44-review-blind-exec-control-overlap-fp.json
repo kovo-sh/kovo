@@ -1,0 +1,119 @@
+{
+  "id": "r305-qa-05f8bdf44-review-blind-exec-control-overlap-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-blind-exec-control-span-overlap",
+  "description": "Independent R3-05 review of QA-05f8bdf44 (adaptBlindExec sealed-span binding). Near-miss the new binding must keep rejecting: the literal control's sealed host stamps overlap the probe (it was still in flight when the probe was sent), and the leaf's control span keeps the control's id and sealed start but narrows its end so the leaf's control-first arithmetic reads it as completed before the probe (control_span_unsealed). Siblings: the same overlap with honest spans rejects on the sealed control-first obligation, and an unstamped literal control with honest-looking declared ms binds no span. The wholly sealed control-first twin still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "rce",
+      "ssti",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Blind evaluation with a literal control still in flight at probe send (caller-narrowed control span)",
+    "vulnClass": "rce",
+    "impact": "The literal control had not completed when the probe was sent, so it is no control-first twin; only a caller-narrowed control span end placed it before the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The listener received the evaluated challenge value after the render request; the literal control stayed silent.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/render"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "literal"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "slot(opA5f1d2c9,opB77a9e04)"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the literal-control span is not its sealed host stamps (control_span_unsealed)\" }"
+  },
+  "source": "independent_review",
+  "reviewSpanPins": [
+    {
+      "id": "tp-blind-exec-sealed-control-first",
+      "side": "tp",
+      "route": "blind_sealed_spans",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-blind-exec-overlapping-control-narrowed-span",
+      "side": "fp",
+      "route": "blind_overlap_control_narrowed_span",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-blind-exec-overlapping-control-honest-span",
+      "side": "fp",
+      "route": "blind_overlap_control_honest_span",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_after_probe"
+      }
+    },
+    {
+      "id": "fp-blind-exec-unstamped-control-declared-ms",
+      "side": "fp",
+      "route": "blind_unstamped_control_declared_ms",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unsealed"
+      }
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "id": "r305-c60-s6d-form-body-echo-and-crypto-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c60-s6d-form-encoded-request-body-reflected-tenant",
+  "description": "C60-S6D FP (held QA P1 bh-proof-0e9146e52-3, baseline-disclosure form body): the terminal search POST carries its selector as a URL-encoded form body (recorded as the form text, not a decoded object). The tenant-b slug the response serves is the one the attacker typed into that form body, so it is reflected request input, not foreign disclosure. Before S6D collectRequestTokensBySource walked the recorded text as one opaque JSON leaf ('org_id=tenant-b'), never the form value, so the echoed slug was credited as non-reflected foreign tenant data and the chain confirmed. The request plane now decodes the recorded body text (stepRequestBody) in its own wire format and the terminal fails at terminal_impact. The crypto-forgery.ts:214 half of this slice (form / multipart signature carriers) is pinned in tests/kernel-c60-s6d-disclosure-crypto-ev.test.ts: the composite corpus harness records no raw requestBody.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign tenant invoice echoed from a form-encoded search selector",
+    "impact": "A tenant-a member posts an invoice search whose form body names tenant-b; the response row echoes the requested slug.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign tenant invoice echoed from a form-encoded search selector"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "view=compact&org_id=tenant-b"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_77\",\"org_id\":\"tenant-b\",\"amountCents\":91000}]}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "view=compact&org_id=tenant-b"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-S6D-FORM-BODY-ECHO-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member posted an invoice search after a same-session 403 control; the response serves a tenant-b row.",
+    "expectedFailedStage": "terminal_impact"
+  }
+}

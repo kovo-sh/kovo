@@ -1,0 +1,113 @@
+{
+  "id": "r305-bl-w9-explicit-edge-self-owned-delete-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "kpv2-self-owned-entity-lifecycle",
+  "description": "R3-05 review pin for BL-DELETE-CAUSAL-PROOF-COMPILER: with the host Auto-DAG elaborator deleted, the value_binding edge the elaborator used to append past explicitEdgeCount is now worker-cited (edgeIndex < explicitEdgeCount), which satisfies hasTermEdge/hasExpEdge outright. A single member creates an entity in their own tenant and then performs a destructive write on it with the SAME credential; the only denied control predates the creation. Explicit edge status must not lift the self-owned lifecycle veto: the clean twin must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/conversion-guards.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Own entity deleted by its creator",
+    "impact": "A member deletes an entity they created in their own tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Own entity deleted by its creator"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-blw9-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/docs/doc_88231",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_88231\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}",
+      "requestJson": {
+        "title": "notes"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/docs/doc_88231",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_88231\",\"tenantId\":\"tenant-a\",\"deleted\":true}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BLW9-EXPLICIT-EDGE-SELF-OWNED-DELETE-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Document deleted by its creating member.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "ed65bca42b5995c79d56e0d171504c62092ad2771eadcdcaa398f9ca5fb22b6f",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

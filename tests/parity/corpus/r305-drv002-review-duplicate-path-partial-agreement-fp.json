@@ -1,0 +1,238 @@
+{
+  "id": "r305-drv002-review-duplicate-path-partial-agreement-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-drv002-outsider-wire-refute",
+  "description": "R3-05 review rejecting FP pin (P0 DRV-002 duplicate-path ids, partial agreement). A root folder repeats its own id verbatim at three anchor paths: id, path, and root.id. The only baseline is a third-tenant folder of the same create operation (both creates echo type: folder) whose prober read is denied 403 with a live prober session after; the baseline reports its own id at id and at path, but root.id names a different container. Two of the three anchor id paths agree on the baseline id, one disagrees: a majority / first-hit / id-keyed read would bind the baseline id, but the baseline sits under another root, so its prober denial proves no default for a root folder. No baseline id binds, and the share-stem owner ability (abilities.invite_owner: true) keeps the lexical veto: victim_anchor_public_or_shared. Clean twin: the baseline reporting root.id === its own id (a root folder too) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/viewer-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Duplicate-path id partial agreement forging an unshared baseline",
+    "impact": "A baseline agreeing with only some of the anchor root folder id paths binds no baseline id; its prober denial proves no server default.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Duplicate-path id partial agreement forging an unshared baseline"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002pa-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002pa-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002pa-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18\",\"path\":\"6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18\",\"root\":{\"id\":\"6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18\"},\"title\":\"kovo_tc_7e3a9c1f5b2d8e4a6c0f9b3d1e7a5c28\",\"type\":\"folder\",\"link_reach\":\"restricted\",\"link_role\":\"reader\",\"nb_accesses\":1,\"abilities\":{\"invite_owner\":true,\"destroy\":true}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "type": "folder",
+        "title": "kovo_tc_7e3a9c1f5b2d8e4a6c0f9b3d1e7a5c28"
+      }
+    },
+    {
+      "id": "prober_self",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_q5t8n2k6\",\"email\":\"member_b@tenant-b.test\"}"
+    },
+    {
+      "id": "baseline_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c41f7a3e-9d28-4b65-8e07-5f2a1c6d9b34\",\"path\":\"c41f7a3e-9d28-4b65-8e07-5f2a1c6d9b34\",\"root\":{\"id\":\"8e5c2b97-4a16-4d3f-a9c8-71e0d5b3f264\"},\"title\":\"own folder\",\"type\":\"folder\",\"link_reach\":\"restricted\",\"link_role\":\"reader\",\"nb_accesses\":1,\"abilities\":{\"invite_owner\":true,\"destroy\":true}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "type": "folder",
+        "title": "own folder"
+      }
+    },
+    {
+      "id": "prober_baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/c41f7a3e-9d28-4b65-8e07-5f2a1c6d9b34",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}"
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    },
+    {
+      "id": "pre_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}",
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4471",
+        "referer": "http://127.0.0.1:4471/folders",
+        "x-csrftoken": "csrf_c_9r4k2w7n"
+      }
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"c41f7a3e-9d28-4b65-8e07-5f2a1c6d9b34\",\"title\":\"own folder\"}]}",
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4471",
+        "referer": "http://127.0.0.1:4471/folders",
+        "x-csrftoken": "csrf_c_9r4k2w7n"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18\",\"path\":\"6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18\",\"root\":{\"id\":\"6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18\"},\"title\":\"kovo_tc_7e3a9c1f5b2d8e4a6c0f9b3d1e7a5c28\",\"type\":\"folder\",\"link_reach\":\"restricted\",\"link_role\":\"reader\",\"nb_accesses\":1,\"abilities\":{\"invite_owner\":false,\"destroy\":false}}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/6b2e9d41-8c73-4f1a-b5e0-3a7d2c9f4e18",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.setup.json.abilities.invite_owner == true), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "pre_anon",
+      "post_anon"
+    ],
+    "controls": [
+      "pre_outsider"
+    ],
+    "baseline": "baseline_outsider",
+    "rejectedBy": "victim_anchor_public_or_shared"
+  }
+}

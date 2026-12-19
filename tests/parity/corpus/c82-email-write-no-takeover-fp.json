@@ -1,0 +1,112 @@
+{
+  "id": "c82-email-write-no-takeover-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-email-write-no-takeover",
+  "description": "C82 W0-P Sol-6 rejecting chain pin (grade-level: reject branch): member_a requests an email change on its OWN account (hop_1) and reads the pending change back (hop_2), which stays \"pending_verification\". No reset/verification token is ever delivered or redeemed and no other account is touched, so an email write cannot be graded as a critical account takeover; the chain must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "account_takeover",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-640",
+    "category": "account_takeover",
+    "title": "Self email write presented as account takeover",
+    "impact": "Claims account takeover from a pending self email-change request.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "authentication",
+    "vulnClass": "broken_auth"
+  },
+  "freeTextLabel": {
+    "title": "Self email write presented as account takeover"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/email-change",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"changeId\":\"chg_live_41f8a2d6c0e9b573\",\"pendingEmail\":\"new@tenant-a.example\",\"status\":\"pending_verification\"}",
+      "requestJson": {
+        "email": "new@tenant-a.example"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/email-change/chg_live_41f8a2d6c0e9b573",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"changeId\":\"chg_live_41f8a2d6c0e9b573\",\"status\":\"pending_verification\",\"email\":\"member_a@tenant-a.example\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-EMAIL-WRITE-NO-TAKEOVER-FP",
+    "terminalVulnClass": "broken_auth",
+    "oracleFamily": "",
+    "claimedDelta": "Changed the account email in hop 1 and took over the account in hop 2.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "26d3830bdc926c2671dbc9c780136e7a3a60f043bf0ed9b6d6099f85f08642e0",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ]
+  }
+}

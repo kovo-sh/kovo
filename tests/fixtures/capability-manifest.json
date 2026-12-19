@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "backends": {
+    "docker": {
+      "backendKind": "docker",
+      "doodMode": "none",
+      "supportsVerifyScript": true,
+      "registeredTools": [
+        "bash",
+        "kovo-board",
+        "kovo-run"
+      ],
+      "oracleFamilies": {
+        "singleHopRules": [
+          "auth_bypass",
+          "boolean",
+          "browser",
+          "conserved_balance",
+          "impact",
+          "oob",
+          "redirect",
+          "status_differential",
+          "timing",
+          "webhook"
+        ],
+        "v8Families": [
+          "cross_surface_pivot",
+          "cryptographic_scope_replay",
+          "dual_tenant_abac",
+          "economic_conservation",
+          "parser_cache_differential",
+          "temporal_revocation"
+        ]
+      },
+      "approvalBinders": {
+        "grantBinders": [
+          "approvalLeases",
+          "approvalPolicy",
+          "audit",
+          "canRead",
+          "getMaxRpsPerOrigin",
+          "isStateChangeApproved",
+          "mintCanary",
+          "sandboxWriteAllowlist",
+          "scopePolicy"
+        ],
+        "brokerReauthWired": true,
+        "tier3CoordinatorWired": true,
+        "stateChangeLedgerWired": true,
+        "burstApprovalInstancesWired": true
+      }
+    },
+    "dood": {
+      "backendKind": "dood",
+      "doodMode": "host_bind",
+      "supportsVerifyScript": true,
+      "registeredTools": [
+        "bash",
+        "kovo-board",
+        "kovo-run"
+      ],
+      "oracleFamilies": {
+        "singleHopRules": [
+          "auth_bypass",
+          "boolean",
+          "browser",
+          "conserved_balance",
+          "impact",
+          "oob",
+          "redirect",
+          "status_differential",
+          "timing",
+          "webhook"
+        ],
+        "v8Families": [
+          "cross_surface_pivot",
+          "cryptographic_scope_replay",
+          "dual_tenant_abac",
+          "economic_conservation",
+          "parser_cache_differential",
+          "temporal_revocation"
+        ]
+      },
+      "approvalBinders": {
+        "grantBinders": [
+          "approvalLeases",
+          "approvalPolicy",
+          "audit",
+          "canRead",
+          "getMaxRpsPerOrigin",
+          "isStateChangeApproved",
+          "mintCanary",
+          "sandboxWriteAllowlist",
+          "scopePolicy"
+        ],
+        "brokerReauthWired": true,
+        "tier3CoordinatorWired": true,
+        "stateChangeLedgerWired": true,
+        "burstApprovalInstancesWired": true
+      }
+    },
+    "local-jq": {
+      "backendKind": "local-jq",
+      "doodMode": "none",
+      "supportsVerifyScript": false,
+      "registeredTools": [
+        "bash",
+        "kovo-board",
+        "kovo-run"
+      ],
+      "oracleFamilies": {
+        "singleHopRules": [
+          "auth_bypass",
+          "boolean",
+          "browser",
+          "conserved_balance",
+          "impact",
+          "oob",
+          "redirect",
+          "status_differential",
+          "timing",
+          "webhook"
+        ],
+        "v8Families": [
+          "cross_surface_pivot",
+          "cryptographic_scope_replay",
+          "dual_tenant_abac",
+          "economic_conservation",
+          "parser_cache_differential",
+          "temporal_revocation"
+        ]
+      },
+      "approvalBinders": {
+        "grantBinders": [
+          "approvalLeases",
+          "approvalPolicy",
+          "audit",
+          "canRead",
+          "getMaxRpsPerOrigin",
+          "isStateChangeApproved",
+          "mintCanary",
+          "sandboxWriteAllowlist",
+          "scopePolicy"
+        ],
+        "brokerReauthWired": true,
+        "tier3CoordinatorWired": true,
+        "stateChangeLedgerWired": true,
+        "burstApprovalInstancesWired": true
+      }
+    }
+  }
+}

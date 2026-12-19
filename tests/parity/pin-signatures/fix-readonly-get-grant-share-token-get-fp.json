@@ -1,0 +1,4 @@
+{
+  "id": "fix-readonly-get-grant-share-token-get-fp",
+  "signature": "tenancy_canary/intervening_share_or_grant"
+}

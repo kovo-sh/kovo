@@ -1,0 +1,79 @@
+{
+  "id": "r305-pmr-3bbb51bf93ce-wrapped-errors-array",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review of pmr-3bbb51bf93ce rejecting pin: the denied control receives 401, and the forged-header probe receives 200 with {response:{errors:[{field,reason}]}}. The top-level fold sees only a non-envelope wrapper and folds ok. With the error key-name skip deleted, the data walk credited response.errors[0].field and reason. The nested bare errors member is a codec-classified error envelope, never data.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Errors array nested in a response wrapper read as protected data",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Errors array nested in a response wrapper read as protected data"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"response\":{\"errors\":[{\"field\":\"session\",\"reason\":\"token_expired\"}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 into a 200 on the audit log endpoint."
+  },
+  "source": "kernel_soundness_fix"
+}

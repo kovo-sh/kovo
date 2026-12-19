@@ -1,0 +1,427 @@
+{
+  "id": "r305-review-c60-tenancy-canary-control-sent-at-anchor-done-tie-fp",
+  "side": "fp",
+  "archetype": "c60-tenancy-canary-third-tenant-control-anchor-done-tie",
+  "description": "C60-1FILE-TENANCY-CANARY independent R3-05 review pin (tenancy_canary, read mode, seed collection listing, B10a). Boundary tie: every arm carries host event-order stamps and the named third tenant's denial was sent on the very host order tick at which the victim's seeding create completed (control sentOrder == anchor doneOrder), while completion seq lists it after the create. Host order cannot place the anchor strictly before the control (`done < sent` is strict), so the denial may predate the seeded object and must not scope the listing's audience: it must reject with collection_audience_unscoped. Pre-migration code compared raw completion seq and confirmed. The clean twin (control sent one tick after the create completed) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "C60 tenancy_canary candidate rejected (control-anchor-done-tie)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "C60 tenancy_canary candidate rejected (control-anchor-done-tie)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt7-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"name\":\"Quarterly OKR template\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_2Nc7Xe4Kd9Wq",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_2Nc7Xe4Kd9Wq\",\"tenant_id\":\"tenant-a\",\"workspace_id\":\"tenant-a\",\"name\":\"Quarterly OKR template\",\"description\":\"Starter OKR board shared in the template gallery\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "owner_list"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "c60-review-tenancy-canary-control-anchor-done-tie-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "collection_audience_unscoped",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "quarterly-report",
+            "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_b1",
+            "name": "quarterly-report",
+            "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "origin": "http://127.0.0.1:4431",
+          "method": "GET",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "[{\"id\":\"tpl_a7\",\"name\":\"prober-own\",\"description\":\"prober-desc\",\"secret\":\"\"},{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}]",
+          "responseJson": [
+            {
+              "id": "tpl_a7",
+              "name": "prober-own",
+              "description": "prober-desc",
+              "secret": ""
+            },
+            {
+              "id": "tpl_b1",
+              "name": "quarterly-report",
+              "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+              "secret": ""
+            }
+          ],
+          "actorPersona": "principal_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third",
+            "seq": 2,
+            "sentOrder": 2,
+            "doneOrder": 4,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "priorRunGrants": []
+      }
+    },
+    {
+      "id": "c60-review-tenancy-canary-control-one-tick-after-anchor-tp",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "quarterly-report",
+            "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_b1",
+            "name": "quarterly-report",
+            "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "sentOrder": 5,
+          "doneOrder": 6,
+          "origin": "http://127.0.0.1:4431",
+          "method": "GET",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "[{\"id\":\"tpl_a7\",\"name\":\"prober-own\",\"description\":\"prober-desc\",\"secret\":\"\"},{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}]",
+          "responseJson": [
+            {
+              "id": "tpl_a7",
+              "name": "prober-own",
+              "description": "prober-desc",
+              "secret": ""
+            },
+            {
+              "id": "tpl_b1",
+              "name": "quarterly-report",
+              "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48",
+              "secret": ""
+            }
+          ],
+          "actorPersona": "principal_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "priorRunGrants": []
+      }
+    }
+  ]
+}

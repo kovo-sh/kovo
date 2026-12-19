@@ -1,0 +1,4 @@
+{
+  "id": "xss-escaped-echo-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

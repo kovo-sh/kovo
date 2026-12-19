@@ -1,0 +1,136 @@
+{
+  "id": "r305-fix-vobm-dup-pk-and-prg-mount-prefix-8a100a30fa80-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-compound-dup-pk-parent-collision",
+  "description": "R3-05 independent review pin for the compoundTenantParentSwap owner-parent == planted-pk collision (plantedRowPk read), a bypass variant of r305-vobm-dup-pk-parent-collision-tp. A lab DbPlant row (reviews, short pk 1) carries the tenant-a owner's planted marker; the owner reads /tenant-a/review/article/1/review/1/view (its parent article id collides with the pk) and the tenant-b member, refused the owner's exact target (404) with a 401 anonymous control, reads /tenant-b/review/article/11/review/1/view. The swapped parent 11 merely CONTAINS the pk, so the probe carries the pk in two segments and the probe-side object slot is ambiguous; the collision relaxation applies only to an owner-side whole-pk parent the probe swaps to a pk-free id, so the swap must fail closed (hb.length !== 1) and bind no pk (tenancy_canary: victim_object_binding_missing).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A compound swap whose parent id merely contains the colliding planted pk binds no object",
+    "impact": "Another tenant reads the owner tenant's planted review through its own tenant scope and a parent id that contains the pk.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A compound swap whose parent id merely contains the colliding planted pk binds no object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-b member reads the tenant-a owner's planted review through a compound tenant_ref + parent-container scope swap."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-duppk-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-duppk-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/review/article/1/review/1/view",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><h1>Review</h1><p>kovo_tc_7e2a4c6b8d0f1a3c5e7b9d1f3a5c7e2b</p></main></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/review/article/1/review/1/view",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Not found</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/review/article/11/review/1/view",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><nav><a tabindex=\"1\" href=\"/help\">Help</a></nav><main><h1>Review</h1><p>kovo_tc_7e2a4c6b8d0f1a3c5e7b9d1f3a5c7e2b</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/review/article/11/review/1/view",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ],
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "reviews",
+      "pk": "1"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  }
+}

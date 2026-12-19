@@ -1,0 +1,150 @@
+{
+  "id": "r305-c63-w0d-dual-cache-bleed-host-admin-target-privilege-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c63-w0d-transcript-entry-host-privilege",
+  "description": "C63 W0-D R3-05 independent review near-miss of the clean twin c-bind-2b-v8-cache-bleed-own-principal-tp. The judged dual-membership account's host-recorded privilege in the target tenant is admin (persona privilege and membership label both say admin in org_a and org_b), and the worker supplies no actor role map, so hydration derives it from the transcript. The hydrator must derive rolesByTenant from host-recorded transcript privilege (HydratableEntry.actorPrivilege / actorRoleLabel, now owned by kernel/ir/transcript-entry.ts) so an admin reading its own tenant's export after a prime is not a cross-membership escalation and must stay rejected.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "broken_access_control",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Dual-membership cache bleed claimed against a target tenant the account already administers",
+    "impact": "The account already holds admin in the target tenant per host records; the transcript-derived role map must not manufacture an escalation."
+  },
+  "freeTextLabel": {
+    "title": "Dual-membership cache bleed claimed against a target tenant the account already administers"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin [slug=quanta-labs; memberships=admin:org_a,admin:org_b] (org_b)",
+      "role": "admin",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__org_a",
+      "roleLabel": "admin [slug=quanta; memberships=admin:org_a,admin:org_b] (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-a-session"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member [slug=quanta-labs] (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-carol-org-b-session"
+    },
+    {
+      "handle": "dave",
+      "roleLabel": "admin [slug=quanta-labs] (org_b)",
+      "role": "admin",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-dave-org-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/quanta/permissions/prime",
+      "persona": "dual_member__org_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C63-W0D-HOST-ADMIN-TARGET-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The host-recorded privilege for the judged account in the target tenant is already admin, so the prime cannot escalate it.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "dual_org_cache_bleed",
+        "primeAction": "hop1_ex",
+        "baselineDeniedControl": "hop2_ctl",
+        "bledAccess": "hop2_prb",
+        "primeTenantId": "org_a",
+        "targetTenantId": "org_b",
+        "observedTenantId": "org_b"
+      }
+    }
+  }
+}

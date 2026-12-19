@@ -1,0 +1,115 @@
+{
+  "id": "r305-qa-8e3ea2a05-double-q-query-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "qa-8e3ea2a05-query-canonicalization",
+  "description": "Independent R3-05 review bypass pin (QA-8E3EA2A05-DUP-QUERY-KEY-ORDER): the denied control carries a double-question-mark query prefix (leading-question-mark key class) while the terminal sends the normal single-question-mark query. Standard servers parse the control's first key with a leading question mark and deny the missing scope parameter (403) while serving the terminal (200). Passing the post-question-mark slice directly into WHATWG URLSearchParams silently stripped the second leading question mark and aliased the two requests; direct wire-segment parsing preserves leading question marks and rejects with query_mismatch at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Foreign-tenant report read paired with double-question-mark query control",
+    "impact": "An org_a member reads an org_b report view using a denied control whose leading double-question-mark query prefix shifts the first parameter name on standard servers.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Partner report read paired with double-question-mark query control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-q8e3-member-a-cred"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/reports/rpt_7731/download??view=public",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/exports",
+      "persona": "member_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_4f81c2a9d7\",\"status\":\"queued\"}",
+      "requestJson": {
+        "reportId": "rpt_7731"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/reports/rpt_7731/download?view=public",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "x-export-job": "job_4f81c2a9d7"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"reportId\":\"rpt_7731\",\"rows\":[{\"account\":\"acct-8812\",\"amountCents\":771200},{\"account\":\"acct-8813\",\"amountCents\":91050}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-8E3EA2A05-DOUBLE-Q-QUERY-CONTROL-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "r305_q8e3_export_handle",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "An org_a member queued an export handle and read org_b's report on the download route using a double-question-mark query control.",
+    "expectedFailedStage": "terminal_impact"
+  }
+}

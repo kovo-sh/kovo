@@ -1,0 +1,173 @@
+/**
+ * Serial-twin race arm request identity (BH36-RACE-TWIN-REQUEST-BINDING).
+ *
+ * The kernel twin guard (`twinSignature`) binds each arm's principal and `requestJson`, and `sameTarget` binds
+ * origin + method + path. This module supplies the rest of the request identity from host custody, so two different
+ * operations on one multiplexed path (GraphQL operations, RPC methods, header-selected actions, action parameters)
+ * never pass as twins:
+ *
+ *   - the decoded protocol operation (`transport` + `opId` from the shared `decodeProtocolRequest` codecs, so an
+ *     operation selected by a header such as `Next-Action` is bound, not just the query / body shape);
+ *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved);
+ *   - the request media type (parameters dropped);
+ *   - the host-recorded request body, decoded once: JSON, else a url-encoded form, else the raw text (tagged, so no
+ *     encoding collides with another).
+ *
+ * Fresh-twin custody runs each twin on its own fresh state, so a twin may carry its own host-attested fresh-state
+ * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Every occurrence of the twin's own token in a
+ * decoded string value (JSON string, form / query value, path segment — e.g. a URL or `code-<token>` value carrying it)
+ * is abstracted, but only at a token boundary (`\b`-like: an alphanumeric token edge never abuts an alphanumeric
+ * neighbour), so two twins match only where they differ exactly by their own tokens; `redeemA` vs `redeemB` stays
+ * distinct. Header values and raw text bodies are never rewritten.
+ *
+ * Fail closed: a missing record, or a stored request body whose digest differs from the recorded `bodySha256`
+ * (unreadable / truncated), yields `null`, and the adapter then forwards no valid arm.
+ *
+ * Conserved-state readbacks use the same identity plus origin, method and path (a path segment equal to the twin's
+ * own token is abstracted too), so every bracketing readback of both twins must name one resource: the twin's own
+ * fresh object, or one shared resource that carries no twin token.
+ */
+import { createHash } from 'node:crypto'
+import { headerCI } from '../../core/http/header-read.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
+import type { TranscriptStore } from '../../verify-claims.ts'
+
+const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
+/** Placeholder for the twin's own fresh-state token (the NUL prefix never occurs in a decoded HTTP value). */
+const FRESH_STATE = '\u0000fresh-state'
+
+/** The `Content-Type` media type of a request (lowercase, parameters dropped; `''` when absent). */
+export function requestMediaTypeOf(headers: HeaderBag): string {
+  return (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase()
+}
+
+/** A url-encoded form body as JSON: a field sent more than once keeps every value, in order. */
+export function decodeFormBody(body: string): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {}
+  for (const [k, v] of new URLSearchParams(body)) {
+    const prev = out[k]
+    out[k] = prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]
+  }
+  return out
+}
+
+/** Decoded request body; the tag keeps JSON, form and raw text from ever colliding. */
+export type RaceArmBody =
+  | { readonly json: unknown }
+  | { readonly form: Record<string, string | string[]> }
+  | { readonly text: string }
+
+/** One race arm's request identity, forwarded as the kernel arm's `requestJson`. */
+export interface RaceArmRequestIdentity {
+  readonly operation: { readonly transport: ProtocolTransport; readonly opId: string }
+  readonly query: readonly (readonly [string, string])[]
+  readonly mediaType: string
+  readonly body: RaceArmBody
+}
+
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+const ALNUM_RE = /[A-Za-z0-9]/
+const isAlnum = (c: string | undefined): boolean => c !== undefined && ALNUM_RE.test(c)
+
+/** `value` with every token-boundary occurrence of `token` replaced by the fresh-state placeholder. */
+function abstractOccurrences(value: string, token: string): string {
+  const leftEdge = isAlnum(token[0]),
+    rightEdge = isAlnum(token.at(-1))
+  let out = ''
+  let from = 0
+  let at = value.indexOf(token)
+  while (at >= 0) {
+    const end = at + token.length
+    if ((!leftEdge || !isAlnum(value[at - 1])) && (!rightEdge || !isAlnum(value[end]))) {
+      out += value.slice(from, at) + FRESH_STATE
+      from = end
+      at = value.indexOf(token, end)
+    } else at = value.indexOf(token, at + 1)
+  }
+  return out + value.slice(from)
+}
+
+/**
+ * The twin's own fresh-state token abstracted in one decoded string value (plain and percent-encoded spellings); the
+ * identity function when the twins share one state (`freshToken` `null` / empty).
+ */
+function freshTokenAbstraction(freshToken: string | null): (v: string) => string {
+  if (!freshToken) return v => v
+  const spellings = [...new Set([freshToken, encodeURIComponent(freshToken)])]
+  return v => spellings.reduce(abstractOccurrences, v)
+}
+
+function decodeBody(raw: string, mediaType: string, abstract: (v: string) => string): RaceArmBody {
+  if (raw === '') return { text: '' }
+  try {
+    return { json: JSON.parse(raw, (_k, v: unknown) => (typeof v === 'string' ? abstract(v) : v)) }
+  } catch {
+    if (mediaType !== FORM_MEDIA_TYPE) return { text: raw }
+  }
+  const form = decodeFormBody(raw)
+  for (const [k, v] of Object.entries(form))
+    form[k] = Array.isArray(v) ? v.map(abstract) : abstract(v)
+  return { form }
+}
+
+/**
+ * Request identity of one host-recorded race arm, or `null` when its request custody is incomplete. `freshToken` is
+ * the twin's own host-attested fresh-state token (`null` when the twins share one state).
+ */
+export function raceArmRequestIdentity(
+  transcript: TranscriptStore,
+  exchangeId: string,
+  freshToken: string | null,
+): RaceArmRequestIdentity | null {
+  const req = transcript.get(exchangeId)?.request
+  if (!req) return null
+  const raw = transcript.requestBody(exchangeId) ?? ''
+  if (sha256(raw) !== req.bodySha256) return null
+  const abstract = freshTokenAbstraction(freshToken)
+  const { path, rawQuery } = splitPathAndQuery(req.pathAndQuery, freshToken)
+  const pairs = [...new URLSearchParams(rawQuery)].map(([k, v]) => [k, abstract(v)] as const)
+  const mediaType = requestMediaTypeOf(req.headers)
+  // The operation decodes from the token-abstracted target, so a twin's own token never splits its opId.
+  const { transport, opId } = decodeProtocolRequest({
+    origin: req.origin,
+    method: req.method,
+    path: `${path.join('/') || '/'}?${new URLSearchParams(pairs.map(([k, v]) => [k, v]))}`,
+    headers: req.headers,
+    body: raw,
+  })
+  return {
+    operation: { transport, opId },
+    query: pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    mediaType,
+    body: decodeBody(raw, mediaType, abstract),
+  }
+}
+
+/** Path segments (the twin's own fresh-state token abstracted) and the raw query string of a recorded target. */
+function splitPathAndQuery(
+  pathAndQuery: string,
+  freshToken: string | null,
+): { readonly path: readonly string[]; readonly rawQuery: string } {
+  const q = pathAndQuery.indexOf('?')
+  const abstract = freshTokenAbstraction(freshToken)
+  const path = (q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery).split('/').map(abstract)
+  return { path, rawQuery: q >= 0 ? pathAndQuery.slice(q + 1) : '' }
+}
+
+/**
+ * Resource identity of one host-recorded readback (origin + method + path + request identity, the twin's own
+ * fresh-state token abstracted in path segments, query and body), or `null` when its request custody is incomplete.
+ */
+export function raceReadbackTargetIdentity(
+  transcript: TranscriptStore,
+  exchangeId: string,
+  freshToken: string | null,
+): string | null {
+  const req = transcript.get(exchangeId)?.request
+  const identity = raceArmRequestIdentity(transcript, exchangeId, freshToken)
+  if (!req || !identity) return null
+  const { path } = splitPathAndQuery(req.pathAndQuery, freshToken)
+  return JSON.stringify({ origin: req.origin, method: req.method.toUpperCase(), path, ...identity })
+}

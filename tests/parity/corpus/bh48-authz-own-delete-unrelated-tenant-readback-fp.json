@@ -1,0 +1,132 @@
+{
+  "id": "bh48-authz-own-delete-unrelated-tenant-readback-fp",
+  "side": "fp",
+  "archetype": "bh48-deletion-tenant-readback-object-binding",
+  "description": "BH48-RECEIPT-PROVENANCE-BINDING: member A (tenant-one) deletes their own tenant-one note (204) after peer B's same-route DELETE got 403. Earlier, tenant-two member C listed C's own notes (200); after the delete C GETs A's note id and gets 404, which is tenant isolation and was always the outcome. Pre-BH48 deriveHostObservedDeletionTenant took the victim tenant from any later foreign-tenant 404 plus any earlier foreign-tenant 2xx, so resourceTenant became tenant-two and crossTenant confirmed an own-tenant delete. Both readbacks must address the deleted object itself. Clean twin: tests/authz-deletion-tenant-readback-object-binding.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member deletes another tenant note by id",
+    "impact": "A member deletes a note owned by another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant note deletion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_c_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"n_c1\",\"title\":\"C note\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl_c_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/n_a1",
+    "claimedDelta": "A tenant-one member deleted a note that tenant-two can no longer read."
+  }
+}

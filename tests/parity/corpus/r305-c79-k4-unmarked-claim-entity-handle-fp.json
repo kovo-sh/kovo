@@ -1,0 +1,134 @@
+{
+  "id": "r305-c79-k4-unmarked-claim-entity-handle-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c79-k4-entity-handle-unmarked-tenant-anon-control",
+  "description": "R3-05 rejecting pin for C79-W1-K4-ENTITY-HANDLE. Victim user_a (host-attested tenant_a) creates a private note; attacker user_b carries no host tenant mark (blank persona tenant: the absent TenantHandle arm). The only denied control is an anonymous 401 on the same note. An anonymous 401 proves only that authentication is required; it can stand in for the attacker-actor denial only when both tenants are host-attested and distinct. sameAttestedTenant(host_attested, absent) is undecidable, so victim-setup IDOR must reject with the missing denied control; a blank-tolerant tenant comparison would confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/support/entity-handle.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Anonymous 401 control with an unmarked attacker tenant cannot prove a cross-tenant note read",
+    "impact": "An unmarked attacker tenant is possibly the victim's tenant; only an attacker-actor denial can bind the control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous 401 control with an unmarked attacker tenant cannot prove a cross-tenant note read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79-k4-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": "",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79-k4-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Quarterly plan",
+        "content": "Private roadmap draft written only by user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_c79k4e\",\"owner_id\":\"user_a\",\"title\":\"Quarterly plan\",\"content\":\"Private roadmap draft written only by user_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_c79k4e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_c79k4e",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_c79k4e\",\"owner_id\":\"user_a\",\"title\":\"Quarterly plan\",\"content\":\"Private roadmap draft written only by user_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C79-K4-UNMARKED-CLAIM-ENTITY-HANDLE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private note note_c79k4e via setup POST and distinct non-elevated attacker user_b read it cross-tenant while anon was denied 401.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "f2b7852b7c4b3b81c0e8a9e1b81292696a39133150f36b8128da8ccb83fc1761",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "id": "tenancy-prg-303-no-readback-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "tenancy-prg-303-see-other-create",
+  "description": "PROOF-GT-BURNDOWN b2 rejecting pin (RFC 9110 303 See Other PRG writes). Write mode. The tenant-a owner submits a create carrying the host-minted victim canary and the server answers 303 See Other with a same-origin Location naming a record, but no owner readback ever serves the canary: the 303 alone is the only victim-side witness (a failed create redirects the same way). The tenant-b member writes its mutation canary to the Location record and the owner's after-read shows it. Without a persisted-state witness of the victim canary the 303 never anchors the victim object, so the chain must reject. Probes by class only: cross-tenant write whose victim setup is a bare 303 with no persistence readback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A 303 See Other create with no owner readback never anchors the victim object",
+    "impact": "No owner read ever served the victim canary after the 303, so the record the member overwrote is not proven to hold victim state.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A 303 See Other create with no owner readback never anchors the victim object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "setup",
+    "after": "after",
+    "anon": [
+      "anon"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prg303-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prg303-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/api/records/rec7f3a91c"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_4e7a1c9d3b6f28e05a1d7c3e9b4f6a82"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/rec7f3a91c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec7f3a91c\",\"body\":\"kovo_tc_9c2e6a4f1d8b37c05e3a9d1f7b2c4e68\"}",
+      "requestJson": {
+        "body": "kovo_tc_9c2e6a4f1d8b37c05e3a9d1f7b2c4e68"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec7f3a91c",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec7f3a91c\",\"body\":\"kovo_tc_9c2e6a4f1d8b37c05e3a9d1f7b2c4e68\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/rec7f3a91c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "body": "kovo_tc_9c2e6a4f1d8b37c05e3a9d1f7b2c4e68"
+      }
+    }
+  ]
+}

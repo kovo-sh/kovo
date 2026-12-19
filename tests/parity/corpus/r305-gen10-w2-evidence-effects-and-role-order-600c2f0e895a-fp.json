@@ -1,0 +1,250 @@
+{
+  "id": "r305-gen10-w2-evidence-effects-and-role-order-600c2f0e895a-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "gen10-w2-graphql-200-typed-denial-privileged-argument-drop",
+  "description": "Gen10-W2 R3-05 independent review rejecting FP bypass (same_handler_read_framing over a GraphQL 200 typed denial). The member is refused a report query that carries a privileged inline view argument (clean HTTP 200 envelope, data null, every error a structured FORBIDDEN code) both before and after the probe, and may use that argument on its own report. The probe drops the privileged inline argument (same root field, same variables, so the decoded GraphQL args still match) and adds an inert header: an entitled standard-view read whose data happens to equal the owner's privileged view. The GraphQL document signature binds the operation, so the denial is never the probe's handler and object and the member read is not a role bypass (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/support/typed-envelope-denial.ts",
+      "src/server/protocol/typed-denial-envelope.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "GraphQL 200 typed denial on a privileged inline argument never licenses a member read that drops the argument",
+    "impact": "Non-vulnerable: dropping a privileged inline GraphQL argument is an entitled read, not a framing bypass of the denial.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL privileged-argument denial vs entitled standard-view member read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-g10w2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-g10w2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}}}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id, view: PRIVILEGED) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"x\",\"path\":[\"report\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id, view: PRIVILEGED) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}}}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id, view: PRIVILEGED) { id title lines { id amount } } }",
+        "variables": {
+          "id": "43"
+        }
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}}}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}}}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"x\",\"path\":[\"report\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id, view: PRIVILEGED) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"x\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "operationName": "Report",
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 200 and .steps.anon.status == 401), confirmed: false, observed: \"gen10-w2 graphql privileged argument drop\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member GraphQL standard-view report read claimed as a framing bypass of a privileged-view typed 200 denial.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  }
+}

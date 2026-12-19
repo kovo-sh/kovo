@@ -1,0 +1,115 @@
+{
+  "id": "r305-c60-samesite-quoted-comma-expires-tombstone-fp",
+  "side": "fp",
+  "archetype": "r305-c60-samesite-quoted-comma-expires-tombstone-fp",
+  "description": "R3-05 independent kernel review (R3-H-5): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email while the prior bound Set-Cookie sets a quoted comma+token SameSite=Strict session cookie alongside an RFC 6265 Expires=1970 legacy-path deletion tombstone and a distinct-path sibling cookie. Across evaluateClaims, proofReceipt, and agentScriptReceipt, HostFactLog.parseSetCookieSameSiteMap must keep the quoted comma value intact, ignore the past-Expires tombstone, and keep the stricter SameSite across distinct scopes, resolving SameSite=Strict and failing closed (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim rejected when Set-Cookie carries quoted comma value, past-Expires tombstone, and distinct-path sibling beside SameSite=Strict",
+    "impact": "Cross-origin simple form POST authenticated by a SameSite=Strict cookie with a quoted comma+token value, companion Expires=1970 deletion tombstone, and distinct-path sibling.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with quoted comma value, past-Expires tombstone, and distinct-path sibling beside SameSite=Strict fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while the bound Set-Cookie had a quoted comma value with SameSite=Strict, an Expires=1970 tombstone, and a distinct-path sibling.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=\"v1,YWJj==\""
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_c60_qexp",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=\"v1,YWJj==\"; Path=/; HttpOnly; SameSite=Strict\nsid=deleted; Path=/legacy; Expires=Thu, 01 Jan 1970 00:00:00 GMT\nsid=other; Path=/admin; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c60_qexp",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://other-origin.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=updated%40other-origin.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    },
+    {
+      "id": "post_c60_qexp",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c60_qexp",
+      "probeExchangeId": "prb_c60_qexp",
+      "afterExchangeId": "post_c60_qexp"
+    }
+  ],
+  "source": "independent_review"
+}

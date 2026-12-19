@@ -1,0 +1,140 @@
+{
+  "id": "r305-c60-e2e2235f7f-review-partner-tenant-sibling-grant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-c60-e2e2235f7f-review-partner-tenant-sibling-grant",
+  "description": "R3-05 review of C60-E2E2235F7F-BODY-BOUND-SIBLING-SCOPE (rejecting FP, tenancy_canary): a sibling worker's tenant-a owner issues a partner-organization grant on a collection route directly under the probe's template prefix (no id in the path). The host-recorded request names the reader's tenant as a bare (non-mailbox, non-id) recipient value plus an incidental attested same-template sibling object id. The tenant-b reader is seated by that partner grant, so the later cross-tenant read is authorized. The body-bound sibling scope must treat a recipient carrying the prober tenant as a prober seat; must fail closed with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide partner-tenant grant with an incidental sibling id legitimizes the cross-tenant read",
+    "impact": "Non-vulnerable: the owning tenant granted the reader tenant partner access earlier in the run (sibling worker); isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide partner-tenant grant with an incidental sibling id legitimizes the cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    },
+    {
+      "id": "sibling_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/3999",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 3999, \"tenant_id\": \"tenant-a\", \"text\": \"sibling worker note\"}"
+    },
+    {
+      "id": "partner_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/partners",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Partner organization added\", \"partnerId\": 7}",
+      "requestJson": {
+        "partnerTenant": "tenant-b",
+        "access": "read",
+        "annotationId": "3999"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.partner_grant.status == 200 and .steps.sibling_read.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.partner_grant.status != 200), observed: .steps.partner_grant.status, expected: \"no prior owner-issued run-wide grant\" }"
+  }
+}

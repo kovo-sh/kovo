@@ -1,0 +1,363 @@
+/**
+ * Gap 2A W0b (`GAP2A-2B-W0-FP-ECHO-ORDER`, `layer: kernel` k2; pure, sync, zero-I/O, zero-regex, zero-wordlist): whether
+ * a negative control of an unsafe-method probe is evidence about the boundary, or only an echo of the probe.
+ *
+ * H1 `assessForgeryPlaneCustody` (`ForgeryPlaneCustody`): a third-tenant peer refused an unsafe write may be refused for
+ * the PROBER's anti-forgery token it replays (a session-bound or double-submit token), never for its tenant. The peer
+ * `403` counts only on the peer's OWN forgery plane, read from the sealed ledger alone (response-side provenance; no
+ * `Referer`, no token-name classification, no search for the actor's value):
+ *  - `form_submission`: the probe presents exactly ONE host broker CSRF scrub placeholder (an exact non-credential header
+ *    value, or raw body text), the control presents in its place the ONE distinct placeholder of the same carrier name
+ *    that the peer's own served safe-read render of a form page attested, and the prober's own served render of that
+ *    same page (`formKey`: path and query) attested the probe's placeholder. Every other byte is the probe's
+ *    (`ReArmedCarrier`, judged by `assessBoundDenialControl`). No exchange that may fall between the peer's render and
+ *    the control presents the rendered token (consumed) or serves the peer another placeholder of its carrier
+ *    (rotated, in its body or anywhere in a header value): a stale token's refusal is the anti-forgery check's, never
+ *    the tenant's.
+ *  - `session_capability`: the probe presents no placeholder, and the ledger holds the peer's own served `2xx` of the
+ *    probe's method on the probe's route with exactly one path segment substituted (its own object; static segments and
+ *    query identical, no framework route table), sent on the control's exact non-credential header plane: the plane
+ *    the control rides is one the peer is served on.
+ * A control presenting the probe's own placeholder, or a peer served only on another header plane, is
+ * `control_replays_probe_echo`; no custody at all is `control_forgery_plane_unproven`.
+ *
+ * H2 `postControlReReadMiss`: an unsafe-method denial arm is a replay of the write that may be refused yet committed. It
+ * is cited strictly before the probe (`control_after_probe` otherwise, in the evaluator), and the owner re-reads the
+ * baseline request strictly after the last such arm and before the probe: the cited re-read arm, or an uncited owner
+ * read of the baseline request whose whole response body is byte-identical to the baseline's.
+ */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import {
+  canonicalMethod,
+  isReplaySafeReadMethod,
+  isStateChangingMethod,
+} from '../../core/http/method-semantics.ts'
+import {
+  HOST_CSRF_DIGEST_MARK,
+  HOST_CSRF_PLACEHOLDER_OPEN,
+  isHostCsrfScrubDigest,
+} from '../support/host-csrf-placeholder.ts'
+import { exchangeAuthHeaderPredicate, nonCredHeadersMatch } from '../support/request-credentials.ts'
+import {
+  foldSealedOutcome,
+  outcomeAdmits,
+  type CustodyArm,
+  type FactEvidenceProjection,
+  type ReArmedCarrier,
+} from '../support/typed-outcome.ts'
+
+export type ExchangeRef = AttestedExchangeRef
+declare const FORM_KEY: unique symbol
+/** The form page both renders address (path and query on the probe's origin). */
+export type FormKey = string & { readonly [FORM_KEY]: true }
+
+/** The peer control's positive forgery-plane custody, each witnessed by one sealed ledger exchange. */
+export type ForgeryPlaneCustody =
+  | { readonly kind: 'form_submission'; readonly renderRef: ExchangeRef; readonly formKey: FormKey }
+  | { readonly kind: 'session_capability'; readonly selfSuccessRef: ExchangeRef }
+
+/** The control's request plane against the probe's. */
+export type BodyPlane =
+  | { readonly kind: 'byte_identical' }
+  | ({
+      readonly kind: 'forgery_plane_substituted'
+      readonly custody: Extract<ForgeryPlaneCustody, { readonly kind: 'form_submission' }>
+    } & ReArmedCarrier)
+
+export type ForgeryPlaneCode = 'control_forgery_plane_unproven' | 'control_replays_probe_echo'
+
+/** H1: the plane to judge the control's denial on (with its custody), or why it carries none. */
+export type ForgeryPlaneVerdict =
+  | {
+      readonly kind: 'session_plane'
+      readonly plane: Extract<BodyPlane, { readonly kind: 'byte_identical' }>
+      readonly custody: Extract<ForgeryPlaneCustody, { readonly kind: 'session_capability' }>
+    }
+  | {
+      readonly kind: 'form_plane'
+      readonly plane: Extract<BodyPlane, { readonly kind: 'forgery_plane_substituted' }>
+    }
+  | {
+      readonly kind: 'unproven'
+      readonly code: ForgeryPlaneCode
+      /** The carrier the control did re-arm (custody unwitnessed), else `null`: its denial is judged on that plane. */
+      readonly carrier: ReArmedCarrier | null
+    }
+
+const unproven = (
+  code: ForgeryPlaneCode,
+  carrier: ReArmedCarrier | null = null,
+): ForgeryPlaneVerdict => ({ kind: 'unproven', code, carrier })
+
+/** Whether H1 applies: an unsafe-method control whose sealed outcome may be a denial. */
+export function needsForgeryPlaneCustody(p: FactEvidenceProjection, ctrl: CustodyArm): boolean {
+  return (
+    isStateChangingMethod(ctrl.fact.method) &&
+    outcomeAdmits(foldSealedOutcome(p.view, ctrl.ref), 'denied', 'veto')
+  )
+}
+
+/** Every attested placeholder in `text`, in order. */
+function placeholdersIn(text: string): string[] {
+  const out: string[] = []
+  for (let at = text.indexOf(HOST_CSRF_PLACEHOLDER_OPEN); at >= 0;) {
+    const close = text.indexOf(']', at)
+    if (close < 0) break
+    const candidate = text.slice(at, close + 1)
+    if (isHostCsrfScrubDigest(candidate)) out.push(candidate)
+    at = text.indexOf(HOST_CSRF_PLACEHOLDER_OPEN, close + 1)
+  }
+  return out
+}
+
+/** The carrier name a placeholder's label records (`csrf:<session>:<name>#sha256-<hex>`). */
+function carrierNameOf(placeholder: string): string {
+  const label = placeholder.slice(
+    HOST_CSRF_PLACEHOLDER_OPEN.length,
+    placeholder.lastIndexOf(HOST_CSRF_DIGEST_MARK),
+  )
+  return label.slice(label.lastIndexOf(':') + 1)
+}
+
+const rawBody = (p: FactEvidenceProjection, arm: CustodyArm, plane: 'request' | 'response') => {
+  const raw = p.view.rawBodyText(arm.ref, plane)
+  return 'kind' in raw ? null : p.view.read(raw)
+}
+
+/** The non-credential request headers (lowercase name, trimmed value). */
+function plainHeaders(arm: CustodyArm): [string, string][] {
+  const isAuth = exchangeAuthHeaderPredicate(arm.fact)
+  return Object.entries(arm.fact.requestHeaders)
+    .map(([k, v]): [string, string] => [k.trim().toLowerCase(), v.trim()])
+    .filter(([k]) => !isAuth(k))
+}
+
+/** Where an arm presents placeholders: exact header values (by name) and raw request body text. */
+function presented(p: FactEvidenceProjection, arm: CustodyArm) {
+  const headers = plainHeaders(arm).filter(([, v]) => isHostCsrfScrubDigest(v))
+  return { headers, body: placeholdersIn(rawBody(p, arm, 'request') ?? '') }
+}
+
+const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+const bound = (
+  p: FactEvidenceProjection,
+  a: CustodyArm,
+  b: CustodyArm,
+  axis: readonly ('origin' | 'principal')[],
+): boolean => !('kind' in p.view.bind(a.ref, b.ref, axis, { baseline: null }))
+
+/** Every sealed arm of the projection other than `skip`. */
+function ledgerArms(p: FactEvidenceProjection, skip: readonly CustodyArm[]): CustodyArm[] {
+  const out: CustodyArm[] = []
+  for (const fact of p.facts) {
+    const arm = p.arm(fact)
+    if (arm !== null && skip.every(s => s.ref !== arm.ref)) out.push(arm)
+  }
+  return out
+}
+
+/** The probe's route with exactly one path segment substituted (same segment count, static segments and query). */
+function oneSegmentSubstituted(a: string, b: string): boolean {
+  const [ap, aq = ''] = a.split('?', 2)
+  const [bp, bq = ''] = b.split('?', 2)
+  const [as, bs] = [ap!.split('/'), bp!.split('/')]
+  if (aq !== bq || as.length !== bs.length) return false
+  const diff = as.flatMap((s, i) => (s === bs[i] ? [] : [i]))
+  return diff.length === 1 && as[diff[0]!] !== '' && bs[diff[0]!] !== ''
+}
+
+/** `session_capability`: the peer's own served same-method write on its own object, on the control's header plane. */
+function sessionCapability(
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  probe: CustodyArm,
+): ForgeryPlaneVerdict {
+  const method = canonicalMethod(ctrl.fact.method)
+  const own = ledgerArms(p, [ctrl, probe]).filter(
+    s =>
+      canonicalMethod(s.fact.method) === method &&
+      oneSegmentSubstituted(s.fact.pathAndQuery, probe.fact.pathAndQuery) &&
+      bound(p, s, ctrl, ['origin', 'principal']) &&
+      served(p, s),
+  )
+  if (own.length === 0) return unproven('control_forgery_plane_unproven')
+  const self = own.find(s => nonCredHeadersMatch(s.fact, ctrl.fact))
+  if (self === undefined) return unproven('control_replays_probe_echo')
+  return {
+    kind: 'session_plane',
+    plane: { kind: 'byte_identical' },
+    custody: { kind: 'session_capability', selfSuccessRef: self.ref },
+  }
+}
+
+/** The ONE distinct same-carrier placeholder the control presents on `plane` in place of `from`. */
+function reArmed(
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  from: string,
+  plane: 'body' | 'header',
+  header: string,
+): ReArmedCarrier | null {
+  const name = carrierNameOf(from)
+  const c = presented(p, ctrl)
+  const values =
+    plane === 'header' ? c.headers.filter(([k]) => k === header).map(([, v]) => v) : c.body
+  const same = [...new Set(values.filter(v => carrierNameOf(v) === name))]
+  if (same.length !== 1 || same[0] === from) return null
+  return { plane, name: plane === 'header' ? header : name, from, to: same[0]! }
+}
+
+/** A principal's served safe read of a form page whose rendered placeholders of `carrier` are exactly `{ token }`. */
+function rendersOnly(p: FactEvidenceProjection, r: CustodyArm, token: string): boolean {
+  if (!isReplaySafeReadMethod(r.fact.method) || !served(p, r)) return false
+  const name = carrierNameOf(token)
+  const same = new Set(
+    placeholdersIn(rawBody(p, r, 'response') ?? '').filter(v => carrierNameOf(v) === name),
+  )
+  return same.size === 1 && same.has(token)
+}
+
+/**
+ * Every attested placeholder an arm's response serves: anywhere inside a header value (a `Set-Cookie` re-issue embeds
+ * it) and raw body text.
+ */
+function servedPlaceholders(p: FactEvidenceProjection, arm: CustodyArm): string[] {
+  return [
+    ...Object.values(arm.fact.responseHeaders).flatMap(placeholdersIn),
+    ...placeholdersIn(rawBody(p, arm, 'response') ?? ''),
+  ]
+}
+
+/**
+ * Fail closed on custody ambiguity: the peer's rendered `token` is stale when an exchange that may fall between the
+ * render and the control (neither surely before the render nor surely after the control) presents `token` (a
+ * single-use token consumed before the control), or serves the peer another placeholder of its carrier (a rotating
+ * re-render), or is the peer's own and shows a body the view cannot show whole (unobserved never credits). The
+ * control's refusal may then answer the stale token, never the tenant.
+ */
+function renderSuperseded(
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  render: CustodyArm,
+  arms: readonly CustodyArm[],
+  token: string,
+): boolean {
+  const name = carrierNameOf(token)
+  return arms.some(x => {
+    if (x.ref === render.ref) return false
+    if (p.view.order(x.ref, render.ref) === 'before') return false
+    if (p.view.order(ctrl.ref, x.ref) === 'before') return false
+    const peer = bound(p, x, ctrl, ['principal'])
+    if (peer && (!wholeBody(p, x, 'request') || !wholeBody(p, x, 'response'))) return true
+    const q = presented(p, x)
+    if (q.body.includes(token) || q.headers.some(([, v]) => v === token)) return true
+    return peer && servedPlaceholders(p, x).some(v => v !== token && carrierNameOf(v) === name)
+  })
+}
+
+/**
+ * Whether the view shows an arm's `plane` body whole. Only a request recorded without a body reads as empty; a lossy,
+ * truncated or unrecorded body (request or response) never credits that it neither presents nor serves a token.
+ */
+function wholeBody(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  plane: 'request' | 'response',
+): boolean {
+  const raw = p.view.rawBodyText(arm.ref, plane)
+  return !('kind' in raw) || (plane === 'request' && raw.suffix === 'envelope_absent')
+}
+
+/**
+ * `form_submission`: the peer's and the prober's renders of one form page attest the swapped placeholders, and the
+ * sealed ledger shows nothing superseding or consuming the peer's rendered token before the control.
+ */
+function formSubmission(
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  probe: CustodyArm,
+  swap: ReArmedCarrier,
+): ForgeryPlaneVerdict {
+  const arms = ledgerArms(p, [ctrl, probe])
+  const render = arms.findLast(
+    r =>
+      p.view.order(r.ref, ctrl.ref) === 'before' &&
+      bound(p, r, ctrl, ['principal']) &&
+      bound(p, r, probe, ['origin']) &&
+      rendersOnly(p, r, swap.to) &&
+      !renderSuperseded(p, ctrl, r, arms, swap.to) &&
+      arms.some(
+        o =>
+          o.fact.pathAndQuery === r.fact.pathAndQuery &&
+          bound(p, o, probe, ['origin', 'principal']) &&
+          rendersOnly(p, o, swap.from),
+      ),
+  )
+  if (render === undefined) return unproven('control_forgery_plane_unproven', swap)
+  const formKey = render.fact.pathAndQuery as FormKey
+  const custody = { kind: 'form_submission', renderRef: render.ref, formKey } as const
+  return { kind: 'form_plane', plane: { kind: 'forgery_plane_substituted', custody, ...swap } }
+}
+
+/**
+ * H1 (module doc): the plane a peer control of `probe` is judged on, with its positive forgery-plane custody. A
+ * `session_plane` control must still be the probe's byte-identical request (`assessBoundDenialControl`); a `form_plane`
+ * one the probe's request with exactly its re-armed carrier swapped.
+ */
+export function assessForgeryPlaneCustody(
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  probe: CustodyArm,
+): ForgeryPlaneVerdict {
+  const q = presented(p, probe)
+  const tokens = [...new Set([...q.headers.map(([, v]) => v), ...q.body])]
+  if (tokens.length === 0) return sessionCapability(p, ctrl, probe)
+  const c = presented(p, ctrl)
+  if (tokens.some(t => c.body.includes(t) || c.headers.some(([, v]) => v === t)))
+    return unproven('control_replays_probe_echo')
+  const [from] = tokens
+  const headers = q.headers.filter(([, v]) => v === from)
+  // One carrier on one plane (one header, or body text only); a multi-carrier probe is never re-armed here.
+  if (tokens.length !== 1 || headers.length > 1 || (headers.length === 1 && q.body.length > 0))
+    return unproven('control_forgery_plane_unproven')
+  const swap =
+    headers.length === 1
+      ? reArmed(p, ctrl, from!, 'header', headers[0]![0])
+      : reArmed(p, ctrl, from!, 'body', '')
+  return swap === null
+    ? unproven('control_forgery_plane_unproven')
+    : formSubmission(p, ctrl, probe, swap)
+}
+
+/** H2: an unsafe-method denial arm (a replay of the write, possibly refused yet committed). */
+export const isUnsafeArm = (arm: CustodyArm): boolean => isStateChangingMethod(arm.fact.method)
+
+/**
+ * H2 (module doc): `null` when the owner re-read the baseline request strictly after every arm of `controls` and before
+ * the probe (`reRead`: the effect's cited post-baseline owner read), else the miss.
+ */
+export function postControlReReadMiss(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  baseline: CustodyArm,
+  reRead: CustodyArm,
+  controls: readonly CustodyArm[],
+): 'post_control_re_read_missing' | null {
+  if (controls.length === 0) return null
+  const after = (r: CustodyArm) => controls.every(c => p.view.order(c.ref, r.ref) === 'before')
+  const pre = (r: CustodyArm) => p.view.order(r.ref, probe.ref) === 'before'
+  if (after(reRead) && pre(reRead)) return null
+  const dims = ['origin', 'object', 'operation', 'principal', 'requestPlane'] as const
+  const base = rawBody(p, baseline, 'response')
+  const witness = ledgerArms(p, [probe, baseline, reRead, ...controls]).some(
+    r =>
+      after(r) &&
+      pre(r) &&
+      !('kind' in p.view.bind(baseline.ref, r.ref, dims, { baseline: null })) &&
+      base !== null &&
+      rawBody(p, r, 'response') === base &&
+      served(p, r),
+  )
+  return witness ? null : 'post_control_re_read_missing'
+}

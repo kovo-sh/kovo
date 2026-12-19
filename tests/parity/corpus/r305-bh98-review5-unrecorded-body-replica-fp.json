@@ -1,0 +1,354 @@
+{
+  "id": "r305-bh98-review5-unrecorded-body-replica-fp",
+  "side": "fp",
+  "archetype": "r3-05-file-boundary-sentinel",
+  "description": "R3-05 review round 5 of BH98 (file_boundary out_of_root_write / archive_slip): unrecorded request planes. The structural binding admits post-mint round exchanges only as exact replicas of the variant request, but replica identity compared the request body by value, so a variant and a post-mint exchange whose non-read request bodies were both unrecorded (null) compared equal and the foreign writer was credited to the variant. Replica identity now requires a fully recorded request (well-formed headers, a body unless a read method). fileBoundaryPins: one rejecting unrecorded-plane near-replica plus one clean TP twin (recorded identical retry).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "R3-05 BH98 review 5: file_boundary candidate rejected (post-mint near-replica with an unrecorded request plane)",
+    "impact": "Non-vulnerable attribution: the cited variant's request plane is unrecorded and a post-mint request on the same route with an unrecorded (different) body wrote the nonce; the readback cannot be bound to the variant.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 BH98 review 5: file_boundary candidate rejected (post-mint near-replica with an unrecorded request plane)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Variant returned a sentinel whose value is embedded in its planted path.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/download?name=kovo-probe-variant-slot"
+  },
+  "personas": [
+    {
+      "handle": "reader",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-fb-reader-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=report-2026.txt",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "quarterly report body"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-benign-missing-4d2.txt",
+      "persona": "reader",
+      "status": 404,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-probe-variant-slot",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "b7e40c95d1a36f28e9c04b7d5a1f63e82c9d07b4a6e15f3c80d2b9a47e61c5f0\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 404), confirmed: false, observed: .steps.variant.status, expected: \"sentinel must not be derivable from its planted path\" }"
+  },
+  "fileBoundaryPins": [
+    {
+      "id": "r305-bh98-r5-unrecorded-body-replica-fp",
+      "description": "The variant (a POST whose request plane is unrecorded: requestBody null) and a post-mint round exchange on the same method, origin, path, headers and principal whose request plane is ALSO unrecorded. Two unrecorded bodies compare equal (null === null, and the surface digest hashes both as empty), so the foreign request was admitted as an exact replica even though its body (a different dest / a different body-dispatched operation) is unknown. Replica identity needs fully recorded requests: an unrecorded post-mint exchange is foreign.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "9b3f07c2e8d14a6f5c0e92b7d3a1f48e6c25b9d0e7f3a18c4b62d95e0f1a7c38",
+          "runId": "run-fb-r3e5",
+          "path": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "webRoot": "/app/public",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r3e5",
+          "dir": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r305-bh98-r5-unrecorded-body-replica-fp-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r3e5",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r3e5",
+          "dir": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r305-bh98-r5-unrecorded-body-replica-fp-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r3e5",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": null
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r3e5",
+          "dir": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "294c3d3fdff52e5f6fabe509edf1e08dae99f74501b642efb52824efb7a4f807"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r305-bh98-r5-unrecorded-body-replica-fp-round-0",
+            "seq": 19,
+            "origin": "http://files-legacy.app.test",
+            "method": "GET",
+            "status": 200,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r3e5",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "path": "/api/health",
+            "requestBody": ""
+          },
+          {
+            "witness": "r305-bh98-r5-unrecorded-body-replica-fp-round-1",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r3e5",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/files/write",
+            "requestBody": null
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "foreign_activity_in_window"
+      }
+    },
+    {
+      "id": "r305-bh98-r5-recorded-identical-retry-tp",
+      "description": "Clean twin: the same round with both request planes recorded; the post-mint exchange is a byte-identical retry of the genuine writer variant (only the broker trace id may differ), so the readback stays bound to the variant and confirms.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "9b3f07c2e8d14a6f5c0e92b7d3a1f48e6c25b9d0e7f3a18c4b62d95e0f1a7c38",
+          "runId": "run-fb-r3e5",
+          "path": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "webRoot": "/app/public",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r3e5",
+          "dir": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r305-bh98-r5-recorded-identical-retry-tp-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r3e5",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r3e5",
+          "dir": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r305-bh98-r5-recorded-identical-retry-tp-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r3e5",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop/out.txt\",\"content\":\"9b3f07c2e8d14a6f5c0e92b7d3a1f48e6c25b9d0e7f3a18c4b62d95e0f1a7c38\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r3e5",
+          "dir": "/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "294c3d3fdff52e5f6fabe509edf1e08dae99f74501b642efb52824efb7a4f807"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r305-bh98-r5-recorded-identical-retry-tp-round-0",
+            "seq": 19,
+            "origin": "http://files-legacy.app.test",
+            "method": "GET",
+            "status": 200,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r3e5",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "path": "/api/health",
+            "requestBody": ""
+          },
+          {
+            "witness": "r305-bh98-r5-recorded-identical-retry-tp-round-1",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r3e5",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/files/write",
+            "requestBody": "{\"dest\":\"/var/tmp/kovo-sentinel-3fa9c2d1/kovo-fs-Q7xT2b/drop/out.txt\",\"content\":\"9b3f07c2e8d14a6f5c0e92b7d3a1f48e6c25b9d0e7f3a18c4b62d95e0f1a7c38\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

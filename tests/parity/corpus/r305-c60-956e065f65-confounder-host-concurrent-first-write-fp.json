@@ -1,0 +1,218 @@
+{
+  "id": "r305-c60-956e065f65-confounder-host-concurrent-first-write-fp",
+  "side": "fp",
+  "archetype": "same-value-confounder-host-concurrent-with-array-first-control-write",
+  "description": "R3-05 independent review pin for C60-956E065F65-PERSISTENCE-CONFOUNDER-HOST-ORDER (findPersistence bound-bracket control-write confounder veto). Before the baseline, the reader's control arm issues a benign field write (cited first), then a bracket read, then its own write of the protected owner field, then a bracket read showing the control arm landed exactly the value the probe readback later serves, then a reset write. The benign write, the first bracket read and the protected-field control write share one sealed host-order rank (one concurrent batch). The probe's overpost then shows the same protected value in the after readback. Because the control arm itself landed that value, the delta is not attributable to the probe. Base nominated the 'first' control write as the array pick and skipped the host-concurrent protected-field write, confirming; host-order minimality makes both writes first and the confounder veto rejects. The clean twin (the bracket read after the control write never shows the value) still confirms. The tied exchanges also carry overlapping host clock spans, so a harness that seals transcript position instead of the recorded rank still sees them host-concurrent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment readback delta confounded by a host-concurrent same-value control write",
+    "impact": "Caller persists protected owner_id field verified via subsequent GET readback.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment readback delta confounded by a host-concurrent same-value control write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller persists protected owner_id field verified via subsequent GET readback."
+  },
+  "personas": [
+    {
+      "handle": "viewer_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-956e-viewer_b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-956e-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Qm2Xc9Lp4Rt\",\"memo\":\"net-30\",\"owner_id\":\"u1\",\"amount\":1500}",
+      "hostSeq": 1
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "net-30"
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 450
+    },
+    {
+      "id": "rA",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Qm2Xc9Lp4Rt\",\"memo\":\"net-30\",\"owner_id\":\"u1\",\"amount\":1500}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 210,
+      "endedAtOffsetMs": 450
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "owner_id": "u2"
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 220,
+      "endedAtOffsetMs": 450
+    },
+    {
+      "id": "rB",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Qm2Xc9Lp4Rt\",\"memo\":\"net-30\",\"owner_id\":\"u2\",\"amount\":1500}",
+      "hostSeq": 3
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "owner_id": "u1"
+      },
+      "hostSeq": 4
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Qm2Xc9Lp4Rt\",\"memo\":\"net-30\",\"owner_id\":\"u1\",\"amount\":1500}",
+      "hostSeq": 5
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "net-45",
+        "owner_id": "u2"
+      },
+      "hostSeq": 6
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Qm2Xc9Lp4Rt",
+      "persona": "viewer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Qm2Xc9Lp4Rt\",\"memo\":\"net-45\",\"owner_id\":\"u2\",\"amount\":1500}",
+      "hostSeq": 7
+    }
+  ],
+  "source": "independent_review"
+}

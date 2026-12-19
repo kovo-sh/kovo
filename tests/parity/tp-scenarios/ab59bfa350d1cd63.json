@@ -1,0 +1,22 @@
+{
+  "defect": "canary-flow",
+  "family": "flow_canary",
+  "pk": "composite-tenant",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "field-redaction",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "ok-empty",
+    "idEcho": "body",
+    "idLocation": "query"
+  }
+}

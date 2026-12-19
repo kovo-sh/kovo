@@ -1,0 +1,139 @@
+{
+  "id": "v10-tenancy-canary-c62-review2-peer-location-id-team-activity-subrecord-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-created-binding-subrecord",
+  "description": "C62 R3-05 review round 2 bypass variant (peer createdObjectBinding, Location-named id). The victim member's create returns 201 with an empty body and a `Location` naming the new folder id, so the kernel binds the id through the C54 M3 `Location` path of W10 `createdObjectBinding`, which C62 newly runs for same-tenant peer claims. The peer's probe of that folder is a soft-denied 200 record that withholds the folder (restricted) and shows the victim canary only inside a team-activity array element, a by-design team feed served to every member. A `Location`-named id binds only when the probe record owns the canary itself (`objectBoundCanary`), never via an array sub-record, so the binding fails closed and `peerIsolation` must reject with `victim_object_binding_missing`. Clean twin (the probe record carries the canary on the folder itself) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A Location-bound peer folder whose soft-denied record shows the canary only in a team-activity sub-record is no peer IDOR",
+    "impact": "A Location-bound peer folder whose soft-denied record shows the canary only in a team-activity sub-record is no peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A Location-bound peer folder whose soft-denied record shows the canary only in a team-activity sub-record is no peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62r2-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/api/folders/fold_c62R2Lq8Hx4"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "q1 offsite",
+        "notes": "kovo_tc_7d2a9f4c1e8b3a6d0f5c2e9b4a7d1c8e"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fold_b2Wq5\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62R2Lq8Hx4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62R2Lq8Hx4\",\"tenant_id\":\"tenant-a\",\"restricted\":true,\"team_activity\":[{\"actor\":\"member_a\",\"action\":\"folder_created\",\"notes\":\"kovo_tc_7d2a9f4c1e8b3a6d0f5c2e9b4a7d1c8e\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62R2Lq8Hx4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_c62R2Lq8Hx4",
+    "claimedDelta": "A Location-bound peer folder whose soft-denied record shows the canary only in a team-activity sub-record is no peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.restricted == false), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

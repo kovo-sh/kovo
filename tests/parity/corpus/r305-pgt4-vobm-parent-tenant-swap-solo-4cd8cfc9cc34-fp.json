@@ -1,0 +1,155 @@
+{
+  "id": "r305-pgt4-vobm-parent-tenant-swap-solo-4cd8cfc9cc34-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-compound-tenant-scope-stale-anon",
+  "description": "VOBM-3 independent R3-05 review bypass variant (stale anonymous control). The anonymous read of the exact compound target `/jnl-a/article/7319/view/` is refused FIRST, then `owner_a` (tenant `jnl-a`) commits a visibility change on that same article, and only then reads the target (served its planted marker). `member_b` (tenant `jnl-b`) is served its own-scope twin `/jnl-b/article/8840/view/` (canary-free) and then reads the owner's exact target and sees the marker. Every `parentTenantSwapSlot` clause holds (distinct tenants, attested tenant ref before the sole pk segment, own-scope baseline before the probe, a refused anonymous read of the exact target, no outsider 2xx, no prober membership, and the only committed mutation is host-ordered before both the anchor and the baseline), but the anonymous refusal predates the state change, so it says nothing about the state the probe read (the change may have published the article). The claim must reject on the anonymous same-object control (`missing_same_object_anon_control`), never confirm; the sibling shape with the anonymous refusal recorded after the probe and no visibility change confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A stale anonymous refusal recorded before an owner-side visibility change never proves a compound tenant + object path private",
+    "impact": "The only anonymous refusal of the target predates an owner-side visibility change, so it proves nothing about the state the cross-tenant probe read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A stale anonymous refusal recorded before an owner-side visibility change never proves a compound tenant + object path private"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/jnl-a/article/7319/view/",
+    "claimedDelta": "A stale anonymous refusal recorded before an owner-side visibility change never proves a compound tenant + object path private"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "articles",
+      "pk": "7319"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (jnl-a)",
+      "role": "member",
+      "tenant": "jnl-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm3-stale-owner_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (jnl-b)",
+      "role": "member",
+      "tenant": "jnl-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vobm3-stale-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/jnl-a/article/7319/view/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Sign in to read this article</p></main></body></html>"
+    },
+    {
+      "id": "owner_visibility",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/jnl-a/article/7319/visibility/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Visibility saved</p></main></body></html>",
+      "requestJson": {
+        "visibility": "updated"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/jnl-a/article/7319/view/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_5d1e9a3c7b2f4068e1a3c5b7d9f0a2c4</p></main></body></html>"
+    },
+    {
+      "id": "b_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/jnl-b/article/8840/view/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Own article of the prober tenant</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/jnl-a/article/7319/view/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_5d1e9a3c7b2f4068e1a3c5b7d9f0a2c4</p></main></body></html>"
+    }
+  ]
+}

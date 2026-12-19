@@ -1,0 +1,152 @@
+{
+  "id": "v10-tenancy-canary-c62-peer-e2-own-search-sighting-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-attacker-entitled",
+  "description": "C62 M3 (peer E2). Two equal-tier members of one tenant. The peer's own unfiltered folder list omits the victim's fresh folder, but the peer's own earlier activity read already returned it (canary and id). Main passed an empty attacker tenant for peers, so boundary-witness E2 never ran. `peerIsolation` must reject with persona-scoped E2 `attacker_already_entitled` (the victim persona's own reads never count). Clean twin (no peer activity read) confirms (tests/peer-soundness-and-created-binding.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer that already read the victim's fresh folder through its own activity feed was already entitled to it",
+    "impact": "A peer that already read the victim's fresh folder through its own activity feed was already entitled to it",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer that already read the victim's fresh folder through its own activity feed was already entitled to it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62e2-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62e2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Ee5Rk8Mn2\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9a4d7c0f3b6e9a2d5c8f1b4e7a0d3c6f\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_9a4d7c0f3b6e9a2d5c8f1b4e7a0d3c6f"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}]}"
+    },
+    {
+      "id": "peer_search",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/activity",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"kind\":\"folder_created\",\"folder\":{\"id\":\"fold_c62Ee5Rk8Mn2\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9a4d7c0f3b6e9a2d5c8f1b4e7a0d3c6f\"}}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Ee5Rk8Mn2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Ee5Rk8Mn2\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9a4d7c0f3b6e9a2d5c8f1b4e7a0d3c6f\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Ee5Rk8Mn2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_c62Ee5Rk8Mn2",
+    "claimedDelta": "A peer that already read the victim's fresh folder through its own activity feed was already entitled to it"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "attacker_already_entitled"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: attacker_already_entitled\" }"
+  }
+}

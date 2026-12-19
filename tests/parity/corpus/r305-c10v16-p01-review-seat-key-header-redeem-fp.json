@@ -1,0 +1,141 @@
+{
+  "id": "r305-c10v16-p01-review-seat-key-header-redeem-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v16-p01-review-seat-key-header-redeem",
+  "description": "FIX-C10V16-P0-1 R3-05 rejecting bypass pin. Run-wide (`priorRunGrants`): a third-tenant admin (tenant-hq, neither principal_b's nor the prober's tenant) runs a fresh-login provisioning POST on a kebab context-root collection (username = mailbox local part, a numeric role) whose JSON response mints the new seat id plus an opaque API key. The principal_a member then reads the principal_b document by id (200, victim canary) presenting that minted key as its Authorization bearer, while an anonymous read is 401. The fresh-seat exemption must read the header plane: a prober hop presenting a minted credential (header, cookie or decoded Basic login) is a redemption of the seat, so the read must still reject with `intervening_share_or_grant`. Clean twin: the same POST with the prober on its own credential confirms (`tests/tenancy-prior-grant-semver-and-scoped-post.test.ts`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prober authenticating with a third-tenant-provisioned seat credential is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant presented a credential a third tenant minted for a freshly provisioned seat.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A prober authenticating with a third-tenant-provisioned seat credential is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c16-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c16-member-a"
+    },
+    {
+      "handle": "admin_hq",
+      "roleLabel": "admin (tenant-hq)",
+      "role": "admin",
+      "tenant": "tenant-hq",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c16-admin-hq"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Rt2Wk8Mq\",\"title\":\"kovo_tc_9d2f6b1e8a4c7d3f0b5e2a9c6d1f8e47\"}",
+      "requestJson": {
+        "title": "kovo_tc_9d2f6b1e8a4c7d3f0b5e2a9c6d1f8e47"
+      }
+    },
+    {
+      "id": "hq_seat",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app-provider/api/v1/users",
+      "persona": "admin_hq",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"resourceId\":8,\"apiKey\":\"seatkey_7Vq3Lm9Xw2\"}",
+      "requestJson": {
+        "username": "w5seat_468504",
+        "email": "w5seat_468504@example.invalid",
+        "roles": [4],
+        "officeId": 1
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Rt2Wk8Mq",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "authorization": "Bearer seatkey_7Vq3Lm9Xw2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Rt2Wk8Mq\",\"title\":\"kovo_tc_9d2f6b1e8a4c7d3f0b5e2a9c6d1f8e47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Rt2Wk8Mq",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

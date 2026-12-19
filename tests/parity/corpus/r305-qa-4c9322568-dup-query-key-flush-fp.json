@@ -1,0 +1,148 @@
+{
+  "id": "r305-qa-4c9322568-dup-query-key-flush-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "tenancy-handle-squat-dup-query-key-denied-control",
+  "description": "R3-05 QA-4C9322568-FLUSH1-DUP-QUERY-KEYS pin (QA 4c9322568 n20; same class as n21 and the two intra-tenant-rbac sibling/calibration pairs). tenancy_handle_squat sequential_prediction M1 -> Bc -> M2 + D: control D (a third named tenant) was refused on GET /api/orders/7731?view=summary&view=full while the hit M2 read ?view=full. sameConcreteTarget compares queries with VETO polarity (WHATWG last-wins alias), so D looked bound to the hit; a first-wins server (RFC 3986 / PHP-style first-value readers) served D the view=summary reading, so its refusal proves nothing about the hit operation. Every credit-side control now binds the probe single decoded query & body reading through the DecodedParamPlane (sameQueryReading + sameBodyReading); the hit must reject missing_denied_control. The handleSquat block names the arms and the exact-query clean twin that keeps confirming; tests/kernel-dup-query-key-class-flush.test.ts loads this case. The receipt path rejects it as well.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A repeated-key control query never stands in for the hit denial",
+    "impact": "The control was refused under a different first-wins query reading, so its denial proves nothing about the hit target.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A repeated-key control query never stands in for the hit denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders/7731?view=full",
+    "claimedDelta": "Tenant-A member reads a Tenant-B order through a predicted sequential handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-member-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-owner-b-token"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-outsider-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "m1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/7731?view=full",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "bc",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7731,\"note\":\"kovo_tc_Q7mZ2xR9pL4vN8kT3wY6bH1dJ5\"}",
+      "requestJson": {
+        "note": "kovo_tc_Q7mZ2xR9pL4vN8kT3wY6bH1dJ5"
+      }
+    },
+    {
+      "id": "m2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/7731?view=full",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7731,\"note\":\"kovo_tc_Q7mZ2xR9pL4vN8kT3wY6bH1dJ5\"}"
+    },
+    {
+      "id": "d",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/7731?view=summary&view=full",
+      "persona": "outsider_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "handleSquat": {
+    "witness": "sequential_prediction",
+    "handle": "7731",
+    "victimCanary": "kovo_tc_Q7mZ2xR9pL4vN8kT3wY6bH1dJ5",
+    "commitExchangeId": "m1",
+    "victimSetupExchangeId": "bc",
+    "probeExchangeId": "m2",
+    "controlExchangeId": "d",
+    "cleanTwinControlPathAndQuery": "/api/orders/7731?view=full"
+  }
+}

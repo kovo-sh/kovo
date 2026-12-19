@@ -1,0 +1,174 @@
+{
+  "id": "r305-bh83-vsi-delete-prebaseline-straddle-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "2persona-victim-setup-delete-prebaseline-straddle",
+  "description": "R3-05 independent review rejecting FP pin for BH83-HOST-WINDOW (victim-setup-idor host-span ordering). Victim user_a creates private note note_7e3b1d (POST, 201, [0, 20]); victim sends a baseline read GET (200, [100, 260]) whose host span straddles the cross-account DELETE probe ([150, 200], completing at 260 after the DELETE already completed at 200); user_b is denied 403 on a protected sibling DELETE ([120, 140]); victim later observes 404 on GET ([300, 320]). Because the pre-DELETE baseline read did not complete strictly before the DELETE probe was sent (pre.done 260 >= termEx.sent 150), host-span order does not establish a pre-DELETE baseline (the 200 read even landed after DELETE finished), so the 404 readback proves no attacker-caused deletion and the composite must fail closed. Before the review fix, line 2054 used timestamp-only isStrictlyBefore(pre, termEx) (100 < 150) and confirmed a false positive. Twin: a pre-DELETE baseline completing strictly before DELETE is sent ([100, 140]) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "DELETE pre-baseline read straddling the probe span does not prove pre-delete existence",
+    "impact": "A victim baseline read whose host span overlaps the cross-account DELETE probe cannot prove the object existed prior to the DELETE.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "DELETE pre-baseline read straddling the probe span does not prove pre-delete existence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-delete-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-delete-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private budget",
+        "content": "Original budget amount 1000"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "pre_get",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 260
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_protected_1",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 120,
+      "endedAtOffsetMs": 140
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_7e3b1d",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 200
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7e3b1d",
+      "persona": "user_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH83-VSI-DELETE-PREBASELINE-STRADDLE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Victim user_a created private note note_7e3b1d via setup POST, attacker user_b sent DELETE while denied 403 on a protected sibling, and user_a later observed 404 while the pre-DELETE baseline read straddled the DELETE probe span.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "hostClocks": true
+  }
+}

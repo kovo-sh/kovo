@@ -1,0 +1,355 @@
+// Thin authenticated Web-RPC client for a running Kovo server.
+//
+// Transport contract (scripts/serve.ts + TanStack Start):
+//   - Session: `Cookie: kovo_local=<64-hex owner session token>` (the `/data/local-session` value the
+//     bootstrap / pairing handshake sets as an HttpOnly cookie).
+//   - Mutations must carry `Origin: <exact server origin>`; we also send `Sec-Fetch-Site: same-origin`.
+//   - RPC: `/_serverFn/<sha256 id>` with `x-tsr-serverFn: true`; GET uses `?payload=<seroval JSON>`,
+//     POST sends the seroval JSON body. Responses are seroval cross-JSON `{ result | error }`.
+//   - Health: unauthenticated `GET /health` -> 200 `ok`.
+//   - Pairing: authenticated `POST /_kovo/auth/pairing-link` -> `{ url, expiresAt, ttlSeconds }`.
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { isAbsolute, join, resolve } from 'node:path'
+import { httpRequest } from './http.mjs'
+import { redactText, shellQuote } from './fix-prompt.mjs'
+import { CliError, isLoopbackHostname, readState, stackConnection } from './util.mjs'
+import { SERVER_FNS, decodeNode, encodePayload, serverFnId } from './wire.mjs'
+
+export const DEFAULT_URL = 'http://127.0.0.1:8000'
+export const SESSION_FILE = 'session.json'
+export const TOKEN_RE = /^[0-9a-f]{64}$/
+const FRAMED_CONTENT_TYPE = 'application/x-tss-framed'
+
+/** Kovo home: `--dir` > `KOVO_HOME` > `~/.kovo`. */
+export function resolveHome(ctx, dirOption) {
+  const raw = dirOption ?? ctx.env.KOVO_HOME ?? join(ctx.homedir, '.kovo')
+  return isAbsolute(raw) ? raw : resolve(ctx.cwd, raw)
+}
+
+export function sessionPath(home) {
+  return join(home, SESSION_FILE)
+}
+
+/** Read `<home>/session.json`, enforcing owner-only (0600) permissions. Returns `null` when absent. */
+export function readSession(ctx, home) {
+  const file = sessionPath(home)
+  if (!existsSync(file)) return null
+  if (ctx.platform !== 'win32') {
+    const mode = statSync(file).mode & 0o777
+    if ((mode & 0o077) !== 0) {
+      throw new CliError(`${file} has insecure permissions (${mode.toString(8).padStart(4, '0')}); it holds a Kovo session secret.`, {
+        hint: `chmod 600 ${file}`,
+      })
+    }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new CliError(`${file} is not valid JSON.`, { hint: 'Run `kovo login` to recreate it.' })
+  }
+  return parsed && typeof parsed === 'object' ? parsed : null
+}
+
+/** Atomically write `<home>/session.json` with mode 0600 (dir 0700). */
+export function writeSession(home, session) {
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  const file = sessionPath(home)
+  const tmp = join(home, `.${SESSION_FILE}.${randomBytes(6).toString('hex')}.tmp`)
+  writeFileSync(tmp, `${JSON.stringify({ version: 1, ...session, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+  try {
+    chmodSync(tmp, 0o600)
+    renameSync(tmp, file)
+    chmodSync(file, 0o600)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
+  return file
+}
+
+/** Normalize a server URL to its origin (`http://host:port`), rejecting paths/credentials. */
+export function normalizeServerUrl(raw) {
+  let parsed
+  try {
+    parsed = new URL(String(raw))
+  } catch {
+    throw new CliError(`Invalid Kovo URL "${String(raw)}" (expected e.g. ${DEFAULT_URL}).`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new CliError('Kovo URL must use http:// or https://.')
+  if (parsed.username || parsed.password) throw new CliError('Kovo URL must not embed credentials.')
+  return parsed.origin
+}
+
+/**
+ * Resolve the server URL and session token for the Kovo home `home`.
+ * URL: `--url` > `KOVO_URL` > session.json > the stack's saved bind/port (`kovo-cli.json`) > http://127.0.0.1:8000.
+ * Token: `--token` > `KOVO_TOKEN` > session.json.
+ */
+export function resolveConnection(ctx, { url, token, home }) {
+  const session = readSession(ctx, home)
+  const state = readState(home)
+  const fallback = state.port ? stackConnection({ bind: state.bind, port: state.port }) : undefined
+  const pick = (...vals) => vals.find(v => typeof v === 'string' && v.trim() !== '')
+  const urlSource = url ? '--url' : ctx.env.KOVO_URL ? 'KOVO_URL' : session?.url ? 'session' : fallback?.url ? 'stack' : 'default'
+  const rawUrl = pick(url, ctx.env.KOVO_URL, session?.url, fallback?.url, DEFAULT_URL)
+  const resolvedUrl = normalizeServerUrl(rawUrl)
+  // A logical origin (Host/Origin headers) only differs from the connect URL for non-loopback binds.
+  const origin = urlSource === 'session' && session?.origin
+    ? normalizeServerUrl(session.origin)
+    : urlSource === 'stack' && fallback?.origin ? normalizeServerUrl(fallback.origin) : resolvedUrl
+  const rawToken = pick(token, ctx.env.KOVO_TOKEN, session && normalizeServerUrl(session.url ?? DEFAULT_URL) === resolvedUrl ? session.token : undefined)
+  const tokenSource = token ? '--token' : ctx.env.KOVO_TOKEN ? 'KOVO_TOKEN' : rawToken ? 'session' : 'none'
+  if (rawToken !== undefined && !TOKEN_RE.test(rawToken.trim())) {
+    throw new CliError(`The Kovo session token from ${tokenSource} is malformed (expected 64 lowercase hex characters).`, {
+      hint: 'Run `kovo login` to mint a fresh session.',
+    })
+  }
+  return { url: resolvedUrl, origin, token: rawToken?.trim(), urlSource, tokenSource }
+}
+
+function hostHeaders(conn) {
+  const origin = new URL(conn.origin)
+  return { host: origin.host, origin: conn.origin }
+}
+
+/** Why a `degraded` /health means docker-proxy cannot reach the engine, and how to point it at the live socket. */
+export const DEGRADED_DOCKER_HINT = "Kovo's docker-proxy cannot reach the Docker engine. On rootless Docker the proxy must mount "
+  + 'the rootless socket ($XDG_RUNTIME_DIR/docker.sock, or the unix:// path in DOCKER_HOST), not /var/run/docker.sock: '
+  + 're-run `kovo up` (it detects DOCKER_HOST / XDG_RUNTIME_DIR) or set KOVO_DOCKER_SOCK=/path/to/docker.sock in the stack .env.'
+
+/**
+ * The exact copyable command for a degraded Docker engine: `kovo up` re-detects the engine socket and
+ * `docker compose up -d` recreates docker-proxy whenever its socket mount changed.
+ */
+export function degradedDockerRemediation(dir) {
+  const quoted = dir && (/^[\w./~-]+$/.test(dir) ? dir : shellQuote(dir))
+  return {
+    title: 'Re-detect the Docker engine socket and recreate docker-proxy',
+    command: quoted ? `kovo up --dir ${quoted}` : 'kovo up',
+  }
+}
+
+function parseHealthBody(text) {
+  try {
+    const body = JSON.parse(String(text ?? ''))
+    return body && typeof body === 'object' ? body : null
+  } catch {
+    return null // legacy plain-text `ok`
+  }
+}
+
+/**
+ * `GET /health`. The server answers 200 `{status:'ok'}` or 503 `{status:'degraded', checks:{docker}}` when its
+ * Docker engine (docker-proxy) answers non-2xx or is unreachable; a `degraded` body is never `ok`, whatever the status.
+ */
+/** Unauthenticated `GET /health`; resolves `{ ok, status, degraded, docker, error? }` and never throws. */
+export async function checkHealth(ctx, conn, { timeoutMs = 5_000 } = {}) {
+  const request = ctx.request ?? httpRequest
+  try {
+    const res = await request(`${conn.url}/health`, { method: 'GET', headers: { host: hostHeaders(conn).host }, timeoutMs })
+    const body = parseHealthBody(res.text)
+    const degraded = body?.status === 'degraded'
+    const docker = body?.checks?.docker ?? null
+    return { ok: res.status === 200 && !degraded, status: res.status, degraded, docker }
+  } catch (error) {
+    const detail = redactText(error?.code ?? error?.message ?? String(error), { max: 500 })
+    return { ok: false, status: 0, degraded: false, docker: null, error: detail }
+  }
+}
+
+/** One-line summary of a `checkHealth` result for tables and errors. */
+export function describeHealth(health) {
+  if (health.ok) return '200 ok'
+  if (health.degraded) {
+    const d = health.docker
+    const engine = d?.kind === 'http_error'
+      ? `docker engine ${d.endpoint} -> HTTP ${d.httpStatus}`
+      : d?.kind === 'unreachable' ? `docker engine ${d.endpoint} unreachable (${d.error})` : 'docker engine unavailable'
+    return redactText(`${health.status} degraded: ${engine}`, { max: 500 })
+  }
+  return String(health.status || health.error || 'unreachable')
+}
+
+function authHint(status) {
+  if (status === 401) return 'Run `kovo login` (or pass --token / KOVO_TOKEN) to refresh the session.'
+  if (status === 403) return 'The server rejected the request origin; pass --url with the exact origin Kovo serves.'
+  if (status === 421) return 'Kovo only answers on its configured origin (e.g. http://127.0.0.1:8000 or KOVO_PUBLIC_ORIGIN).'
+  return undefined
+}
+
+// Contexts already warned about a cleartext owner cookie (one warning per CLI invocation, GC'd with the ctx).
+const warnedCleartextCookie = new WeakSet()
+
+/**
+ * The `kovo_local` owner-session cookie header for `conn`. The owner session is full control of Kovo, so sending
+ * it over cleartext `http://` to a non-loopback host (e.g. `--bind 192.168.1.5`) warns once on stderr.
+ */
+function ownerCookie(ctx, conn) {
+  if (!conn.token) {
+    throw new CliError(`Not signed in to ${conn.url}.`, { hint: 'Run `kovo login` (or set KOVO_TOKEN) first.' })
+  }
+  const target = new URL(conn.url)
+  if (target.protocol === 'http:' && !isLoopbackHostname(target.hostname) && !warnedCleartextCookie.has(ctx)) {
+    warnedCleartextCookie.add(ctx)
+    ctx.err(`[kovo] warning: sending the Kovo owner session over cleartext http:// to non-loopback ${target.host}; `
+      + 'anyone on that network path can capture it. Prefer https:// or an SSH tunnel to 127.0.0.1.')
+  }
+  return `kovo_local=${conn.token}`
+}
+
+/** Authenticated `POST /_kovo/auth/pairing-link` -> one-click 5-minute single-use browser link. */
+export async function mintPairingLink(ctx, conn) {
+  const cookie = ownerCookie(ctx, conn)
+  const request = ctx.request ?? httpRequest
+  const res = await request(`${conn.url}/_kovo/auth/pairing-link`, {
+    method: 'POST',
+    headers: {
+      ...hostHeaders(conn),
+      accept: 'application/json',
+      'sec-fetch-site': 'same-origin',
+      cookie,
+      'content-length': '0',
+    },
+    timeoutMs: 10_000,
+  })
+  if (res.status !== 200) {
+    throw new CliError(`Kovo refused to mint a pairing link (HTTP ${res.status}).`, { hint: authHint(res.status) })
+  }
+  let body
+  try {
+    body = JSON.parse(res.text)
+  } catch {
+    throw new CliError('Kovo returned an unreadable pairing-link response.')
+  }
+  if (typeof body?.url !== 'string') throw new CliError('Kovo returned no pairing link.')
+  return { url: body.url, expiresAt: body.expiresAt, ttlSeconds: body.ttlSeconds }
+}
+
+/** Read-only view of the `SERVER_FNS` entries defined outside `src/actions.ts` (kept for the bundle/MCP tests). */
+export const EXTRA_SERVER_FNS = Object.freeze(
+  Object.fromEntries(Object.entries(SERVER_FNS).filter(([, entry]) => entry.module !== 'src/actions.ts')),
+)
+
+/** `{ id, method, module }` for a known Kovo server function (`SERVER_FNS`), or `null`. */
+export function resolveServerFn(name) {
+  if (!Object.hasOwn(SERVER_FNS, name)) return null
+  const { module, method } = SERVER_FNS[name]
+  return { id: serverFnId(name), method, module }
+}
+
+/**
+ * An RPC that never got a server answer (`unreachable`: the transport error code) or that the session/origin gate
+ * refused (`gate`). Callers that can recover (retry a restarting server, re-mint the session) branch on `failure`.
+ * @typedef {{ kind: 'unreachable', code: string } | { kind: 'gate', status: 401 | 403 | 421 }} RpcFailure
+ */
+export class RpcError extends CliError {
+  /** @param {string} message @param {RpcFailure} failure @param {string | undefined} hint */
+  constructor(message, failure, hint) {
+    super(message, { hint })
+    this.name = 'RpcError'
+    this.failure = failure
+  }
+}
+
+/** Call a Kovo server function by name and return its decoded `result`. */
+export async function rpcCall(ctx, conn, name, data) {
+  const cookie = ownerCookie(ctx, conn)
+  const fn = resolveServerFn(name)
+  if (!fn) throw new CliError(`Unknown Kovo RPC method ${name}.`)
+  const { method } = fn
+  const request = ctx.request ?? httpRequest
+  const payload = JSON.stringify(encodePayload({ data }))
+  const base = `${conn.url}/_serverFn/${fn.id}`
+  const headers = {
+    ...hostHeaders(conn),
+    accept: 'application/json',
+    'x-tsr-serverfn': 'true',
+    'sec-fetch-site': 'same-origin',
+    cookie,
+  }
+  let res
+  try {
+    res = method === 'GET'
+      ? await request(`${base}?payload=${encodeURIComponent(payload)}`, { method, headers, timeoutMs: 60_000 })
+      : await request(base, {
+        method,
+        headers: { ...headers, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) },
+        body: payload,
+        timeoutMs: 60_000,
+      })
+  } catch (error) {
+    if (error instanceof CliError) throw error
+    const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
+    const failure = { kind: 'unreachable', code: typeof error?.code === 'string' ? error.code : 'unknown' }
+    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, 'Is the stack running? Try `kovo status` or `kovo up`.')
+  }
+  if (res.status === 401 || res.status === 403 || res.status === 421) {
+    const failure = { kind: 'gate', status: res.status }
+    throw new RpcError(`${name}: HTTP ${res.status} from Kovo (session/origin gate).`, failure, authHint(res.status))
+  }
+  const contentType = String(res.headers?.['content-type'] ?? '')
+  if (contentType.includes(FRAMED_CONTENT_TYPE)) {
+    throw new CliError(`${name}: streaming RPC responses are not supported by this CLI version.`)
+  }
+  let decoded
+  try {
+    decoded = decodeNode(JSON.parse(res.text))
+  } catch (error) {
+    throw new CliError(`${name}: undecodable Kovo response (HTTP ${res.status}): ${redactText(error?.message ?? error, { max: 200 })}`, {
+      hint: res.status === 404 || res.status === 500 ? 'The server may run a different Kovo version; match the CLI to the image tag.' : undefined,
+    })
+  }
+  if (decoded instanceof Error) throw new CliError(`${name}: ${sanitizeMessage(decoded.message)}`, { hint: modelHint(decoded.message) })
+  if (decoded && typeof decoded === 'object' && 'error' in decoded && decoded.error) {
+    const message = decoded.error instanceof Error ? decoded.error.message : decoded.error?.message ?? String(decoded.error)
+    throw new CliError(`${name}: ${sanitizeMessage(message)}`, { hint: modelHint(message) })
+  }
+  if (res.status >= 400) throw new CliError(`${name}: HTTP ${res.status} from Kovo.`)
+  return decoded && typeof decoded === 'object' && 'result' in decoded ? decoded.result : decoded
+}
+
+/** Server error text -> one printable line through the full CLI redactor (headers, auth schemes, JWTs, tokens). */
+function sanitizeMessage(message) {
+  return redactText(message ?? 'unknown error', { max: 500 }).replace(/[^\x20-\x7e]/g, ' ')
+}
+
+function modelHint(message) {
+  return /MODEL_REQUIRED/.test(String(message))
+    ? 'Configure an AI model in Kovo Settings first (open the link from `kovo login`).'
+    : undefined
+}
+
+// --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------
+// Every helper is a thin wrapper over a real production server function; none invents a route.
+
+/** `workspaceData` -> `{ projects, recentRuns }` (projects carry `latestRun`; recentRuns is newest-first). */
+export async function listWorkspace(ctx, conn) {
+  const ws = await rpcCall(ctx, conn, 'workspaceData', undefined)
+  return {
+    projects: Array.isArray(ws?.projects) ? ws.projects : [],
+    recentRuns: Array.isArray(ws?.recentRuns) ? ws.recentRuns : [],
+  }
+}
+
+/** `runData({ runId })` -> bounded run projection (run, findings, replaySpecs, retestRuns, assignments, ...). */
+export function getRunData(ctx, conn, runId) {
+  return rpcCall(ctx, conn, 'runData', { runId })
+}
+
+/** Queue a one-click Verify Fix replay retest: `commandRun({ action: 'retest_finding' })`. */
+export function retestFinding(ctx, conn, { runId, findingId }) {
+  return rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'retest_finding', findingId })
+}
+
+/** Operator triage: `triageFindingAction({ runId, findingId, status?, severityOverride?, notes? })` -> TriagedFinding. */
+export function triageFinding(ctx, conn, { runId, findingId, status, severityOverride, notes }) {
+  return rpcCall(ctx, conn, 'triageFindingAction', {
+    runId,
+    findingId,
+    ...(status !== undefined ? { status } : {}),
+    ...(severityOverride !== undefined ? { severityOverride } : {}),
+    ...(notes !== undefined ? { notes } : {}),
+  })
+}

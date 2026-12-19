@@ -1,0 +1,637 @@
+/**
+ * Pass-rate-sized merge-train batches (pure helpers for scripts/lib/merge-train-queue.mjs `dequeueReadyBatch`).
+ *
+ * Ejection-aware pass-rate bound (`batchSizeForPassRate`): a red batch does not cost a full solo fan-out. merge-batch
+ * ejects the red gate's owner and re-gates the rest together once; only when that re-gate is red too (two or more
+ * red members) do the remaining N - 1 members fan out solo. With a first-try pass rate p the expected gate runs of a
+ * batch of N >= 2 are
+ *   G(N) = 1 + (1 - p^N) + P(>= 2 red) x (N - 1),   P(>= 2 red) = 1 - p^N - N (1 - p) p^(N - 1),
+ * (G(1) = 1: a red solo just fails), about 1.4 / 2.1 / 3.5 at N = 2 / 4 / 6 for p = 0.8. The bound is the N that
+ * maximises expected landed branches per gate run, N p / G(N) (smallest N on a tie), searched up to the adaptive
+ * ceiling: p = 0.8 -> 4, p = 0.9 -> 6, p <= 0.3 -> 1. No bound when p = 1 or the window holds no samples.
+ *
+ * The claim is min(adaptive N, pass-rate bound), clamped into the operator band (`batchBand`) when one is set.
+ * Adaptive N lives on the queue file (`batchSize`): 8 when unrecorded, doubled after a batch whose combined gate
+ * passed first try, halved (>= 1) after a batch that needed solo fan-out / bisect (kept when one owner ejection
+ * resolved a single red member: cause `ejected`), always clamped to [1, ceiling]. The ceiling tracks solo fan-out
+ * capacity: a failed batch of N costs about ceil(N / soloSlots) solo rounds, so ceiling = SOLO_ROUNDS_BUDGET x
+ * soloSlots, soloSlots from the CONFIGURED gate pool (`ceilingSoloSlots`: a busy-but-online node still counts); the
+ * momentary solo fan-out probe only when the configured probe is unavailable or fails, and the 2-slot
+ * `soloFanoutSlots(null)` default when that one is unavailable too. It never falls back to the whole queue depth, so
+ * a consumer restart over a deep backlog (or dead-claimant reclaim) claims at most N oldest tickets.
+ *
+ * p is measured per pass-rate lane (`critical` by each ticket's OWN priority, else `kernel` vs non-kernel `rest` by its
+ * enqueue-time `nonKernel` class; GATE-KERNEL-LANE a) from the queue file
+ * itself: tickets SETTLED inside the rolling window on their FIRST claim (`attempts === 1`) with a gate verdict.
+ * MERGED / PASS count as passes, GATE_FAILED / FAIL as failures; every other status (MAIN_RED, conflicts,
+ * kernel-review blocks, NOOP, re-queues) is not a gate verdict on the ticket and is not sampled. A repaired
+ * re-enqueue (new head) keeps its earlier head's gate-failure `failure` record through landing, so it samples as a
+ * failure whatever its own verdict (residual: the record has no timestamp; the repaired head's settle time is
+ * the one windowed). The claimed lane's bound uses that lane's p; an empty lane window adds no bound.
+ *
+ * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is never grouped:
+ * `isolateUnverified` claims it alone when it leads, else leaves it queued, and `unverifiedInFlight` holds every
+ * other claim (a speculative batch or a critical ticket stacked on its candidate) while it gates.
+ */
+import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
+import { isUnverifiedTicket } from './pre-enqueue-deferral.mts'
+import { claimEndedByStop } from './merge-train-claim-stop.mts'
+import { MERGE_STATUS } from './merge-status.mts'
+import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
+import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
+
+/** Rolling window the first-try pass rate is measured over. */
+export const PASS_RATE_WINDOW_MS = 60 * 60 * 1000
+
+const PASS: readonly string[] = [MERGE_STATUS.MERGED, MERGE_STATUS.PASS]
+const FAIL: readonly string[] = [MERGE_STATUS.GATE_FAILED, MERGE_STATUS.FAIL]
+
+/** Queue-entry fields the estimator reads (merge-train-queue.mjs entries carry all of them once settled). */
+export interface SettledTicket {
+  readonly sha: unknown
+  readonly priority: unknown
+  readonly state: unknown
+  readonly status: unknown
+  readonly attempts: unknown
+  readonly updatedAt: unknown
+  /** Shepherd record of the latest rejecting verdict (merge-train-queue.mjs `failureRecord`), or null. */
+  readonly failure: unknown
+  /** Enqueue-time fast-lane class (merge-train-queue.mjs `enqueueBranch`); absent (legacy) = kernel. */
+  readonly nonKernel?: unknown
+}
+
+/**
+ * Pass-rate lanes: critical tickets (P0 fix-forwards) fail far more often than the rest, and non-critical kernel
+ * tickets more often than non-kernel ones, so each samples, sizes and adapts on its own (GATE-KERNEL-LANE a).
+ */
+export type PassRateLane = 'critical' | 'kernel' | 'rest'
+/** Lanes with their own adaptive N on the queue file; a critical claim reads the `rest` N and never records one. */
+export type AdaptiveLane = Exclude<PassRateLane, 'critical'>
+export function passRateLane(t: {
+  readonly priority?: unknown
+  readonly nonKernel?: unknown
+}): PassRateLane {
+  if (entryPriority(t) === 'critical') return 'critical'
+  return isKernelTicket(t) ? 'kernel' : 'rest'
+}
+
+/** Queue-file key of `lane`'s adaptive N: `batchSize` stays the `rest` lane's (queues written before the kernel lane). */
+function adaptiveKey(lane: AdaptiveLane): 'batchSize' | 'kernelBatchSize' {
+  switch (lane) {
+    case 'rest':
+      return 'batchSize'
+    case 'kernel':
+      return 'kernelBatchSize'
+    default:
+      return assertNever(lane)
+  }
+}
+
+/** The adaptive lane a claim of `lane` reads N from: its own, or the `rest` N for a critical claim. */
+function readLane(lane: PassRateLane): AdaptiveLane {
+  switch (lane) {
+    case 'critical':
+    case 'rest':
+      return 'rest'
+    case 'kernel':
+      return 'kernel'
+    default:
+      return assertNever(lane)
+  }
+}
+
+type AdaptiveSizes = { readonly batchSize?: unknown; readonly kernelBatchSize?: unknown }
+
+export interface PassRate {
+  readonly lane: PassRateLane
+  /** null when the lane's window holds no first-try gate verdict. */
+  readonly p: number | null
+  readonly samples: number
+}
+
+/** A gate-failure `failure` record (GATE_FAILED / FAIL) stamped with the head it failed on, else null. */
+function gateFailure(failure: unknown): { readonly sha: string; readonly status: string } | null {
+  if (typeof failure !== 'object' || failure === null) return null
+  const { sha, status } = failure as { readonly sha?: unknown; readonly status?: unknown }
+  return typeof sha === 'string' && FAIL.includes(String(status))
+    ? { sha, status: String(status) }
+    : null
+}
+
+/**
+ * `failure` a ticket keeps when it is re-enqueued on a new head (merge-train-queue.mjs `enqueueBranch`) or lands
+ * (`applyBatchResults`) at `sha`: an unlanded branch's gate failure on an EARLIER head (the repair's first try);
+ * null otherwise (a landed branch re-used for new work starts clean, other rejecting verdicts are not carried).
+ */
+export function earlierGateFailure(
+  cur: { readonly state: unknown; readonly failure: unknown } | undefined,
+  sha: string,
+): unknown {
+  if (!cur || cur.state === 'landed') return null
+  const g = gateFailure(cur.failure)
+  return g && g.sha !== sha ? cur.failure : null
+}
+
+/** `lane`'s first-try pass rate over tickets settled in (nowMs - windowMs, nowMs]. */
+export function firstTryPassRate(
+  entries: readonly SettledTicket[],
+  nowMs: number,
+  lane: PassRateLane,
+  windowMs: number = PASS_RATE_WINDOW_MS,
+): PassRate {
+  let pass = 0
+  let fail = 0
+  for (const e of entries) {
+    if (e.state !== 'landed' && e.state !== 'failed') continue
+    if (passRateLane(e) !== lane) continue
+    const at = Date.parse(String(e.updatedAt))
+    if (!Number.isFinite(at) || at > nowMs || nowMs - at > windowMs) continue
+    const repaired = gateFailure(e.failure)
+    if (repaired && repaired.sha !== e.sha) fail += 1 // repaired re-enqueue: its first try failed
+    else if (e.attempts !== 1) continue
+    else if (PASS.includes(String(e.status))) pass += 1
+    else if (FAIL.includes(String(e.status))) fail += 1
+  }
+  const samples = pass + fail
+  return { lane, p: samples ? pass / samples : null, samples }
+}
+
+/** Expected gate runs G(n) of a batch of n at first-try pass rate p (eject the red owner, re-gate the rest once). */
+function ejectionGateRuns(n: number, p: number): number {
+  if (n === 1) return 1
+  const allPass = p ** n
+  const twoRed = 1 - allPass - n * (1 - p) * p ** (n - 1)
+  return 1 + (1 - allPass) + Math.max(0, twoRed) * (n - 1)
+}
+
+/**
+ * The n in [1, ceiling] maximising expected landed branches per gate run, n p / G(n) (smallest n on a tie); null
+ * (no extra bound) when p is 1 or unknown.
+ */
+export function batchSizeForPassRate(p: number | null, ceiling: number): number | null {
+  if (p === null || p >= 1) return null
+  if (!(Number.isInteger(ceiling) && ceiling >= 1)) {
+    throw new Error(`merge-train: illegal batch ceiling '${String(ceiling)}'`)
+  }
+  let best = 1
+  let bestRate = Math.max(0, p)
+  for (let n = 2; n <= ceiling; n += 1) {
+    const rate = (n * p) / ejectionGateRuns(n, p)
+    if (rate > bestRate + 1e-12) [best, bestRate] = [n, rate]
+  }
+  return best
+}
+
+/** Adaptive start size N of each adaptive lane (when its queue-file key is unrecorded). */
+export const ADAPTIVE_START = 8
+/** Decision threshold: a failed batch should drain in at most this many solo fan-out rounds. */
+export const SOLO_ROUNDS_BUDGET = 2
+
+export interface AdaptiveCeiling {
+  readonly ceiling: number
+  readonly slots: number
+}
+
+/** Ceiling = SOLO_ROUNDS_BUDGET x solo slots; `soloSlots` null (probe unavailable) -> the default fan-out slots. */
+export function adaptiveCeiling(soloSlots: number | null): AdaptiveCeiling {
+  if (soloSlots !== null && !(Number.isInteger(soloSlots) && soloSlots >= 1)) {
+    throw new Error(`merge-train: illegal soloSlots '${String(soloSlots)}'`)
+  }
+  const slots = soloSlots ?? soloFanoutSlots(null).length
+  return { slots, ceiling: SOLO_ROUNDS_BUDGET * slots }
+}
+
+/**
+ * `lane`'s N recorded on the queue file, clamped to `ceiling`; ADAPTIVE_START (clamped) when none was recorded. A
+ * non-integer or < 1 value is a hard error.
+ */
+export function queueAdaptiveSize(q: AdaptiveSizes, ceiling: number, lane: AdaptiveLane): number {
+  const key = adaptiveKey(lane)
+  const n = q[key]
+  if (n === undefined || n === null) return Math.min(ADAPTIVE_START, ceiling)
+  if (Number.isInteger(n) && (n as number) >= 1) return Math.min(n as number, ceiling)
+  throw new Error(`merge-train queue has an illegal ${key} '${String(n)}'`)
+}
+
+/** Ceiling recorded at claim time (`q.batchCeiling`); the probe-unavailable default when none was recorded. */
+function recordedCeiling(q: { readonly batchCeiling?: unknown }): number {
+  const c = q.batchCeiling
+  if (c === undefined || c === null) return adaptiveCeiling(null).ceiling
+  if (Number.isInteger(c) && (c as number) >= 1) return c as number
+  throw new Error(`merge-train queue has an illegal batchCeiling '${String(c)}'`)
+}
+
+/**
+ * Why a batch split (BATCH_ADAPT `cause=`), from its merge-batch rows:
+ *   ejected     exactly one member's gate failed and every other member landed on one tip: the owner ejection
+ *               resolved the red batch in one re-gate (keeps N; residual: one rolling solo group reads alike);
+ *   single_red  exactly one member's gate failed and the rest did not land together (fan-out / bisect / left);
+ *   gate        two or more members' gates failed;
+ *   flake       no member's gate failed and every member landed, over several tips: the red combined gate was
+ *               reproduced by no member (solo passers landing in rolling groups);
+ *   rolling     no member's gate failed, the landings spread over several tips and some member did not land
+ *               (a landing-side split: kernel-review block, dropped / base-moved ticket, landing fault bisect).
+ */
+export type BatchSplitCause = 'ejected' | 'gate' | 'rolling' | 'single_red' | 'flake'
+
+/**
+ * Outcome of one claimed batch from its merge-batch rows. `passed_first_try`: something MERGED, no gate failed,
+ * and every MERGED row landed the same tip (one combined gate). `split`: a gate failed or the landings spread
+ * over several tips (solo fan-out / bisect), with its `cause`. `none`: no gate verdict (conflicts, red main,
+ * dry-run, re-queues). A classified infra fault (merge-batch `outcome: 'infra_fault'` rows: MERGE_INFRA_FAULT,
+ * unreachable gate host, landing fault) without a real gate failure is `none` too: host contention never halves N.
+ * Residual: a red combined gate whose members all pass solo and land as ONE rolling group reads as a pass.
+ */
+export type BatchOutcome =
+  | { readonly kind: 'passed_first_try' }
+  | { readonly kind: 'split'; readonly cause: BatchSplitCause }
+  | { readonly kind: 'none' }
+export function batchOutcome(
+  rows: readonly {
+    readonly status?: unknown
+    readonly sha?: unknown
+    readonly outcome?: unknown
+  }[],
+): BatchOutcome {
+  const red = rows.filter(r => FAIL.includes(String(r.status))).length // one row per member
+  const merged = rows.filter(r => r.status === MERGE_STATUS.MERGED)
+  const tips = new Set(merged.map(r => String(r.sha)))
+  if (red > 1) return { kind: 'split', cause: 'gate' }
+  if (red === 1) {
+    const resolved = merged.length > 0 && merged.length === rows.length - 1 && tips.size === 1
+    return { kind: 'split', cause: resolved ? 'ejected' : 'single_red' }
+  }
+  if (rows.some(r => r.outcome === 'infra_fault')) return { kind: 'none' }
+  if (tips.size > 1)
+    return { kind: 'split', cause: merged.length === rows.length ? 'flake' : 'rolling' }
+  return tips.size === 1 ? { kind: 'passed_first_try' } : { kind: 'none' }
+}
+
+/** Whether a split halves N: every cause but `ejected` (one owner ejection + one re-gate resolved the red batch). */
+function splitHalves(cause: BatchSplitCause): boolean {
+  switch (cause) {
+    case 'ejected':
+      return false
+    case 'gate':
+    case 'rolling':
+    case 'single_red':
+    case 'flake':
+      return true
+    default:
+      return assertNever(cause)
+  }
+}
+
+/**
+ * N after a batch: doubled (<= ceiling) on a first-try pass, halved (>= 1) on a split ejection did not resolve, else
+ * unchanged (<= ceiling).
+ */
+export function nextAdaptiveSize(n: number, outcome: BatchOutcome, ceiling: number): number {
+  switch (outcome.kind) {
+    case 'passed_first_try':
+      return Math.min(2 * n, ceiling)
+    case 'split':
+      if (!splitHalves(outcome.cause)) return Math.min(n, ceiling)
+      return Math.max(1, Math.min(Math.floor(n / 2), ceiling))
+    case 'none':
+      return Math.min(n, ceiling)
+    default:
+      return assertNever(outcome)
+  }
+}
+
+export const BATCH_ADAPT_TAG = 'BATCH_ADAPT'
+
+/** The BATCH_ADAPT line: `cause=` names why a split batch split (absent on a pass / no verdict). */
+function formatBatchAdaptLine(
+  o: BatchOutcome,
+  from: number,
+  to: number,
+  lane: AdaptiveLane,
+): string {
+  const cause = o.kind === 'split' ? ` cause=${o.cause}` : ''
+  return `${BATCH_ADAPT_TAG} outcome=${o.kind} adaptive=${from}->${to} lane=${lane}${cause}`
+}
+
+/**
+ * Adaptive lane a settled claim folds into: null for an all-critical batch (it never resizes a lane), `rest` for a
+ * P0 batch with piggybacked riders (pre-kernel-lane behaviour), else the class of the homogeneous claim
+ * (merge-train-priority.mts `composeClaim`): `kernel` when it holds a kernel ticket.
+ */
+function settleLane(
+  claimed: readonly { readonly priority?: unknown; readonly nonKernel?: unknown }[],
+): AdaptiveLane | null {
+  const lanes = claimed.map(passRateLane)
+  if (!lanes.some(l => l !== 'critical')) return null
+  if (lanes.includes('critical')) return 'rest'
+  return lanes.includes('kernel') ? 'kernel' : 'rest'
+}
+
+/**
+ * Settle-path hook (merge-train-queue.mjs `applyBatchResults`, inside `withQueue`): fold a sized-lane (non-critical)
+ * batch's outcome into its own lane's N (`settleLane`: a failed kernel batch lowers only `q.kernelBatchSize`), clamped
+ * to the ceiling recorded at claim time (`q.batchCeiling`). Critical single-ticket batches never resize a lane.
+ * Returns the log line.
+ */
+export function recordBatchOutcome(
+  q: { batchSize?: unknown; kernelBatchSize?: unknown; readonly batchCeiling?: unknown },
+  claimed: readonly {
+    readonly branch: string
+    readonly priority?: unknown
+    readonly nonKernel?: unknown
+  }[],
+  rows: readonly {
+    readonly branch?: unknown
+    readonly status?: unknown
+    readonly sha?: unknown
+    readonly outcome?: unknown
+  }[],
+): string | null {
+  const lane = settleLane(claimed)
+  if (lane === null) return null
+  const mine = new Set(claimed.map(c => c.branch))
+  const outcome = batchOutcome(rows.filter(r => mine.has(String(r.branch))))
+  const ceiling = recordedCeiling(q)
+  const from = queueAdaptiveSize(q, ceiling, lane)
+  const to = nextAdaptiveSize(from, outcome, ceiling)
+  q[adaptiveKey(lane)] = to
+  return formatBatchAdaptLine(outcome, from, to, lane)
+}
+
+/**
+ * Operator batch band (`q.batchBand`, set by the `batch-band` CLI verb): every claim holds between `min` and `max`
+ * tickets (fewer only when fewer are queued), overriding the pass-rate bound; the solo-capacity ceiling still wins.
+ */
+export interface BatchBand {
+  readonly min: number
+  readonly max: number
+}
+
+/** A band from raw `min` / `max` values: integers with 1 <= min <= max, else a hard error (no silent fallback). */
+export function parseBatchBand(min: unknown, max: unknown): BatchBand {
+  if (
+    Number.isInteger(min) &&
+    Number.isInteger(max) &&
+    (min as number) >= 1 &&
+    (min as number) <= (max as number)
+  ) {
+    return { min: min as number, max: max as number }
+  }
+  throw new Error(
+    `merge-train queue has an illegal batchBand min='${String(min)}' max='${String(max)}'`,
+  )
+}
+
+/** The band recorded on the queue file; null when absent (pre-band behaviour). A malformed value throws. */
+export function queueBatchBand(q: { readonly batchBand?: unknown }): BatchBand | null {
+  const b = q.batchBand
+  if (b === undefined || b === null) return null
+  if (typeof b !== 'object')
+    throw new Error(`merge-train queue has an illegal batchBand '${String(b)}'`)
+  const { min, max } = b as { readonly min?: unknown; readonly max?: unknown }
+  return parseBatchBand(min, max)
+}
+
+/** n = clamp(bound, band.min, min(band.max, ceiling)); the ceiling wins over band.min. No band: bound unchanged. */
+export function applyBatchBand(bound: number, band: BatchBand | null, ceiling: number): number {
+  if (band === null) return bound
+  return Math.min(Math.max(bound, band.min), band.max, ceiling)
+}
+
+/**
+ * `batch-band --min <a> --max <b>` | `batch-band --clear` (merge-train-queue.mjs CLI): records / removes
+ * `q.batchBand` through `update` (the queue lock) and returns the `BATCH_BAND min=<a> max=<b>` | `BATCH_BAND cleared`
+ * line; null for a malformed invocation (usage).
+ */
+export function batchBandCli(
+  o: { readonly clear?: unknown; readonly min?: unknown; readonly max?: unknown },
+  update: (mutate: (q: { batchBand?: unknown }) => void) => void,
+): string | null {
+  if (o.clear === true) {
+    if (o.min !== undefined || o.max !== undefined) return null
+    update(q => {
+      delete q.batchBand
+    })
+    return 'BATCH_BAND cleared'
+  }
+  if (typeof o.min !== 'string' || typeof o.max !== 'string') return null
+  const num = (v: string) => (v !== '' && String(Number(v)) === v ? Number(v) : v)
+  const band = parseBatchBand(num(o.min), num(o.max))
+  update(q => {
+    q.batchBand = { min: band.min, max: band.max }
+  })
+  return `BATCH_BAND min=${band.min} max=${band.max}`
+}
+
+/** The configured gate-pool probe fields the ceiling reads (pool-gate-capacity.mts `probeConfiguredGatePoolCapacity`). */
+export interface ConfiguredGateSlots {
+  readonly configuredSoloSlots: number
+}
+
+export const BATCH_CEILING_FALLBACK_TAG = 'BATCH_CEILING_FALLBACK'
+
+/**
+ * Solo slots the adaptive ceiling is sized from (merge-batch.mjs `runQueuedBatch`): the configured gate pool's
+ * `configuredSoloSlots` (a busy-but-online node still counts), so momentary CPU saturation never caps N at 2. A
+ * `configured` probe that is unavailable (null: injected / local gates), throws, or counts no gate slot keeps today's
+ * momentary solo fan-out slots (`soloFanoutSlots` over the `soloHosts` picker), logging one
+ * `BATCH_CEILING_FALLBACK reason=<..> slots=<n>` line.
+ */
+export async function ceilingSoloSlots(io: {
+  readonly configured: (() => Promise<ConfiguredGateSlots>) | null
+  readonly soloHosts: () => Promise<readonly string[] | null>
+  readonly localGate: LocalGate
+  readonly log: (line: string) => void
+}): Promise<number> {
+  let reason: string
+  if (io.configured === null) reason = 'probe_unavailable'
+  else {
+    try {
+      const slots = (await io.configured()).configuredSoloSlots
+      if (Number.isInteger(slots) && slots >= 1) return slots
+      reason = `no_configured_gate_slots configured=${String(slots)}`
+    } catch (err) {
+      const detail = String((err as Error)?.message ?? err).replace(/\s+/g, ' ')
+      reason = `probe_failed detail=${JSON.stringify(detail)}`
+    }
+  }
+  const slots = soloFanoutSlots(await io.soloHosts(), io.localGate).length
+  io.log(`${BATCH_CEILING_FALLBACK_TAG} reason=${reason} slots=${slots}`)
+  return slots
+}
+
+export interface BatchSize extends PassRate, AdaptiveCeiling {
+  /** Operator band the claim bound was clamped into; null when none is set. */
+  readonly band: BatchBand | null
+  /** Claim bound: min(adaptive, passRate), clamped into the band (ceiling wins). */
+  readonly n: number
+  /** Adaptive N, already clamped to `ceiling`. */
+  readonly adaptive: number
+  readonly passRate: number | null
+}
+
+/**
+ * Claim bound for a batch of pass-rate `lane` (merge-train-priority.mts `composeClaim`) from that lane's adaptive N
+ * (clamped to the solo-capacity ceiling for `soloSlots`) and its rolling-window size over `q.entries`. A sized-lane
+ * (non-critical) claim records the ceiling on the queue (`q.batchCeiling`) so the settle path clamps doubling to the
+ * same capacity.
+ */
+export function sizeReadyBatch(
+  q: AdaptiveSizes & {
+    readonly entries: readonly SettledTicket[]
+    batchCeiling?: unknown
+    readonly batchBand?: unknown
+  },
+  soloSlots: number | null,
+  nowMs: number,
+  lane: PassRateLane,
+): BatchSize {
+  const cap = adaptiveCeiling(soloSlots)
+  const adaptive = queueAdaptiveSize(q, cap.ceiling, readLane(lane))
+  // Only the sized lanes settle into their N (recordBatchOutcome), so only they record the settle-time ceiling:
+  // a critical claimant's own probe (often 1 slot) must not clamp the sized lanes' doubling to its ceiling.
+  if (lane !== 'critical') q.batchCeiling = cap.ceiling
+  const rate = firstTryPassRate(q.entries, nowMs, lane)
+  const passRate = batchSizeForPassRate(rate.p, cap.ceiling)
+  const band = queueBatchBand(q)
+  const n = applyBatchBand(Math.min(adaptive, passRate ?? adaptive), band, cap.ceiling)
+  return { ...rate, ...cap, adaptive, passRate, band, n }
+}
+
+/**
+ * The batch the smart coalesce window (merge-train-coalesce.mts) fills toward: the non-critical claim bound from the
+ * queue's adaptive N under the ceiling recorded at the last claim, that lane's pass-rate bound, and the band. Pure:
+ * never records anything on `q` (only the claim does).
+ */
+export function coalesceTargetSize(
+  q: { readonly entries: readonly SettledTicket[]; readonly batchSize?: unknown } & {
+    readonly batchCeiling?: unknown
+    readonly batchBand?: unknown
+  },
+  nowMs: number,
+): number {
+  const ceiling = recordedCeiling(q)
+  const adaptive = queueAdaptiveSize(q, ceiling, 'rest')
+  const passRate = batchSizeForPassRate(firstTryPassRate(q.entries, nowMs, 'rest').p, ceiling)
+  return applyBatchBand(Math.min(adaptive, passRate ?? adaptive), queueBatchBand(q), ceiling)
+}
+
+/**
+ * `BATCH_SIZE lane=<lane> p=<p|none> samples=<k> n=<claimed> adaptive=<N> passRate=<size|none> queued=<depth>
+ * ceiling=<c> slots=<s> band=<min>-<max>|none` (every lane, critical included).
+ */
+export function formatBatchSizeLine(s: BatchSize, claimed: number, queued: number): string {
+  const rate = `lane=${s.lane} p=${s.p === null ? 'none' : s.p.toFixed(2)} samples=${s.samples}`
+  const head = `BATCH_SIZE ${rate} n=${claimed} adaptive=${s.adaptive} passRate=${s.passRate ?? 'none'}`
+  const band = s.band === null ? 'none' : `${s.band.min}-${s.band.max}`
+  return `${head} queued=${queued} ceiling=${s.ceiling} slots=${s.slots} band=${band}`
+}
+
+/**
+ * Bounded reclaim: in-flight tickets whose claimant is dead go back to `queued` keeping their original
+ * `enqueuedAt` (claimed oldest first under the same N, never bypassing it). A dead claim is a `crash` infra fault on
+ * the claimed head, settled through the fault-kind table (merge-infra-verdict settleRow): its attempt is refunded
+ * and it is charged to `infraFaults`, so a head that keeps killing its consumer ends `failed` after RETRY_BUDGET
+ * reclaims instead of being re-claimed forever. A claim its claimant marked `claimStop` before dying (an external stop:
+ * the consumer's own restart, an operator stop; merge-train-claim-stop.mts) gated nothing on the head: an environment
+ * fault (runFaultRow `callerStopping`), re-queued with its attempt refunded and never charged. Returns one
+ * `RECLAIMED n=<k> from_pid=<p> cause=stop|crash` line per dead claimant and cause, and one `RECLAIM_EXHAUSTED` line
+ * per ticket the budget ended (its failure main unknown: `failedMainSha: null`).
+ */
+export function reclaimDeadClaims(
+  entries: {
+    branch?: unknown
+    sha?: unknown
+    state?: unknown
+    claimedBy?: unknown
+    updatedAt?: unknown
+    attempts?: unknown
+    infraFaults?: unknown
+    claimStop?: unknown
+    failedMainSha?: unknown
+  }[],
+  alive: (pid: unknown) => boolean,
+  at: string,
+): string[] {
+  const byPid = new Map<string, number>()
+  const exhausted: string[] = []
+  for (const e of entries) {
+    if (e.state !== 'in_flight' || alive(e.claimedBy)) continue
+    const stopped = claimEndedByStop(e)
+    const from = `from_pid=${String(e.claimedBy)} cause=${stopped ? 'stop' : 'crash'}`
+    byPid.set(from, (byPid.get(from) ?? 0) + 1)
+    delete e.claimStop
+    // The dead claim never produced a verdict: refund its attempt, or reclaims (operator kills, consumer crashes)
+    // drain the MAX_ATTEMPTS re-queue budget (2026-12-10: "budget exhausted after 13 attempt(s)" with a cap of 3).
+    const attempts = typeof e.attempts === 'number' ? Math.max(0, e.attempts - 1) : 0
+    const charged = typeof e.infraFaults === 'number' ? e.infraFaults : 0
+    const infra = settleRow(runFaultRow('crash', String(e.sha ?? ''), stopped), charged)
+    switch (infra.kind) {
+      case 'verdict':
+      case 'infra_retry':
+        Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at, attempts })
+        if (infra.kind === 'infra_retry') e.infraFaults = infra.infraFaults
+        break
+      case 'infra_exhausted': {
+        const reason = `infra retry budget exhausted after ${infra.infraFaults} dead claim(s) on this head`
+        const status = MERGE_STATUS.UNRESOLVED
+        // No main is observed here: `failedMainSha: null` (unknown) makes merge-train-queue enqueueBranch anchor it to
+        // the first same-head enqueue's main, so only a main move re-arms the budget (never the next discovery tick).
+        Object.assign(e, {
+          state: 'failed',
+          status,
+          reason,
+          claimedBy: null,
+          updatedAt: at,
+          attempts,
+          failedMainSha: null,
+        })
+        e.infraFaults = infra.infraFaults
+        exhausted.push(
+          `RECLAIM_EXHAUSTED branch=${String(e.branch)} infra_faults=${infra.infraFaults}`,
+        )
+        break
+      }
+      default:
+        assertNever(infra)
+    }
+  }
+  return [...[...byPid].map(([from, k]) => `RECLAIMED n=${k} ${from}`), ...exhausted]
+}
+
+/** The claimable tickets (claim order) a claim may group: an unverified lead alone, else every verified one. */
+export function isolateUnverified<
+  T extends { readonly branch: string; readonly preEnqueue?: unknown },
+>(tickets: readonly T[]): { readonly tickets: readonly T[]; readonly line: string | null } {
+  const lead = tickets[0]
+  if (lead && isUnverifiedTicket(lead))
+    return {
+      tickets: [lead],
+      line:
+        tickets.length > 1
+          ? `CLAIM_SOLO_UNVERIFIED branch=${lead.branch} (pre-enqueue check reached no verdict)`
+          : null,
+    }
+  const kept = tickets.filter(t => !isUnverifiedTicket(t))
+  const left = tickets.filter(t => isUnverifiedTicket(t)).map(t => t.branch)
+  return {
+    tickets: kept,
+    line: left.length
+      ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.join(',')} (gates solo when it leads)`
+      : null,
+  }
+}
+
+/** The in-flight unverified ticket of a live claim (nothing else is claimed while it gates), else null. */
+export function unverifiedInFlight<
+  T extends {
+    readonly state?: unknown
+    readonly claimedBy?: unknown
+    readonly preEnqueue?: unknown
+  },
+>(entries: readonly T[], alive: (pid: unknown) => boolean): T | null {
+  return (
+    entries.find(e => e.state === 'in_flight' && alive(e.claimedBy) && isUnverifiedTicket(e)) ??
+    null
+  )
+}

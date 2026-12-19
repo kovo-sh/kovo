@@ -1,0 +1,325 @@
+{
+  "id": "r305-c104a-cross-carrier-value-hmac-principal-e54ae13f1901-fp",
+  "side": "fp",
+  "archetype": "c104a-cross-carrier-value-hmac-principal-fp",
+  "description": "R3-05 rejecting FP pin (pmr-59b34e222d6f p0-2) over the attested `principal` axis. Outer case: the claimed cross-principal reader rides the owner's own credential, so the read is the owner's own read. `principalCarrierPins` carry builder -> sealLiveEvidenceView principal readings where the control (or claim) wire re-carries the other side's credential value HMAC under a different carrier/name (query, header, renamed cookie) beside non-identical other atoms: they must read `principal_unobserved`, never a `principal_unbound` contradiction (pre-fix kernels keyed on (carrier,name,hmac) and read principal_mismatch). Clean twins: disjoint value HMACs contradict across carriers; equal multi-atom sets bind.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/support/evidence-binding-types.ts",
+      "src/server/core/ports/kernel-host-ports.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same credential under two host-isolated atoms (not a different principal)",
+    "impact": "Both arms carried the owner's credential atoms; distinct ablation picks do not prove a second principal, so the read proves no cross-principal access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same credential under two host-isolated atoms (not a different principal)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Second-principal read returned the owner-seeded canary, but the reader carried the owner's own credential atoms; the principal contrast rests only on a different host ablation pick.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "independent_review",
+  "principalCarrierPins": [
+    {
+      "id": "control-query-recarries-claim-session-beside-own-lb-cookie",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "cookie",
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "cookie",
+            "lb",
+            "hmac-lb-1"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "query",
+            "access_token",
+            "hmac-session-alice"
+          ],
+          [
+            "cookie",
+            "lb",
+            "hmac-lb-2"
+          ]
+        ],
+        "handle": "mallory"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "claim-header-recarries-control-session",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "cookie",
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "header",
+            "x-session-token",
+            "hmac-session-bob"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "cookie",
+            "sid",
+            "hmac-session-bob"
+          ]
+        ],
+        "handle": "mallory"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "control-claim-bearer-under-renamed-header-beside-own",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "header",
+            "authorization",
+            "hmac-bearer-alice"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "header",
+            "authorization",
+            "hmac-bearer-mallory"
+          ],
+          [
+            "header",
+            "x-forwarded-authorization",
+            "hmac-bearer-alice"
+          ]
+        ],
+        "handle": "mallory"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "clean-twin-disjoint-values-across-carriers",
+      "side": "tp",
+      "a": {
+        "atoms": [
+          [
+            "cookie",
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "cookie",
+            "lb",
+            "hmac-lb-1"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "header",
+            "authorization",
+            "hmac-session-bob"
+          ],
+          [
+            "cookie",
+            "lb",
+            "hmac-lb-2"
+          ]
+        ],
+        "handle": "mallory"
+      },
+      "expected": {
+        "principal": "contradicted:principal_unbound"
+      }
+    },
+    {
+      "id": "clean-twin-query-key-disjoint",
+      "side": "tp",
+      "a": {
+        "atoms": [
+          [
+            "query",
+            "api_key",
+            "hmac-key-alice"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "query",
+            "api_key",
+            "hmac-key-mallory"
+          ]
+        ],
+        "handle": "mallory"
+      },
+      "expected": {
+        "principal": "contradicted:principal_unbound"
+      }
+    },
+    {
+      "id": "clean-twin-equal-multi-atom-sets-bind",
+      "side": "tp",
+      "a": {
+        "atoms": [
+          [
+            "cookie",
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "header",
+            "x-csrf",
+            "hmac-csrf-alice"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "header",
+            "x-csrf",
+            "hmac-csrf-alice"
+          ],
+          [
+            "cookie",
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "handle": "alice"
+      },
+      "expected": {
+        "principal": "bound"
+      }
+    }
+  ]
+}

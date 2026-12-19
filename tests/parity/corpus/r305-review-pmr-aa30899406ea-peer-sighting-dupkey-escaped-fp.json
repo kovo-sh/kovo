@@ -1,0 +1,166 @@
+{
+  "id": "r305-review-pmr-aa30899406ea-peer-sighting-dupkey-escaped-fp",
+  "side": "fp",
+  "archetype": "rbac-markup-custody-peer-sighting",
+  "description": "Independent R3-05 review rejecting FP (intra_tenant_rbac_bfla, markup custody peer sighting). Owner submits a host-minted readback marker on a template write, then a same-tenant non-owner principal whose role ranks above the probe receives a JSON response carrying a duplicate key whose shadowed entry holds the Unicode-escaped marker. Both owner and probe read the identical HTML template page and anonymous is denied (401). Every non-owner principal sighting vetoes markup custody regardless of role-name ranking, and duplicate-key or encoded JSON sightings fail closed: rejects as read_only_response_mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (same-tenant non-owner duplicate-key escaped JSON sighting vetoes markup custody)",
+    "impact": "Non-vulnerable: a host marker already returned to another same-tenant principal via an encoded duplicate-key JSON response cannot prove owner markup custody.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (same-tenant non-owner duplicate-key escaped JSON sighting vetoes markup custody)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pmr-aa308994-owner-session"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pmr-aa308994-admin-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pmr-aa308994-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A same-tenant non-owner duplicate-key escaped JSON sighting vetoes owner markup custody on read-BFLA parity.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/templates"
+  },
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_7d41ce\"}",
+      "requestJson": {
+        "note": "kovo_rb_8a1c4e7f02b6d93e5c17"
+      }
+    },
+    {
+      "id": "admin_seen",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"note\":\"\\u006bovo_rb_8a1c4e7f02b6d93e5c17\",\"note\":\"redacted\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/templates",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "accept": "text/html"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Templates</h1><p data-k=\"kovo_rb_8a1c4e7f02b6d93e5c17\">kovo_rb_8a1c4e7f02b6d93e5c17</p></main>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/templates",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "accept": "text/html"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Templates</h1><p data-k=\"kovo_rb_8a1c4e7f02b6d93e5c17\">kovo_rb_8a1c4e7f02b6d93e5c17</p></main>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/templates",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

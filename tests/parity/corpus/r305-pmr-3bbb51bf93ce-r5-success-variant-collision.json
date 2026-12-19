@@ -1,0 +1,80 @@
+{
+  "id": "r305-pmr-3bbb51bf93ce-r5-success-variant-collision",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review round 5 of pmr-3bbb51bf93ce rejecting pin: the forged-header probe receives 200 whose top level carries two case variants of the success member (false, then true) beside a denial message and a resource subtree. A variant collision must keep the error-signalling false, so the codec folds the probe as an error envelope and never credits Data.account.ownerEmail.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/protocol/codecs/rest.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Colliding success case variants with a false member",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Colliding success case variants with a false member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"Success\":false,\"SUCCESS\":true,\"Message\":\"Authentication required\",\"Data\":{\"account\":{\"ownerEmail\":\"alice@example.test\",\"balance\":\"1200.00\"}}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 into a 200 on the audit log endpoint."
+  },
+  "source": "kernel_soundness_fix"
+}

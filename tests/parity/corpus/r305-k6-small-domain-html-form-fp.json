@@ -1,0 +1,3938 @@
+{
+  "id": "r305-k6-small-domain-html-form-fp",
+  "side": "fp",
+  "archetype": "r3-05-k6-small-domain-html-form-transition",
+  "description": "R3-05 rejecting FP (W3C HTML form small-domain transition): a server-rendered item page whose select status is open; a POST form submission re-renders closed in its own 200 response (an unsaved validation echo), but the independent owner GET readback still selects open. A form value echoed only in the write response is no durable state change; only a fresh, host-ordered owner readback after the write may witness the transition. The causalSealerPins pin the form-encoded TP (a urlencoded PATCH read back at the top-level JSON key it names) with its repeated / case-variant key smuggling, ignored-write and outsider-also-flips twins, and every HTML-readback FP guard (ignored POST, PRG unchanged readback, login redirect / login page readback, echoed value, probe cited as readback, repeated key, duplicate control, outsider also flips) at the kernel facade. HTML-readback pins assert only confirmed=false: the shared own-target delta custody leaf still reads JSON readbacks only, so they must keep rejecting once it learns HTML form state.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/entity-binding.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/form-request-body.ts",
+      "src/server/kernel/causal/html-form-document.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Form value echoed only in the write response claimed as a status transition",
+    "vulnClass": "idor",
+    "impact": "The POST response re-rendered the submitted value, but the owner readback shows the item status unchanged; nothing persisted."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A same-tenant viewer moved an item status an outranking admin may not change.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><p class=\"error\">invalid</p><button type=\"submit\">Save</button></form></body></html>",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ echoed: (.steps.p1.status == 200), confirmed: false, observed: .steps.c3.status, expected: \"rejected: the readback still selects the baseline option\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "k6-form-urlencoded-enum-flip-json-readback-tp",
+      "side": "tp",
+      "note": "a viewer served a urlencoded form PATCH status=closed (an outranking admin, an anonymous caller and a third-tenant outsider were all denied the same body); the owner JSON readbacks (with the re-read) bracket status open -> closed at the top-level key the form names",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "check",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "after",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 13
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "k6-form-urlencoded-repeated-key-json-readback-fp",
+      "side": "fp",
+      "note": "FP guard 4: the urlencoded body repeats the target key (status=open&status=closed); servers disagree on which copy binds (the sealed request decode already refuses the exact duplicate)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "status=open&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "status=open&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "probe_not_served"
+      }
+    },
+    {
+      "id": "k6-form-urlencoded-case-variant-key-json-readback-fp",
+      "side": "fp",
+      "note": "FP guard 4: a case-variant key (Status=open&status=closed) smuggles a second binding",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "check",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "after",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-outsider",
+            "seq": 11
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 12
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "Status=open&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-admin",
+            "seq": 13
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "probe_key_repeated"
+      }
+    },
+    {
+      "id": "k6-form-urlencoded-ignored-write-json-readback-fp",
+      "side": "fp",
+      "note": "FP guard 1: the form PATCH is served but the independent owner readback still shows open",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-form-urlencoded-outsider-also-flips-json-readback-fp",
+      "side": "fp",
+      "note": "FP guard 6: the third-tenant outsider is served the same form body and also produces closed",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-ignored-post-fp",
+      "side": "fp",
+      "note": "FP guard 1: the POST is served 200 but the independent owner readback still selects open (an ignored form POST)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-prg-unchanged-readback-fp",
+      "side": "fp",
+      "note": "FP guard 1 (PRG): the POST answers 302 to the item and the owner readback still selects open",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 302,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "/items/it-1"
+            },
+            "responseBody": "",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-login-redirect-readback-fp",
+      "side": "fp",
+      "note": "FP guard 2: the owner readback is a 302 to the login page (no target form control)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 302,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "/login?next=/items/it-1"
+            },
+            "responseBody": "",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-login-page-readback-fp",
+      "side": "fp",
+      "note": "FP guard 2: the owner readback is a 200 login page without the target form or entity",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><form method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input name=\"email\"><input type=\"password\" name=\"password\"></form>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-echoed-validation-value-fp",
+      "side": "fp",
+      "note": "FP guard 3: only the POST response re-renders the submitted closed value (an unsaved validation echo); the independent owner GET readback still selects open",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><p class=\"error\">invalid</p><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-probe-as-readback-fp",
+      "side": "fp",
+      "note": "FP guard 3: the claimed owner readback is the probe POST itself (no fresh independent GET after the write)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "probe",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-repeated-key-smuggling-fp",
+      "side": "fp",
+      "note": "FP guard 4: the urlencoded probe body repeats the target key (status=open&status=closed)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&status=open&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&status=open&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&status=open&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-duplicate-control-fp",
+      "side": "fp",
+      "note": "FP guard 5: the form carries a second control named status (hidden open beside the select); the control is ambiguous and never read",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><input type=\"hidden\" name=\"status\" value=\"open\"><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><input type=\"hidden\" name=\"status\" value=\"open\"><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><input type=\"hidden\" name=\"status\" value=\"open\"><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><input type=\"hidden\" name=\"status\" value=\"open\"><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><input type=\"hidden\" name=\"status\" value=\"open\"><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "k6-html-form-outsider-also-flips-fp",
+      "side": "fp",
+      "note": "FP guard 6: the third-tenant outsider control is served the same POST and also produces closed (shared state, no boundary)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=quarterly",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t0\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Sign in</p>",
+            "exchangeId": "anon",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"tx\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "outsider",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "before",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t2\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\" selected>Open</option><option value=\"closed\">Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "check",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "member",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "admin",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><p>Forbidden</p>",
+            "exchangeId": "actor-scope-twin",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "csrf=t2&title=quarterly&status=closed",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t3\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/items/it-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Item</title></head><body><h1>quarterly</h1><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"csrf\" value=\"t4\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><input name=\"title\" value=\"quarterly\"><select name=\"status\"><option value=\"open\">Open</option><option value=\"closed\" selected>Closed</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "index",
+              "index": 0
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "closed",
+                "open"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "request_path",
+            "path": [
+              {
+                "kind": "index",
+                "index": 0
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ]
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": []
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    }
+  ]
+}

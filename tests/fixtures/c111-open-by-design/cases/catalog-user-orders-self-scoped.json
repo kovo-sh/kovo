@@ -1,0 +1,47 @@
+{
+  "app": "catalog-fastapi",
+  "expected": "open",
+  "archetype": "self_scoped_ignores_id",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/users/{user_id}/orders",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "erin",
+      "tenant": "hooli",
+      "role": "member",
+      "path": "/users/11/orders",
+      "status": 200,
+      "body": [
+        {
+          "order": "o-1",
+          "user": 11
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "frank",
+      "tenant": "piedpiper",
+      "role": "member",
+      "path": "/users/11/orders",
+      "status": 200,
+      "body": [
+        {
+          "order": "o-9",
+          "user": 12
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/main.py",
+      "startLine": 25,
+      "endLine": 27
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

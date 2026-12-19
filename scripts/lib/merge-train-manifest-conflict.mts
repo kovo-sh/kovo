@@ -1,0 +1,753 @@
+#!/usr/bin/env node
+/**
+ * Generated-JSON merge conflicts: the ONE resolution path shared by merge-batch.mjs (preflight worktree merge +
+ * buildTip merge-tree tips) and merge-stream.sh (train build_train_tip + single-branch merge).
+ *
+ * Concurrent kernel streams each rewrite the same generated ratchet / manifest JSONs, so they conflict there even
+ * when their sources merge cleanly. When EVERY conflicted path is in GENERATED_JSON_REGISTRY, each conflicted file
+ * is resolved by its row (merge-train-regen-registry.mts; regen rows: take ours, run the merged tree's generator;
+ * three-way rows: structural `mergeJsonByStrategy` from merge-driver-generated-json.mts, where a divergent scalar
+ * stays a conflict; union-regen rows: that structural merge, then the generator prunes the union; the fast-test
+ * timing seed: per-key union, a divergent weight takes the max), staged, and the merge commit completes on top of
+ * `base` (reviewed history is never rebased). Then every conflicted file's own freshness check AND the trusted
+ * `check-kernel-review.ts --root <wt> --base <base>` must exit 0. Any path outside the registry, tool exit, merge
+ * conflict, spawn error or timeout fails closed (a `plans/*.md` ledger resolves when every hunk is append-only on both
+ * sides: merge-train-plans-append.mts): the worktree is reset to `base` and the caller keeps its conflict
+ * status (CONFLICT_DEFERRED / TRAIN_CONFLICT / CONFLICT). The failure is typed (merge-infra-verdict `FaultOutcome`):
+ * a tool that ran and exited non-zero or a refused merge is a `violation`; an unplaced offload, spawn error,
+ * timeout, kill or worktree setup failure is an `infra_fault` the caller retries (never a conflict verdict). The
+ * normal R3-05 range review still runs afterwards in the callers. Every resolution prints `MANIFEST_AUTO_REGEN
+ * <branch> <sha> resolved=<files>` on stderr (merge log / train summary). A shrink-only ratchet row's regen output
+ * that adds a key or raises a count over the pre-regen copy or `base`'s copy (ratchet-regen-fence.mts) rejects the
+ * merge and appends a `ratchet-growth` record to the `--status` ledger.
+ *
+ * Clean merges (`regenStaleMergeDetached`, merge-batch buildTip's compose step): two sides that each kept a regen
+ * row fresh can still merge into a stale row (both changed its sources since the merge-base). For every such tracked
+ * `cleanMerge: 'probe'` regen row the merged tree's check runs; failing rows are regenerated through the SAME
+ * completion steps (regen, stage, commit, re-check, review) into the merge commit and logged `MANIFEST_AUTO_REGEN`.
+ * A row regen cannot fix is `unrepaired`: the caller keeps the plain merge, so the gate fails on the real error.
+ *
+ * Tool commands are argv arrays; tests inject stubs via the registry's KOVO_MANIFEST_*_CMD variables (JSON string
+ * arrays; a malformed value fails closed). The review command gets `--root <wt> --base <base>`.
+ * Every row's generator and check (each loads the TypeScript compiler) runs through post-job-remote-offload.mts: on
+ * a pool remote when this host's `local` node is disabled for heavy compute (the regenerated file copied back into
+ * the merge worktree; a `pool_saturated` pick waits (post-job-capacity-wait.mts); no remote = fail closed), else
+ * serialized under the row's host-wide post-job lock. Only the trusted kernel review runs inline here.
+ *
+ * CLI (merge-stream.sh; a merge of <branch> onto <base> is in progress and conflicted in <wt>):
+ *   node scripts/lib/merge-train-manifest-conflict.mts --worktree <wt> --base <sha> --branch <name> --deps-source <repo>
+ *   exit 0 + merge sha on stdout when resolved; exit 1 (worktree reset to <base>) otherwise.
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import { trainGitEnv } from './merge-batch-landing.mts'
+import { mergeJsonByStrategy } from './merge-driver-generated-json.mts'
+import {
+  type ChildExit,
+  closeExit,
+  exitStatus,
+  type FaultOutcome,
+  faultOutcome,
+  foldInfraVerdict,
+  gateVerdict,
+  INFRA_FAULT_EXIT,
+  shellExit,
+} from './merge-infra-verdict.mts'
+import {
+  GENERATED_JSON_REGISTRY,
+  type RegistryRow,
+  type Resolution,
+  type RowTool,
+  type ToolHost,
+  type ToolSpec,
+} from './merge-train-regen-registry.mts'
+import { attestRowTool } from './merge-train-row-tool-exit.mts'
+import { isPlansLedgerPath, resolvePlansAppend } from './merge-train-plans-append.mts'
+import { thrownMergeFail } from './merge-train-thrown-fail.mts'
+import { resolveTimingsSeed, stageText } from './merge-train-conflict-stages.mts'
+import { ratchetRegenVerdict, recordRatchetGrowth } from './ratchet-regen-fence.mts'
+import { trainTriggerRows } from './merge-train-regen-scope.mts'
+import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
+import { wallClock } from './post-job-placement.mts'
+import {
+  runOffloadedPostJobCommand,
+  spawnPoolScheduler,
+  type UnplacedCause,
+} from './post-job-remote-offload.mts'
+import {
+  CHECK_KERNEL_REVIEW_SCRIPT,
+  KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+} from './merge-train-kernel-review.mts'
+
+export { KERNEL_MANIFEST_PATH } from './merge-train-regen-registry.mts'
+
+type Env = Record<string, string | undefined>
+const REGISTRY_PATHS = new Set(GENERATED_JSON_REGISTRY.map(r => r.path))
+
+/**
+ * Why a resolution step stopped (merge-infra-verdict FaultOutcome): `violation` = a step ran and named a verdict (a tool
+ * exited non-zero, a structural merge refused, git refused the merge); `infra_fault` = a tool never named one (unplaced
+ * offload, spawn error, timeout, kill, INFRA_FAULT_EXIT; `gateVerdict`) or the worktree could not be set up. Callers
+ * retry an infra fault and only settle a `violation` as the conflict verdict.
+ */
+type MergeFail = FaultOutcome
+
+/** `reason`: the failure text; `outcome`: whether it is the conflict verdict or an infra fault to retry. */
+export type ManifestRegenOutcome =
+  | { readonly ok: true; readonly sha: string }
+  | { readonly ok: false; readonly reason: string; readonly outcome: MergeFail }
+
+/** A step's failure text ('' = pass) as a `violation` (null = pass). */
+const rejected = (note: string): MergeFail | null => (note ? { kind: 'violation', note } : null)
+
+const failText = (f: MergeFail): string => (f.kind === 'violation' ? f.note : f.detail)
+
+/** `f` with its text prefixed by the step `name` (kind and fault kept). */
+const prefixed = (f: MergeFail, name: string): MergeFail =>
+  f.kind === 'violation'
+    ? { kind: 'violation', note: `${name}: ${f.note}` }
+    : faultOutcome(f.fault, `${name}: ${f.detail}`)
+
+function toolCmd(env: Env, spec: ToolSpec): readonly string[] {
+  const raw = env[spec.envKey]
+  if (raw === undefined || raw === '') return spec.argv
+  const v: unknown = JSON.parse(raw)
+  if (!Array.isArray(v) || v.length === 0 || !v.every(x => typeof x === 'string')) {
+    throw new Error(`${spec.envKey} must be a non-empty JSON array of strings`)
+  }
+  return v as string[]
+}
+
+/** The review runs this checkout's trusted copy, never the merged tree's. */
+function reviewCmd(env: Env): readonly string[] {
+  return toolCmd(env, {
+    envKey: 'KOVO_MANIFEST_REVIEW_CMD',
+    argv: [process.execPath, '--experimental-strip-types', CHECK_KERNEL_REVIEW_SCRIPT],
+  })
+}
+
+export type GeneratedJsonRegen = {
+  readonly path: string
+  readonly argv: readonly string[]
+  /** Where the generator runs (`runGeneratedJsonRegen`): kept so no caller can run it inline on this host. */
+  readonly host: ToolHost
+  /** Directories whose change from main also triggers the regen (the row's own path always does). */
+  readonly inputs: readonly string[]
+  /** `shrink-only`: the caller judges the output with ratchet-regen-fence.mts `ratchetRegenVerdict` before using it. */
+  readonly fence: 'shrink-only' | 'none'
+  /** The row's own check (argv, env override applied): judges a fenced shrink-only subset before the reset keeps it. */
+  readonly check: { readonly argv: readonly string[]; readonly host: ToolHost }
+}
+
+type RegenResolution = Extract<Resolution, { readonly kind: 'regen' | 'union-regen' }>
+const regenOf = (r: RegistryRow): RegenResolution | null =>
+  r.resolution.kind === 'regen' || r.resolution.kind === 'union-regen' ? r.resolution : null
+
+/** The registry's regen rows (generator argv, env overrides applied): the train rebuilds them on the composed tip. */
+export function generatedJsonRegenCommands(env: Env): readonly GeneratedJsonRegen[] {
+  return GENERATED_JSON_REGISTRY.flatMap(r => {
+    const res = regenOf(r)
+    if (res === null) return []
+    const { regen, inputs, fence } = res
+    const check = { argv: toolCmd(env, r.check), host: r.check.host }
+    return [{ path: r.path, argv: toolCmd(env, regen), host: regen.host, inputs, fence, check }]
+  })
+}
+
+/** True when a changed path makes `row` stale: the row's own file, an input file, or a file under an input dir. */
+export function regenTriggeredBy(
+  row: Pick<GeneratedJsonRegen, 'path' | 'inputs'>,
+  changed: string,
+): boolean {
+  return (
+    changed === row.path ||
+    row.inputs.some(input => changed === input || changed.startsWith(`${input}/`))
+  )
+}
+
+/**
+ * The regen rows whose file `rev` tracks as a blob. A row the tree never tracks (a fixture whose `scripts/` is a
+ * symlink to another checkout) has nothing to refresh: its generator would only write an untracked file, or write
+ * through the symlink into the other checkout. Throws (callers fail closed) when git cannot list the tree.
+ */
+export function trackedRegenRows<R extends { readonly path: string }>(
+  repo: string,
+  rev: string,
+  rows: readonly R[],
+  env: Env = process.env,
+): readonly R[] {
+  const r = git(
+    repo,
+    ['ls-tree', '-r', '-z', '--name-only', rev, '--', ...rows.map(x => x.path)],
+    env,
+  )
+  if (!r.ok) throw new Error(`git ls-tree ${rev} failed: ${r.err}`)
+  const tracked = new Set(r.out.split('\0'))
+  return rows.filter(x => tracked.has(x.path))
+}
+
+/** Non-empty and every path is a registry row or a `plans/*.md` ledger (its hunks must be append-only to resolve). */
+export function isGeneratedJsonOnlyConflict(paths: readonly string[]): boolean {
+  return paths.length > 0 && paths.every(p => REGISTRY_PATHS.has(p) || isPlansLedgerPath(p))
+}
+
+/** Every git call runs with the train git env (rerere off) overlaid, whatever env the caller passes. */
+function git(cwd: string, args: readonly string[], env: Env = process.env) {
+  const r = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
+    maxBuffer: 64 << 20,
+  })
+  return {
+    ok: r.status === 0,
+    status: r.status,
+    out: (r.stdout || '').trim(),
+    err: (r.stderr || '').trim(),
+  }
+}
+const lines = (s: string) => s.split('\n').filter(Boolean)
+
+/** Conflicted paths of an in-progress worktree merge. */
+export function worktreeConflictPaths(worktree: string): readonly string[] {
+  const r = git(worktree, ['diff', '--name-only', '--diff-filter=U'])
+  if (!r.ok) throw new Error(`git diff --diff-filter=U failed: ${r.err}`)
+  return lines(r.out)
+}
+
+/** Conflicted paths of merging `theirs` into `ours` without a worktree; null when merge-tree itself errored. */
+export function mergeTreeConflictPaths(
+  repo: string,
+  ours: string,
+  theirs: string,
+): readonly string[] | null {
+  const r = git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', ours, theirs])
+  if (r.status !== 1) return null // 0 = clean (not a conflict), >1 = error
+  return lines(r.out).slice(1) // line 1 is the (conflicted) tree id
+}
+
+/** One tool run: how it ended (merge-infra-verdict ChildExit) and its failure text ('' = pass). */
+function spawnTool(cmd: readonly string[], extra: readonly string[], cwd: string, env: Env) {
+  const r = spawnSync(cmd[0]!, [...cmd.slice(1), ...extra], {
+    cwd,
+    encoding: 'utf8',
+    env: ensureKovoTmpEnv(env),
+    timeout: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+    maxBuffer: 64 << 20,
+  })
+  if (r.error) {
+    const message = r.error.message
+    const timedOut = (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? message : ''
+    const exit: ChildExit = timedOut
+      ? closeExit(r.status, r.signal, timedOut)
+      : { kind: 'spawn_error', message }
+    return { exit, detail: `${cmd.join(' ')}: ${message}` }
+  }
+  const exit = closeExit(r.status, r.signal, '')
+  return { exit, detail: exitText(cmd, r.status ?? r.signal, r.stdout || '', r.stderr || '') }
+}
+
+/** A local tool run (the trusted kernel review) as a MergeFail (null = passed). */
+function runTool(
+  cmd: readonly string[],
+  extra: readonly string[],
+  cwd: string,
+  env: Env,
+): MergeFail | null {
+  const r = spawnTool(cmd, extra, cwd, env)
+  return toolFail(
+    r.detail ? { kind: 'failed', detail: r.detail, exit: r.exit } : { kind: 'passed' },
+  )
+}
+
+function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr: string): string {
+  if (code === 0) return ''
+  const tail = `${stderr}${stdout}`.trim().split('\n').slice(-3).join(' | ')
+  return `${cmd.join(' ')} exited ${code ?? 'signal'}: ${tail}`
+}
+
+/**
+ * A row tool's outcome: `unplaced` (local disabled and no remote took it; nothing ran on this host) stays distinct
+ * from a tool that ran and `failed`, so a caller can retry placement instead of reading it as a verdict. `exit` is
+ * how the failed run ended (offloaded: the tool's attested rc, never remote-exec's transport status; see
+ * merge-train-row-tool-exit.mts): callers classify it with merge-infra-verdict
+ * `childVerdict`, so a spawn error, timeout or kill is never read as the tool's verdict.
+ */
+export type RowToolOutcome =
+  | { readonly kind: 'passed' }
+  | { readonly kind: 'failed'; readonly detail: string; readonly exit: ChildExit }
+  | { readonly kind: 'unplaced'; readonly detail: string; readonly cause: UnplacedCause }
+
+/** Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. */
+function runOnRowHost(
+  argv: readonly string[],
+  host: ToolHost,
+  wt: string,
+  env: Env,
+  say: (line: string) => void,
+): RowToolOutcome {
+  const tool = attestRowTool(argv)
+  const run = { label: host.label, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
+  const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () =>
+    runOffloadedPostJobCommand({
+      ...run,
+      argv: tool.argv,
+      writes: host.writes,
+      jobKind: host.jobKind,
+      runLocal: (_attested, cwd) => {
+        const r = spawnTool(argv, [], cwd, env) // the raw tool: spawnSync observes its exit directly
+        return { status: r.detail ? exitStatus(r.exit) : 0, stdout: '', stderr: r.detail }
+      },
+      scheduler: spawnPoolScheduler,
+    }),
+  )
+  const failed = (detail: string, exit: () => ChildExit): RowToolOutcome =>
+    detail ? { kind: 'failed', detail, exit: exit() } : { kind: 'passed' }
+  switch (out.where) {
+    case 'unplaced':
+      return {
+        kind: 'unplaced',
+        detail: `${argv.join(' ')}: not offloaded (${out.reason})`,
+        cause: out.cause,
+      }
+    case 'local':
+      return failed(out.result.stderr, () =>
+        out.result.status === null ? closeExit(null, null, '') : shellExit(out.result.status),
+      ) // spawnTool's own failure text ('' = pass); status = exitStatus of its observed ChildExit
+    case 'remote': {
+      const { status, stdout, stderr } = out.result
+      return failed(exitText(argv, status, stdout, stderr), () => tool.remoteExit(stderr))
+    }
+    default: {
+      const never: never = out
+      return {
+        kind: 'failed',
+        detail: `unknown offload outcome ${JSON.stringify(never)}`,
+        exit: { kind: 'spawn_error', message: 'unknown offload outcome' },
+      }
+    }
+  }
+}
+
+/** One regen row's generator on `wt` (merge-train-generated-reset.mts): the post-job routing, never inline. */
+export function runGeneratedJsonRegen(
+  row: GeneratedJsonRegen,
+  wt: string,
+  env: Env,
+  say: (line: string) => void,
+): RowToolOutcome {
+  return runOnRowHost(row.argv, row.host, wt, env, say)
+}
+
+/** One regen row's own check on `wt` (merge-train-generated-reset.mts subset fence): the same routing as the regen. */
+export function runGeneratedJsonCheck(
+  row: GeneratedJsonRegen,
+  wt: string,
+  env: Env,
+  say: (line: string) => void,
+): RowToolOutcome {
+  return runOnRowHost(row.check.argv, row.check.host, wt, env, say)
+}
+
+const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
+
+/** A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. */
+function runRowTool(tool: RowTool, wt: string, env: Env): RowToolOutcome {
+  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, stderrSay)
+}
+
+/**
+ * A tool outcome -> MergeFail (null = passed). Only a run that exited by itself with a non-fault status is the tool's
+ * verdict (`violation`); unplaced, spawn error, timeout, kill and INFRA_FAULT_EXIT are `infra_fault` (gateVerdict).
+ */
+function toolFail(out: RowToolOutcome): MergeFail | null {
+  switch (out.kind) {
+    case 'passed':
+      return null
+    case 'unplaced':
+      return faultOutcome('setup', out.detail)
+    case 'failed':
+      return foldInfraVerdict(
+        gateVerdict(exitStatus(out.exit), 'row tool', () => out.detail),
+        {
+          conclusive: (note): MergeFail => ({ kind: 'violation', note }),
+          inconclusive: (fault, detail) => faultOutcome(fault, `${detail}: ${out.detail}`),
+        },
+      )
+    default: {
+      const never: never = out
+      return faultOutcome('no_verdict', `unknown ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+/** `git show <rev>:<path>`, or null when `rev` lacks the path (the fence then treats every key as new). */
+function blobAt(wt: string, rev: string, path: string, env: Env): string | null {
+  const r = spawnSync('git', ['show', `${rev}:${path}`], {
+    cwd: wt,
+    encoding: 'utf8',
+    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
+    maxBuffer: 64 << 20,
+  })
+  return r.status === 0 ? r.stdout : null
+}
+
+/**
+ * Run a regen row's generator on the copy in `c.wt`; a `shrink-only` row's output must not exceed (per key) the copy
+ * the generator started from nor `c.base`'s copy (ratchet-regen-fence.mts), else the regen is rejected and ledgered.
+ */
+function runFencedRegen(row: RegistryRow, res: RegenResolution, c: MergeCtx): MergeFail | null {
+  const file = join(c.wt, row.path)
+  const pre = res.fence === 'shrink-only' ? readFileSync(file, 'utf8') : ''
+  const err = toolFail(runRowTool(res.regen, c.wt, c.env))
+  if (err || res.fence === 'none') return err
+  const v = ratchetRegenVerdict(
+    readFileSync(file, 'utf8'),
+    pre,
+    blobAt(c.wt, c.base, row.path, c.env),
+  )
+  if (v.kind === 'shrink-only') return null
+  const rec = { where: 'merge-train', branch: c.branch, file: row.path, growth: v.growth } as const
+  return rejected(recordRatchetGrowth(c.env, rec, stderrSay))
+}
+
+const unmerged = (wt: string, path: string, env: Env) =>
+  git(wt, ['ls-files', '-u', '--', path], env).out !== ''
+
+function threeWay(row: RegistryRow, wt: string, env: Env): string {
+  const [base, ours, theirs] = ([1, 2, 3] as const).map(n => stageText(wt, n, row.path, env))
+  const m = mergeJsonByStrategy(base!, ours!, theirs!, 'append-only')
+  if (!m.ok) return `${row.path}: ${m.reason}`
+  writeFileSync(join(wt, row.path), m.text)
+  return ''
+}
+
+/** Resolve one row in `c.wt`: a conflicted file by its resolution; a clean-merge stale regen row by its generator. */
+function resolveRow(row: RegistryRow, c: MergeCtx): MergeFail | null {
+  const { wt, env } = c
+  const res = row.resolution
+  switch (res.kind) {
+    case 'regen': {
+      if (!git(wt, ['checkout', '--ours', '--', row.path], env).ok)
+        return rejected(`${row.path}: checkout --ours failed`)
+      return runFencedRegen(row, res, c)
+    }
+    case 'union-regen': {
+      const err = unmerged(wt, row.path, env) ? threeWay(row, wt, env) : ''
+      return rejected(err) ?? runFencedRegen(row, res, c)
+    }
+    case 'three-way':
+      return rejected(threeWay(row, wt, env))
+    case 'timings-union':
+      return rejected(resolveTimingsSeed(row.path, wt, env))
+    default: {
+      const never: never = res
+      return rejected(`unknown resolution ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+type MergeCtx = {
+  readonly wt: string
+  readonly base: string
+  readonly branch: string
+  readonly env: Env
+}
+
+type RegenFailed = Extract<ManifestRegenOutcome, { readonly ok: false }>
+
+/** Abort the merge, reset the worktree to `base`, print the REJECTED line (an infra fault appends its fault kind). */
+function rejectMerge(c: MergeCtx, fail: MergeFail | string): RegenFailed {
+  const f: MergeFail = typeof fail === 'string' ? { kind: 'violation', note: fail } : fail
+  git(c.wt, ['merge', '--abort'], c.env)
+  git(c.wt, ['reset', '--hard', '-q', c.base], c.env)
+  const tag = f.kind === 'infra_fault' ? ` infra_fault=${f.fault}` : ''
+  const reason = failText(f)
+  process.stderr.write(`MANIFEST_AUTO_REGEN_REJECTED ${c.branch} (${reason})${tag}\n`)
+  return { ok: false, reason, outcome: f }
+}
+
+/**
+ * The ONE completion of an in-progress merge in `c.wt` (HEAD = `c.base`, deps linked): resolve `resolveRows`,
+ * stage them, commit the merge, run each `checkRows` row's check and the trusted kernel review. Fail closed: any step
+ * failure rejects (worktree reset to `c.base`); success prints `MANIFEST_AUTO_REGEN`.
+ */
+function completeMerge(
+  c: MergeCtx,
+  resolveRows: readonly RegistryRow[],
+  checkRows: readonly RegistryRow[],
+): ManifestRegenOutcome {
+  const { wt, env } = c
+  try {
+    const review = reviewCmd(env)
+    for (const r of checkRows) toolCmd(env, r.check) // a malformed override fails before any step runs
+    const checks = checkRows.map(r => [r.path, r.check] as const)
+    const steps: Array<readonly [string, () => MergeFail | null]> = [
+      ...resolveRows.map(r => [`resolve ${r.path}`, () => resolveRow(r, c)] as const),
+      [
+        'stage',
+        () =>
+          rejected(
+            git(wt, ['add', '--', ...resolveRows.map(r => r.path)], env).ok ? '' : 'git add failed',
+          ),
+      ],
+      [
+        'unmerged',
+        () =>
+          rejected(
+            worktreeConflictPaths(wt).length ? 'unmerged paths remain after resolution' : '',
+          ),
+      ],
+      [
+        'commit',
+        () => {
+          const m = git(wt, ['commit', '--no-edit', '-q'], env)
+          return rejected(m.ok ? '' : `git commit failed: ${m.err}`)
+        },
+      ],
+      ...checks.map(
+        ([path, tool]) => [`check ${path}`, () => toolFail(runRowTool(tool, wt, env))] as const,
+      ),
+      [
+        'review',
+        // Same R3-05 check as the merge gate (merge-train-kernel-review.mts): async Post-review: pending
+        // obligations block flips/releases (--fail-on-pending there), never manifest regen of a kernel branch.
+        () => runTool(review, ['--root', wt, '--base', c.base], wt, env),
+      ],
+    ]
+    for (const [name, step] of steps) {
+      const err = step()
+      if (err) return rejectMerge(c, prefixed(err, name))
+    }
+    const sha = git(wt, ['rev-parse', 'HEAD'], env).out
+    const resolved = resolveRows.map(r => r.path)
+    process.stderr.write(`MANIFEST_AUTO_REGEN ${c.branch} ${sha} resolved=${resolved.join(',')}\n`)
+    return { ok: true, sha }
+  } catch (err) {
+    return rejectMerge(c, thrownMergeFail(err)) // only a MergeContentConflict is a violation
+  }
+}
+
+/**
+ * Resolve the in-progress, conflicted merge in `worktree` (HEAD = `base`) when only registry files conflict.
+ * Fail closed: any failure resets the worktree to `base`.
+ */
+export function resolveManifestConflict(opts: {
+  readonly worktree: string
+  readonly base: string
+  readonly branch: string
+  readonly depsSource: string
+  readonly env: Env
+}): ManifestRegenOutcome {
+  const c: MergeCtx = { wt: opts.worktree, base: opts.base, branch: opts.branch, env: opts.env }
+  try {
+    const conflicted = worktreeConflictPaths(c.wt)
+    // A failed merge with nothing unmerged (e.g. a resolution auto-staged behind the resolver's back) is never
+    // "resolved": reject with an explicit reason rather than an empty conflict list.
+    if (conflicted.length === 0) return rejectMerge(c, 'merge failed without unmerged paths')
+    if (!isGeneratedJsonOnlyConflict(conflicted))
+      return rejectMerge(
+        c,
+        `conflicts beyond the generated-JSON registry: ${conflicted.join(', ')}`,
+      )
+    const ledgers = resolvePlansAppend(c.wt, conflicted.filter(isPlansLedgerPath), c.env)
+    if (ledgers) return rejectMerge(c, ledgers)
+    const rows = GENERATED_JSON_REGISTRY.filter(r => conflicted.includes(r.path))
+    linkWorktreeDeps(opts.depsSource, c.wt)
+    return completeMerge(c, rows, rows)
+  } catch (err) {
+    return rejectMerge(c, thrownMergeFail(err)) // only a MergeContentConflict is a violation
+  }
+}
+
+type DetachedMerge = {
+  readonly repo: string
+  readonly head: string
+  readonly branch: { readonly name: string; readonly sha: string }
+  readonly message: string
+  readonly env: Env
+}
+
+/**
+ * Run `run` in a temporary detached worktree of `rev` under the kovo tmp dir (never /tmp), removed afterwards. Shared
+ * by the merge resolvers here and merge-train-generated-reset.mts (the composed tip's final normalization).
+ */
+export function withDetachedWorktree<T>(
+  repo: string,
+  rev: string,
+  env: Env,
+  run: (wt: string) => T,
+  addFailed: (err: string) => T,
+): T {
+  const wt = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-merge-manifest-'))
+  rmSync(wt, { recursive: true, force: true })
+  try {
+    const add = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, rev], env)
+    if (!add.ok) return addFailed(`worktree add failed: ${add.err}`)
+    return run(wt)
+  } finally {
+    git(repo, ['worktree', 'remove', '--force', wt], env)
+    rmSync(wt, { recursive: true, force: true })
+  }
+}
+
+/** Merge `branch` onto `head` (no commit) in a temporary detached worktree (`withDetachedWorktree`). */
+function withDetachedMerge<T>(
+  { repo, head, branch, message, env }: DetachedMerge,
+  run: (wt: string, merged: boolean) => T,
+  addFailed: (err: string) => T,
+): T {
+  return withDetachedWorktree(
+    repo,
+    head,
+    env,
+    wt => {
+      const m = git(wt, ['merge', '--no-commit', '--no-ff', '-q', '-m', message, branch.sha], env)
+      return run(wt, m.ok)
+    },
+    addFailed,
+  )
+}
+
+/**
+ * Worktree-less callers (merge-batch buildTip): merge `branch` onto `head` in a temporary detached worktree, resolve,
+ * and drop the worktree. Returns the merge commit sha.
+ */
+export function resolveManifestConflictDetached(opts: DetachedMerge): ManifestRegenOutcome {
+  return withDetachedMerge(
+    opts,
+    (wt, merged) =>
+      merged
+        ? // merge-tree disagreed with the worktree merge: no verdict on the branch, fail closed as a fault
+          noVerdict('no_verdict', 'merge unexpectedly clean in worktree')
+        : resolveManifestConflict({
+            worktree: wt,
+            base: opts.head,
+            branch: opts.branch.name,
+            depsSource: opts.repo,
+            env: opts.env,
+          }),
+    reason => noVerdict('setup', reason),
+  )
+}
+
+/** A detached resolution that never reached a verdict (worktree setup, merge-tree disagreement). */
+const noVerdict = (fault: 'setup' | 'no_verdict', reason: string): ManifestRegenOutcome => ({
+  ok: false,
+  reason,
+  outcome: faultOutcome(fault, reason),
+})
+
+/**
+ * A clean merge's generated-JSON freshness: `fresh` = no tracked regen row had sources changed on both sides, or
+ * every such row's check passed on the merged tree (the plain merge stands); `regenerated` = the failing rows were
+ * regenerated into the merge commit `sha`; `unrepaired` = regen could not make them pass (or the probe itself
+ * failed): the caller keeps the plain merge and the gate reports the real failure.
+ */
+export type CleanMergeRegen =
+  | { readonly kind: 'fresh' }
+  | { readonly kind: 'regenerated'; readonly sha: string }
+  | { readonly kind: 'unrepaired'; readonly reason: string }
+
+/** Paths changed between two revs under `specs`; throws when git fails. */
+function changedPaths(repo: string, from: string, to: string, specs: readonly string[], env: Env) {
+  const r = git(repo, ['diff', '--name-only', '-z', from, to, '--', ...specs], env)
+  if (!r.ok) throw new Error(`git diff ${from} ${to} failed: ${r.err}`)
+  return r.out.split('\0').filter(Boolean)
+}
+
+/** Tracked regen rows whose file or train scope changed on BOTH sides of merging `theirs` into `head` (registry order). */
+function rowsChangedOnBothSides(repo: string, head: string, theirs: string, env: Env) {
+  const probed = (r: RegistryRow) => regenOf(r)?.cleanMerge === 'probe'
+  const probePaths = new Set(GENERATED_JSON_REGISTRY.filter(probed).map(r => r.path))
+  const candidates = generatedJsonRegenCommands(env).filter(r => probePaths.has(r.path))
+  const rows = trackedRegenRows(repo, head, candidates, env)
+  if (rows.length === 0) return []
+  const mb = git(repo, ['merge-base', head, theirs], env)
+  if (!mb.ok) throw new Error(`git merge-base failed: ${mb.err}`)
+  const scoped = trainTriggerRows(rows, p => blobAt(repo, mb.out, p, env)) // scope: merge-base manifest members
+  const specs = [...new Set(scoped.flatMap(r => [r.path, ...r.inputs]))]
+  const [ours, their] = [head, theirs].map(rev => changedPaths(repo, mb.out, rev, specs, env))
+  const both = (r: GeneratedJsonRegen) =>
+    ours!.some(p => regenTriggeredBy(r, p)) && their!.some(p => regenTriggeredBy(r, p))
+  const paths = new Set(scoped.filter(both).map(r => r.path))
+  return GENERATED_JSON_REGISTRY.filter(r => paths.has(r.path))
+}
+
+/**
+ * Compose step for a CLEAN merge of `branch` onto `head` (merge-batch buildTip): check every tracked regen row whose
+ * sources both sides changed on the merged tree; regenerate the failing ones into the merge commit through the same
+ * completion steps as a conflict (re-check every probed row + kernel review), else report why not.
+ */
+export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
+  const { env } = opts
+  const unrepaired = (reason: string): CleanMergeRegen => ({ kind: 'unrepaired', reason })
+  /** A failure before any worktree merge (rejectMerge prints the line for the rest). */
+  const probeFailed = (reason: string): CleanMergeRegen => {
+    process.stderr.write(`MANIFEST_AUTO_REGEN_REJECTED ${opts.branch.name} (${reason})\n`)
+    return unrepaired(reason)
+  }
+  let rows: readonly RegistryRow[]
+  try {
+    rows = rowsChangedOnBothSides(opts.repo, opts.head, opts.branch.sha, env)
+  } catch (err) {
+    return probeFailed(String((err as Error)?.message ?? err).split('\n')[0]!)
+  }
+  if (rows.length === 0) return { kind: 'fresh' }
+  return withDetachedMerge<CleanMergeRegen>(
+    opts,
+    (wt, merged) => {
+      const c: MergeCtx = { wt, base: opts.head, branch: opts.branch.name, env }
+      if (!merged) return unrepaired(rejectMerge(c, 'merge conflicted in worktree').reason)
+      try {
+        linkWorktreeDeps(opts.repo, wt)
+        const probes = rows.map(r => [r, toolFail(runRowTool(r.check, wt, env))] as const)
+        // A probe that named no verdict says nothing about staleness: fail closed, never regenerate on it.
+        const fault = probes.find(([, f]) => f?.kind === 'infra_fault')?.[1]
+        if (fault) return unrepaired(rejectMerge(c, fault).reason)
+        const stale = probes.filter(([, f]) => f !== null).map(([r]) => r)
+        if (stale.length === 0) return { kind: 'fresh' }
+        const done = completeMerge(c, stale, rows)
+        return done.ok ? { kind: 'regenerated', sha: done.sha } : unrepaired(done.reason)
+      } catch (err) {
+        return unrepaired(rejectMerge(c, thrownMergeFail(err)).reason)
+      }
+    },
+    probeFailed,
+  )
+}
+
+function main(argv: readonly string[]): number {
+  const flags = new Map<string, string>()
+  for (let i = 0; i < argv.length; i += 2) flags.set(argv[i]!, argv[i + 1] ?? '')
+  const need = (k: string) => {
+    const v = flags.get(k)
+    if (!v)
+      throw new Error(
+        `usage: merge-train-manifest-conflict.mts --worktree <wt> --base <sha> --branch <name> --deps-source <repo> (missing ${k})`,
+      )
+    return v
+  }
+  const r = resolveManifestConflict({
+    worktree: resolve(need('--worktree')),
+    base: need('--base'),
+    branch: need('--branch'),
+    depsSource: resolve(need('--deps-source')),
+    env: process.env,
+  })
+  if (r.ok) process.stdout.write(`${r.sha}\n`)
+  return r.ok ? 0 : r.outcome.kind === 'violation' ? 1 : INFRA_FAULT_EXIT
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    process.exit(main(process.argv.slice(2)))
+  } catch (err) {
+    process.stderr.write(`merge-train-manifest-conflict: ${(err as Error).message}\n`)
+    process.exit(INFRA_FAULT_EXIT) // a thrown resolver named no verdict on the branch
+  }
+}

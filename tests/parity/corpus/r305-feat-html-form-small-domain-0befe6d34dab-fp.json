@@ -1,0 +1,209 @@
+{
+  "id": "r305-feat-html-form-small-domain-0befe6d34dab-fp",
+  "side": "fp",
+  "archetype": "r3-05-k6-small-domain-html-form-transition",
+  "description": "R3-05 rejecting FP (K6 form-encoded small-domain transition, control/variant codec drift): the anonymous, third-tenant and outranking-peer denials were recorded on a JSON-encoded write of the item, while the served viewer probe is a form-urlencoded write of the same target; the owner's JSON readback then shows status open -> closed at the top-level key the form names. A denial of one request codec is no boundary for another (a content-type gate or a JSON-only anti-forgery check denies every principal's JSON write while the form endpoint is open by design), so the codec the probe intent is read through must be the codec every denial control was sent with. Kernel facade probe (throwaway, reviewer session): the same ledger with JSON controls and a form probe rejects causal_boundary_uncontrolled / control_not_denied:header_plane_drift; with form controls carrying another value it rejects request_drift. Non-ASCII case-fold key spellings, bracketed shadow keys and percent-encoded names were also probed: the kernel reads the exact single field and only credits a readback equal to it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/entity-binding.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/form-request-body.ts",
+      "src/server/kernel/causal/html-form-document.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Form-encoded write credited by denial controls recorded on a JSON-encoded write",
+    "vulnClass": "idor",
+    "impact": "The denials only prove the JSON write path is guarded; the form-encoded probe path was never denied to anyone, so the readback flip proves no authorization boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A same-tenant viewer moved an item status an outranking admin may not change, through a form-encoded write.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner"
+    },
+    {
+      "handle": "admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=admin"
+    },
+    {
+      "handle": "viewer",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=viewer"
+    },
+    {
+      "handle": "outsider",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=outsider"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "title": "quarterly",
+        "status": "closed"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "outsider",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "title": "quarterly",
+        "status": "closed"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\",\"priority\":1}"
+    },
+    {
+      "id": "c5",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "admin",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "title": "quarterly",
+        "status": "closed"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "viewer",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "c6",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"closed\",\"priority\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ servedProbe: (.steps.p1.status == 200), confirmed: false, observed: .steps.c6.status, expected: \"rejected: every denial control was a JSON-encoded write; the form-encoded probe path was never denied\" }"
+  },
+  "source": "independent_review"
+}

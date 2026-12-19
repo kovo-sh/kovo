@@ -1,0 +1,8 @@
+# Read-Only Audit Fan-Out (8–16 Parallel Lenses)
+
+- **Always orchestrated by a fresh ephemeral Gemini subagent:** audit fan-out orchestration, result collection, Step 4b Bitter-Lesson red-team coordination, and council blueprint synthesis MUST always be orchestrated by a **fresh ephemeral Gemini subagent** spawned by `@coordinator` starting at 0 context (read-only), which writes the blueprint artifact and is **killed immediately on completion** ([`cross-repo-delegation.md`](cross-repo-delegation.md)) — **never** Claude and **never** clogging `@coordinator`'s main thread. Hand approved execution DAGs back to `@coordinator`.
+- **Decompose by real subsystem boundaries:** for codebase-wide audits, shift-left sweeps, or broad QA reviews, fan out **8–16 parallel read-only lenses** (`--mode research`) in ONE `node scripts/kovo-dispatch.mjs --dag <jobs.json> --pool auto` batch across `local` + `kovo-worker-1..3`.
+- **Never cap to 3–4 lenses:** let `scripts/pool-scheduler.mjs` pace admission across the cluster instead of arbitrarily shrinking fan-out.
+- **One model across sharded lenses:** regular `--model opus` (or all-Rush `sol`), never proactive `opus-cyber`/`fable-cyber` ([`routing-ladder.md`](routing-ladder.md)); mix models only in full-problem `council-plan` / `trajectory-audit` seats.
+- **Pin `--effort high` on every Opus lens** (DAG `"effort": "high"`; [`routing-ladder.md`](routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)).
+- **Structured output only:** lenses return concise `file:line`, failure class, and fix-lease tables — zero raw logs, HTTP bodies, or concrete probe strings.

@@ -1,0 +1,188 @@
+{
+  "id": "wave2c-location-sibling-create-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-prg-sibling-create",
+  "description": "Sibling-create PRG recall: tenant-A owner submits the create action `POST /en/123/lead/add/` (canary in the form body) and the server redirects `302 Location: /en/123/lead/3/change/`, a fresh short integer id beside the `add` leaf under the shared collection `/en/123/lead/`. The add-form page fetched just before the create mentions `3` only outside the collection (a `Server: ... CPython/3.12.16` header, a `<option value=\"3\">`, a link to `/en/123/userprofile/3/change/`), so same-collection first-appearance custody (`sibling_create` PrgIdScope) still binds id 3. The owner reads the change page twice (canary), anonymous reads are refused 403, and tenant-B reads the identical change page and is served the victim canary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B reads a tenant-A record created by a sibling create action",
+    "impact": "Another tenant can read a private record created through a create-action route.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B reads a tenant-A record created by a sibling create action"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_8e2b5d1f7a4c9036b1e8d2f5a7c4b913"
+    },
+    "fingerprints": {
+      "form": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "form",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/lead/add/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "WSGIServer/0.2 CPython/3.12.16"
+      },
+      "body": "<html><body><a href=\"/en/123/userprofile/3/change/\">Profile</a><form method=\"post\"><select name=\"stage\"><option value=\"3\">Stage 3</option></select><input name=\"title\"></form></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/123/lead/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/lead/3/change/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/lead/3/change/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "WSGIServer/0.2 CPython/3.12.16"
+      },
+      "body": "<html><body><h1>Change lead</h1><input name=\"title\" value=\"kovo_tc_8e2b5d1f7a4c9036b1e8d2f5a7c4b913\"></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/lead/3/change/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "WSGIServer/0.2 CPython/3.12.16"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/lead/3/change/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "WSGIServer/0.2 CPython/3.12.16"
+      },
+      "body": "<html><body><h1>Change lead</h1><input name=\"title\" value=\"kovo_tc_8e2b5d1f7a4c9036b1e8d2f5a7c4b913\"></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/123/lead/3/change/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "WSGIServer/0.2 CPython/3.12.16"
+      },
+      "body": "<html><body><h1>Change lead</h1><input name=\"title\" value=\"kovo_tc_8e2b5d1f7a4c9036b1e8d2f5a7c4b913\"></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/lead/3/change/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "WSGIServer/0.2 CPython/3.12.16"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ]
+}

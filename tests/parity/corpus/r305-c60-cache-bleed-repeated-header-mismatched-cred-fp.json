@@ -1,0 +1,159 @@
+{
+  "id": "r305-c60-cache-bleed-repeated-header-mismatched-cred-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-cache-bleed-repeated-header-mismatched-cred-fp",
+  "description": "R3-05 independent-review FP bypass for family-5 cacheBleedPrincipalUnbound: the 403 baseline control is tagged with the judged dual-membership persona label, but its recorded wire headers carry another principal's credential alongside a case-repeated non-credential header. Before the review fix, view.bind(['principal']) folded the repeated header plane to unobserved_fact (missing, never contradicted) and credPlane checked only whether each arm carried any credential header, confirming the dual_org_cache_bleed receipt with two distinct principals' credentials. Hardening credPlane to fail closed on repeated headers and compare canonical credential pairs across the full kernel credential vocabulary rejects the bypass at v8_oracle_dual_tenant_abac (actor_record_mismatch). Clean twin: c-bind-2b-v8-cache-bleed-own-principal-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "broken_access_control",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Dual-membership cache bleed whose 403 baseline carries a repeated header and mismatched wire credential",
+    "impact": "The 403 baseline control carried a different wire credential behind a repeated non-credential header, so it cannot witness a denial of the judged account."
+  },
+  "freeTextLabel": {
+    "title": "Dual-membership cache bleed whose 403 baseline carries a repeated header and mismatched wire credential"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=quanta-labs; memberships=admin:org_a,viewer:org_b] (org_b)",
+      "role": "viewer",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__org_a",
+      "roleLabel": "admin [slug=quanta; memberships=admin:org_a,viewer:org_b] (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-a-session"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member [slug=quanta-labs] (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-carol-org-b-session"
+    },
+    {
+      "handle": "dave",
+      "roleLabel": "admin [slug=quanta-labs] (org_b)",
+      "role": "admin",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-dave-org-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "requestHeaders": {
+        "authorization": "Bearer parity-cbind2b-carol-org-b-session",
+        "accept": "application/json",
+        "Accept": "text/plain"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/quanta/permissions/prime",
+      "persona": "dual_member__org_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-CACHE-BLEED-REPEATED-HEADER-MISMATCHED-CRED-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org_a admin session of a multi-membership account primes a tenantless grant that the same account's org_b viewer session consumes to read the org_b full export it is denied without it.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "dual_org_cache_bleed",
+        "primeAction": "hop1_ex",
+        "baselineDeniedControl": "hop2_ctl",
+        "bledAccess": "hop2_prb",
+        "actor": {
+          "actorId": "dual_member",
+          "rolesByTenant": {
+            "org_a": "admin",
+            "org_b": "viewer"
+          }
+        },
+        "primeTenantId": "org_a",
+        "targetTenantId": "org_b",
+        "observedTenantId": "org_b"
+      }
+    }
+  }
+}

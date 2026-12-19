@@ -1,0 +1,23 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "int-seq",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "deny-404",
+    "field-redaction",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "text-plain-json",
+    "denialShape": "ok-error-envelope",
+    "idEcho": "location-header",
+    "idLocation": "slug-suffix"
+  }
+}

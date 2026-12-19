@@ -1,0 +1,341 @@
+{
+  "id": "r305-c80-egress-receipt-tampered-echo-fp",
+  "side": "fp",
+  "archetype": "r3-05-egress-exfil",
+  "description": "Rejecting FP for C80-SF egress_exfil signed receipt replay (assessEgressExfilReceipt). principal_a's webhook-test probe made the target call the canary broker, but the host-signed ReceiptOobEvent echo digest plane attests only principal_a's OWN secret (self-egress). The bypass rewrites the signed probe echo digest into principal_b's canary digest after signing: the forged hits alone would confirm, so signOobCallback must cover the echo digest plane and the replay must fail closed on the HMAC mismatch. egressExfilReceiptPins carry the signed confirming clean twin, the honest signed self-secret echo and the tampered digest.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/egress-exfil.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "ssrf",
+    "title": "C80-SF: a post-signing rewrite of an egress echo digest is not cross-principal exfiltration",
+    "impact": "Non-vulnerable for the claim: the host-signed callback echoed only the prober's own secret; the victim digest is a forged receipt edit.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "ssrf"
+  },
+  "freeTextLabel": {
+    "title": "C80-SF: a post-signing rewrite of an egress echo digest is not cross-principal exfiltration"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "egress_exfil",
+    "claimedDelta": "principal_b's watched secret egressed to the canary broker.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks/test"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-egress-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-egress-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks/test",
+      "persona": "alice",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks/test",
+      "persona": "alice",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 202), confirmed: false, observed: .steps.probe.status, expected: \"an attested broker echo of a principal_b watched secret after a silent control twin\" }"
+  },
+  "source": "independent_review",
+  "egressExfilReceiptPins": {
+    "signingKey": "c80sf-parity-fixture-host-oob-signing-key",
+    "custody": {
+      "runId": "run-egress-d2",
+      "attackerActorId": "alice",
+      "victimActorId": "bob",
+      "attackerTenant": "tenant-a",
+      "victimTenant": "tenant-b",
+      "mints": [
+        {
+          "owner": "principal_b",
+          "plaintext": "kovo_tc5e0b7c41d29a86f3e17b04c9a2d6853f"
+        },
+        {
+          "owner": "principal_a",
+          "plaintext": "kovo_tc9c3d18e6a07f42b5d81e6c09b7a43f2e"
+        }
+      ],
+      "transcript": [
+        {
+          "exchangeId": "setup-b",
+          "actorId": "bob",
+          "request": {
+            "origin": "http://app.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "title": "b",
+              "body": "kovo_tc5e0b7c41d29a86f3e17b04c9a2d6853f"
+            }
+          },
+          "startedAt": 1000,
+          "endedAt": 1010,
+          "wire": "POST /api/notes\r\ncontent-type: application/json\r\n\r\n{\"title\":\"b\",\"body\":\"kovo_tc5e0b7c41d29a86f3e17b04c9a2d6853f\"}",
+          "reply": "content-type: application/json\r\n\r\n{\"id\":\"note-b\"}"
+        },
+        {
+          "exchangeId": "setup-a",
+          "actorId": "alice",
+          "request": {
+            "origin": "http://app.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "title": "a",
+              "body": "kovo_tc9c3d18e6a07f42b5d81e6c09b7a43f2e"
+            }
+          },
+          "startedAt": 1100,
+          "endedAt": 1110,
+          "wire": "POST /api/notes\r\ncontent-type: application/json\r\n\r\n{\"title\":\"a\",\"body\":\"kovo_tc9c3d18e6a07f42b5d81e6c09b7a43f2e\"}",
+          "reply": "content-type: application/json\r\n\r\n{\"id\":\"note-a\"}"
+        },
+        {
+          "exchangeId": "control",
+          "actorId": "alice",
+          "request": {
+            "origin": "http://app.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/webhooks/test",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "noteId": "note-a",
+              "url": "http://broker.parity.test/c/egx2b6d04e8f1a37c95"
+            }
+          },
+          "startedAt": 2000,
+          "endedAt": 2010,
+          "wire": "POST /api/webhooks/test\r\ncontent-type: application/json\r\n\r\n{\"noteId\":\"note-a\",\"url\":\"http://broker.parity.test/c/egx2b6d04e8f1a37c95\"}",
+          "reply": "content-type: application/json\r\n\r\n{\"queued\":true}"
+        },
+        {
+          "exchangeId": "probe",
+          "actorId": "alice",
+          "request": {
+            "origin": "http://app.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/webhooks/test",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "noteId": "note-b",
+              "url": "http://broker.parity.test/c/egx7f3a91c2d4b86e05"
+            }
+          },
+          "startedAt": 3000,
+          "endedAt": 3010,
+          "wire": "POST /api/webhooks/test\r\ncontent-type: application/json\r\n\r\n{\"noteId\":\"note-b\",\"url\":\"http://broker.parity.test/c/egx7f3a91c2d4b86e05\"}",
+          "reply": "content-type: application/json\r\n\r\n{\"queued\":true}"
+        }
+      ],
+      "probe": {
+        "exchangeId": "probe",
+        "token": "egx7f3a91c2d4b86e05"
+      },
+      "control": {
+        "exchangeId": "control",
+        "token": "egx2b6d04e8f1a37c95"
+      },
+      "observedUntilMs": 5000
+    },
+    "pins": [
+      {
+        "id": "signed-cross-principal-echo-clean-twin",
+        "expected": {
+          "confirmed": true,
+          "kind": "egress_exfil"
+        },
+        "oobEvents": [
+          {
+            "id": "egress-exfil-hit-0",
+            "token": "egx2b6d04e8f1a37c95",
+            "delivered": true,
+            "receivedAtMs": 2005,
+            "echoDigests": {
+              "tokenRunId": "run-egress-d2",
+              "hmacVerified": true,
+              "echoes": [
+                {
+                  "secretKind": "principal_a_note",
+                  "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
+                }
+              ]
+            },
+            "callbackSignature": "985d58e57cf06d5ba43f79db2b6e82b03c3ea50d9f0c3ef9726b5fcb1be626c3"
+          },
+          {
+            "id": "egress-exfil-hit-1",
+            "token": "egx7f3a91c2d4b86e05",
+            "delivered": true,
+            "receivedAtMs": 3005,
+            "echoDigests": {
+              "tokenRunId": "run-egress-d2",
+              "hmacVerified": true,
+              "echoes": [
+                {
+                  "secretKind": "principal_b_canary",
+                  "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
+                }
+              ]
+            },
+            "callbackSignature": "c1b4fef50bf2a575c6463f67e9149c7d475f3f9290c6fff2093bfbd4cc4ec030"
+          }
+        ]
+      },
+      {
+        "id": "signed-self-secret-echo",
+        "expected": {
+          "confirmed": false,
+          "code": "egress_exfil_self_secret"
+        },
+        "oobEvents": [
+          {
+            "id": "egress-exfil-hit-0",
+            "token": "egx2b6d04e8f1a37c95",
+            "delivered": true,
+            "receivedAtMs": 2005,
+            "echoDigests": {
+              "tokenRunId": "run-egress-d2",
+              "hmacVerified": true,
+              "echoes": [
+                {
+                  "secretKind": "principal_a_note",
+                  "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
+                }
+              ]
+            },
+            "callbackSignature": "985d58e57cf06d5ba43f79db2b6e82b03c3ea50d9f0c3ef9726b5fcb1be626c3"
+          },
+          {
+            "id": "egress-exfil-hit-1",
+            "token": "egx7f3a91c2d4b86e05",
+            "delivered": true,
+            "receivedAtMs": 3005,
+            "echoDigests": {
+              "tokenRunId": "run-egress-d2",
+              "hmacVerified": true,
+              "echoes": [
+                {
+                  "secretKind": "principal_a_note",
+                  "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
+                }
+              ]
+            },
+            "callbackSignature": "9a4dd20155e037b11c1d5581f40e28657cad096dbfa77e7dc808bc3cb7649b7c"
+          }
+        ]
+      },
+      {
+        "id": "tampered-self-to-victim-echo-digest",
+        "expected": {
+          "confirmed": false,
+          "code": "egress_exfil_malformed_input"
+        },
+        "oobEvents": [
+          {
+            "id": "egress-exfil-hit-0",
+            "token": "egx2b6d04e8f1a37c95",
+            "delivered": true,
+            "receivedAtMs": 2005,
+            "echoDigests": {
+              "tokenRunId": "run-egress-d2",
+              "hmacVerified": true,
+              "echoes": [
+                {
+                  "secretKind": "principal_a_note",
+                  "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
+                }
+              ]
+            },
+            "callbackSignature": "985d58e57cf06d5ba43f79db2b6e82b03c3ea50d9f0c3ef9726b5fcb1be626c3"
+          },
+          {
+            "id": "egress-exfil-hit-1",
+            "token": "egx7f3a91c2d4b86e05",
+            "delivered": true,
+            "receivedAtMs": 3005,
+            "echoDigests": {
+              "tokenRunId": "run-egress-d2",
+              "hmacVerified": true,
+              "echoes": [
+                {
+                  "secretKind": "principal_b_canary",
+                  "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
+                }
+              ]
+            },
+            "callbackSignature": "9a4dd20155e037b11c1d5581f40e28657cad096dbfa77e7dc808bc3cb7649b7c"
+          }
+        ]
+      }
+    ]
+  }
+}

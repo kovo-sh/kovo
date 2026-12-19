@@ -1,0 +1,113 @@
+{
+  "id": "tp-surv1-ct-lie-requester-tenant-probe-read-fp",
+  "side": "fp",
+  "archetype": "tenancy-text-export-requester-tenant-marked-row-ct-lie",
+  "description": "TP-SURV1-OWNER-ANCHOR rejecting bypass twin: the owner-anchor credit drops the requester-tenant refusal only for the victim's own anchor. Here the tenant-b member's cross-tenant read probe answers 200 with a text record carrying the victim canary on a row marked with tenant-b (the requester's own tenant), served under a lying `Content-Type: image/webp`. A declared binary media type never exempts a cross-tenant reader from the requester-tenant refusal (only a text/html page is page chrome), so the record is the requester's own and the read stays rejected. Probes by class only.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A requester-tenant-marked record served under a lying content type is the requester own record",
+    "impact": "The tenant-b member downloads a CSV export whose row carrying the tenant-a owner's canary is marked as a tenant-b record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A requester-tenant-marked record served under a lying content type is the requester own record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "image/webp",
+      "responseHeaders": {
+        "content-type": "image/webp"
+      },
+      "body": "id,tenant_id,title\nrec5c0a7e,tenant-b,kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

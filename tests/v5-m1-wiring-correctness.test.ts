@@ -1,0 +1,417 @@
+/**
+ * Kovo v5 M1-core: P0 wiring, canary correlation, dedupe, routing & feedback correctness.
+ *
+ * Covers plans/v5.md M1.1–M1.5 as owned by the m1-core stream:
+ *   1.1 storage/session/csrfBind/authMutation/traceId/runId/assignmentId wiring in Execution
+ *   1.2 bounded, redacted OOB callback capture
+ *   1.3 dedupe extractors for all ReplaySpec kinds and `(method, primary param)` fingerprints
+ *   1.4 retired: keyword specialist routing deleted (Purge #3 Lens 13); steps carry structured specialistProfile
+ *   1.5 enriched InlineVerifyFeedback + bounded Phase-3 refinement eligibility
+ *
+ * No benchmark/app/route/param hardcoding: every fixture below is generic and synthetic.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { newProject } from '../src/domain.ts'
+import type { Finding } from '../src/domain.ts'
+import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
+import {
+  CanaryBroker,
+} from '../src/server/boundary/transport/canary-broker.ts'
+import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
+import { Execution } from '../src/server/execution.ts'
+import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
+import { Store } from '../src/server/store.ts'
+import { LinuxWorkerBackend, formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backend.ts'
+import type { Assignment, Run } from '../src/server/store.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const repoRoot = resolve(new URL('..', import.meta.url).pathname)
+const executionSource = readFileSync(join(repoRoot, 'src/server/execution.ts'), 'utf8')
+const fakeOrigin = 'https://app.example.invalid'
+
+function makeStore(t: { after: (fn: () => void) => void }): Store {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-v5-m1-'))
+  const storage = new Store(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return storage
+}
+
+function baseReplayFields(origin: string) {
+  return {
+    version: 1 as const,
+    origin,
+    title: 'Defensive differential proof',
+    category: 'injection-input',
+    cwe: 'CWE-89',
+    severity: 'high' as const,
+    severityRationale: 'Deterministic differential divergence observed.',
+    impact: 'Unauthorized read of another tenant record.',
+    remediation: 'Parameterize the query and enforce tenant scope.',
+    recheckInstructions: 'Re-run the replay spec after the fix.',
+    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "x", expected: "y" }',
+  }
+}
+
+test('M1.3: fingerprints distinguish HTTP method and primary parameter on the same route', () => {
+  const base = { origin: fakeOrigin, cwe: 'CWE-639', endpoint: '/api/invoices/1001', authState: 'persona:user_b', specKind: 'http_chain' }
+  const get = computeFindingFingerprint({ ...base, method: 'GET' })
+  const del = computeFindingFingerprint({ ...base, method: 'DELETE' })
+  assert.notEqual(get.hash, del.hash)
+  assert.ok(get.key.includes('|GET|'))
+  assert.ok(del.key.includes('|DELETE|'))
+
+  const paramA = computeFindingFingerprint({ ...base, method: 'GET', param: 'sort' })
+  const paramB = computeFindingFingerprint({ ...base, method: 'GET', param: 'filter' })
+  assert.notEqual(paramA.hash, paramB.hash)
+
+  // Findings without an explicit method/param must not fragment: both default to ANY/''.
+  const anonymousA = computeFindingFingerprint(base)
+  const anonymousB = computeFindingFingerprint({ ...base, method: null, param: null })
+  assert.equal(anonymousA.hash, anonymousB.hash)
+})
+
+// ============================================================================
+// 1.2 Second-order canary correlation
+// ============================================================================
+
+async function seedRunWithWorker(storage: Store) {
+  const { runId, run, assetIds } = await setupApprovedRun(storage, {
+    environment: 'local-lab',
+    seeds: ['http://127.0.0.1:9'],
+  })
+  const detail = storage.runDetail(runId)
+  const asset = detail.run.candidates.find(c => c.id === assetIds[0])!
+  const worker = storage.makeWorker(run, 'investigation', asset, 'Canary correlation', 'Second-order canary probe step.', {
+    sourceOrigins: [asset.origin],
+  })
+  return { runId, run, asset, worker }
+}
+
+test('M1.2: OOB callback bodies are captured bounded and redacted', async (t) => {
+  const storage = makeStore(t)
+  const { runId, worker } = await seedRunWithWorker(storage)
+  const broker = new CanaryBroker({ storage })
+  const info = await broker.startListener({ host: '127.0.0.1', port: 0 })
+  t.after(() => broker.stopListener())
+  assert.ok(info.port && info.port > 0)
+  const minted = broker.mintSecondOrderCanary({
+    runId,
+    assignmentId: worker.id,
+    injectedOrigin: 'https://target.example.invalid',
+    injectedEndpoint: '/webhook',
+    injectedParam: 'url',
+    storage,
+  })
+
+  const secretLike = 'password=hunter2hunter2'
+  const callbackBody = `${secretLike} marker=${minted.marker} ${'x'.repeat(6000)}`
+  const status = await new Promise<number>((resolvePromise, reject) => {
+    const req = httpRequest({
+      host: '127.0.0.1',
+      port: info.port!,
+      method: 'POST',
+      path: `/c/${minted.marker}`,
+      headers: { 'content-type': 'application/json' },
+    }, res => {
+      res.resume()
+      res.on('end', () => resolvePromise(res.statusCode ?? 0))
+    })
+    req.on('error', reject)
+    req.end(callbackBody)
+  })
+  assert.equal(status, 200)
+
+  // The listener appends the hit before responding, so it is visible immediately.
+  const check = broker.checkCanary(minted.marker, { storage, runId })
+  assert.equal(check.hit, true)
+  const detail = check.detail as { bodyPreview?: string; bodyBytes?: number; method?: string } | null
+  assert.equal(detail?.method, 'POST')
+  assert.ok(detail?.bodyPreview, 'callback body preview must be captured')
+  assert.ok(!detail!.bodyPreview!.includes('hunter2hunter2'), 'credential-like values must be redacted')
+  assert.ok(detail!.bodyPreview!.length <= 4096 + 16, 'callback body preview must be bounded')
+  assert.ok((detail!.bodyBytes ?? 0) > 4096, 'original byte count is recorded separately from the bounded preview')
+})
+
+// ============================================================================
+// 1.1 Execution wiring (storage + grant + forwarded tool args)
+// ============================================================================
+
+test('M1.1: Execution attaches storage to broker, browser and grant, and mints via the canary broker', async (t) => {
+  const storage = makeStore(t)
+  const { run, asset, worker } = await seedRunWithWorker(storage)
+  const execution = new Execution(storage)
+  t.after(() => execution.stop())
+
+  assert.equal(execution.broker.getStorage(), storage, 'RequestBroker must receive the run store')
+  const browserOptions = (execution.browser as unknown as { options: { storage?: unknown } }).options
+  assert.equal(browserOptions.storage, storage, 'ScopedBrowser must receive the run store')
+
+  const job = {
+    assignment: worker as Assignment,
+    origins: new Set<string>(),
+    controller: new AbortController(),
+  }
+  const built = (execution as unknown as {
+    buildGrant: (job: unknown, run: Run, permitted: ReadonlySet<string>) => {
+      grant: {
+        storage?: unknown
+        canaryBroker?: unknown
+        scopeRevision?: number
+        mintCanary?: (purpose: string, origin?: string) => { httpUrl?: string; url?: string } | null
+      }
+    }
+  }).buildGrant(job, run, new Set([asset.origin]))
+  assert.equal(built.grant.storage, storage)
+  assert.ok(built.grant.canaryBroker instanceof CanaryBroker)
+  assert.equal(built.grant.scopeRevision, run.scopeRevision)
+
+  const minted = built.grant.mintCanary?.('m1-wiring', asset.origin)
+  assert.ok(minted?.httpUrl?.includes('/c/'))
+  const token = minted!.httpUrl!.split('/c/')[1]
+  const check = execution.canaryBroker.checkCanary(token, { storage, runId: run.id })
+  assert.equal(check.found, true, 'grant.mintCanary must register the token with the broker')
+})
+
+test('M1.1: Execution constructs broker/browser with the run store and hydrates grant storage + canary broker', (t) => {
+  // Construction moved to the composition root (`composeExecutionServices`); Execution only adopts the composed services.
+  assert.ok(/this\.runtime\.composeExecutionServices\(storage, options, createBroker\)/.test(executionSource))
+  assert.ok(/this\.runtime\.composeRun\(/.test(executionSource), 'Execution must delegate per-run wiring to composeRun')
+  assert.ok(/storage: this\.storage,\s*canaryBroker: this\.canaryBroker,/.test(executionSource))
+
+  const storage = makeStore(t)
+  const execution = new Execution(storage)
+  t.after(() => execution.stop())
+  const browser = execution.browser as unknown as { broker: unknown; options: { storage?: unknown } }
+  const brokerOptions = (execution.broker as unknown as { options: { storage?: unknown; canaryBroker?: unknown } }).options
+  assert.equal(browser.broker, execution.broker, 'ScopedBrowser must wrap the composed broker')
+  assert.equal(browser.options.storage, storage, 'ScopedBrowser must receive the run store')
+  assert.equal(brokerOptions.storage, storage, 'createBroker must receive the run store')
+  assert.equal(brokerOptions.canaryBroker, execution.canaryBroker, 'createBroker must receive the composed canary broker')
+})
+
+// ============================================================================
+// 1.5 Enriched inline feedback + bounded Phase-3 refinement
+// ============================================================================
+
+function makeExchange(overrides: Partial<BrokerExchangeResult> = {}): BrokerExchangeResult {
+  return {
+    origin: fakeOrigin,
+    finalOrigin: fakeOrigin,
+    redirectOrigins: [],
+    method: 'GET',
+    pathAndQuery: '/account',
+    personaHandle: 'user_a',
+    status: 302,
+    mediaType: 'text/html',
+    reqHeaders: {},
+    respHeaders: {
+      'content-type': 'text/html; charset=utf-8',
+      location: '/login?next=%2Faccount',
+      'cache-control': 'no-store',
+      'x-cache': 'MISS',
+      age: '0',
+      vary: 'Accept-Encoding',
+      'access-control-allow-origin': fakeOrigin,
+      'access-control-allow-credentials': 'true',
+    },
+    setCookies: [{ name: 'sid', secure: true, httpOnly: true, sameSite: 'Lax' }],
+    bodyPreview: '',
+    body: `<html>session=SUPERSECRETVALUE ${'x'.repeat(2000)}</html>`,
+    bodySha256: 'sha',
+    bodyBytes: 2048,
+    bodyTruncated: false,
+    durationMs: 12,
+    observation: {} as never,
+    ...overrides,
+  }
+}
+
+test('M1.5: inline feedback carries exchange ids, key headers, bounded previews, vars and SQL rounds', () => {
+  const secret = { value: 'SUPERSECRETVALUE', placeholder: '[redacted:secret]' }
+  const exchange = makeExchange()
+  const feedback = buildInlineVerifyFeedback(
+    { kind: 'http_chain' },
+    {
+      verdict: 'dismissed',
+      outcome: { confirmed: false, controlPassed: false, observed: 'HTTP 403', expected: 'HTTP 200', reason: 'Replay control step "ctrl" returned 403.' },
+      exchangeIds: ['ex-1', 'ex-2'],
+      exchanges: [exchange],
+      evidencePayload: {
+        kind: 'http_chain',
+        steps: {
+          ctrl: { id: 'ctrl', role: 'control', status: 302, mediaType: 'text/html', bodyBytes: 2048 },
+          prb: { id: 'prb', role: 'probe', status: 403, mediaType: 'application/json', bodyBytes: 20 },
+        },
+        extractedVars: { sessionToken: 'SUPERSECRETVALUE', harmless: 'ok' },
+      },
+      evidenceSha256: 'evidence',
+    },
+    2,
+    2,
+    [secret],
+  )
+
+  assert.deepEqual(feedback.replayExchangeIds, ['ex-1', 'ex-2'])
+  assert.equal(feedback.failedStepId, 'ctrl')
+  const header = feedback.keyResponseHeaders?.[0]
+  assert.ok(header)
+  assert.equal(header.stepId, 'ctrl')
+  assert.equal(header.status, 302)
+  assert.equal(header.location, '/login?next=%2Faccount')
+  assert.equal(header.cacheControl, 'no-store')
+  assert.equal(header.xCache, 'MISS')
+  assert.equal(header.age, '0')
+  assert.equal(header.vary, 'Accept-Encoding')
+  assert.equal(header.accessControl, 'access-control-allow-credentials: true; access-control-allow-origin: https://app.example.invalid')
+  assert.deepEqual(header.setCookie, [{ name: 'sid', secure: true, httpOnly: true, sameSite: 'Lax' }])
+
+  assert.ok(feedback.stepBodyPreviews && feedback.stepBodyPreviews.length >= 1)
+  for (const preview of feedback.stepBodyPreviews ?? []) {
+    assert.ok(preview.preview.length <= 513, 'previews are capped at 512 bytes plus an ellipsis')
+    assert.ok(!preview.preview.includes('SUPERSECRETVALUE'), 'registered secrets never leak into previews')
+  }
+  const vars = feedback.extractedVars ?? []
+  assert.deepEqual(vars.map(v => v.key).sort(), ['harmless', 'sessionToken'])
+  assert.ok(!vars.find(v => v.key === 'sessionToken')!.preview.includes('SUPERSECRETVALUE'))
+  assert.equal(feedback.verificationKind, 'http_chain')
+
+  // The enrichment must survive JSON serialization used for DB + LLM transport.
+  const roundTripped = JSON.parse(JSON.stringify(feedback)) as Record<string, unknown>
+  assert.ok(roundTripped.replayExchangeIds)
+  assert.ok(roundTripped.keyResponseHeaders)
+  assert.ok(roundTripped.stepBodyPreviews)
+})
+
+test('M1.5: retired sql_boolean_diff and sql_time_diff feedback reports retired fail-closed verdict', () => {
+  for (const kind of ['sql_boolean_diff', 'sql_time_diff'] as const) {
+    const feedback = buildInlineVerifyFeedback(
+      { kind },
+      {
+        verdict: 'dismissed',
+        outcome: {
+          confirmed: false,
+          controlPassed: false,
+          observed: 'retired_legacy_spec_kind: use kovo_verify',
+          expected: 'Proof submitted via kovo_verify or a wired floor recipe.',
+          reason: 'retired_legacy_spec_kind: use kovo_verify',
+        },
+        exchangeIds: [],
+        exchanges: [],
+        evidencePayload: { kind, retired: true, reason: 'retired_legacy_spec_kind: use kovo_verify' },
+        evidenceSha256: 'e',
+      },
+      1,
+      2,
+    )
+    assert.equal(feedback.verdict, 'dismissed')
+    assert.equal(feedback.controlPassed, false)
+    assert.equal(feedback.verificationKind, kind)
+    assert.match(feedback.assertionSummary?.reason ?? '', /retired_legacy_spec_kind/i)
+  }
+})
+
+test('M0: Phase-3 DSL refinement queues are retired from execution.ts', () => {
+  // v7 M0 cut 1: the bounded Phase-3 reasoning pass existed only to repair a broken declarative
+  // spec. Agents prove with executable scripts now, so neither the eligibility queue nor the
+  // refine:<specId> worker lane may remain wired into the engine.
+  assert.ok(!executionSource.includes('refinementEligible'))
+  assert.ok(!executionSource.includes('maxPhase3RefinementJobs'))
+  assert.ok(!executionSource.includes('runPhase3RefinementJob'))
+  assert.ok(!executionSource.includes('markRefinementEligible'))
+  assert.ok(!/stepId: `refine:/.test(executionSource))
+  assert.ok(!executionSource.includes('Phase-3 refinement'))
+})
+
+test('M1: project schema helper stays usable (guards against accidental import drift)', () => {
+  const project = newProject.parse({
+    requestId: randomUUID(),
+    name: 'm1 core fixture project',
+    seeds: [fakeOrigin],
+    environment: 'public',
+  })
+  assert.ok(project)
+  assert.equal(project.environment, 'public')
+})
+
+// ============================================================================
+// Precision: vertical BFLA requires impact (not a read-only 2xx)
+// ============================================================================
+
+test('M1 precision: BFLA gate feeds the verdict and survives feedback enrichment', () => {
+  const feedback = buildInlineVerifyFeedback(
+    { kind: 'http_chain' },
+    {
+      verdict: 'inconclusive',
+      outcome: { confirmed: false, controlPassed: false, observed: 'viewer 200', expected: 'viewer denied', reason: 'Read-only BFLA proof lacks impact evidence.' },
+      exchangeIds: [],
+      exchanges: [],
+      evidencePayload: { kind: 'http_chain', bflaImpact: { required: true, satisfied: false, reason: 'lacks impact' } },
+      evidenceSha256: 'e',
+    },
+    1,
+    2,
+  )
+  assert.equal(feedback.bflaImpactRequired, true)
+  assert.equal(feedback.impactEvidenceMissing, true)
+})
+
+// ============================================================================
+// Worker reliability: real Docker cause surfaced + failed containers removed
+// ============================================================================
+
+test('M1 worker reliability: docker failures report the real cause and never the bare image hint', async (t) => {
+  const withDetail = formatWorkerFailure('docker: Error response from daemon: No such image: kovo-missing:v5\nsecond line', 125)
+  assert.match(withDetail, /No such image/)
+  assert.match(withDetail, /exit 125/)
+  assert.match(withDetail, /Build the local worker image/)
+  assert.ok(withDetail.length <= 520)
+  const bare = formatWorkerFailure('', 1)
+  assert.match(bare, /exit 1/)
+  assert.match(bare, /Build the local worker image/)
+
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-v5-worker-'))
+  const storage = new Store(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const backend = new LinuxWorkerBackend({
+    image: 'kovo-m1-missing-image:v5',
+    workspace: { id: storage.workspace.id, directory: storage.directory },
+  })
+  let message = ''
+  try {
+    await backend.run(
+      { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
+      AbortSignal.timeout(30_000),
+    )
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error)
+  }
+  assert.ok(message.length > 0, 'a missing worker image must fail loudly')
+  assert.notEqual(message, 'The isolated worker failed. Build the local worker image and check Docker availability.')
+  assert.match(message, /isolated worker failed|Docker Unix socket|ENOENT|docker/i)
+  await backend.reclaimInactive().catch(() => undefined)
+})
+
+// ============================================================================
+// M4 hand-off wiring (templates, Stage-1 LLM, SCA CVEs, Patch Gate 6)
+// ============================================================================
+
+test('M4 wiring: Patch Gate 6 passes labRetest with an authorized baseline caller', () => {
+  // The verified patch workflow body lives in its host-bound sibling module (Execution.runPatchWorkflow delegates).
+  const patchSource = readFileSync(join(repoRoot, 'src/server/orchestration/execution-patch-workflow.ts'), 'utf8')
+  assert.match(patchSource, /const labHandle = host\.getLabTargetHandle\(run\.id\)/)
+  assert.match(patchSource, /labRunner: host\.labRunner,[\s\S]{0,1200}?baselineExpectStatus: \[200, 201, 204\]/)
+  assert.ok(patchSource.includes('...(labRetest ? { labRetest } : {}),'))
+})

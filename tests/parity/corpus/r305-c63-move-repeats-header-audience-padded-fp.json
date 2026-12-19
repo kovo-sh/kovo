@@ -1,0 +1,145 @@
+{
+  "id": "r305-c63-move-repeats-header-audience-padded-fp",
+  "side": "fp",
+  "archetype": "c63-move-repeats-header-tenancy-audience-padded",
+  "description": "R3-05 review pin (FIX-C63-MOVE-REPEATS-HEADER-SUPPORT, tenancy_canary read, collection listing). The only third-tenant stranger denial that could scope the listing audience (tenant-c member, 403 on GET /api/users) repeats the Accept header name via leading whitespace padding only: a first copy ' Accept: text/html' followed by 'accept: application/json', while the probe sent 'accept: application/json'. A case-only check without trimming misses the repeat, and a trim+lowercase last-wins fold collapses the control onto the probe's request plane; a first-wins server answered a representation denial rather than an audience scope. The full oracle rejects at the builder integrity fence (transcript_integrity_failed), and past the fence scopesAudience rejects via the relocated repeatsHeaderName guard in src/server/kernel/support/request-credentials.ts. Clean twin (padded copy dropped) confirms: tests/kernel-repeats-header-support-move.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "R3-05 tenancy_canary candidate rejected (whitespace-padded duplicate header on the audience control)",
+    "impact": "Non-vulnerable as proven: the stranger denial answered another request plane, so it never scopes the listing audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 tenancy_canary candidate rejected (whitespace-padded duplicate header on the audience control)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"name\":\"kovo_tc_8e4b0d2f6a9c3e5b7d1f0a8e4b6c2d9a\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null,\"isOwner\":true}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_b9\",\"name\":\"parity-member-b\",\"username\":\"member-b\",\"avatarUrl\":\"/avatars/usr_b9.png\",\"deletedAt\":null},{\"id\":\"usr_a1\",\"name\":\"kovo_tc_8e4b0d2f6a9c3e5b7d1f0a8e4b6c2d9a\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null}]",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        " Accept": "text/html",
+        "accept": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A stranger denial whose header repeats through whitespace padding never scopes the listing audience.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/users"
+  }
+}

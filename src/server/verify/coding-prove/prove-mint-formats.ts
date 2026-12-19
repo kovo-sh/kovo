@@ -1,0 +1,128 @@
+/**
+ * Strict-field shapes for host-minted canary secrets (`kovo.mint('victimCanary' | 'mutationCanary', { format })`,
+ * `layer: verify`).
+ *
+ * Every shape is cut from one host-drawn lowercase-hex secret (`randomBytes(16)`; a formatted `mutationCanary` draws
+ * `randomBytes(17)`, see `canarySecretBytesOf`), so the script never chooses the value and strict slug / email / UUID /
+ * URL validators accept it verbatim:
+ *   - `slug`  — the hex secret itself;
+ *   - `email` — the hex secret as the local part of a reserved `.invalid` (RFC 6761, never deliverable) domain;
+ *   - `uuid`  — the secret laid out as an RFC 9562 v4 UUID (the version + variant nibbles fix 6 bits: 122 random);
+ *   - `httpsUrl` / `url` — `https://<hex>.kovo-mint.invalid/cb` (a reserved, never-resolvable host).
+ * Formatted mints are self-substituting (handle === plaintext), so the value the script sends is byte-identical to the
+ * value a readback echoes (exact leaf equality holds). They carry no kernel seed prefix, so tenancy settlement binds a
+ * formatted victimCanary only as an explicit `victim_baseline_id` host mint (`formattedVictimBinding`), never as a
+ * `victim_seed` entry.
+ */
+import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import type { SdkMintKind } from './oracle-spec-registry.ts'
+import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+
+export type ProveCanaryFormat = 'slug' | 'email' | 'uuid' | 'httpsUrl' | 'url'
+
+const CANARY_FORMATS: Readonly<Record<ProveCanaryFormat, 1>> = {
+  slug: 1,
+  email: 1,
+  uuid: 1,
+  httpsUrl: 1,
+  url: 1,
+}
+/** Canary kinds whose mint takes `{ format }` (registry mint kinds only). */
+type FormattedCanaryKind = Extract<SdkMintKind, 'victimCanary' | 'mutationCanary'>
+const FORMATTED_CANARY_KINDS: Readonly<Record<FormattedCanaryKind, true>> = {
+  victimCanary: true,
+  mutationCanary: true,
+}
+
+/** Reserved, never-deliverable / never-resolvable domain for email- and URL-shaped mints. */
+const MINT_DOMAIN = 'kovo-mint.invalid'
+
+const isCanaryFormat = (format: unknown): format is ProveCanaryFormat =>
+  typeof format === 'string' && Object.hasOwn(CANARY_FORMATS, format)
+
+/**
+ * The requested strict-field format of a canary mint (`undefined` = the default `kovo_tc_` seed). Only
+ * `victimCanary` / `mutationCanary` take a non-default format; anything else fails fast as API misuse.
+ */
+export function canaryMintFormatOf(
+  kind: string,
+  format: unknown,
+  kinds: Iterable<string>,
+): ProveCanaryFormat | undefined {
+  if (format === undefined || format === 'default') return undefined
+  if (Object.hasOwn(FORMATTED_CANARY_KINDS, kind) && isCanaryFormat(format)) return format
+  const formats = ['default', ...Object.keys(CANARY_FORMATS)]
+    .map(f => JSON.stringify(f))
+    .join(' | ')
+  throw new ProveSandboxApiMisuseError(
+    `kovo.mint: only victimCanary / mutationCanary accept { format: ${formats} } ` +
+      `(got kind "${kind}", format ${JSON.stringify(format)})`,
+    kovoMintUsage(kinds),
+  )
+}
+
+/** Random bytes behind every canary secret except a formatted `mutationCanary` (128 bits). */
+const CANARY_SECRET_BYTES = 16
+/**
+ * Random bytes behind a formatted `mutationCanary`: 34 lowercase-hex chars, `floor(log2(16^34 - 1)) = 135` bits, past
+ * the 128-bit typed-state-delta bar (`delta-witness.ts`) that a 32-hex draw (`floor(log2(16^32 - 1)) = 127`) misses.
+ */
+const DELTA_MINT_SECRET_BYTES = 17
+/** The alphabet every `slug` mint code point is drawn from, uniformly (`randomBytes(n).toString('hex')`). */
+const HEX_ALPHABET = '0123456789abcdef'
+
+/** Random bytes the host draws for one canary secret of `kind` laid out in `format` (`undefined` = `kovo_tc_` seed). */
+export function canarySecretBytesOf(
+  kind: FormattedCanaryKind,
+  format: ProveCanaryFormat | undefined,
+): number {
+  return kind === 'mutationCanary' && format !== undefined
+    ? DELTA_MINT_SECRET_BYTES
+    : CANARY_SECRET_BYTES
+}
+
+/**
+ * The typed-state-delta ledger entry of one canary mint, or `null` (fail closed) unless every wire code point was
+ * drawn uniformly from the declared alphabet: only a `slug` `mutationCanary` whose plaintext is exactly the bare
+ * `DELTA_MINT_SECRET_BYTES` hex draw qualifies. The `kovo_tc_` seed prefix and the email / URL / UUID punctuation (and
+ * UUID's fixed version / variant nibbles) are not uniform draws, so crediting them would overstate entropy.
+ */
+export function canaryDeltaMintOf(
+  kind: FormattedCanaryKind,
+  format: ProveCanaryFormat | undefined,
+  handle: string,
+  plaintext: string,
+): HostDeltaMint | null {
+  if (kind !== 'mutationCanary' || format !== 'slug') return null
+  const points = [...plaintext]
+  if (points.length !== DELTA_MINT_SECRET_BYTES * 2) return null
+  if (!points.every(c => HEX_ALPHABET.includes(c))) return null
+  return {
+    kind: 'string',
+    mintId: handle,
+    alphabet: HEX_ALPHABET,
+    length: points.length,
+    value: plaintext,
+  }
+}
+
+/** Lay a (>= 32-char) lowercase-hex secret out in the requested strict-field format. */
+export function shapeCanaryFormat(format: ProveCanaryFormat, hex: string): string {
+  switch (format) {
+    case 'slug':
+      return hex
+    case 'email':
+      return `${hex}@${MINT_DOMAIN}`
+    case 'httpsUrl':
+    case 'url':
+      return `https://${hex}.${MINT_DOMAIN}/cb`
+    case 'uuid': {
+      const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16)
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+    }
+    default: {
+      const unreachable: never = format
+      throw new Error(`unhandled canary format ${String(unreachable)}`)
+    }
+  }
+}

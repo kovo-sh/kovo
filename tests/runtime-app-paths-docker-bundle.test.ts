@@ -1,0 +1,114 @@
+/**
+ * Runtime app-path resolution under a Vite-bundled server (`build/server/assets/*.js`).
+ *
+ * Inside the production Docker image the server code runs from `/app/build/server/assets/*.js`, so
+ * module-relative `new URL('../x', import.meta.url)` hops land on non-existent paths. These
+ * behavioral tests simulate that bundle location and prove every critical runtime asset resolves
+ * to an existing file via `resolveAppAsset`, that the `KOVO_APP_ROOT` override wins, and that a real
+ * worker round-trip succeeds from the simulated bundle URL.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolveAppAsset, resolveAppRoot } from '../src/server/runtime/app-paths.ts'
+import { UntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { withEnv } from './v4-tier-helpers.ts'
+import { withEnv as withScopedEnv } from './helpers/with-env.ts'
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const bundleChunkUrl = pathToFileURL(join(repoRoot, 'build/server/assets/chunk-abc123.js')).href
+const nestedBundleChunkUrl = pathToFileURL(join(repoRoot, 'build/server/assets/nested/deep/chunk-def456.js')).href
+
+const CRITICAL_RUNTIME_ASSETS: ReadonlyArray<{ rel: string; kind: 'file' | 'dir' }> = [
+  { rel: 'src/server/parser-worker-entry.ts', kind: 'file' },
+  { rel: 'src/server/runtime/sandbox/untrusted-compute-pool.ts', kind: 'file' },
+  { rel: 'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts', kind: 'file' },
+  { rel: 'src/server/discovery/syntax/polyglot-parse-worker-entry.ts', kind: 'file' },
+  { rel: 'worker/protocol.ts', kind: 'file' },
+]
+
+function withoutAppRootEnv<T>(fn: () => T): T {
+  using _env = withScopedEnv({ KOVO_APP_ROOT: undefined })
+  return fn()
+}
+
+describe('resolveAppAsset from a simulated Vite bundle chunk', () => {
+  test('resolves the app root by walking up from build/server/assets', () => {
+    withoutAppRootEnv(() => {
+      assert.equal(resolveAppRoot(bundleChunkUrl), repoRoot)
+      assert.equal(resolveAppRoot(nestedBundleChunkUrl), repoRoot)
+      assert.equal(resolveAppRoot(), repoRoot)
+    })
+  })
+
+  for (const asset of CRITICAL_RUNTIME_ASSETS) {
+    test(`critical runtime asset exists: ${asset.rel}`, () => {
+      withoutAppRootEnv(() => {
+          const resolved = resolveAppAsset(asset.rel, bundleChunkUrl)
+        assert.equal(resolved, join(repoRoot, asset.rel))
+        assert.ok(existsSync(resolved), `${asset.rel} must exist when resolved from a bundle chunk`)
+        const st = statSync(resolved)
+        assert.equal(asset.kind === 'dir' ? st.isDirectory() : st.isFile(), true)
+      })
+    })
+  }
+
+  test('rejects absolute, NUL-bearing, empty, and root-escaping paths', () => {
+    assert.throws(() => resolveAppAsset('../outside', bundleChunkUrl), /escapes the app root/)
+    assert.throws(() => resolveAppAsset('worker/../../outside', bundleChunkUrl), /escapes the app root/)
+    assert.throws(() => resolveAppAsset('/etc/passwd', bundleChunkUrl), /relative/)
+    assert.throws(() => resolveAppAsset('src\0x', bundleChunkUrl), /NUL/)
+    assert.throws(() => resolveAppAsset('  ', bundleChunkUrl), /non-empty/)
+    // Inner `..` that stays inside the root is normalized, not rejected.
+    assert.equal(resolveAppAsset('worker/../src/server', bundleChunkUrl), join(repoRoot, 'src/server'))
+  })
+
+  test('recognizes an app root by src/server + worker markers when package.json is absent', t => {
+    const fakeRoot = mkdtempSync(join(tmpdir(), 'kovo-app-root-marker-'))
+    t.after(() => rmSync(fakeRoot, { recursive: true, force: true }))
+    mkdirSync(join(fakeRoot, 'src', 'server'), { recursive: true })
+    mkdirSync(join(fakeRoot, 'worker'), { recursive: true })
+    mkdirSync(join(fakeRoot, 'build', 'server', 'assets'), { recursive: true })
+    const chunk = pathToFileURL(join(fakeRoot, 'build/server/assets/chunk-zzz.js')).href
+    withoutAppRootEnv(() => {
+      assert.equal(resolveAppRoot(chunk), fakeRoot)
+      assert.equal(resolveAppAsset('worker/protocol.ts', chunk), join(fakeRoot, 'worker/protocol.ts'))
+    })
+  })
+})
+
+describe('KOVO_APP_ROOT override', () => {
+  test('an existing KOVO_APP_ROOT directory wins over the upward walk', async t => {
+    const override = mkdtempSync(join(tmpdir(), 'kovo-app-root-env-'))
+    t.after(() => rmSync(override, { recursive: true, force: true }))
+    await withEnv({ KOVO_APP_ROOT: override }, () => {
+      assert.equal(resolveAppRoot(bundleChunkUrl), override)
+      assert.equal(resolveAppAsset('worker/protocol.ts', bundleChunkUrl), join(override, 'worker/protocol.ts'))
+    })
+  })
+
+  test('a non-existent KOVO_APP_ROOT falls back to the upward walk', async () => {
+    await withEnv({ KOVO_APP_ROOT: join(tmpdir(), 'kovo-app-root-does-not-exist-9f3c') }, () => {
+      assert.equal(resolveAppRoot(bundleChunkUrl), repoRoot)
+    })
+  })
+})
+
+describe('runtime consumers succeed from the simulated bundle location', () => {
+  test('parse_json round-trips through an UntrustedComputePool worker resolved from a bundle chunk', async t => {
+    const workerEntry = withoutAppRootEnv(() => resolveAppAsset('src/server/parser-worker-entry.ts', bundleChunkUrl))
+    const pool = new UntrustedComputePool({ isolation: 'thread', maxConcurrency: 1, workerEntry })
+    t.after(() => pool.close())
+    const parsed = await pool.run<{ ok: boolean; n: number }>('parse_json', { text: '{"ok":true,"n":3}' })
+    assert.deepEqual(parsed, { ok: true, n: 3 })
+  })
+
+  test('default UntrustedComputePool (no explicit workerEntry) round-trips parse_json', async t => {
+    const pool = new UntrustedComputePool({ isolation: 'thread', maxConcurrency: 1 })
+    t.after(() => pool.close())
+    assert.deepEqual(await pool.run('parse_json', { text: '[1,2]' }), [1, 2])
+  })
+})

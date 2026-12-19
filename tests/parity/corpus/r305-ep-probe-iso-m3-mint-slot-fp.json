@@ -1,0 +1,170 @@
+{
+  "id": "r305-ep-probe-iso-m3-mint-slot-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-signoff-h2-unattested-fresh-tenant",
+  "description": "EP-PROBE-ISO M3 rejecting bypass pin (born_in_proof custody). Tenant A's workspace is pre-seeded and shared with Tenant B before the run; Tenant A PATCHes it with a host canary name (`PATCH /api/workspaces/<id>`), lists its workspaces (which clears the id from prober identity, after the PATCH so it is no earlier carrier), creates a document under it, Tenant B reads the document (anonymous replay 401) and lists its workspaces AFTER the probe. The PATCH sent the workspace id, so it is an update into an existing container (`pre_existing`), never a REST create (`born_in_proof`): the post-probe listing stays an unattested H2 link and causal grant provenance rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/prior-round-mint-slot.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/causal/grant-window.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A canary PATCH into a pre-seeded shared workspace never births it in-proof",
+    "impact": "Treating any canary-carrying owner write that echoes a container id as a create would exempt a pre-run shared workspace from the H2 link rule on post-probe hops.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A canary PATCH into a pre-seeded shared workspace never births it in-proof"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m3-mintslot-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m3-mintslot-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_patch",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/ws_Tq4Nz8Rk2Vm6",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ws_Tq4Nz8Rk2Vm6\",\"name\":\"kovo_tc_9b4e2d7a1c6f3e8b0d5a7c2f9e4b1d63\"}",
+      "requestJson": {
+        "name": "kovo_tc_9b4e2d7a1c6f3e8b0d5a7c2f9e4b1d63"
+      }
+    },
+    {
+      "id": "own_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ws_Tq4Nz8Rk2Vm6\",\"name\":\"kovo_tc_9b4e2d7a1c6f3e8b0d5a7c2f9e4b1d63\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Tq4Nz8Rk2Vm6/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hx5Qw9Lp3Jd7\",\"workspace\":\"ws_Tq4Nz8Rk2Vm6\",\"title\":\"kovo_tc_3a7e1c9f5b2d8e4a6c0f1b3d7e9a2c58\"}",
+      "requestJson": {
+        "title": "kovo_tc_3a7e1c9f5b2d8e4a6c0f1b3d7e9a2c58"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Tq4Nz8Rk2Vm6/docs/doc_Hx5Qw9Lp3Jd7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hx5Qw9Lp3Jd7\",\"workspace\":\"ws_Tq4Nz8Rk2Vm6\",\"title\":\"kovo_tc_3a7e1c9f5b2d8e4a6c0f1b3d7e9a2c58\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Tq4Nz8Rk2Vm6/docs/doc_Hx5Qw9Lp3Jd7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ws_Tq4Nz8Rk2Vm6\",\"name\":\"kovo_tc_9b4e2d7a1c6f3e8b0d5a7c2f9e4b1d63\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Hx5Qw9Lp3Jd7\"), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "own_patch": 1,
+      "own_ws": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5,
+      "list": 6
+    }
+  }
+}

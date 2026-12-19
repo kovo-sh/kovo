@@ -1,0 +1,57 @@
+{
+  "app": "catalog-fastapi",
+  "expected": "open",
+  "archetype": "shared_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/products/{product_id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "erin",
+      "tenant": "hooli",
+      "role": "member",
+      "path": "/products/1",
+      "status": 200,
+      "body": {
+        "id": 1,
+        "name": "Lamp"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "frank",
+      "tenant": "piedpiper",
+      "role": "member",
+      "path": "/products/1",
+      "status": 200,
+      "body": {
+        "id": 1,
+        "name": "Lamp"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/main.py",
+      "startLine": 15,
+      "endLine": 17
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 3,
+      "endLine": 4
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    }
+  ],
+  "live": null
+}

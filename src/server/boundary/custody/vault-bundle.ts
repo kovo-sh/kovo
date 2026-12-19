@@ -1,0 +1,581 @@
+import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+
+/**
+ * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
+ * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`), where Chromium stores `Secure`
+ * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
+ * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
+ * (`readSetCookieRecords`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
+ * `toPlaywrightSeedCookie`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
+ */
+export function isTrustworthyCookieOrigin(url: URL): boolean {
+  if (url.protocol === 'https:') return true
+  return url.protocol === 'http:' && isLoopbackLiteral(url.hostname)
+}
+
+/** A single cookie captured for a persona session (including `HttpOnly` cookies). */
+export interface PersonaCookieRecord {
+  name: string
+  value: string
+  /** Cookie domain as issued by the server (`app.example.com` or `.example.com`). */
+  domain: string
+  path: string
+  httpOnly?: boolean
+  secure?: boolean
+  sameSite?: 'Strict' | 'Lax' | 'None'
+  /**
+   * EXP-B3A: the `SameSite` attribute custody saw on the cookie's own raw `Set-Cookie` (`'omitted'` = no attribute).
+   * Set only by the persona login jar; browser bundles cannot tell an omitted attribute from a default and leave it
+   * unset (unattested). `sameSite` above stays the browser attachment value.
+   */
+  issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
+  /** Epoch milliseconds; omitted for session cookies. */
+  expires?: number
+}
+
+/**
+ * Per-origin attachment rule. `origin` is an exact origin (`https://app.example.com`) or a
+ * scheme-scoped subdomain glob (`https://*.example.com`). When a bundle declares attachments,
+ * only matching rules receive the bundle's default headers/cookies; unrelated sibling origins
+ * (for example a bare `api.` host when only `app.` is mapped) receive nothing.
+ */
+export interface PersonaOriginAttachment {
+  origin: string
+  /** Restrict cookie attachment to these names (case-sensitive). Defaults to every applicable cookie. */
+  cookies?: string[]
+  /** Extra or overriding headers for this origin (tenant/org/CSRF/…). Read-only once declared. */
+  headers?: HeaderBag
+  /** Storage hydration mode for this origin. `false` disables storage for it. */
+  storage?: 'local' | 'session' | 'both' | false
+}
+
+export interface PersonaStorageSnapshot {
+  localStorage?: Record<string, string>
+  sessionStorage?: Record<string, string>
+}
+
+/**
+ * Composite credential bundle: the v6 identity shape that can hold cookies (incl. `HttpOnly`),
+ * headers, browser storage, and per-origin attachment rules at the same time. The legacy
+ * single `headerType`/`value` fields remain authoritative for plain cookie/bearer/header personas.
+ */
+export interface PersonaCredentialBundle {
+  v?: 2
+  cookies?: PersonaCookieRecord[]
+  /** Default headers for every attached origin; read-only once declared (frames copy, never alias). */
+  headers?: HeaderBag
+  attachments?: PersonaOriginAttachment[]
+  storage?: PersonaStorageSnapshot
+  /** Origins allowed to receive `storage` defaults when no attachment explicitly opts in. */
+  storageOrigins?: string[]
+  /** Q4: Per-origin storage snapshots so sibling origins never clobber same-named keys. */
+  storageByOrigin?: Record<string, PersonaStorageSnapshot>
+}
+
+/** Headers, scoped cookies, and storage that may be attached to one origin. */
+export interface PersonaCredentialFrame {
+  headers: Record<string, string>
+  cookies: PersonaCookieRecord[]
+  storage: PersonaStorageSnapshot | null
+}
+
+export interface MintedPersonaSession {
+  headerType: 'cookie' | 'bearer' | 'header'
+  headerName?: string | undefined
+  value: string
+  /** `undefined` = no known expiry (JSON persistence drops it). */
+  expiresAt?: number | undefined
+  adapterUsed: string
+  /**
+   * Additional sensitive tokens associated with this persona's login session
+   * (e.g., __client cookie, refresh tokens, and historical rotated JWTs) so
+   * personaSecrets() always scrubs them even across fresh Store reads.
+   * Stored ONLY in this 0600 host file, never in SQLite or PublicPersona.
+   */
+  scrubTokens?: string[]
+  /** Composite v6 credential bundle (cookies + headers + storage + per-origin rules). */
+  bundle?: PersonaCredentialBundle
+  updatedAt?: number
+  /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
+  generation?: number
+}
+
+/** True when a minted session is absent or its `expiresAt` is at or past `nowMs + skewMs`. */
+export function isSessionExpired(
+  session: MintedPersonaSession | null | undefined,
+  nowMs = Date.now(),
+  skewMs = 5_000,
+): boolean {
+  if (!session) return true
+  if (
+    typeof session.expiresAt !== 'number' ||
+    !Number.isFinite(session.expiresAt) ||
+    session.expiresAt <= 0
+  ) {
+    return false
+  }
+  return session.expiresAt <= nowMs + Math.max(0, skewMs)
+}
+const MAX_BUNDLE_COOKIES = 64
+const MAX_BUNDLE_HEADERS = 32
+const MAX_BUNDLE_ATTACHMENTS = 32
+const MAX_BUNDLE_STORAGE_KEYS = 128
+export const MAX_COOKIE_VALUE = 8_192
+export const MAX_STORAGE_VALUE = 8_192
+
+/** Headers a caller may never smuggle through a credential bundle. */
+const UNSAFE_BUNDLE_HEADERS = new Set([
+  'host',
+  'content-length',
+  'connection',
+  'transfer-encoding',
+  'upgrade',
+  'keep-alive',
+  'te',
+  'trailer',
+  'proxy-authorization',
+  'proxy-connection',
+])
+
+export const cookieNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,256}$/
+const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
+
+export function cleanHostDomain(domain: string): string | null {
+  const raw = domain.trim().toLowerCase().replace(/^\.+/, '')
+  if (!raw || raw.length > 253) return null
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(raw)) return null
+  if (raw.includes('..')) return null
+  return raw
+}
+
+const isIssuedSameSite = (v: unknown): v is NonNullable<PersonaCookieRecord['issuedSameSite']> =>
+  v === 'Strict' || v === 'Lax' || v === 'None' || v === 'omitted'
+
+function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
+  if (!Array.isArray(input)) return []
+  const out: PersonaCookieRecord[] = []
+  const seen = new Set<string>()
+  for (const entry of input.slice(0, MAX_BUNDLE_COOKIES)) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Partial<PersonaCookieRecord>
+    if (typeof rec.name !== 'string' || !cookieNamePattern.test(rec.name)) continue
+    if (typeof rec.value !== 'string' || rec.value.length > MAX_COOKIE_VALUE) continue
+    if (/[\r\n\0]/.test(rec.value)) continue
+    const domain = typeof rec.domain === 'string' ? cleanHostDomain(rec.domain) : null
+    if (!domain) continue
+    const path =
+      typeof rec.path === 'string' && rec.path.startsWith('/') && !/[\r\n;]/.test(rec.path)
+        ? rec.path.slice(0, 256)
+        : '/'
+    const key = `${rec.name}\0${domain}\0${path}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      name: rec.name,
+      value: rec.value,
+      domain,
+      path,
+      ...(rec.httpOnly === true ? { httpOnly: true } : {}),
+      ...(rec.secure === true ? { secure: true } : {}),
+      ...(rec.sameSite === 'Strict' || rec.sameSite === 'Lax' || rec.sameSite === 'None'
+        ? { sameSite: rec.sameSite }
+        : {}),
+      ...(isIssuedSameSite(rec.issuedSameSite) ? { issuedSameSite: rec.issuedSameSite } : {}),
+      ...(typeof rec.expires === 'number' && Number.isFinite(rec.expires) && rec.expires > 0
+        ? { expires: Math.floor(rec.expires) }
+        : {}),
+    })
+  }
+  return out
+}
+
+declare const custodyHeaderMapBrand: unique symbol
+
+/**
+ * A persona-custody header map whose every name is an RFC 9110 `token` and whose every value is free of CR / LF / NUL
+ * (RFC 9110 §5.5). Minted only by {@link sanitizeHeaders} (drops invalid entries) and {@link custodyHeaderMap} (fails
+ * closed), so a raw operator / wire bag can never be returned from a custody codec as if it were validated.
+ */
+export type CustodyHeaderMap = Readonly<Record<string, string>> & {
+  readonly [custodyHeaderMapBrand]: true
+}
+
+/** Mint a {@link CustodyHeaderMap}; throws (naming the header, never its value) on any name or value off the grammar. */
+export function custodyHeaderMap(headers: Readonly<Record<string, unknown>>): CustodyHeaderMap {
+  for (const [name, value] of Object.entries(headers)) {
+    if (!isHttpToken(name))
+      throw new TypeError(`Header name ${JSON.stringify(name.slice(0, 64))} is not an HTTP token.`)
+    if (typeof value !== 'string') throw new TypeError(`Header "${name}" must have a string value.`)
+    if (hasFieldValueCtl(value))
+      throw new TypeError(`Header "${name}" has a value containing CR, LF or NUL.`)
+  }
+  return { ...headers } as CustodyHeaderMap
+}
+
+export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return custodyHeaderMap({})
+  const out: Record<string, string> = {}
+  let count = 0
+  for (const [rawName, rawValue] of Object.entries(input as Record<string, unknown>)) {
+    if (count >= MAX_BUNDLE_HEADERS) break
+    const name = rawName.trim()
+    if (!headerNamePattern.test(name) || UNSAFE_BUNDLE_HEADERS.has(name.toLowerCase())) continue
+    if (typeof rawValue !== 'string' || rawValue.length > MAX_COOKIE_VALUE) continue
+    if (hasFieldValueCtl(rawValue)) continue
+    out[name] = rawValue
+    count += 1
+  }
+  return custodyHeaderMap(out)
+}
+
+function sanitizeStorageSnapshot(input: unknown): PersonaStorageSnapshot | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const pick = (raw: unknown): Record<string, string> | undefined => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const out: Record<string, string> = {}
+    let count = 0
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (count >= MAX_BUNDLE_STORAGE_KEYS) break
+      if (!key || key.length > 256 || /[\r\n\0]/.test(key)) continue
+      if (typeof value !== 'string' || value.length > MAX_STORAGE_VALUE) continue
+      out[key] = value
+      count += 1
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+  const localStorage = pick((input as PersonaStorageSnapshot).localStorage)
+  const sessionStorage = pick((input as PersonaStorageSnapshot).sessionStorage)
+  if (!localStorage && !sessionStorage) return null
+  return {
+    ...(localStorage ? { localStorage } : {}),
+    ...(sessionStorage ? { sessionStorage } : {}),
+  }
+}
+
+function sanitizeOriginPattern(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  try {
+    const url = new URL(raw.trim())
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if (url.username || url.password) return null
+    if (url.hostname === '*') return null
+    if (url.hostname.includes('*') && !url.hostname.startsWith('*.')) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
+  if (!Array.isArray(input)) return []
+  const out: PersonaOriginAttachment[] = []
+  const seen = new Set<string>()
+  for (const entry of input.slice(0, MAX_BUNDLE_ATTACHMENTS)) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Partial<PersonaOriginAttachment>
+    const origin = sanitizeOriginPattern(rec.origin)
+    if (!origin || seen.has(origin)) continue
+    seen.add(origin)
+    const cookies = Array.isArray(rec.cookies)
+      ? [
+          ...new Set(
+            rec.cookies.filter(
+              (name): name is string => typeof name === 'string' && cookieNamePattern.test(name),
+            ),
+          ),
+        ].slice(0, MAX_BUNDLE_COOKIES)
+      : undefined
+    const headers = sanitizeHeaders(rec.headers)
+    out.push({
+      origin,
+      ...(cookies && cookies.length ? { cookies } : {}),
+      ...(Object.keys(headers).length ? { headers } : {}),
+      ...(rec.storage === 'local' ||
+      rec.storage === 'session' ||
+      rec.storage === 'both' ||
+      rec.storage === false
+        ? { storage: rec.storage }
+        : {}),
+    })
+  }
+  return out
+}
+
+function sanitizeStorageByOrigin(input: unknown): Record<string, PersonaStorageSnapshot> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
+  const out: Record<string, PersonaStorageSnapshot> = {}
+  let count = 0
+  for (const [rawOrigin, rawSnapshot] of Object.entries(input as Record<string, unknown>)) {
+    if (count >= MAX_BUNDLE_ATTACHMENTS) break
+    const origin = sanitizeOriginPattern(rawOrigin)
+    if (!origin) continue
+    const snapshot = sanitizeStorageSnapshot(rawSnapshot)
+    if (!snapshot) continue
+    out[origin] = snapshot
+    count += 1
+  }
+  return out
+}
+
+export function sanitizeHeadersByOrigin(input: unknown): Record<string, Record<string, string>> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
+  const out: Record<string, Record<string, string>> = {}
+  let count = 0
+  for (const [rawOrigin, rawHeaders] of Object.entries(input as Record<string, unknown>)) {
+    if (count >= MAX_BUNDLE_ATTACHMENTS) break
+    const origin = sanitizeOriginPattern(rawOrigin)
+    if (!origin) continue
+    const headers = sanitizeHeaders(rawHeaders)
+    if (!Object.keys(headers).length) continue
+    out[origin] = headers
+    count += 1
+  }
+  return out
+}
+
+function mergeHeadersCaseInsensitive(base: HeaderBag, override: HeaderBag): Record<string, string> {
+  const out: Record<string, string> = {}
+  const apply = (src: HeaderBag) => {
+    if (!src) return
+    for (const [k, v] of Object.entries(src)) {
+      const lower = k.toLowerCase()
+      for (const existing of Object.keys(out)) {
+        if (existing.toLowerCase() === lower) delete out[existing]
+      }
+      out[k] = v
+    }
+  }
+  apply(base)
+  apply(override)
+  return out
+}
+
+function matchingStorageByOrigin(
+  bundle: PersonaCredentialBundle,
+  origin: string,
+  target: URL,
+): PersonaStorageSnapshot | null {
+  const map = bundle.storageByOrigin
+  if (!map) return null
+  if (Object.prototype.hasOwnProperty.call(map, origin)) return map[origin] ?? null
+  let best: PersonaStorageSnapshot | null = null
+  let bestScore = -1
+  for (const [pattern, snapshot] of Object.entries(map)) {
+    if (!originMatchesAttachment(target, pattern)) continue
+    const score = pattern.includes('*') ? pattern.length : 10_000
+    if (score > bestScore) {
+      best = snapshot
+      bestScore = score
+    }
+  }
+  return best
+}
+
+/** Normalize an untrusted bundle (operator import, persisted file, adapter output). */
+export function normalizePersonaBundle(input: unknown): PersonaCredentialBundle | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const rec = input as PersonaCredentialBundle
+  const cookies = sanitizeCookieRecords(rec.cookies)
+  const headers = sanitizeHeaders(rec.headers)
+  const attachments = sanitizeAttachments(rec.attachments)
+  const storage = sanitizeStorageSnapshot(rec.storage)
+  const storageByOrigin = sanitizeStorageByOrigin(rec.storageByOrigin)
+  const storageOrigins = Array.isArray(rec.storageOrigins)
+    ? [
+        ...new Set(
+          rec.storageOrigins
+            .map(sanitizeOriginPattern)
+            .filter((origin): origin is string => Boolean(origin)),
+        ),
+      ].slice(0, MAX_BUNDLE_ATTACHMENTS)
+    : []
+  const hasStorageByOrigin = Object.keys(storageByOrigin).length > 0
+  if (
+    !cookies.length &&
+    !Object.keys(headers).length &&
+    !attachments.length &&
+    !storage &&
+    !hasStorageByOrigin
+  )
+    return undefined
+  return {
+    v: 2,
+    ...(cookies.length ? { cookies } : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    ...(storage ? { storage } : {}),
+    ...(storageOrigins.length ? { storageOrigins } : {}),
+    ...(hasStorageByOrigin ? { storageByOrigin } : {}),
+  }
+}
+
+/** True when a parsed request origin matches an exact or `*.` subdomain-glob attachment rule. */
+export function originMatchesAttachment(target: URL, pattern: string): boolean {
+  let rule: URL
+  try {
+    rule = new URL(pattern)
+  } catch {
+    return false
+  }
+  if (target.protocol !== rule.protocol) return false
+  if (target.port !== rule.port) return false
+  const host = target.hostname.toLowerCase()
+  const ruleHost = rule.hostname.toLowerCase()
+  if (!ruleHost.includes('*')) return host === ruleHost
+  const suffix = ruleHost.slice(2) // strip `*.`
+  return host === suffix || host.endsWith(`.${suffix}`)
+}
+
+/**
+ * RFC 6265 §5.1.4 default-path: the request path's directory (everything before its right-most `/`), or `/` when
+ * the request path is empty, not absolute, or has no directory beyond the root.
+ */
+export function defaultCookiePath(requestPath: string): string {
+  if (!requestPath.startsWith('/')) return '/'
+  const lastSlash = requestPath.lastIndexOf('/')
+  return lastSlash <= 0 ? '/' : requestPath.slice(0, lastSlash)
+}
+
+/**
+ * RFC 6265 §5.4 step 2: longer (more specific) cookie paths first; stable for equal lengths. A rotated
+ * path-scoped cookie therefore always precedes a stale same-name root cookie in the `Cookie` header.
+ */
+export function orderCookiesByPathSpecificity<T extends { path: string }>(
+  cookies: readonly T[],
+): T[] {
+  return cookies
+    .map((cookie, index) => ({ cookie, index }))
+    .sort((a, b) => b.cookie.path.length - a.cookie.path.length || a.index - b.index)
+    .map(entry => entry.cookie)
+}
+
+function cookieAppliesToOrigin(cookie: PersonaCookieRecord, origin: URL): boolean {
+  const host = origin.hostname.toLowerCase()
+  const domain = cookie.domain.toLowerCase()
+  const hostMatches = host === domain || host.endsWith(`.${domain}`)
+  if (!hostMatches) return false
+  if (cookie.secure === true && !isTrustworthyCookieOrigin(origin)) return false
+  if (typeof cookie.expires === 'number' && cookie.expires > 0 && cookie.expires < Date.now())
+    return false
+  return true
+}
+
+function matchingAttachment(
+  bundle: PersonaCredentialBundle,
+  origin: URL,
+): PersonaOriginAttachment | null {
+  const attachments = bundle.attachments ?? []
+  if (!attachments.length) return null
+  let best: PersonaOriginAttachment | null = null
+  let bestScore = -1
+  for (const attachment of attachments) {
+    if (!originMatchesAttachment(origin, attachment.origin)) continue
+    // Exact origin beats a glob; more specific globs beat broader ones.
+    const score = attachment.origin.includes('*') ? attachment.origin.length : 10_000
+    if (score > bestScore) {
+      best = attachment
+      bestScore = score
+    }
+  }
+  return best
+}
+
+/**
+ * Build the credentialed frame (headers + scoped cookies + storage) for one origin.
+ *
+ * When a bundle is present, cookie attachment honours cookie domain/secure/expiry rules and
+ * the per-origin attachment allowlist. Legacy single-value sessions (cookie header string or
+ * bearer token) are preserved exactly as before so existing broker call sites keep working.
+ */
+export function frameForSessionOrigin(
+  session: MintedPersonaSession | null | undefined,
+  originAllowlist: readonly string[],
+  origin: string,
+  legacyHeaderName?: string | null,
+): PersonaCredentialFrame | null {
+  if (!session || !originAllowlist.includes(origin)) return null
+  let parsedOrigin: URL
+  try {
+    parsedOrigin = new URL(origin)
+  } catch {
+    return null
+  }
+  const bundle = session.bundle ? normalizePersonaBundle(session.bundle) : undefined
+  if (!bundle) {
+    if (!session.value) return null
+    if (session.headerType === 'bearer')
+      return { headers: { Authorization: 'Bearer ' + session.value }, cookies: [], storage: null }
+    if (session.headerType === 'cookie')
+      return { headers: { Cookie: session.value }, cookies: [], storage: null }
+    return {
+      headers: { [session.headerName || legacyHeaderName || 'X-Api-Key']: session.value },
+      cookies: [],
+      storage: null,
+    }
+  }
+
+  const attachment = matchingAttachment(bundle, parsedOrigin)
+  const attachmentsDeclared = Boolean(bundle.attachments?.length)
+  const hasCatchAll = (bundle.attachments ?? []).some(rule => rule.origin.includes('*'))
+  if (attachmentsDeclared && !attachment && !hasCatchAll) {
+    // A mapped bundle never covers an unmapped sibling origin — even with legacy fallback value.
+    return null
+  }
+
+  const allowedCookieNames = attachment?.cookies ? new Set(attachment.cookies) : null
+  // The frame serves every request path on `origin`, so path scope is ordered (never dropped) here.
+  const cookies = orderCookiesByPathSpecificity(
+    (bundle.cookies ?? []).filter(cookie => {
+      if (allowedCookieNames && !allowedCookieNames.has(cookie.name)) return false
+      return cookieAppliesToOrigin(cookie, parsedOrigin)
+    }),
+  )
+
+  const headers = mergeHeadersCaseInsensitive(bundle.headers, attachment?.headers)
+  if (cookies.length) {
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === 'cookie') delete headers[existing]
+    }
+    headers.Cookie = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+  }
+
+  const originStorage = matchingStorageByOrigin(bundle, origin, parsedOrigin)
+  const hasPerOriginStorageMap = Boolean(
+    bundle.storageByOrigin && Object.keys(bundle.storageByOrigin).length > 0,
+  )
+  const storageSource = originStorage ?? (hasPerOriginStorageMap ? null : (bundle.storage ?? null))
+  const storageMode =
+    attachment?.storage ??
+    (originStorage
+      ? 'both'
+      : bundle.storageOrigins?.length
+        ? bundle.storageOrigins.some(pattern => originMatchesAttachment(parsedOrigin, pattern))
+          ? 'both'
+          : false
+        : attachmentsDeclared
+          ? false
+          : 'both')
+  const storage =
+    storageSource && storageMode !== false
+      ? {
+          ...(storageMode !== 'session' && storageSource.localStorage
+            ? { localStorage: { ...storageSource.localStorage } }
+            : {}),
+          ...(storageMode !== 'local' && storageSource.sessionStorage
+            ? { sessionStorage: { ...storageSource.sessionStorage } }
+            : {}),
+        }
+      : null
+
+  if (!Object.keys(headers).length && !cookies.length) {
+    // Storage-only bundles still need a frame for browser hydration, but no HTTP attachment.
+    if (!storage || (!storage.localStorage && !storage.sessionStorage)) return null
+  }
+  return {
+    headers,
+    cookies,
+    storage: storage && (storage.localStorage || storage.sessionStorage) ? storage : null,
+  }
+}

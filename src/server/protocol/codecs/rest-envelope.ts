@@ -1,0 +1,224 @@
+/**
+ * C107-W0 structured error-envelope grammar (R3-05 confirmation kernel): the HTTP-200 JSON envelope outcome decoder
+ * shared by the REST codec (`source: 'envelope'`) and WebSocket frame members (`source: 'frame'`).
+ *
+ * The grammar reads envelope member names through {@link ENVELOPE_SLOT_FOLD} (case-insensitive, an exact-case member
+ * wins, a colliding variant keeps the error signal), so PascalCase `{ Success: false, Data: { ... } }` is an error
+ * envelope, never `ok`. The decoded {@link EnvelopeOutcome} keeps `opaque_error` (a bare `{ code: 40001, msg }` with no
+ * substantive data) apart from a classified hit: the `opaque_error` arm carries no hit, so it can never mint a denial or
+ * a denial reason. The transport owns the code / message / error-object classifiers ({@link EnvelopeClassifiers}), so
+ * this module stays a leaf. Pure, synchronous, zero I/O.
+ */
+import type { SemanticOutcome } from '../operation-types.ts'
+
+/** Outcome basis: a structured code / status slot (`code`) or English message phrasing (`text`, veto-only). */
+export type EnvelopeOutcomeBasis = 'code' | 'text'
+
+/** One classified envelope hit (the worst recognized error object; `reason` absent when none is recognized). */
+export interface EnvelopeHit {
+  readonly outcome: SemanticOutcome
+  readonly reason?: string
+  readonly basis: EnvelopeOutcomeBasis
+}
+
+/** Where the envelope was read: an HTTP response body (`envelope`) or a WebSocket frame member (`frame`). */
+export type EnvelopeOutcomeSource = 'envelope' | 'frame'
+
+/** Decoded error-envelope outcome; `opaque_error` is structurally hit-less (never a typed authorization code). */
+export type EnvelopeOutcome<S extends EnvelopeOutcomeSource = EnvelopeOutcomeSource> =
+  | { readonly kind: 'none'; readonly source: S }
+  | { readonly kind: 'classified'; readonly source: S; readonly hit: EnvelopeHit }
+  | { readonly kind: 'opaque_error'; readonly source: S }
+
+/** Transport-owned classifiers the envelope grammar reads its members through. */
+export interface EnvelopeClassifiers {
+  readonly code: (code: unknown) => SemanticOutcome | null
+  readonly text: (text: unknown) => SemanticOutcome | null
+  /** True when one error object carries a recognized structured code, status, or message. */
+  readonly recognizedError: (err: unknown) => boolean
+  readonly worstErrorHit: (errs: readonly unknown[]) => EnvelopeHit
+  readonly substantive: (value: unknown) => boolean
+  readonly failureToken: (token: string) => boolean
+}
+
+// @syntactic-regex: JSON error-envelope wire member names (RFC 9457 + common serializers), not a semantic wordlist
+const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  'status',
+  'statusCode',
+  'code',
+  'message',
+  'msg',
+  'error',
+  'errors',
+  'error_description',
+  'detail',
+  'details',
+  'reason',
+  'title',
+  'type',
+  'instance',
+  'success',
+  'ok',
+  'data',
+  'timestamp',
+  'path',
+  'requestId',
+  'traceId',
+  'correlationId',
+])
+const FALSY_ERROR_VALUES: readonly unknown[] = [undefined, null, false, '', 0, '0', 'false']
+/** Lower-cased envelope member name -> canonical member (`Success` / `SUCCESS` -> `success`). */
+export const ENVELOPE_SLOT_FOLD: ReadonlyMap<string, string> = new Map(
+  [...ENVELOPE_KEYS].map(k => [k.toLowerCase(), k]),
+)
+/** Case- and `_` / `-`-insensitive member name (`correlation_id`, `Trace-Id`, `requestId` -> `correlationid`, ...). */
+const foldMemberSeparators = (k: string): string =>
+  k.toLowerCase().replaceAll('_', '').replaceAll('-', '')
+const ENVELOPE_SEPARATOR_FOLD: ReadonlySet<string> = new Set(
+  [...ENVELOPE_KEYS].filter(k => k !== 'data').map(foldMemberSeparators),
+)
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * K1-REST-HTTP200-ENVELOPE-METADATA: a scalar under a separator spelling of an envelope member (`correlation_id`,
+ * `request_id`, `trace_id`) is envelope metadata, never payload; it only keeps bareness (classification still reads
+ * the canonical members alone, so a `status_code` scalar never mints an outcome). R3-05: the payload member `data` has
+ * no metadata spelling (`data_` / `_data` stay payload), else a 2xx denial is minted over a body carrying the resource.
+ */
+const isScalarEnvelopeMetadata = (k: string, v: unknown): boolean =>
+  (typeof v === 'string' || typeof v === 'number') &&
+  ENVELOPE_SEPARATOR_FOLD.has(foldMemberSeparators(k))
+
+/**
+ * Integer app code in the HTTP 4xx/5xx family (`403`, `40001`, `50008`: leading three digits are an error status), the
+ * structural grammar of `{ code, msg }` envelopes on HTTP 200; `0`, `200`, `20000`, `1001` stay success-shaped.
+ */
+const isHttpErrorFamilyCode = (code: unknown): boolean =>
+  typeof code === 'number' &&
+  Number.isSafeInteger(code) &&
+  code >= 400 &&
+  (String(code)[0] === '4' || String(code)[0] === '5')
+
+type ErrorEnvelopeKind = 'none' | 'classified' | 'opaque_error'
+
+/**
+ * Kind of a JSON object as an error envelope (`success:false`, `ok:false`, truthy `error` other than `0`/`"0"`, non-empty
+ * `errors`). `status` / `code` / `message` markers count only on a bare envelope, so `{ id, owner, status: "denied" }` stays ok;
+ * a bare `{ code: 40001, msg }` with no substantive `data` is `opaque_error` ({@link isHttpErrorFamilyCode}): always
+ * `error`, never classified, so its `type` / `status` / `detail` / `reason` siblings cannot mint a 2xx denial (R3-05).
+ */
+function errorEnvelopeKind(
+  json: Record<string, unknown>,
+  cls: EnvelopeClassifiers,
+): ErrorEnvelopeKind {
+  const kind = (isError: boolean): ErrorEnvelopeKind => (isError ? 'classified' : 'none')
+  if (json.success === false || json.ok === false) return 'classified'
+  if (!FALSY_ERROR_VALUES.includes(json.error)) return 'classified'
+  // A non-envelope key breaks bareness only when it carries payload (`{ code: 403, message, result: null }` stays bare).
+  const bare = Object.entries(json).every(
+    ([k, v]) => ENVELOPE_KEYS.has(k) || isScalarEnvelopeMetadata(k, v) || !cls.substantive(v),
+  )
+  if (Array.isArray(json.errors) && json.errors.length > 0)
+    return kind(bare || json.errors.some(e => cls.recognizedError(e)))
+  if (!bare) return 'none'
+  if (
+    (typeof json.status === 'number' && json.status >= 400) ||
+    (typeof json.statusCode === 'number' && json.statusCode >= 400)
+  )
+    return 'classified'
+  if (
+    typeof json.status === 'string' &&
+    (cls.code(json.status) !== null || cls.failureToken(json.status))
+  )
+    return 'classified'
+  if (cls.substantive(json.data)) return 'none'
+  if ((cls.code(json.code) ?? cls.text(json.message ?? json.msg)) !== null) return 'classified'
+  return isHttpErrorFamilyCode(json.code) &&
+    [json.message, json.msg].some(m => typeof m === 'string' && m.trim() !== '')
+    ? 'opaque_error'
+    : 'none'
+}
+
+/**
+ * pmr-3bbb51bf93ce: the envelope grammar reads member names case-insensitively (`Error`, `Errors`: PascalCase / upper
+ * serializers), and it reads a non-empty `errors` field-to-messages map (Rails / ActiveModel) as its error list. An
+ * exact-case member wins over a case variant. A variant that collides with another variant fails closed: it keeps the
+ * error signal (`false` for `success` / `ok`, otherwise a value that is not falsy).
+ */
+function envelopeMembers(json: Record<string, unknown>): Record<string, unknown> {
+  const view = Object.create(null) as Record<string, unknown> // own `__proto__` stays a member
+  for (const [k, v] of Object.entries(json)) {
+    const canon = ENVELOPE_SLOT_FOLD.get(k.toLowerCase()) ?? k
+    if (canon === k || !Object.hasOwn(json, canon))
+      if (!Object.hasOwn(view, canon) || variantSignalsError(canon, view[canon], v)) view[canon] = v
+  }
+  if (isRecord(view.errors)) view.errors = Object.values(view.errors)
+  return view
+}
+
+/** R3-05: on a case-variant collision the incoming value replaces the kept one only when it carries the error signal. */
+const variantSignalsError = (canon: string, kept: unknown, next: unknown): boolean =>
+  canon === 'success' || canon === 'ok' ? next === false : FALSY_ERROR_VALUES.includes(kept)
+
+/** Decode a JSON value as a structured error envelope read at `source` (`none` when it is not one). */
+export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
+  json: unknown,
+  source: S,
+  cls: EnvelopeClassifiers,
+): EnvelopeOutcome<S> {
+  if (!isRecord(json)) return { kind: 'none', source }
+  const env = envelopeMembers(json)
+  const kind = errorEnvelopeKind(env, cls)
+  switch (kind) {
+    case 'none':
+    case 'opaque_error':
+      return { kind, source }
+    case 'classified':
+      return {
+        kind,
+        source,
+        hit: cls.worstErrorHit([env, env.error, ...(Array.isArray(env.errors) ? env.errors : [])]),
+      }
+  }
+}
+
+/** Unclassified envelope (`opaque_error`): `error` with no reason (the legacy `worstErrorHit([])` shape). */
+const OPAQUE_ERROR_HIT: EnvelopeHit = Object.freeze({ outcome: 'error', basis: 'text' })
+
+/** The envelope's outcome hit (`null` for `none`); `opaque_error` is `error` and never carries a reason. */
+export function envelopeHitOf(o: EnvelopeOutcome): EnvelopeHit | null {
+  switch (o.kind) {
+    case 'none':
+      return null
+    case 'opaque_error':
+      return OPAQUE_ERROR_HIT
+    case 'classified':
+      return o.hit
+  }
+}
+
+/** Fallback denial label of a reason-less classified denial, by where the envelope was read. */
+const SOURCE_DENIAL_REASON: Readonly<Record<EnvelopeOutcomeSource, string>> = Object.freeze({
+  envelope: 'envelope',
+  frame: 'ws_error',
+})
+
+/**
+ * Codec failure of a decoded envelope (`null` for `none`): `denialReason` is present only on a classified `denied` hit;
+ * `opaque_error` is a plain `error` with no denial reason (never a standalone denial).
+ */
+export function envelopeFailureOf(
+  o: EnvelopeOutcome,
+): { readonly outcome: SemanticOutcome; readonly denialReason?: string } | null {
+  switch (o.kind) {
+    case 'none':
+      return null
+    case 'opaque_error':
+      return { outcome: 'error' }
+    case 'classified':
+      return o.hit.outcome === 'denied'
+        ? { outcome: 'denied', denialReason: o.hit.reason ?? SOURCE_DENIAL_REASON[o.source] }
+        : { outcome: o.hit.outcome }
+  }
+}

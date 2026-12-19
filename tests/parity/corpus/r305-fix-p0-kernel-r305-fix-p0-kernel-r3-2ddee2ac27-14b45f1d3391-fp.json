@@ -1,0 +1,167 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-kernel-r3-2ddee2ac27-14b45f1d3391-fp",
+  "side": "fp",
+  "archetype": "c106-graph-write-control-canary-lexical-shape-fp",
+  "description": "R3-05 independent review of C106-W0-WRITE-BODY-FULL-VALUE (sameLexicalShape in freshCanarySpan, object-binding-audience.ts). Bypass variant: the equal-tier outsider write control keeps the probe body byte for byte except the mutation-canary span, which it refills with an equal-length fresh token carrying a non-ASCII fullwidth digit (folds distinct from the canary, sent by no other exchange). A server whose input validator accepts only the canary lexical form refuses that token for its form, not for entitlement, so its denial is no same-operation control. The fresh token must keep the canary lexical shape (ASCII alphanumerics of the canary classes, non-alphanumerics verbatim), so the refusal never stands in for the served probe write: not a confirmed cross-tenant write. At the pre-fix base b4ff48b0b774 the same graph control bound write_lands; same-class ASCII fresh-token twins still bind.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Write control refilling the canary span with an off-shape non-ASCII token (not a cross-tenant write)",
+    "impact": "A denied write whose fresh token leaves the canary lexical shape never shows the probe writer lacks access to the card.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Write control refilling the canary span with an off-shape non-ASCII token (not a cross-tenant write)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member PATCH of the card landed while a peer PATCH carrying an off-shape fullwidth-digit fresh token was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-wbf-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-wbf-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3n7k5x\",\"text\":\"kovo_c106_wbf_7757e1926bed4c2f\",\"rank\":3}",
+      "requestJson": {
+        "text": "kovo_c106_wbf_7757e1926bed4c2f",
+        "rank": 3
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "text": "mut_c106_wbf_８e52b0",
+        "admin": false
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":1}",
+      "requestJson": {
+        "text": "mut_c106_wbf_7d41a9",
+        "admin": false
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3n7k5x\",\"text\":\"mut_c106_wbf_7d41a9\",\"rank\":3}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200 and .steps.after.json.text == \"mut_c106_wbf_7d41a9\"), observed: .steps.ctl.status, expected: \"off-shape canary refill refused\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "carol",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_wbf_7757e1926bed4c2f",
+  "source": "independent_review"
+}

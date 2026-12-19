@@ -1,0 +1,624 @@
+{
+  "id": "r305-rbac-binary-readback-public-and-stub-fp",
+  "side": "fp",
+  "archetype": "rbac-binary-exact-byte-readback-public-or-stub",
+  "description": "R3-05 rejecting FP pin (intra_tenant_rbac_bfla, read-BFLA exact-byte readback for non-HTML / binary bodies). An owner and a member both receive the same application/pdf bytes on GET /api/documents/doc_77/file, the probed route is anonymous-denied (401), but an anonymous caller is served the very same bytes on /public/brochure.pdf: the document is public, so byte equality is not a role-boundary exposure (read_only_response_mismatch). binaryReadbackPins (replayed by tests/kernel-rbac-binary-readback.test.ts) add the < 64-byte stub, truncated-envelope and differing-bytes FP variants and the anon-disjoint clean twin that confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts"
+    ],
+    "classes": [
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (binary readback bytes served to an anonymous caller)",
+    "impact": "Non-vulnerable as evidenced: an anonymous caller was served the same bytes, so the document is public.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (binary readback bytes served to an anonymous caller)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-b4bin-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-b4bin-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_77/file",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_77/file",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_77/file",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "anon_pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/public/brochure.pdf",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.anon_pub.status != 200), observed: .steps.anon_pub.status, expected: 401 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Binary bytes an anonymous caller is served elsewhere never witness a read-BFLA exposure.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_77/file"
+  },
+  "binaryReadbackPins": [
+    {
+      "id": "fp-r305-rbac-binary-readback-anon-public-copy",
+      "side": "fp",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {
+              "cookie": "sid=r305-b4bin-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/pdf"
+            },
+            "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon_pub",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/public/brochure.pdf",
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/pdf"
+            },
+            "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/documents/doc_77/file",
+          "file": "src/routes/documents.ts",
+          "line": 28,
+          "symbol": "getDocumentFile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    },
+    {
+      "id": "fp-r305-rbac-binary-readback-stub-body",
+      "side": "fp",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n%%EOF\n",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n%%EOF\n",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {
+              "cookie": "sid=r305-b4bin-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/pdf"
+            },
+            "responseBody": "%PDF-1.7\n%%EOF\n",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/documents/doc_77/file",
+          "file": "src/routes/documents.ts",
+          "line": 28,
+          "symbol": "getDocumentFile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    },
+    {
+      "id": "fp-r305-rbac-binary-readback-truncated-probe",
+      "side": "fp",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf",
+            "content-length": "642"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {
+              "cookie": "sid=r305-b4bin-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/pdf"
+            },
+            "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/documents/doc_77/file",
+          "file": "src/routes/documents.ts",
+          "line": 28,
+          "symbol": "getDocumentFile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    },
+    {
+      "id": "fp-r305-rbac-binary-readback-differing-bytes",
+      "side": "fp",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement xxxxxxx org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {
+              "cookie": "sid=r305-b4bin-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/pdf"
+            },
+            "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/documents/doc_77/file",
+          "file": "src/routes/documents.ts",
+          "line": 28,
+          "symbol": "getDocumentFile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    },
+    {
+      "id": "tp-r305-rbac-binary-readback-clean-twin",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/documents/doc_77/file",
+          "requestHeaders": {
+            "cookie": "sid=r305-b4bin-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/pdf"
+          },
+          "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/documents/doc_77/file",
+            "requestHeaders": {
+              "cookie": "sid=r305-b4bin-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/pdf"
+            },
+            "responseBody": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_9001 org-a balance 95000\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/documents/doc_77/file",
+          "file": "src/routes/documents.ts",
+          "line": 28,
+          "symbol": "getDocumentFile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    }
+  ]
+}

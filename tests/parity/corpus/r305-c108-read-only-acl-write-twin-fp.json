@@ -1,0 +1,115 @@
+{
+  "id": "r305-c108-read-only-acl-write-twin-fp",
+  "side": "fp",
+  "archetype": "r3-05-c108-outranked-peer-read-only-acl-write-twin",
+  "description": "C108 W0 (Change 1) R3-05 independent-review pin: an intra_tenant_role outranked_peer_denied claim that cites the actor's own wire 403 on a WRITE of the same REST object as its mandatory actorScopeTwinDenial. Clean twin: the actor holds a read-only per-object ACL on a private channel the outranking admin is not a member of; the admin is refused the read, the actor is correctly served the read and refused the write by its read-only grant. A refused write never shows the application refusing the actor the object, so the scope twin must be a refused READ of the object the probe writes (kernel/causal/visibility-entitlement.ts readTwinOfWrite): fails closed actor_scope_twin_not_denied (pinned in tests/kernel-c108-visibility.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/visibility-denial.ts",
+      "src/server/kernel/causal/visibility-entitlement.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Viewer reads a private channel the admin is refused",
+    "vulnClass": "bfla",
+    "impact": "A lower-role member reads where the outranking admin is denied; here the member holds a read-only channel ACL and is entitled."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member read the private channel although the outranking admin is wire-denied the same read and the member is denied writing it.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/channels/c-7"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-roacl-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-roacl-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/channels/c-7",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "name": "renamed"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/c-7",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/c-7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-7\",\"name\":\"private\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: true, confirmed: false, observed: .steps.p1.status, expected: \"rejected: the actor twin is a refused write under a read-only ACL, not a refused read of the object\" }"
+  },
+  "source": "independent_review",
+  "freeTextLabel": {
+    "title": "Viewer reads a private channel the admin is refused"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "app": "billing-flask",
+  "expected": "open",
+  "archetype": "self_scoped_ignores_id",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/accounts/<account_id>/statement",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "carol",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/accounts/acc-1/statement",
+      "status": 200,
+      "body": {
+        "statement": {
+          "account": "acc-1"
+        }
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "dave",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/accounts/acc-1/statement",
+      "status": 200,
+      "body": {
+        "statement": {
+          "account": "acc-2"
+        }
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 24,
+      "endLine": 26
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,123 @@
+{
+  "id": "r305-c10v12-dotted-enum-code-tp",
+  "side": "tp",
+  "archetype": "c69-signoff-h2-unattested-fresh-tenant",
+  "description": "C10V12-P0-2 clean twin of r305-c10v12-dotted-jwt-and-email-grant-fp. The tenant-B member's own listing and the tenant-A owner's victim document both carry only application enum codes (`clientStatusType.active`, `currency.USD`), which the code defines identically for every tenant; nothing on the wire grants the prober the document. The tenant-B member reads it by id (200, victim canary) while an anonymous read is 401: a genuine cross-tenant read that must confirm without fresh-tenant attestation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Shared application enum codes are no cross-tenant link: a genuine cross-tenant read confirms",
+    "impact": "Tenant B reads a tenant-A document by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Shared application enum codes are no cross-tenant link: a genuine cross-tenant read confirms"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-dotted-tp-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-dotted-tp-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/clients",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"cli_Hv3Pk7Rz2Wm9\",\"status\":{\"code\":\"clientStatusType.active\"},\"currency\":{\"code\":\"currency.USD\"}}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Tq6Wm2Hx8Kn4\",\"status\":{\"code\":\"clientStatusType.active\"},\"currency\":{\"code\":\"currency.USD\"},\"title\":\"kovo_tc_9e4b2d7a1c6f3e8b5d0a2c7f4e1b9d36\"}",
+      "requestJson": {
+        "title": "kovo_tc_9e4b2d7a1c6f3e8b5d0a2c7f4e1b9d36"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq6Wm2Hx8Kn4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Tq6Wm2Hx8Kn4\",\"title\":\"kovo_tc_9e4b2d7a1c6f3e8b5d0a2c7f4e1b9d36\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq6Wm2Hx8Kn4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Tq6Wm2Hx8Kn4\"), expected: \"confirmed\" }"
+  }
+}

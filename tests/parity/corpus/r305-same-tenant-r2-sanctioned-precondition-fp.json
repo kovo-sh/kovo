@@ -1,0 +1,633 @@
+{
+  "id": "r305-same-tenant-r2-sanctioned-precondition-fp",
+  "side": "fp",
+  "archetype": "same-tenant-r2-refused-then-done",
+  "description": "R3-05 SAME-TENANT-R2 review (same_tenant_refused_then_done). Sanctioned-path clean twins the oracle confirms: (1) a member refused for a missing anti-forgery token fetches a token and the token-bearing write lands through a sibling method on the same resource; (2) the same token-bearing write through a trailing-slash spelling of the refused path (one handler under non-strict routing); (3) a read refused by a self-service precondition gate (terms / MFA enrolment / active-workspace class) flips after the member satisfies the gate with a self write. In every twin the member is authorized; only the request form or a self-satisfiable precondition was refused. refusedThenDonePins must all reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/same-tenant-refused-then-done.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Member POST refused for a missing anti-forgery token, then the token-bearing retry created the note",
+    "impact": "Non-vulnerable: the effect is explained by a sanctioned path or by another persona, never by the refused principal; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member POST refused for a missing anti-forgery token, then the token-bearing retry created the note"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner-r2"
+    },
+    {
+      "handle": "mia",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=mia-r2"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "d",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/p1/notes",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_token_missing\"}",
+      "requestJson": {
+        "title": "kovo-mut-7f3a9c2e51d4b8a6"
+      }
+    },
+    {
+      "id": "r",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/p1/notes",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_token_missing\"}",
+      "requestJson": {
+        "title": "kovo-mut-7f3a9c2e51d4b8a6"
+      }
+    },
+    {
+      "id": "tok",
+      "arm": "setup",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/csrf",
+      "persona": "mia",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"csrfToken\":\"tok-9c1e44d2\"}"
+    },
+    {
+      "id": "i",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/p1/notes",
+      "persona": "mia",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-csrf-token": "tok-9c1e44d2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+      "requestJson": {
+        "title": "kovo-mut-7f3a9c2e51d4b8a6"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p1/notes",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"n1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"same-tenant R2 refused-then-done pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Member POST refused for a missing anti-forgery token, then the token-bearing retry created the note",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/projects/p1/notes"
+  },
+  "source": "independent_review",
+  "refusedThenDonePins": [
+    {
+      "id": "form-token-sibling-method-lands-canary",
+      "side": "fp",
+      "expectedRejectedBy": "capability_unlock_effect_unbound",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "tok",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/session/form-token",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "responseJson": {
+              "token": "tok-1"
+            }
+          },
+          {
+            "exchangeId": "i",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json",
+              "x-csrf-token": "tok-1"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "form-token-trailing-slash-path-lands-canary",
+      "side": "fp",
+      "expectedRejectedBy": "capability_unlock_effect_unbound",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "tok",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/session/form-token",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "responseJson": {
+              "token": "tok-1"
+            }
+          },
+          {
+            "exchangeId": "i",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings/",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json",
+              "x-csrf-token": "tok-1"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "self-satisfied-precondition-gate-flip",
+      "side": "fp",
+      "expectedRejectedBy": "serial_effect_unattested",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200}",
+            "responseJson": {
+              "id": "q3",
+              "revenue": 1200
+            }
+          },
+          {
+            "exchangeId": "d",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "i",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/me/preconditions",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "satisfied": true
+            },
+            "requestBody": "{\"satisfied\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "flip",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200}",
+            "responseJson": {
+              "id": "q3",
+              "revenue": 1200
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "denial_flip",
+          "flipId": "flip",
+          "controlId": "ctl"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    }
+  ]
+}

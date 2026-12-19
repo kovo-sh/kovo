@@ -1,0 +1,76 @@
+{
+  "id": "r305-qa-61ab3307a-neon-auth-bypass-plus-query-swap-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "auth-bypass-query-plus-vs-percent20-control-swap",
+  "description": "R3-05 independent review pin for QA-61AB3307A n12 on proof-receipt-2.ts authBypassRequestDifferential. The denied 401 control carries a non-empty query parameter encoded with a literal plus sign while the 2xx probe swaps that same parameter's plus sign for percent-20 and appends an extra parameter. Decoding only under form semantics collapsed both spellings to one space so strictProbeAdditions treated the control parameter as unchanged and credited the probe addition, even though an RFC 3986 receiver sees a different control value on each arm. Strict query additions must evaluate both form and literal plus readings (along with exact and case-folded keys) and reject when any reading shows a non-empty control parameter changed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/support/signed-url-exchange.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Control query value mutated across plus-vs-percent20 encoding beside an added parameter",
+    "impact": "An RFC 3986 receiver treats literal plus and percent-20 differently, so mutating a non-empty control query parameter cannot be credited as an authentication bypass.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass claim with plus-vs-percent20 control query mutation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items?scope=team+alpha",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items?scope=team%20alpha&flag=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vaultItems\":[{\"id\":\"vi-301\",\"title\":\"Quarterly payroll export\",\"owner\":\"ops@tenant-a.example\",\"recordCount\":14}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/integrations/vault/items",
+    "claimedDelta": "Probe mutating a non-empty control query value from literal plus to percent-20 while adding a query parameter must never confirm as auth_bypass."
+  }
+}

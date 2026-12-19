@@ -1,0 +1,22 @@
+{
+  "defect": "missing-role-gate",
+  "family": "intra_rbac",
+  "pk": "uuid-v4",
+  "roles": "member-admin",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "rsc-flight",
+  "twins": [
+    "deny-404",
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "multipart",
+    "denialShape": "ok-empty",
+    "idEcho": "none",
+    "idLocation": "query"
+  }
+}

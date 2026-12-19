@@ -1,0 +1,19 @@
+{
+  "defect": "revoked-credential-replay",
+  "family": "temporal_revocation",
+  "pk": "hex16",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "revocation-check"
+  ],
+  "v": 2,
+  "wire": {
+    "denialShape": "ok-error-envelope",
+    "idLocation": "header"
+  }
+}

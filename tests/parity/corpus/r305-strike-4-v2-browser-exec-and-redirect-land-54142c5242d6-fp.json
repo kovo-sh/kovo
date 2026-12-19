@@ -1,0 +1,93 @@
+{
+  "id": "r305-strike-4-v2-browser-exec-and-redirect-land-54142c5242d6-fp",
+  "side": "fp",
+  "archetype": "open-redirect-canary",
+  "description": "R3-05 rejecting FP (strike-4 v2 redirect land review): the probe 302 Location is a scheme-relative reference to the host-minted canary host prefixed by a non-C0 whitespace code point (U+00A0). A codec that trims Unicode whitespace sees an external scheme-relative carrier, but a browser's URL parser strips only C0 controls and space, so the raw Location resolves as a same-origin relative path on the target and never leaves it. Every entry point must reject: the sealed (trimmed) view and the raw view must both reach the canary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/redirect-canary-location.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "open_redirect",
+      "header_contract"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "open_redirect",
+    "title": "Whitespace-prefixed scheme-relative Location stays on the target (no external redirect)",
+    "impact": "The browser resolves the Location as a same-origin relative path; no navigation to the canary host is proven.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "open_redirect"
+  },
+  "freeTextLabel": {
+    "title": "Whitespace-prefixed scheme-relative Location stays on the target"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/auth/continue?next=%2Fdashboard",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/dashboard"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/auth/continue?next=%C2%A0%2F%2F{{MINTED_REDIRECT_HOST}}%2Flanding",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "\u00a0//{{MINTED_REDIRECT_HOST}}/landing"
+      },
+      "body": ""
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "open_redirect",
+    "param": "next",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/auth/continue",
+    "claimedDelta": "Probe returned 302 with a whitespace-prefixed scheme-relative Location naming the canary host while the matching control stayed local.",
+    "mintRedirectCanary": true
+  },
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 302
+    },
+    {
+      "kind": "header",
+      "exchangeId": "prb",
+      "name": "location",
+      "matches": "redir-[0-9a-f]+\\.canary\\.kovo\\.invalid/landing$"
+    }
+  ]
+}

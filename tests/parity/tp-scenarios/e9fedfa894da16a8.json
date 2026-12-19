@@ -1,0 +1,19 @@
+{
+  "defect": "forged-credential",
+  "family": "jwt_oauth_bypass",
+  "pk": "hex16",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "signature-verification"
+  ],
+  "v": 2,
+  "wire": {
+    "denialShape": "status-404",
+    "idLocation": "nested-tenant"
+  }
+}

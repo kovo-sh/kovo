@@ -1,0 +1,1959 @@
+{
+  "id": "r305-gen10-w1-mixed-race-header-fold-fp",
+  "side": "fp",
+  "archetype": "r305-gen10-w1-mixed-race-header-fold-fp",
+  "description": "Gen10 W1 R3-05 pin for mixed_op_race twin folding: only a host-minted arm canary (and the run's own attested fresh-state token) folds out of pathAndQuery / observed-body twin identity. A canary that rides a request header, a per-arm value the host never minted, and a serial arm whose credential or principal differs never fold, so the twins mismatch and reject; the body-carried minted-canary twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (unattested or asymmetric fresh-state setup, interleaved or tampered setup window, or token-folded identity/header mismatch)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/users/register"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/users/register",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "invite": "inv-par-6c1f0e2a9b47d3",
+        "name": "neo"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/users/register",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "invite": "inv-par-6c1f0e2a9b47d3",
+        "name": "trinity"
+      }
+    },
+    {
+      "id": "rp1",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/admin/users",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\":[{\"name\":\"neo\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"p1\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "r305-gen10-w1-race-canary-rides-header-fp",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "expectedRejectedBy": "mixed_op_race_probe_canary_not_isolated",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-par-state-token-01"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "req-par-state-token-01"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-rfs-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-rfs-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-ser-state-token-02"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "req-ser-state-token-02"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050,
+                "requestHeaders": {
+                  "x-request-name": "kc-rfs-ser-canary-01"
+                }
+              },
+              "witnessValue": "kc-rfs-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "invite_used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-rfs-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "par-fresh",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-par-state-token-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 900,
+            "endedAtMs": 950
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "ser-fresh",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-ser-state-token-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1900,
+            "endedAtMs": 1950
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050,
+            "requestHeaders": {
+              "x-request-name": "kc-rfs-ser-canary-01"
+            }
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "invite_used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-gen10-w1-race-unminted-per-arm-value-fp",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "expectedRejectedBy": "mixed_op_race_twin_request_mismatch",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-par-state-token-01"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "req-par-state-token-01"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-rfs-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-rfs-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-ser-state-token-02"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "req-ser-state-token-02"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-01",
+                  "ref": "unminted-ser-value-0001"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-rfs-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "invite_used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-rfs-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "par-fresh",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-par-state-token-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 900,
+            "endedAtMs": 950
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "ser-fresh",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-ser-state-token-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1900,
+            "endedAtMs": 1950
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-01",
+              "ref": "unminted-ser-value-0001"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "invite_used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-gen10-w1-race-credential-differs-fp",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "expectedRejectedBy": "mixed_op_race_twin_request_mismatch",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-par-state-token-01"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "req-par-state-token-01"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-rfs-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-rfs-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-ser-state-token-02"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "req-ser-state-token-02"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-bob",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-rfs-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "invite_used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-rfs-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "par-fresh",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-par-state-token-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 900,
+            "endedAtMs": 950
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "ser-fresh",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-ser-state-token-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1900,
+            "endedAtMs": 1950
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-bob",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "invite_used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-gen10-w1-race-principal-differs-fp",
+      "side": "fp",
+      "oracle": "mixed_op_race",
+      "expectedRejectedBy": "mixed_op_race_twin_request_mismatch",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-par-state-token-01"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "req-par-state-token-01"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-rfs-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-rfs-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-ser-state-token-02"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "req-ser-state-token-02"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "bob",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-rfs-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "invite_used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-rfs-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "par-fresh",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-par-state-token-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 900,
+            "endedAtMs": 950
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "ser-fresh",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-ser-state-token-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1900,
+            "endedAtMs": 1950
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "bob",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "invite_used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "r305-gen10-w1-race-minted-canary-fold-twin",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-par-state-token-01"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "req-par-state-token-01"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-rfs-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-par-state-token-01",
+                  "name": "kc-rfs-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-rfs-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/invites",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {
+                "code": "req-ser-state-token-02"
+              },
+              "responseJson": {
+                "ok": true
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "req-ser-state-token-02"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-rfs-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 6,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/users/register",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "invite": "req-ser-state-token-02",
+                  "name": "kc-rfs-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "invite_used"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-rfs-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "par-fresh",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-par-state-token-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 900,
+            "endedAtMs": 950
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-par-state-token-01",
+              "name": "kc-rfs-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "ser-fresh",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/invites",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "code": "req-ser-state-token-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1900,
+            "endedAtMs": 1950
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/users/register",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "invite": "req-ser-state-token-02",
+              "name": "kc-rfs-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "invite_used"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/admin/users",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": null,
+            "responseJson": {
+              "users": [
+                {
+                  "name": "kc-rfs-par-canary-01"
+                },
+                {
+                  "name": "kc-rfs-par-canary-02"
+                },
+                {
+                  "name": "kc-rfs-ser-canary-01"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    }
+  ]
+}

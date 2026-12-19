@@ -1,0 +1,4 @@
+{
+  "id": "r305-fix-qa-1bca17393-header-echo-csv-tenant-408b6a760921-fp",
+  "signature": "tenancy_canary/canary_only_in_error_envelope"
+}

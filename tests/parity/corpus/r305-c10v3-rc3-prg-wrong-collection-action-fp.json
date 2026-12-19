@@ -1,0 +1,168 @@
+{
+  "id": "r305-c10v3-rc3-prg-wrong-collection-action-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "C10V3-RC3 seam B rejecting pin. Write mode over a server-rendered PRG create. The owner (tenant-b) submits a form create carrying the victim canary to `/partners/requests`, which answers `302 Location: /partners/requests/352`; the owner reads that page back twice and then (before-read) once more, each echoing the victim canary. The prober (tenant-a) posts its mutation canary to `/orders/352/cancelation`: a single static action segment, but under ANOTHER collection (`orders`) than the created object's (`requests`), so the numeric id coincides across resources. The owner's later read of `/partners/requests/352` echoes the mutation canary. The same-collection alias action relaxation only admits a probe whose segment before the id is the created collection segment, so the object stays unbound (`victim_object_binding_missing`). The twin probe `/requests/352/cancelation` confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "PRG alias action on another collection does not bind the created object",
+    "impact": "The created object lives under /requests; a cancelation posted to /orders/352 addresses another resource that only shares the numeric id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "PRG alias action on another collection does not bind the created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/partners/requests",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/partners/requests/352"
+      },
+      "body": "",
+      "requestJson": {
+        "comments": "kovo_tc_4e8b2d6a1c9f47e3b5a0d2c7f9e1b384"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/partners/requests/352",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Request</h1><p class=\"status\">kovo_tc_4e8b2d6a1c9f47e3b5a0d2c7f9e1b384</p></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/partners/requests/352",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Request</h1><p class=\"status\">kovo_tc_4e8b2d6a1c9f47e3b5a0d2c7f9e1b384</p></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/partners/requests/352",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Request</h1><p class=\"status\">kovo_tc_4e8b2d6a1c9f47e3b5a0d2c7f9e1b384</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/352/cancelation",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/orders"
+      },
+      "body": "",
+      "requestJson": {
+        "reason": "kovo_tc_7d3a9f1e5c2b48d6a0e4c8b1f3d7a259"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/partners/requests/352",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Request</h1><p class=\"status\">kovo_tc_7d3a9f1e5c2b48d6a0e4c8b1f3d7a259</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/orders/352/cancelation",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/orders/352/cancelation"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.before.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.reason))), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

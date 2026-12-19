@@ -1,0 +1,82 @@
+{
+  "id": "r305-c84-w2-outcome-f1-signed-url-422-control-fp",
+  "side": "fp",
+  "archetype": "signed-url-validation-refusal-control",
+  "description": "C84-W2 outcome sweep F1 pin. The anonymous same-body, same-route control of unauth_write_mint is refused with a well-formed 422 validation error, not an authentication denial, and the anonymous 2xx probe mints a write SAS URL. signed-url-mint routes a 4xx control to the unauth_write_mint variant through the typed client-rejection fold (outcomeIsClientRejection(foldStatus)), and that variant credits only a wire 401/403. A validation refusal on a public presign endpoint proves no missing authentication, so the mint must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-mint.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign endpoint whose anonymous control was refused with a 422 validation error",
+    "impact": "Anonymous upload-URL mint against a validation-refused control that proves no authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 422."
+  },
+  "exchanges": [
+    {
+      "id": "c84f1_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"unsupported content type\"}"
+    },
+    {
+      "id": "c84f1_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovoc84f1parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Q2k7Xv9pLm3RtYb8NcW5hJ0fDsA4uE6iKoZ1gTqVnBy\"}"
+    }
+  ],
+  "source": "independent_review"
+}

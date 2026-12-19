@@ -1,0 +1,200 @@
+{
+  "id": "r305-c62-h1-review-trailing-slash-route-denial-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c62-h1-peer-midtier-denial-witness",
+  "description": "C62 H1 R3-05 independent review (rejecting FP pin). Two `editor` members of one tenant share a wiki whose strict router serves `/api/pages/:id` but answers the trailing-slash variant `/api/pages/:id/` with a deny-by-default 403 for every principal. editor_b's read of the slash variant is denied, editor_a reads the page (no slash) 2xx, and editor_b then edits editor_a's fresh page with `PUT /api/pages/:id` (the wiki lets every editor edit). The slash-variant 403 is a route-level denial, not a principal-specific denial on the probe's exact request path, and the owner never succeeded on that exact path, so the mid-tier peer claim has no monotone same-object denial witness and must reject with `missing_peer_isolation_denial_witness`. Before the review fix the witness folded trailing slashes and the owner contrast ran on the folded path, so this confirmed. Clean twin (denied read of the exact path, no slash) confirms: tests/kernel-peer-midtier-monotone-witness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A route-level trailing-slash denial is not a same-object peer isolation witness for an allowed shared-wiki edit",
+    "impact": "A route-level trailing-slash denial is not a same-object peer isolation witness for an allowed shared-wiki edit",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A route-level trailing-slash denial is not a same-object peer isolation witness for an allowed shared-wiki edit"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62h1-editor-a"
+    },
+    {
+      "handle": "editor_b",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62h1-editor-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5\"}",
+      "requestJson": {
+        "title": "deploy runbook",
+        "body": "kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"pg_own9\",\"tenant_id\":\"tenant-a\",\"title\":\"own page\"}]}"
+    },
+    {
+      "id": "slash_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3/",
+      "persona": "editor_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_4c8e2a6f0b3d7915e2a4c6b8d0f1e3a5\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_d5b3f1e9c7a50f2e4d6b8a0c1e3f5a79"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_h1Wk7Qz3\",\"tenant_id\":\"tenant-a\",\"title\":\"deploy runbook\",\"body\":\"kovo_tc_d5b3f1e9c7a50f2e4d6b8a0c1e3f5a79\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "kovo_tc_d5b3f1e9c7a50f2e4d6b8a0c1e3f5a79"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/pages/pg_h1Wk7Qz3",
+    "claimedDelta": "A route-level trailing-slash denial is not a same-object peer isolation witness for an allowed shared-wiki edit"
+  },
+  "tenancyCanary": {
+    "mode": "write",
+    "anchor": "before",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_peer_isolation_denial_witness"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.body != null), expected: \"rejected: missing_peer_isolation_denial_witness\" }"
+  }
+}

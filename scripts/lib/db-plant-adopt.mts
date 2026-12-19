@@ -1,0 +1,79 @@
+/**
+ * `kovo-db-plant --auto --adopt-markers <file.json>`: the operator file of pre-existing seed markers to attest as
+ * host DB custody (`runLabSeedAdoption`), and its secret-free report. File shape (operator-owned lab fixture):
+ *   { "markers": [ { "persona": "<bundle handle>", "plaintext": "<kovo_tc_ marker already in the lab DB>" } ] }
+ * The plaintext is only ever a lookup value: the host emits a `plantedRows` entry for it only after the live lab DB
+ * proved the row, its column and its owner. Reports carry row handles and typed refusals, never the marker; refusals
+ * are counted per reason and per (reason, located table) (`refusalsByTableReason`) so a scorecard names the tables.
+ */
+import { readFileSync } from 'node:fs'
+import { z } from 'zod'
+import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
+import type {
+  LabSeedAdoptionOutcome,
+  LabSeedAdoptionRequest,
+} from '../../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import { redact } from '../../src/server/redact.ts'
+
+const AdoptFile = z
+  .object({
+    markers: z
+      .array(z.object({ persona: z.string().min(1), plaintext: z.string().min(1) }).strict())
+      .min(1),
+  })
+  .strict()
+
+/** The adoption requests of `path` (throws a usage error on any malformed file). */
+export function readAdoptMarkers(path: string): readonly LabSeedAdoptionRequest[] {
+  const parsed = AdoptFile.safeParse(JSON.parse(readFileSync(path, 'utf8')) as unknown)
+  if (!parsed.success) throw new Error(`invalid --adopt-markers file: ${parsed.error.message}`)
+  return parsed.data.markers
+}
+
+/** Planted and adopted row handles per persona (adopted rows append after the persona's planted ones). */
+export function mergeRowMaps(
+  planted: ReadonlyMap<string, readonly PersonaPlantedRow[]>,
+  adopted: ReadonlyMap<string, readonly PersonaPlantedRow[]>,
+): ReadonlyMap<string, readonly PersonaPlantedRow[]> {
+  const out = new Map<string, readonly PersonaPlantedRow[]>(planted)
+  for (const [handle, rows] of adopted) out.set(handle, [...(out.get(handle) ?? []), ...rows])
+  return out
+}
+
+/** `refusalsByTableReason` bucket of a refusal never located in one table (`persona_unknown`, `row_absent`, ...). */
+const UNLOCATED = '(unlocated)'
+
+const sortedRecord = (m: ReadonlyMap<string, number>): Record<string, number> =>
+  Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)))
+
+/** The secret-free adoption report line (`null`: no adoption requested). */
+export function adoptionReport(outcome: LabSeedAdoptionOutcome): Record<string, unknown> {
+  if (outcome.kind === 'skipped')
+    return { outcome: 'skipped', reason: outcome.reason, detail: outcome.detail }
+  const refusals = new Map<string, number>()
+  const byTable = new Map<string, Map<string, number>>()
+  for (const r of outcome.rows) {
+    if (r.status !== 'refused') continue
+    refusals.set(r.reason, (refusals.get(r.reason) ?? 0) + 1)
+    const tables = byTable.get(r.reason) ?? new Map<string, number>()
+    const table = r.table ?? UNLOCATED
+    byTable.set(r.reason, tables.set(table, (tables.get(table) ?? 0) + 1))
+  }
+  return {
+    outcome: 'adopted',
+    rowsAdopted: outcome.rows.filter(r => r.status === 'adopted').length,
+    rowsRefused: outcome.rows.filter(r => r.status === 'refused').length,
+    refusalsByReason: sortedRecord(refusals),
+    refusalsByTableReason: Object.fromEntries(
+      [...byTable].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sortedRecord(v)]),
+    ),
+    rows: outcome.rows,
+    unreachable: outcome.unreachable.map(u => redact(u)),
+  }
+}
+
+/** An operator-requested adoption fails closed unless every marker was attested over every candidate database. */
+export const adoptionFailed = (outcome: LabSeedAdoptionOutcome): boolean =>
+  outcome.kind === 'skipped' ||
+  outcome.unreachable.length > 0 ||
+  outcome.rows.some(r => r.status === 'refused')

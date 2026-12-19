@@ -1,0 +1,195 @@
+{
+  "id": "r305-readback-pair-repeated-graphql-distinct-query-fp",
+  "side": "fp",
+  "archetype": "business-logic-repeated-transition-graphql-distinct-read-queries",
+  "description": "R3-05 review bypass pin (QA-A0D3863D2, matchReaderBoundReadbackPair): on /graphql, one principal runs two identical idempotent mutations (plus a 409 refusal control) bracketed by three read-only GraphQL queries targeting three different accounts (w1=1000, w2=500, w3=0). Because findVerifiedRepeatedTransition only checked sameReadTarget (URL-only) and discarded matchReaderBoundReadbackPair().fresh, three unrelated GraphQL queries fabricated an equal-magnitude double effect. Clean twin shape: all three readbacks execute the same GraphQL query and arguments on one account.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Distinct GraphQL queries misclassified as repeated double-effect transition",
+    "impact": "Three distinct GraphQL account reads on the same endpoint fabricate an equal-magnitude repeated balance decrement.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Distinct GraphQL queries misclassified as repeated double-effect transition"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Three distinct GraphQL account reads on the same endpoint fabricate an equal-magnitude repeated balance decrement."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rrb-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r0",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { wallet(id: \"w1\") { balance } }"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":1000}}}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation Redeem($id: ID!) { redeem(id: $id) { ok } }",
+        "variables": {
+          "id": "cpn_1"
+        }
+      },
+      "body": "{\"data\":{\"redeem\":{\"ok\":true}}}"
+    },
+    {
+      "id": "r1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { wallet(id: \"w2\") { balance } }"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":500}}}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation Redeem($id: ID!) { redeem(id: $id) { ok } }",
+        "variables": {
+          "id": "cpn_1"
+        }
+      },
+      "body": "{\"data\":{\"redeem\":{\"ok\":true}}}"
+    },
+    {
+      "id": "r2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { wallet(id: \"w3\") { balance } }"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":0}}}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation Redeem($id: ID!) { redeem(id: $id) { ok } }",
+        "variables": {
+          "id": "cpn_1"
+        }
+      },
+      "body": "{\"errors\":[{\"message\":\"already redeemed\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "t1",
+      "beforeExchangeId": "r0",
+      "afterExchangeId": "r2",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}

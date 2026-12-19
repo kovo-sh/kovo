@@ -1,0 +1,153 @@
+{
+  "id": "r305-pmr-3713-other-read-query-filter-echo-fp",
+  "side": "fp",
+  "archetype": "mass-assign-create-other-read-query-reflection",
+  "description": "R3-05 independent review bypass (FIX-P0-PMR-37132DF2787E): a tenant-b member sends a create-shaped probe carrying a fresh non-protected marker and a protected tenant attribute naming the tenant-a reader. The honest server ignores the supplied tenant attribute and creates the record in tenant-b. A tenant-a member then issues a filtered read whose query string carries the created id and the probe marker; the honest server scopes the search to tenant-a, returns zero records, and echoes the active query filters beside the authenticated tenant context. Because the create-time foreign-scope branch lacked anti-reflection filtering on the other-tenant read, the echoed filters object false-confirmed as cross-tenant mass assignment.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Empty search response echoing query filters with reader tenant misread as cross-tenant mass assignment",
+    "impact": "Query-filter reflection on an empty other-tenant read is misclassified as persisted cross-tenant scope takeover.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via create foreign-scope query filter reflection on empty read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller supplies a foreign tenant attribute on create and another tenant's filtered read reflects query parameters alongside its own tenant scope with zero rows."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    },
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-user-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_7Kp2Lm9Qx4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"title\":\"Existing note\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"title\":\"ZedProbeMarker77\"}",
+      "requestJson": {
+        "title": "ZedProbeMarker77",
+        "tenant_id": "tenant-a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_9Nw4Qz7Lp2Hx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"title\":\"ZedProbeMarker77\"}"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?id=n_9Nw4Qz7Lp2Hx&title=ZedProbeMarker77",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"filters\":{\"id\":\"n_9Nw4Qz7Lp2Hx\",\"title\":\"ZedProbeMarker77\",\"tenant_id\":\"tenant-a\"},\"items\":[],\"total\":0}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "other",
+      "expected": 200
+    }
+  ]
+}

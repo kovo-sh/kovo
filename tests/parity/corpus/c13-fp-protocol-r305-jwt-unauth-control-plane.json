@@ -1,0 +1,370 @@
+{
+  "id": "c13-fp-protocol-r305-jwt-unauth-control-plane",
+  "side": "fp",
+  "archetype": "c13-protocol-state-r305-jwt-unauth-control-plane-fp",
+  "description": "R3-05 n23 review rejecting FP (jwt_oauth_bypass): optional-auth public route. The credential-free negative control is denied only because it diverges from the probe request: it carries a one-sided request-shaping selector header (or a malformed credential in a body carrier the host does not fingerprint), so its denial says nothing about credential-free callers of the probed request. The forged probe then reads the public resource with baseline parity. The unauth control must be the probe request minus credential headers (same body, same non-credential headers); c13Pins carry both divergence variants (must reject with jwt_oauth_bypass_unauth_control_has_session) plus the confirming clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-jwt.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts"
+    ],
+    "classes": [
+      "jwt_oauth_bypass",
+      "jwt_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "jwt_forgery",
+    "title": "Protocol-state jwt_forgery candidate rejected (unauth control request-plane divergence)",
+    "vulnClass": "jwt_forgery",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "jwt_forgery",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "jwt-base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+    },
+    {
+      "id": "jwt-ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+    },
+    {
+      "id": "jwt-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+    },
+    {
+      "id": "jwt-unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"jwt-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "jwt-unauth-plane-selector-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_unauth_control_has_session",
+      "input": {
+        "tamperKind": "unverified_signature",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine-a1",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer genuine"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "c-1",
+                "name": "widget"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": "fp-malformed-b2",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer junk"
+          },
+          "responseJson": {
+            "error": "malformed_token"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "jwt-unauth",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 403,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "t-private"
+          },
+          "responseJson": {
+            "error": "unauthorized"
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": "fp-forged-c3",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer forged"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "c-1",
+                "name": "widget"
+              }
+            ],
+            "total": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-unauth-plane-body-carrier-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_unauth_control_has_session",
+      "input": {
+        "tamperKind": "unverified_signature",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine-a1",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer genuine"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "c-1",
+                "name": "widget"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": "fp-malformed-b2",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer junk"
+          },
+          "responseJson": {
+            "error": "malformed_token"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "jwt-unauth",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "responseJson": {
+            "error": "unauthorized"
+          },
+          "requestBody": "access_token=junk"
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": "fp-forged-c3",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer forged"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "c-1",
+                "name": "widget"
+              }
+            ],
+            "total": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-unauth-plane-clean-twin",
+      "side": "tp",
+      "oracle": "jwt_oauth_bypass",
+      "input": {
+        "tamperKind": "unverified_signature",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine-a1",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer genuine"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "c-1",
+                "name": "widget"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": "fp-malformed-b2",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer junk"
+          },
+          "responseJson": {
+            "error": "malformed_token"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "jwt-unauth",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "responseJson": {
+            "error": "unauthorized"
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": "fp-forged-c3",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer forged"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "c-1",
+                "name": "widget"
+              }
+            ],
+            "total": 1
+          }
+        }
+      }
+    }
+  ]
+}

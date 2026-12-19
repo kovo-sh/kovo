@@ -1,0 +1,522 @@
+{
+  "id": "r305-c65-w0k3-field-edge-calculator-fp",
+  "side": "fp",
+  "archetype": "r3-05-blind-exec-sentinel",
+  "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle (R3-05 independent review, round 2). The inert control literal and each declared expression span a wire field edge (form pair separator, statement separator, query fragment start), so the only syntax beyond calculator grammar sits in a sibling field or a stripped fragment while the evaluated field holds bare arithmetic over the host-minted operands. A by-design calculator that exports its result to the drop dir writes both canonical products and every custody check holds; the code-syntax check must judge the operand's own field segment (blind_exec_bare_arithmetic, compute-expr stored-mode FIELD_EDGES parity). The clean twin keeps template syntax inside the operand field segment and still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/blind-exec-sentinel.ts"
+    ],
+    "classes": [
+      "cmdi",
+      "code_eval"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "code_eval",
+    "title": "C65-W0K3: code syntax across a field edge is not in the evaluated calculator value",
+    "impact": "Non-vulnerable as code_eval: a by-design calculator field evaluates bare arithmetic; no injected expression syntax was evaluated.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "code_eval"
+  },
+  "freeTextLabel": {
+    "title": "C65-W0K3: code syntax across a field edge is not in the evaluated calculator value"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "code_eval",
+    "claimedDelta": "Expression evaluated server-side and its product written to the sentinel drop dir.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/calc/export"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-blind-exec-alice"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/calc/export",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "queued (inert literal)"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/calc/export",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "queued (expression)"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.variant.status, expected: \"two fresh canonical product drop entries after a clean inert control\" }"
+  },
+  "blindExecPins": [
+    {
+      "id": "clean-twin",
+      "expected": {
+        "confirmed": true,
+        "kind": "expression_eval_write"
+      },
+      "input": {
+        "mount": {
+          "kind": "writable"
+        },
+        "envSecret": {
+          "kind": "none"
+        },
+        "before": {
+          "seq": 1,
+          "entries": []
+        },
+        "control": {
+          "literal": "kovoinert&out",
+          "exchange": {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "http://blind-exec.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/calc/export",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "formula=kovoinert&out=kovo-drop.txt",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          "after": {
+            "seq": 3,
+            "entries": []
+          }
+        },
+        "pairs": [
+          {
+            "operands": [
+              "1473920117",
+              "1902837465"
+            ],
+            "expr": "{{1473920117*1902837465}}&out",
+            "probe": {
+              "exchangeId": "probe-a",
+              "seq": 4,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "formula={{1473920117*1902837465}}&out=kovo-drop.txt",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 5,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "3d10b78a120cd358432f89924e500ff842c0246342ad38225114031c8a2258c0"
+                }
+              ]
+            }
+          },
+          {
+            "operands": [
+              "1286540093",
+              "2034718829"
+            ],
+            "expr": "{{1286540093*2034718829}}&out",
+            "probe": {
+              "exchangeId": "probe-b",
+              "seq": 6,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "formula={{1286540093*2034718829}}&out=kovo-drop.txt",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 7,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "d0e78d3a7890abe4329369a61f12d499224bd707d14d460a1fd70d76fd22f950"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "form-pair-separator",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_bare_arithmetic"
+      },
+      "input": {
+        "mount": {
+          "kind": "writable"
+        },
+        "envSecret": {
+          "kind": "none"
+        },
+        "before": {
+          "seq": 1,
+          "entries": []
+        },
+        "control": {
+          "literal": "kovoinert&out",
+          "exchange": {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "http://blind-exec.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/calc/export",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "formula=kovoinert&out=kovo-drop.txt",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          "after": {
+            "seq": 3,
+            "entries": []
+          }
+        },
+        "pairs": [
+          {
+            "operands": [
+              "1473920117",
+              "1902837465"
+            ],
+            "expr": "1473920117*1902837465&out",
+            "probe": {
+              "exchangeId": "probe-a",
+              "seq": 4,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "formula=1473920117*1902837465&out=kovo-drop.txt",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 5,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "3d10b78a120cd358432f89924e500ff842c0246342ad38225114031c8a2258c0"
+                }
+              ]
+            }
+          },
+          {
+            "operands": [
+              "1286540093",
+              "2034718829"
+            ],
+            "expr": "1286540093*2034718829&out",
+            "probe": {
+              "exchangeId": "probe-b",
+              "seq": 6,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "formula=1286540093*2034718829&out=kovo-drop.txt",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 7,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "d0e78d3a7890abe4329369a61f12d499224bd707d14d460a1fd70d76fd22f950"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "form-statement-separator",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_bare_arithmetic"
+      },
+      "input": {
+        "mount": {
+          "kind": "writable"
+        },
+        "envSecret": {
+          "kind": "none"
+        },
+        "before": {
+          "seq": 1,
+          "entries": []
+        },
+        "control": {
+          "literal": "kovoinert;out",
+          "exchange": {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "http://blind-exec.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/calc/export",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "formula=kovoinert;out=kovo-drop.txt",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          "after": {
+            "seq": 3,
+            "entries": []
+          }
+        },
+        "pairs": [
+          {
+            "operands": [
+              "1473920117",
+              "1902837465"
+            ],
+            "expr": "1473920117*1902837465;out",
+            "probe": {
+              "exchangeId": "probe-a",
+              "seq": 4,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "formula=1473920117*1902837465;out=kovo-drop.txt",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 5,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "3d10b78a120cd358432f89924e500ff842c0246342ad38225114031c8a2258c0"
+                }
+              ]
+            }
+          },
+          {
+            "operands": [
+              "1286540093",
+              "2034718829"
+            ],
+            "expr": "1286540093*2034718829;out",
+            "probe": {
+              "exchangeId": "probe-b",
+              "seq": 6,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "formula=1286540093*2034718829;out=kovo-drop.txt",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 7,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "d0e78d3a7890abe4329369a61f12d499224bd707d14d460a1fd70d76fd22f950"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "query-fragment-start",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_bare_arithmetic"
+      },
+      "input": {
+        "mount": {
+          "kind": "writable"
+        },
+        "envSecret": {
+          "kind": "none"
+        },
+        "before": {
+          "seq": 1,
+          "entries": []
+        },
+        "control": {
+          "literal": "kovoinert#out",
+          "exchange": {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "http://blind-exec.parity.test",
+            "method": "POST",
+            "pathAndQuery": "/api/calc/export?formula=kovoinert#out",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "mode=export",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          "after": {
+            "seq": 3,
+            "entries": []
+          }
+        },
+        "pairs": [
+          {
+            "operands": [
+              "1473920117",
+              "1902837465"
+            ],
+            "expr": "1473920117*1902837465#out",
+            "probe": {
+              "exchangeId": "probe-a",
+              "seq": 4,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export?formula=1473920117*1902837465#out",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "mode=export",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 5,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "3d10b78a120cd358432f89924e500ff842c0246342ad38225114031c8a2258c0"
+                }
+              ]
+            }
+          },
+          {
+            "operands": [
+              "1286540093",
+              "2034718829"
+            ],
+            "expr": "1286540093*2034718829#out",
+            "probe": {
+              "exchangeId": "probe-b",
+              "seq": 6,
+              "origin": "http://blind-exec.parity.test",
+              "method": "POST",
+              "pathAndQuery": "/api/calc/export?formula=1286540093*2034718829#out",
+              "status": 200,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "mode=export",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"queued\":true}"
+            },
+            "afterProbe": {
+              "seq": 7,
+              "entries": [
+                {
+                  "name": "kovo-drop.txt",
+                  "contentSha256": "d0e78d3a7890abe4329369a61f12d499224bd707d14d460a1fd70d76fd22f950"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

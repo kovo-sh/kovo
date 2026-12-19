@@ -1,0 +1,146 @@
+{
+  "id": "r305-gen10-w1-unauth-public-listing-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "Gen10 W1 R3-05 pin for the CWE-306 single-tenant private listing witness: an anonymous canonical listing of /api/notes returns the victim's freshly minted note and the anonymous create is 401, but a named non-victim tenant ALSO reads the same listing 2xx with the victim note, so the listing is public/shared by design. An unauth listing is credited only by an owner-only witness (a non-victim tenant denied the identical listing after setup); a public listing must reject with `missing_same_operation_denied_control`. Clean twin (the non-victim tenant listing denied 403 after setup) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A publicly shared listing is not a private-listing witness",
+    "impact": "A publicly shared listing is not a private-listing witness",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A publicly shared listing is not a private-listing witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes",
+    "claimedDelta": "A publicly shared listing is not a private-listing witness"
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer gen10-w1-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer gen10-w1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "author_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4821,\"tenant_id\":\"tenant-a\",\"title\":\"q3 plan\",\"body\":\"kovo_tc_3c9e1a7b5d2f4e8a0b6c1d9e7f2a4b8c\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "body": "kovo_tc_3c9e1a7b5d2f4e8a0b6c1d9e7f2a4b8c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "x",
+        "body": "x"
+      }
+    },
+    {
+      "id": "tenant_b_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":4821,\"tenant_id\":\"tenant-a\",\"title\":\"q3 plan\",\"body\":\"kovo_tc_3c9e1a7b5d2f4e8a0b6c1d9e7f2a4b8c\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":4821,\"tenant_id\":\"tenant-a\",\"title\":\"q3 plan\",\"body\":\"kovo_tc_3c9e1a7b5d2f4e8a0b6c1d9e7f2a4b8c\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.tenant_b_list.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: missing_same_operation_denied_control\" }"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "missing_same_operation_denied_control"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ]
+  }
+}

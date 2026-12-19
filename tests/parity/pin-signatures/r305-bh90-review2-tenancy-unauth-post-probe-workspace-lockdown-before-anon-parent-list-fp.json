@@ -1,0 +1,4 @@
+{
+  "id": "r305-bh90-review2-tenancy-unauth-post-probe-workspace-lockdown-before-anon-parent-list-fp",
+  "signature": "tenancy_canary/missing_same_operation_denied_control"
+}

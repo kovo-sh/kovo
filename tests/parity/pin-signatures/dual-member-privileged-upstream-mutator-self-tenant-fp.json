@@ -1,0 +1,4 @@
+{
+  "id": "dual-member-privileged-upstream-mutator-self-tenant-fp",
+  "signature": "attacker_provenance/privileged_victim_tenant_actor"
+}

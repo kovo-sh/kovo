@@ -1,0 +1,4 @@
+{
+  "id": "r305-c60-tcs-cut-flight-delete-zero-affected-fp",
+  "signature": "tenancy_canary/delete_probe_zero_affected"
+}

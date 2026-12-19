@@ -1,0 +1,343 @@
+/**
+ * Rung-1 (<5s) cross-principal `browser_exec` render-settlement sweep (C94 M1), against one canonical in-memory
+ * sweep browser port:
+ *   (a) read templates are re-rendered as `principal_b !== writer`, each pair keeps WireTap `finalUrl` parity and the
+ *       write's real `completedAtMs`;
+ *   (b) a non-safe wire method or any `Set-Cookie` aborts the candidate fail-closed to `inconclusive`;
+ *   (c) a pre-write clean twin is captured ONLY on zero-parameter templates both personas fetched 2xx;
+ *   (d) the operator round budget halts the sweep cleanly with no count cap.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  capturePrewriteTwins,
+  sweepCrossPrincipalRenders,
+  type RenderSweepBrowserPort,
+  type RenderSweepHost,
+  type RenderSweepVisit,
+  type RenderSweepWireEvent,
+} from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
+
+/** Attestor facts of an armed visit on which nothing called the binding. */
+const NOT_ATTESTED: ArmedVisitFacts = {
+  renderedMarkupCarriesNonce: false,
+  callback: null,
+  callbackCount: 0,
+  callbacks: [],
+  documentLoad: null,
+  rejectedAttempts: 0,
+  shortAlias: { status: 'intact' },
+  priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+}
+
+const ORIGIN = 'http://127.0.0.1:4100'
+const HANDLE = '__KOVO_MINT_sweep__'
+const NO_FAILED_NAVS: ReadonlySet<string> = new Set()
+let seq = 0
+
+function exchange(
+  actorPersona: string,
+  method: string,
+  pathAndQuery: string,
+  status = 200,
+): RecordedProveExchange {
+  const u = new URL(pathAndQuery, ORIGIN)
+  seq += 1
+  return {
+    exchangeId: `ex-${seq}`,
+    seq,
+    origin: ORIGIN,
+    method,
+    path: u.pathname,
+    pathAndQuery,
+    query: Object.fromEntries(u.searchParams),
+    rawRequestUrl: u.href,
+    rawRequestHeaders: {},
+    rawRequestBody: method === 'GET' ? undefined : '{"text":"x"}',
+    requestHeaders: method === 'GET' ? {} : { 'content-type': 'application/json' },
+    requestBody: method === 'GET' ? undefined : '{"text":"x"}',
+    requestJson: method === 'GET' ? undefined : { text: 'x' },
+    status,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona,
+    actorTenant: null,
+    actorRole: null,
+    credentialFingerprint: actorPersona,
+    usedHandles: method === 'GET' ? [] : [HANDLE],
+  }
+}
+
+interface FakeVisitScript {
+  readonly wire?: readonly RenderSweepWireEvent[]
+  readonly finalUrl?: string
+  readonly failed?: boolean
+}
+
+/** The one canonical sweep port fake: drives `guard` over each scripted wire event like the WireTap would. */
+function fakePort(
+  clock: { now: number },
+  scripts: (persona: string, url: string) => FakeVisitScript,
+) {
+  const visits: { persona: string; url: string; timeoutMs: number }[] = []
+  const port: RenderSweepBrowserPort = {
+    async visit({ persona, url, timeoutMs, guard }): Promise<RenderSweepVisit> {
+      visits.push({ persona, url, timeoutMs })
+      const s = scripts(persona, url)
+      if (s.failed) return { kind: 'failed', reason: 'navigation_error' }
+      const startedAtMs = (clock.now += 10)
+      const wire: RenderSweepWireEvent[] = [
+        { method: 'GET', url, setCookie: false },
+        ...(s.wire ?? []),
+      ]
+      for (const event of wire) {
+        if (guard(event) === 'abort')
+          return { kind: 'aborted', event, startedAtMs, endedAtMs: (clock.now += 1) }
+      }
+      return {
+        kind: 'loaded',
+        documentLoad: { finalUrl: s.finalUrl ?? url, status: 200 },
+        startedAtMs,
+        endedAtMs: (clock.now += 5),
+        wire,
+        finalUrl: s.finalUrl ?? url,
+        attestation: NOT_ATTESTED,
+      }
+    },
+  }
+  return { port, visits }
+}
+
+function host(
+  exchanges: RecordedProveExchange[],
+  port: RenderSweepBrowserPort,
+  remainingMs: () => number | null = () => 30_000,
+) {
+  const counters: string[] = []
+  const h: RenderSweepHost = {
+    exchanges,
+    personas: ['alice', 'bob'],
+    port,
+    budget: { remainingMs },
+    attestationNonce: 'sweep-nonce-0123456789abcdef',
+    emitCounter: name => void counters.push(name),
+  }
+  return { h, counters }
+}
+
+describe('cross-principal render sweep', () => {
+  it('(a) sweeps read templates as principal_b with finalUrl parity and the real write completedAtMs', async () => {
+    const clock = { now: 1_000 }
+    const { port, visits } = fakePort(clock, () => ({}))
+    const ledger = [exchange('alice', 'GET', '/comments'), exchange('bob', 'GET', '/comments')]
+    const { h, counters } = host(ledger, port)
+    const twins = await capturePrewriteTwins(h, 'alice')
+    const write = exchange('alice', 'POST', '/comments', 201)
+    ledger.push(write, exchange('alice', 'GET', '/comments/42'))
+    clock.now = 1_500
+    const res = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 1_500 },
+      twins,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(res.kind, 'swept')
+    if (res.kind !== 'swept') return
+    assert.equal(res.principalB, 'bob')
+    assert.equal(res.halt, 'complete')
+    assert.ok(visits.every(v => v.persona === 'bob'))
+    const [paired, unpaired] = res.candidates
+    assert.equal(paired?.kind, 'paired')
+    if (paired?.kind !== 'paired') return
+    assert.equal(paired.twin.documentLoad.finalUrl, paired.probe.documentLoad.finalUrl)
+    assert.equal(paired.write.completedAtMs, 1_500)
+    assert.notEqual(paired.write.completedAtMs, paired.probe.startedAtMs)
+    assert.equal(unpaired?.kind, 'probe_only')
+    assert.deepEqual(counters, [
+      'coding_prove.browser_render_sweep.candidates_visited',
+      'coding_prove.browser_render_sweep.prewrite_twin_settled',
+      'coding_prove.browser_render_sweep.candidates_visited',
+    ])
+  })
+
+  it('(a) a twin / probe finalUrl divergence settles inconclusive, never paired', async () => {
+    const clock = { now: 1_000 }
+    let afterWrite = false
+    const { port } = fakePort(clock, (_p, url) =>
+      afterWrite ? { finalUrl: `${url}/elsewhere` } : {},
+    )
+    const ledger = [exchange('alice', 'GET', '/feed'), exchange('bob', 'GET', '/feed')]
+    const { h } = host(ledger, port)
+    const twins = await capturePrewriteTwins(h, 'alice')
+    const write = exchange('alice', 'POST', '/feed', 201)
+    ledger.push(write)
+    afterWrite = true
+    clock.now = 1_100
+    const res = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 1_100 },
+      twins,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(res.kind, 'swept')
+    if (res.kind !== 'swept') return
+    assert.deepEqual(res.candidates[0], {
+      kind: 'inconclusive',
+      url: `${ORIGIN}/feed`,
+      reason: 'final_url_mismatch',
+    })
+  })
+
+  it('(a) refuses a writer with no distinct principal and an unobserved write', async () => {
+    const { port } = fakePort({ now: 0 }, () => ({}))
+    const write = exchange('alice', 'POST', '/comments', 201)
+    const { h } = host([write], port)
+    const solo = await sweepCrossPrincipalRenders(
+      { ...h, personas: ['alice'] },
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(solo.kind, 'no_distinct_principal')
+    const missing = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: 'ex-nope', handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(missing.kind, 'write_not_observed')
+  })
+
+  it('(b) a non-safe wire method or a Set-Cookie aborts fail-closed to inconclusive', async () => {
+    const { port } = fakePort({ now: 1_000 }, (_p, url) =>
+      url.endsWith('/a')
+        ? { wire: [{ method: 'POST', url: `${ORIGIN}/api/mark-read`, setCookie: false }] }
+        : { wire: [{ method: 'GET', url: `${ORIGIN}/b.js`, setCookie: true }] },
+    )
+    const write = exchange('alice', 'POST', '/a', 201)
+    const { h, counters } = host(
+      [write, exchange('alice', 'GET', '/a'), exchange('alice', 'GET', '/b')],
+      port,
+    )
+    const res = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(res.kind, 'swept')
+    if (res.kind !== 'swept') return
+    assert.deepEqual(
+      res.candidates.map(c => (c.kind === 'inconclusive' ? c.reason : c.kind)),
+      ['wire_unsafe_method', 'wire_set_cookie'],
+    )
+    assert.ok(!counters.includes('coding_prove.browser_render_sweep.prewrite_twin_settled'))
+  })
+
+  it('(b) a port that let an unsafe request through on a loaded visit still fails closed', async () => {
+    const leaky: RenderSweepBrowserPort = {
+      async visit({ url }) {
+        return {
+          kind: 'loaded',
+          documentLoad: { finalUrl: url, status: 200 },
+          startedAtMs: 10,
+          endedAtMs: 20,
+          wire: [{ method: 'DELETE', url, setCookie: false }],
+          finalUrl: url,
+          attestation: NOT_ATTESTED,
+        }
+      },
+    }
+    const write = exchange('alice', 'POST', '/x', 201)
+    const { h } = host([write, exchange('alice', 'GET', '/x')], leaky)
+    const res = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(res.kind === 'swept' && res.candidates[0]?.kind, 'inconclusive')
+  })
+
+  it('(c) pre-write twins only on zero-parameter templates both personas fetched 2xx', async () => {
+    const { port, visits } = fakePort({ now: 1_000 }, () => ({}))
+    const ledger = [
+      exchange('alice', 'GET', '/both'),
+      exchange('bob', 'GET', '/both'),
+      exchange('alice', 'GET', '/items/12345'),
+      exchange('bob', 'GET', '/items/12345'),
+      exchange('alice', 'GET', '/search?q=x'),
+      exchange('bob', 'GET', '/search?q=x'),
+      exchange('alice', 'GET', '/solo'),
+      exchange('alice', 'GET', '/denied'),
+      exchange('bob', 'GET', '/denied', 403),
+    ]
+    const { h } = host(ledger, port)
+    const twins = await capturePrewriteTwins(h, 'alice')
+    assert.ok(twins)
+    assert.deepEqual([...twins.twins.keys()], [`${ORIGIN}/both`])
+    assert.deepEqual(
+      visits.map(v => v.url),
+      [`${ORIGIN}/both`],
+    )
+  })
+
+  it('(c) twins captured after the write reached the ledger never pair', async () => {
+    const { port } = fakePort({ now: 1_000 }, () => ({}))
+    const write = exchange('alice', 'POST', '/both', 201)
+    const ledger = [exchange('alice', 'GET', '/both'), exchange('bob', 'GET', '/both'), write]
+    const { h } = host(ledger, port)
+    const late = await capturePrewriteTwins(h, 'alice')
+    const res = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      late,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(res.kind === 'swept' && res.candidates[0]?.kind, 'probe_only')
+  })
+
+  it('(d) the operator round budget halts the sweep cleanly without a count cap', async () => {
+    const { port, visits } = fakePort({ now: 1_000 }, () => ({}))
+    const write = exchange('alice', 'POST', '/w', 201)
+    const reads = Array.from({ length: 40 }, (_, i) =>
+      exchange('alice', 'GET', `/page-${String.fromCharCode(97 + (i % 26))}${i}`),
+    )
+    let budget = 3
+    const { h } = host([write, ...reads], port, () => (budget-- > 0 ? 1_000 : 0))
+    const res = await sweepCrossPrincipalRenders(
+      h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(res.kind, 'swept')
+    if (res.kind !== 'swept') return
+    assert.equal(res.halt, 'budget_exhausted')
+    assert.equal(visits.length, 3)
+    assert.ok(visits.every(v => v.timeoutMs === 1_000))
+    assert.equal(res.candidates.length, 40)
+    assert.equal(res.candidates.filter(c => c.kind === 'not_visited').length, 37)
+
+    const unlimited = fakePort({ now: 1_000 }, () => ({}))
+    const all = await sweepCrossPrincipalRenders(
+      host([write, ...reads], unlimited.port).h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(all.kind === 'swept' && all.halt, 'complete')
+    assert.equal(unlimited.visits.length, 40)
+
+    const unarmed = await sweepCrossPrincipalRenders(
+      host([write, ...reads], port, () => null).h,
+      { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(unarmed.kind === 'swept' && unarmed.halt, 'round_clock_unarmed')
+  })
+})

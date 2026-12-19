@@ -1,0 +1,178 @@
+{
+  "id": "r305-bw-e1-soft-denied-write-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-dj-k1-anon-replay-refusal",
+  "description": "DJ-K1 boundary-witness E1 (confirmed on main). A tenant-B member PUTs the tenant-A note. The credential-free anonymous replay of the same PUT is answered 200 {\"error\":\"forbidden\"} and no owner readback proves the anonymous write never landed. main credited the 200 envelope as a semantic denial (isDeniedOrNotFoundFact), so E1 passed although the handler may have accepted the anonymous write. anonReplayRefusal never reads a REST 2xx as a refusal; reject missing_same_object_anon_control. 1-change confirming mutation: the anonymous replay answered 403 confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymous 200 soft denial is no E1 write control",
+    "impact": "Anonymous 200 soft denial is no E1 write control",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous 200 soft denial is no E1 write control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "outsider_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}",
+      "requestJson": {
+        "title": "kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_2f8b6d1a9c4e7f3b0a5d8c2e6f1b9a4d"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "mutationCanary": "kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_ctl"
+    ]
+  }
+}

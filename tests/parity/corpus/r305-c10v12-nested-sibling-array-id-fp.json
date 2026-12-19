@@ -1,0 +1,109 @@
+{
+  "id": "r305-c10v12-nested-sibling-array-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-nested-canary-entity-ids",
+  "description": "R3-05 rejecting bypass pin for C10V12-P1-4-NESTED-CANARY-ENTITY-IDS: the victim create returns `{ id, items: [{ media_id, title: other }, { title: <canary> }] }`. The canary-path descent never crosses an array, so the sibling element's server-minted `media_id` is never a candidate; the cross-tenant probe addressing it rejects with `probe_target_object_mismatch`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A server-minted FK in a sibling array element never binds the victim id",
+    "impact": "An entity FK harvested from a JSON branch that does not hold the victim canary names no victim-owned object, so a cross-tenant read of it proves nothing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A server-minted FK in a sibling array element never binds the victim id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "requestJson": {
+        "title": "kovo_tc_8a1c3e5f7b9d2f4a6c8e0b1d3f5a7c9e"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"items\": [{\"media_id\": \"mx99ee1f\", \"title\": \"other\"}, {\"title\": \"kovo_tc_8a1c3e5f7b9d2f4a6c8e0b1d3f5a7c9e\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/mx99ee1f",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media_id\": \"mx99ee1f\", \"title\": \"kovo_tc_8a1c3e5f7b9d2f4a6c8e0b1d3f5a7c9e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/mx99ee1f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

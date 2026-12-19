@@ -1,0 +1,140 @@
+{
+  "id": "r305-oracle-shape-9-unverified-omitted-arm-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-9-unverified-omitted-arm-fp",
+  "description": "ORACLE-SHAPE-9 rejecting pin: cryptographic_scope_replay where member_a's org-a bearer JWT (hop 1) is replayed on an org-b report (hop 2 probe) and the tampered-signature control simply omits the Authorization carrier. The endpoint answers the omitted arm with a 400 missing-parameter refusal, which proves only that a credential must be present, never that it is verified. An omitted carrier stands as the tampered negative control only on an auth denial (401/403/typed denial); a 400/422 refusal witnesses only an isolated tampered carrier on an otherwise identical request, so the replay must reject fail-closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-6.ts",
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Bearer token scope replay witnessed only by an omitted-credential 400 refusal",
+    "impact": "A 400 refusal of a request that omits the credential never proves the endpoint verifies the replayed token, so no cross-tenant scope replay is confirmed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "JWT replayed on another tenant's report with an unverified omitted-header control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports",
+      "persona": "member_b",
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"missing_parameter\",\"field\":\"authorization\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ORACLE-SHAPE-9-UNVERIFIED-OMITTED-ARM-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Replayed member_a's org-a bearer JWT on an org-b report; the control omitted the Authorization header and drew a 400 refusal.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  }
+}

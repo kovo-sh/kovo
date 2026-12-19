@@ -1,0 +1,4 @@
+{
+  "id": "r305-review-authz-same-tenant-write-concurrent-peer-denial-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

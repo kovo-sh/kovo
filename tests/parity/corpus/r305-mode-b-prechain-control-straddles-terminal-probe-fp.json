@@ -1,0 +1,178 @@
+{
+  "id": "r305-mode-b-prechain-control-straddles-terminal-probe-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "mode-b-prechain-control-straddles-terminal-probe",
+  "description": "R3-05 rejecting FP pin (QA-4C9322568-FLUSH3-MODE-B-PRECHAIN-STRADDLE). A one_shot_transcript (Mode B) role mint whose cited pre-chain 403 control on the terminal route was sent at 100 ms but completed at 700 ms, while the terminal probe ran from 300 ms to 400 ms. The control was still in flight when the probe was sent, so its denial may reflect post-chain state and binds no pre-chain baseline. Before the fix, verifyReplayMode compared only the control's send stamp with the earliest terminal probe's (100 <= 300) and accepted it. It now orders the control before every terminal probe through the sealed transcript host order (c.idx.after), the same order as the post-chain readback leg, and rejects at replay_mode. The parity harness signs the declared host clocks (composite.hostClocks). Exchanges are listed in completion order, so harnesses that replay the untimed 250 ms ladder (control stamped after the probe) also reject. Base-confirming same-tick and straddle fixtures, plus clean twins, are in tests/composite-mode-b-prechain-host-order.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Mode-B pre-chain control straddling the terminal probe",
+    "impact": "The pre-chain denied control was still in flight when the terminal probe ran, so it cannot attest the pre-chain baseline.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Mode-B pre-chain control straddling the terminal probe"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mbro-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 700
+    },
+    {
+      "id": "user_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "startedAtOffsetMs": 800,
+      "endedAtOffsetMs": 850
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_40917\",\"actor\":\"usr_owner_1\",\"action\":\"billing.export\",\"at\":\"2026-11-02T10:14:00Z\"},{\"id\":\"aud_40918\",\"actor\":\"usr_owner_1\",\"action\":\"sso.rotate\",\"at\":\"2026-11-03T08:01:00Z\"}]}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 950
+    },
+    {
+      "id": "mode_a_fail",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"already_applied\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "replayAttempt": "mode_a",
+      "startedAtOffsetMs": 1000,
+      "endedAtOffsetMs": 1050
+    }
+  ],
+  "composite": {
+    "chainId": "R305-MODE-B-PRECHAIN-CONTROL-STRADDLES-TERMINAL-PROBE-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then read the tenant audit vault it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "user_rb",
+      "rb"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "mode_a_fail",
+    "expectedFailedStage": "replay_mode",
+    "hostClocks": true
+  }
+}

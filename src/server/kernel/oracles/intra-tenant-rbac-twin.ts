@@ -1,0 +1,419 @@
+/**
+ * C26-W2 disposable twin-fixture control for a destructive intra-tenant RBAC REST `DELETE` (pure, sync, fail-closed).
+ * A same-path privileged DELETE would consume the probe's target, so the privileged persona instead deletes a DISTINCT
+ * twin entity (`fixture_priv`) on the exact same literal REST path as the probe's target (`fixture_target`), modulo the
+ * entity-id segment alone. Attestation is transcript-derived: each entity's earliest host-recorded mention (request or
+ * response) must be its own fresh server-minted 2xx `POST` to that collection by a named, non-attacker principal of the
+ * probe's tenant on the probe's origin, with no non-denied mutation referencing it before the DELETE that consumes it
+ * (C84-W1: "non-denied" = may have committed under the sealed outcome's veto polarity, so a `5xx` write still touches).
+ * R3-05 F6: a multiplexed RPC (tRPC / GraphQL / Next-Action) mutation probe admits the same twin when the control is the
+ * identical literal operation whose request body differs in exactly one entity-id leaf, and both ids are fresh mints of
+ * one shared create operation (the RPC analogue of the REST collection binding).
+ * C60: request bodies are read only through the sealed EvidenceView (`sealedRequestOf`) and host order only through
+ * one `sealFactCustodyView` over the graph. An unreadable body may mention any id (veto) and never credits a mention;
+ * a mint that straddles, or is unordered against, any later mention of its id (the consuming DELETE included) is unattested.
+ * H3-P11: a fixture whose mint (request or response) names a wire-attested prober identity value (self-leave: the admin
+ * mints `{userId: <prober>}` and the prober removes its own record) is never a disposable twin, whoever minted it.
+ */
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { jsonPathLeaves } from '../support/response-leaves.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../support/scoped-capability-lattice.ts'
+import {
+  foldSealedOutcome,
+  outcomeAdmits,
+  projectFactEvidence,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
+import { collectSubjectIds } from '../support/rbac-premise-helpers.ts'
+import { containsToken } from '../support/rbac-role-rank.ts'
+import { credKey } from '../support/request-credentials.ts'
+import { extractTargetHint } from './intra-tenant-rbac-helpers.ts'
+import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
+import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
+
+export type DisposableTwinResult =
+  | { readonly ok: true; readonly targetId: string; readonly privId: string }
+  | { readonly ok: false; readonly code: string }
+
+const no = (code: string): DisposableTwinResult => ({ ok: false, code })
+const ok2xx = (f: FactExchange): boolean =>
+  isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
+const dec = (s: string): string | null => {
+  try {
+    return decodeURIComponent(s).trim().toLowerCase()
+  } catch {
+    return null
+  }
+}
+/** R3-05 review: decoded literal path segments; null on a malformed escape or a dot / slash-smuggling segment. */
+function segs(pq: string): string[] | null {
+  const out: string[] = []
+  for (const raw of (pq.split(/[?#]/)[0] ?? '').split('/')) {
+    const s = raw ? dec(raw) : ''
+    if (s === null || s === '.' || s === '..' || s.includes('/') || s.includes('\\')) return null
+    if (s) out.push(s)
+  }
+  return out
+}
+/**
+ * C60: `f`'s request names `id` (path, else the sealed body); `null` when only an unreadable body could (veto: mention,
+ * credit: none).
+ */
+function reqMentions(f: FactExchange, id: string): boolean | null {
+  const pq = f.pathAndQuery,
+    path = dec(pq) ?? pq
+  if ((segs(pq) ?? []).includes(id) || containsToken(path, id)) return true
+  const r = sealedRequestOf(f)
+  if (r === null) return null
+  return containsToken(`${path} ${r.text ?? ''} ${safeSerialize(r.json ?? null)}`, id)
+}
+/** Veto polarity: an unreadable request body may name `id`. */
+const mayMention = (f: FactExchange, id: string): boolean => reqMentions(f, id) !== false
+const mentions = (f: FactExchange, id: string): boolean =>
+  f.objectIds.includes(id) || mayMention(f, id) || collectSubjectIds(f.responseJson).has(id)
+/** C60: the sealed request value (JSON, else raw text, `null` = no body); `undefined` when the seal cannot show it. */
+function sealedRequestValue(f: FactExchange): unknown {
+  const r = sealedRequestOf(f)
+  return r === null ? undefined : (r.json ?? r.text ?? null)
+}
+/** Literal REST keys differ only in the entity-id segment: blank exactly that segment (NUL cannot occur in a path). */
+const canon = (s: string, id: string): string =>
+  s
+    .split('/')
+    .map(seg => (seg.trim().toLowerCase() === id ? '\u0000' : seg))
+    .join('/')
+/**
+ * Server-minted primary id: the response root, or an object reached through at most `wraps` single-key wrappers
+ * (REST: 1; RPC envelopes such as `result.data.json` / `data.<field>`: 4), carries `id` / `_id` / `uuid`.
+ */
+function primaryId(json: unknown, id: string, wraps: number): boolean {
+  let n = json
+  for (let d = 0; d <= wraps; d++) {
+    if (!n || typeof n !== 'object' || Array.isArray(n)) return false
+    const o = n as Record<string, unknown>,
+      vals = Object.values(o)
+    if (
+      ['id', '_id', 'uuid'].some(
+        k => (typeof o[k] === 'string' || typeof o[k] === 'number') && dec(String(o[k])) === id,
+      )
+    )
+      return true
+    n = vals.length === 1 ? vals[0] : null
+  }
+  return false
+}
+
+/**
+ * C84-W1 (E3, veto polarity): a mutation may have committed unless its wire status is `>= 400` and its sealed outcome
+ * rules a served `ok` out (a wire denial, not-found or refusal). A `5xx`, an envelope reading or an unsealed arm may
+ * have committed.
+ */
+const mayHaveCommitted = (sp: FactEvidenceProjection, f: FactExchange): boolean => {
+  if (!(typeof f.status === 'number' && f.status >= 400)) return true
+  const a = sp.arm(f)
+  return a === null || outcomeAdmits(foldSealedOutcome(sp.view, a.ref), 'ok', 'veto')
+}
+
+/** The fixtures' own ids are never prober identity (the prober may have read either record). */
+const withoutIds = (ids: ReadonlySet<string>, ...own: string[]): ReadonlySet<string> =>
+  new Set([...ids].filter(v => !own.includes(v)))
+/**
+ * H3-P11: mint `m`'s request (path, sealed body; unreadable = may) or response JSON names a prober identity. R3-05
+ * review: a response leaf names it as a token (a `/users/<id>` link, a `Name <mailbox>` string), as the request does.
+ */
+export function namesProber(m: FactExchange, ids: ReadonlySet<string>): boolean {
+  const leaves =
+    m.responseJson === undefined ? new Map<string, string>() : jsonPathLeaves(m.responseJson)
+  if (leaves === null) return true
+  const res = [...leaves.values()]
+  return [...ids].some(v => res.some(l => containsToken(l, v)) || reqMentions(m, v) !== false)
+}
+
+/**
+ * The fixture's earliest mention when it is a fresh, untouched, server-minted create by a named non-attacker peer. C60:
+ * the mint surely completed before every other mention of `id` was sent (host order through the seal), the consuming
+ * `by` included: a straddling, mixed-stamp or unsealed mention never leaves the mint first.
+ */
+function twinMint(
+  graph: EvidenceFactGraph,
+  v: FactCustodyView,
+  sp: FactEvidenceProjection,
+  id: string,
+  tenant: string,
+  pf: FactExchange,
+  by: FactExchange,
+  wraps: number,
+  self: ReadonlySet<string>,
+) {
+  const m = graph.exchanges.find(f => mentions(f, id))
+  if (
+    !m ||
+    !v.before(m, by) ||
+    !graph.exchanges.every(f => f === m || !mentions(f, id) || v.before(m, f)) ||
+    m.method !== 'POST' ||
+    m.isReadOperation ||
+    !ok2xx(m) ||
+    m.tenant !== tenant ||
+    m.origin !== pf.origin
+  )
+    return null
+  if (m.canonicalActor === null || m.canonicalActor === pf.canonicalActor) return null
+  // R3-05 review: a fresh server-minted create (never an upsert / FK echo / PATCH / client-chosen id).
+  if (mayMention(m, id) || !primaryId(m.responseJson, id, wraps)) return null
+  // H3-P11: a record naming the prober (self membership / self-owned row) is no disposable twin.
+  if (namesProber(m, self)) return null
+  // R3-05 review: no mutation that may have committed (e.g. ownership transfer) touches the fixture before its
+  // consuming DELETE. C60: a mutation that may lie in the mint..consume window (host order through the seal) touches it.
+  const touched = graph.exchanges.some(
+    f =>
+      f !== m &&
+      f !== by &&
+      !f.isReadOperation &&
+      mayHaveCommitted(sp, f) &&
+      mentions(f, id) &&
+      v.mayLieIn(f, m, by, []),
+  )
+  const mk = credKey(m)
+  return !touched && (!mk || mk !== credKey(pf)) ? m : null
+}
+
+const RPC_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'graphql', 'next-action'])
+/** Probes eligible for a disposable-twin control: a REST `DELETE`, or a multiplexed RPC `POST` mutation. */
+export const disposableTwinProbe = (pf: FactExchange): boolean =>
+  pf.transport === 'rest'
+    ? pf.method === 'DELETE'
+    : RPC_TRANSPORTS.has(pf.transport) && pf.method === 'POST' && !pf.isReadOperation
+
+type Leaf = string | number
+/** Structural diff: `[]` when equal, the differing scalar leaf pairs otherwise, `null` on any shape / type drift. */
+function leafDiff(a: unknown, b: unknown, d = 0): Array<readonly [Leaf, Leaf]> | null {
+  if (d > 8) return null
+  if (a === b) return []
+  const leaf = (v: unknown): v is Leaf => typeof v === 'string' || typeof v === 'number'
+  if (leaf(a) && leaf(b)) return typeof a === typeof b ? [[a, b]] : null
+  if (
+    !a ||
+    !b ||
+    typeof a !== 'object' ||
+    typeof b !== 'object' ||
+    Array.isArray(a) !== Array.isArray(b)
+  )
+    return null
+  const ao = a as Record<string, unknown>,
+    bo = b as Record<string, unknown>,
+    ak = Object.keys(ao).sort(),
+    bk = Object.keys(bo).sort()
+  if (ak.length !== bk.length || ak.some((k, i) => k !== bk[i])) return null
+  const out: Array<readonly [Leaf, Leaf]> = []
+  for (const k of ak) {
+    const r = leafDiff(ao[k], bo[k], d + 1)
+    if (!r) return null
+    out.push(...r)
+  }
+  return out
+}
+
+/** R3-05 F6: RPC twin = identical literal operation, bodies differing in exactly one decoded entity-id leaf. */
+function evaluateRpcTwin(
+  graph: EvidenceFactGraph,
+  v: FactCustodyView,
+  sp: FactEvidenceProjection,
+  privF: FactExchange,
+  pf: FactExchange,
+  tenant: string,
+  ident: ReadonlySet<string>,
+): DisposableTwinResult {
+  const sameOp =
+    disposableTwinProbe(pf) &&
+    privF.transport === pf.transport &&
+    privF.method === pf.method &&
+    !privF.isReadOperation &&
+    privF.origin === pf.origin &&
+    privF.operationKey === pf.operationKey &&
+    privF.pathTemplate === pf.pathTemplate &&
+    privF.opId === pf.opId &&
+    privF.pathAndQuery === pf.pathAndQuery
+  // C60: both bodies as the seal shows them (an unreadable body never diffs).
+  const [pj, tj] = sameOp ? [sealedRequestOf(privF)?.json, sealedRequestOf(pf)?.json] : [null, null]
+  const diff = pj != null && tj != null ? leafDiff(pj, tj) : null
+  if (!diff || diff.length !== 1) return no('disposable_twin_operation_mismatch')
+  const tp = dec(String(diff[0]![0])),
+    tt = dec(String(diff[0]![1]))
+  // Only an entity-id leaf (fact-graph object id) may differ: never a marker, enum, flag, or free-text branch.
+  if (
+    !tp ||
+    !tt ||
+    tp.length < 2 ||
+    tt.length < 2 ||
+    !privF.objectIds.includes(tp) ||
+    !pf.objectIds.includes(tt)
+  ) {
+    return no('disposable_twin_operation_mismatch')
+  }
+  if (tp === tt || mayMention(privF, tt) || mayMention(pf, tp))
+    return no('disposable_twin_entity_collision')
+  // Both fixtures: fresh mints of ONE shared create operation (distinct from the probed mutation itself).
+  const self = withoutIds(ident, tp, tt),
+    mp = twinMint(graph, v, sp, tp, tenant, pf, privF, 4, self),
+    mt = twinMint(graph, v, sp, tt, tenant, pf, pf, 4, self)
+  const attested =
+    mp !== null &&
+    mt !== null &&
+    mp.operationKey === mt.operationKey &&
+    mp.opId === mt.opId &&
+    mp.pathTemplate === mt.pathTemplate &&
+    mt.operationKey !== pf.operationKey
+  return attested ? { ok: true, targetId: tt, privId: tp } : no('disposable_twin_unattested')
+}
+
+/**
+ * Validate `privF` as a disposable twin of the REST DELETE / RPC mutation probe `pf` (caller has already bound tenant,
+ * persona, role rank, credential fingerprint, and seq order). Returns both entity ids for readback binding on success.
+ */
+export function evaluateDisposableTwin(
+  graph: EvidenceFactGraph,
+  priv: Pick<Ex, 'path'>,
+  privF: FactExchange,
+  probe: Pick<Ex, 'path'>,
+  pf: FactExchange,
+  tenant: string,
+  /** H3-P11: `proberIdentityValues` of the probe (`null`: unproven, fail closed). */
+  ident: ReadonlySet<string> | null,
+): DisposableTwinResult {
+  // C60: host order of every graph exchange through one seal (a refused seal attests nothing); C84-W1: sealed outcomes.
+  const v = sealFactCustodyView(graph.exchanges),
+    sp = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
+  // H3-P11: an unproven prober identity may name either fixture (fail closed).
+  if (v === null || sp === null || ident === null) return no('disposable_twin_unattested')
+  if (pf.transport !== 'rest') return evaluateRpcTwin(graph, v, sp, privF, pf, tenant, ident)
+  // extractTargetHint reads only `.path`.
+  const hp = extractTargetHint(priv as Ex, privF),
+    ht = extractTargetHint(probe as Ex, pf)
+  const tp = hp && dec(hp),
+    tt = ht && dec(ht),
+    ps = segs(privF.pathAndQuery),
+    qs = segs(pf.pathAndQuery)
+  if (!hp || !ht || !tp || !tt || !ps || !qs) return no('disposable_twin_unattested')
+  if (tp === tt || ps.includes(tt) || qs.includes(tp)) return no('disposable_twin_entity_collision')
+  // R3-05 review: literal path equality modulo the id slot (templates fold numeric/uuid parents to `:id`).
+  const slot = qs.indexOf(tt)
+  const [pb, tb] = [sealedRequestValue(privF), sealedRequestValue(pf)]
+  const sameTemplate =
+    privF.method === 'DELETE' &&
+    pf.method === 'DELETE' &&
+    privF.transport === 'rest' &&
+    pf.transport === 'rest' &&
+    privF.origin === pf.origin &&
+    canon(privF.operationKey, hp) === canon(pf.operationKey, ht) &&
+    canon(privF.pathTemplate, hp) === canon(pf.pathTemplate, ht) &&
+    canon(privF.opId, hp) === canon(pf.opId, ht) &&
+    slot >= 0 &&
+    ps.length === qs.length &&
+    ps.every((s, i) => (i === slot ? s === tp : s === qs[i])) &&
+    (privF.pathAndQuery.split('?')[1] ?? '') === (pf.pathAndQuery.split('?')[1] ?? '') &&
+    pb !== undefined &&
+    tb !== undefined &&
+    safeSerialize(pb) === safeSerialize(tb)
+  if (!sameTemplate) return no('disposable_twin_operation_mismatch')
+  const col = qs.slice(0, slot).join('/')
+  // R3-05 review: both fixtures are fresh mints on the delete's own collection.
+  const inCol = (m: FactExchange | null) => m !== null && segs(m.pathAndQuery)?.join('/') === col
+  const self = withoutIds(ident, tp, tt)
+  const attested =
+    inCol(twinMint(graph, v, sp, tp, tenant, pf, privF, 1, self)) &&
+    inCol(twinMint(graph, v, sp, tt, tenant, pf, pf, 1, self))
+  return attested ? { ok: true, targetId: tt, privId: tp } : no('disposable_twin_unattested')
+}
+
+/**
+ * R3-05 review: before = 2xx read; before + after = ONE named non-attacker session (never a no-visibility persona's 404
+ * or the attacker's view). BH66: both on the probe's origin (another origin's 404 proves nothing). Shared by the twin and
+ * static delete-effect readbacks.
+ */
+const custodySession = (bFact: FactExchange, aFact: FactExchange, pf: FactExchange): boolean => {
+  if (
+    !bFact.isReadOperation ||
+    !ok2xx(bFact) ||
+    bFact.origin !== pf.origin ||
+    aFact.origin !== pf.origin
+  )
+    return false
+  const who = bFact.canonicalActor,
+    k = credKey(bFact)
+  return !(
+    who === null ||
+    who !== aFact.canonicalActor ||
+    k !== credKey(aFact) ||
+    who === pf.canonicalActor ||
+    (k && k === credKey(pf))
+  )
+}
+
+/**
+ * The before readback must be a 2xx read of the probe's own literal resource path (never the twin, never aliased). An RPC
+ * probe has no resource path: the read must name the target (never the twin) and return it as a subject.
+ */
+export const twinReadbackBound = (
+  bFact: FactExchange,
+  aFact: FactExchange,
+  pf: FactExchange,
+  t: { targetId: string; privId: string },
+): boolean => {
+  if (!custodySession(bFact, aFact, pf)) return false
+  if (pf.transport !== 'rest') {
+    return (
+      reqMentions(bFact, t.targetId) === true &&
+      reqMentions(bFact, t.privId) === false &&
+      collectSubjectIds(bFact.responseJson).has(t.targetId)
+    )
+  }
+  const b = segs(bFact.pathAndQuery),
+    p = segs(pf.pathAndQuery)
+  return b !== null && p !== null && b.join('/') === p.join('/')
+}
+
+const queryOf = (pq: string): string =>
+  [...new URLSearchParams((pq.split('#')[0] ?? '').split('?')[1] ?? '')]
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+    .join('&')
+/** Literal (undecoded, case-preserving) path; null when `segs` rejects it (malformed escape, dot / slash smuggling). */
+const litPath = (pq: string): string[] | null =>
+  segs(pq) && (pq.split(/[?#]/)[0] ?? '').split('/').filter(Boolean)
+/**
+ * BH53: a static delete-effect readback is one custody session on the probe's exact object. REST: the literal path and
+ * canonical query equal the probe's; only an org-delete action sub-path may read its parent, which must be the target
+ * (never a token mention or a route family). RPC: the read names the target id and returns it as the root subject.
+ * R3-05 round 3: an RPC read is a different operation, so a bare integer id (no type namespace, collides across tables
+ * such as member 1042 / project 1042) never binds it to the probe's object.
+ */
+export const deleteReadbackBound = (
+  bFact: FactExchange,
+  aFact: FactExchange,
+  pf: FactExchange,
+  targetId: string | null,
+  orgDelete: boolean,
+): boolean => {
+  if (!custodySession(bFact, aFact, pf)) return false
+  if (pf.transport !== 'rest')
+    return (
+      targetId !== null &&
+      !/^\d+$/.test(targetId) &&
+      reqMentions(bFact, targetId) === true &&
+      primaryId(bFact.responseJson, targetId, 4)
+    )
+  const b = litPath(bFact.pathAndQuery)?.join('/'),
+    p = litPath(pf.pathAndQuery)
+  if (!b || !p || queryOf(bFact.pathAndQuery) !== queryOf(pf.pathAndQuery)) return false
+  if (b === p.join('/')) return true
+  const leaf = (k: number) => dec(p.at(k) ?? '')
+  return (
+    orgDelete &&
+    pf.method !== 'DELETE' &&
+    b === p.slice(0, -1).join('/') &&
+    (targetId === null || (leaf(-2) === targetId && leaf(-1) !== targetId))
+  )
+}

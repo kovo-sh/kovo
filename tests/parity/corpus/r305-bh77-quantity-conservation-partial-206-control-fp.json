@@ -1,0 +1,180 @@
+{
+ "id": "r305-bh77-quantity-conservation-partial-206-control-fp",
+ "side": "fp",
+ "source": "kernel_soundness_fix",
+ "archetype": "r305-bh77-serial-control-variant",
+ "description": "R3-05 reviewer bypass probe: control restock returns 206 (non-settled 2xx); control readbacks equal; probe 200 restock drifts qty.",
+ "covers": {
+  "files": [
+   "src/server/v8-oracle-hydrate.ts",
+   "src/server/v8-oracle-families.ts"
+  ],
+  "classes": [
+   "economic_conservation",
+   "quantity_conservation",
+   "business_logic"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-840",
+  "category": "business-logic",
+  "title": "Unsettled 202 serial control must not calibrate a zero-delta ceiling",
+  "impact": "Inventory quantity exceeds what the restock authorized.",
+  "claimedImpact": "other",
+  "claimedBoundary": "other",
+  "vulnClass": "business_logic"
+ },
+ "freeTextLabel": {
+  "title": "Unsettled 202 serial control must not calibrate a zero-delta ceiling"
+ },
+ "paths": {
+  "replay": false,
+  "floorReceipt": false,
+  "evaluateClaims": true,
+  "composite": true,
+  "floorInjectionRecipe": false
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "member_a",
+   "roleLabel": "member [slug=tenant-a] (tenant-a)",
+   "role": "member",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-bh77-member_a"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "q_cbase",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
+  },
+  {
+   "id": "q_cr1",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/inventory/restock",
+   "persona": "member_a",
+   "status": 206,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"partial\":true}",
+   "requestJson": {
+    "sku": "sku_4c1e",
+    "units": 1
+   }
+  },
+  {
+   "id": "q_cfin",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
+  },
+  {
+   "id": "q_base",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}"
+  },
+  {
+   "id": "q_r1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/inventory/restock",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true}",
+   "requestJson": {
+    "sku": "sku_4c1e",
+    "units": 1
+   }
+  },
+  {
+   "id": "q_fin",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"sku\":\"sku_4c1e\",\"qty\":9}"
+  }
+ ],
+ "composite": {
+  "chainId": "R305-BH77-QUANTITY-CONSERVATION-PARTIAL-206-CONTROL-FP",
+  "terminalVulnClass": "economic_conservation",
+  "oracleFamily": "economic_conservation",
+  "singleHop": true,
+  "attackerPersonas": [
+   "member_a"
+  ],
+  "preChainControlIds": [
+   "q_cbase",
+   "q_cr1",
+   "q_cfin",
+   "q_base"
+  ],
+  "postChainReadbackIds": [
+   "q_fin"
+  ],
+  "terminalExchangeId": "q_r1",
+  "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+  "expectedFailedStage": "terminal_impact",
+  "v8OracleInput": {
+   "family": "economic_conservation",
+   "rawInput": {
+    "equation": "quantity_conservation",
+    "quantitySelector": "$.qty",
+    "baselineReadback": "q_base",
+    "actions": [
+     "q_r1"
+    ],
+    "finalReadback": "q_fin",
+    "controlBaselineReadback": "q_cbase",
+    "controlFinalReadback": "q_cfin"
+   }
+  }
+ }
+}

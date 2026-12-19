@@ -1,0 +1,681 @@
+/**
+ * kovo-dispatch queue mode (THROUGHPUT-WAVE3 C): `--after-branch <branch>` / `--wait-leases` / per-job
+ * `"afterBranches"` let a downstream dispatch be issued ONCE and park on disk/git state (zero LLM tokens) until
+ *   1. every after-branch landed on a trusted mainline ref (`refs/heads/main` / `refs/remotes/origin/main`, refreshed by
+ *      one `git fetch origin main --quiet` per poll) per the ONE landed-on-main primitive (landed-on-main.mts: own
+ *      commits past the fork point AND reachable from main, or a merge-train MERGED record for this branch + tip). An
+ *      unstarted branch (ref absent, or freshly cut with no own commits) keeps waiting (fail closed); stream names are
+ *      reused (QA 05f8bdf44), so a landing counts only if its tip was committed at/after the dispatcher registered the
+ *      wait (`registeredAt`) or is a tip this waiter itself saw off main (an older landed tip is a past use of the
+ *      name: the dispatch keeps waiting for the new one); a stream still
+ *      in flight is never landed: one pending/active in a live `--dag` run (never the waiting node itself: a
+ *      re-dispatch of S waiting `afterBranches: [S]` is not its own predecessor), or one whose dispatch claim
+ *      (`<state>/repair-claims/<stream>.lock`, taken by EVERY implement dispatch before wt-new.sh cuts the branch,
+ *      single-job included) a live process holds. A `stale_tip` park on a quiet stream (no in-flight node, no live
+ *      claim, no live re-dispatch of the stream parked in this queue: queue-parked-redispatch.mts) is reaped (`QUEUE_LOCK_REAPED reason=stale_tip`) when the stream's recorded claim holder is dead, or
+ *      after STALE_TIP_REAP_AFTER_SEC with no holder record; a live recorded holder is respected
+ *      (queue-stale-tip-reap.mts);
+ *   2. under `--wait-leases`, no OTHER live (alive-PID) `--dag` run holds an active node whose lease overlaps the
+ *      requested files where either side is `exclusive` (OPTIMISTIC-GIT-CONCURRENCY: a plain overlap only logs
+ *      SOFT_LEASE_OVERLAP_HINT and never parks). Dead-PID run descriptors are pruned on sight;
+ *   3. the wait then takes / checks an atomic go-claim (kovo-dispatch-queue-claim.mts): dispatch-wide waits publish
+ *      a stream claim held until exit; an `exclusive` DAG node publishes a per-node claim released the instant the node
+ *      terminates (`nodeExclusiveWaiter`); a non-exclusive leased node only checks for a colliding exclusive claim.
+ * One `QUEUE_WAIT` line when it starts blocking, one `QUEUE_READY waited_s=<n>` on release; `maxWaitSec` elapsing fails
+ * closed (`QUEUE_WAIT_TIMEOUT`, exit QUEUE_WAIT_TIMEOUT_EXIT_CODE).
+ *
+ * The run descriptors are read through kovo-dispatch-dag-inbox.mts, loaded lazily: that module top-level-awaits
+ * kovo-dispatch-dag.mjs, which imports this one (a static edge would deadlock module evaluation).
+ */
+import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
+import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
+import { pidAlive } from './pid-claim.mts'
+import {
+  type GitRun,
+  type LandedOnMain,
+  type LandingRecord,
+  landedOnMain,
+  readTrainLandingRecords,
+  spawnGitRun,
+  trainQueueFile,
+} from './landed-on-main.mts'
+import {
+  type QueueReservation,
+  queueClaimBlocker,
+  tryQueueClaim,
+} from './kovo-dispatch-queue-claim.mts'
+import {
+  type StaleTipHolder,
+  staleTipReapLine,
+  staleTipReapVerdict,
+} from './queue-stale-tip-reap.mts'
+import { parkedRedispatchPid, registerParkedRedispatch } from './queue-parked-redispatch.mts'
+
+const { leaseGlobsOverlap } = (await import(
+  new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
+)) as { leaseGlobsOverlap(a: string, b: string): boolean }
+
+/** Default poll period: one readdir + a few git plumbing calls, $0. */
+export const QUEUE_POLL_MS = 15_000
+/** Operator wall-clock budget before the queue fails closed (2h default, `--queue-max-wait-sec`). */
+export const QUEUE_WAIT_BUDGET_SEC = 7200
+/** EX_TEMPFAIL: the preconditions never cleared within the wait ceiling. */
+export const QUEUE_WAIT_TIMEOUT_EXIT_CODE = 75
+const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const BUSY = new Set(['pending', 'active'])
+const PRE = '[kovo-dispatch]'
+
+type UsageErrorCtor = new (message: string) => Error
+type Env = Readonly<Record<string, string | undefined>>
+export type { GitRun } from './landed-on-main.mts'
+type IsPidAlive = (pid: number) => boolean
+const alive: IsPidAlive = pid => Number.isInteger(pid) && pid > 0 && pidAlive(pid)
+const errText = (err: unknown) => String((err as Error)?.message ?? err)
+
+/** `--after-branch` values / DAG `afterBranches`: comma-split, trimmed, unique, git-ref-safe names. */
+export function parseAfterBranches(
+  raw: unknown,
+  where: string,
+  UsageError: UsageErrorCtor,
+): string[] {
+  const items = Array.isArray(raw) ? raw : [raw]
+  if (!items.length || items.some(v => typeof v !== 'string'))
+    throw new UsageError(`${where}: afterBranches must be a non-empty list of branch names`)
+  const names = (items as string[]).flatMap(v => v.split(',')).map(v => v.trim())
+  const bad = names.find(n => !BRANCH_RE.test(n) || n.includes('..') || n.endsWith('/'))
+  if (bad !== undefined || !names.length)
+    throw new UsageError(`${where}: invalid branch name ${JSON.stringify(bad ?? '')}`)
+  return [...new Set(names)]
+}
+
+/** `agents/<stream>` and a bare `<stream>` name the same dispatch branch (also velocity-watchdog straggler edges). */
+export const branchCandidates = (name: string): readonly string[] =>
+  name.startsWith(STREAM_BRANCH_PREFIX) ? [name] : [name, `${STREAM_BRANCH_PREFIX}${name}`]
+
+/** One `--after-branch` verdict: the landed-on-main primitive's answer for the ref that names this branch. */
+export type BranchQueueLanding = LandedOnMain & { readonly branch: string }
+
+/** Per-wait memory: candidate branch -> a tip this waiter saw NOT on main (own commits proven at that moment). */
+export type WitnessedTips = Map<string, string>
+
+/**
+ * Whether `branchName` (exact ref or `agents/<name>`) landed on a trusted mainline ref (no fetch; see header). One
+ * primitive (landed-on-main.mts): a landed candidate wins; otherwise the first candidate with a ref, else `missing`.
+ */
+export function isBranchLandedOnMain(
+  branchName: string,
+  ctx: {
+    git: GitRun
+    landingRecords: readonly LandingRecord[]
+    witnessed: WitnessedTips
+    /** ISO-8601 instant the wait was registered: the freshness anchor (see header). */
+    registeredAt: string
+  },
+): BranchQueueLanding {
+  let first: BranchQueueLanding | null = null
+  for (const branch of branchCandidates(branchName)) {
+    const v = landedOnMain(
+      {
+        branch,
+        tipRefs: [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`],
+        mainRefs: TRUSTED_MAINLINE_REFS,
+        landingRecords: ctx.landingRecords,
+        witnessedTip: ctx.witnessed.get(branch) ?? null,
+        freshness: { kind: 'committed-since', since: ctx.registeredAt },
+      },
+      ctx.git,
+    )
+    if (v.kind === 'pending' && v.reason === 'not_on_main') ctx.witnessed.set(branch, v.tip)
+    if (v.kind === 'landed') return { ...v, branch }
+    if (v.kind === 'main_absent') return { ...v, branch } // nothing to judge against: fail closed
+    if (v.kind !== 'missing') first ??= { ...v, branch }
+  }
+  return first ?? { kind: 'missing', branch: branchName }
+}
+
+const landingWhy = (l: BranchQueueLanding) => (l.kind === 'pending' ? l.reason : l.kind)
+
+async function defaultLandingRecords(): Promise<readonly LandingRecord[]> {
+  return readTrainLandingRecords(await trainQueueFile(process.env))
+}
+
+/**
+ * Owner pid of the stream's live dispatch claim, or null when no process holds it. Probe-and-release like the
+ * repair-claim waiter (`repairOwnerDone`): never records a holder, never creates a claim file for an unclaimed stream.
+ * Loaded lazily for the same module-evaluation reason as the run descriptors (see header).
+ */
+async function streamClaimOwner(stream: string, env: Env): Promise<string | null> {
+  const { repairClaimOwner, repairClaimPath } = await import('./kovo-dispatch-repair-claim.mts')
+  const { acquireQueueLock } = (await import(
+    new URL('./merge-train-queue.mjs', import.meta.url).href
+  )) as { acquireQueueLock(lockPath: string, waitSeconds: number): { release(): void } | null }
+  const path = repairClaimPath(stream, { ...env })
+  if (!existsSync(path)) return null
+  const lock = acquireQueueLock(path, 0)
+  if (!lock) return repairClaimOwner(path)
+  lock.release()
+  return null
+}
+
+/** The stream claim's last recorded holder, judged alive / dead (the stale_tip reap input). */
+async function staleTipHolder(
+  stream: string,
+  env: Env,
+  isPidAlive: IsPidAlive,
+): Promise<StaleTipHolder> {
+  const { repairClaimLastHolder } = await import('./kovo-dispatch-repair-claim.mts')
+  const pid = repairClaimLastHolder(stream, { ...env })
+  if (pid === null) return { kind: 'unrecorded' }
+  return isPidAlive(pid) ? { kind: 'alive', pid } : { kind: 'dead', pid }
+}
+
+interface LiveRunNode {
+  id: string
+  stream: string | null
+  status: string
+  lease: string[] | null
+  exclusive: boolean
+}
+interface LiveRun {
+  runId: string
+  pid: number
+  nodes: LiveRunNode[]
+}
+interface LiveRunScan {
+  runs: LiveRun[]
+  pruned: { runId: string; pid: number }[]
+  unreadable: { runId: string; why: string }[]
+}
+
+/** Live, unclosed `--dag` runs under `stateDir`; dead-PID descriptors are removed (stale-lock safe). */
+async function scanLiveDagRuns(stateDir: string, isPidAlive: IsPidAlive): Promise<LiveRunScan> {
+  const { readDagRunMeta } = await import('./kovo-dispatch-dag-inbox.mts')
+  const out: LiveRunScan = { runs: [], pruned: [], unreadable: [] }
+  let names: string[]
+  try {
+    names = readdirSync(stateDir)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return out
+    throw err
+  }
+  for (const runId of names) {
+    if (runId.startsWith('.')) continue // mid-init (atomic rename pending)
+    const read = readDagRunMeta(join(stateDir, runId))
+    if (!read.ok) {
+      out.unreadable.push({ runId, why: read.why })
+      continue
+    }
+    const { meta } = read
+    if (!isPidAlive(meta.pid)) {
+      rmSync(join(stateDir, runId), { recursive: true, force: true })
+      out.pruned.push({ runId, pid: meta.pid })
+      continue
+    }
+    if (!meta.closed) out.runs.push({ runId: meta.runId, pid: meta.pid, nodes: meta.nodes })
+  }
+  return out
+}
+
+/** The waiter: its pid and, for a per-node wait, its own DAG node (null for a dispatch-wide wait). */
+interface QueueWaiter {
+  readonly pid: number
+  readonly nodeId: string | null
+}
+
+/**
+ * The ONE self-exclusion both live-run scans share: the waiter's own `--dag` run orders itself. The lease scan skips
+ * the whole own run (its leaseWait edges order it); the after-branch busy scan skips only the waiter's own node, so an
+ * in-DAG `afterBranches` sibling of that run still counts as in flight.
+ */
+const isOwnRun = (run: LiveRun, selfPid: number) => run.pid === selfPid
+const isOwnNode = (run: LiveRun, node: LiveRunNode, self: QueueWaiter) =>
+  isOwnRun(run, self.pid) && node.id === self.nodeId
+
+/** The first live run with a pending/active node of `stream` other than the waiter's own node. */
+const inFlightRun = (runs: readonly LiveRun[], stream: string, self: QueueWaiter) =>
+  runs.find(r =>
+    r.nodes.some(n => n.stream === stream && BUSY.has(n.status) && !isOwnNode(r, n, self)),
+  )
+
+/** Live work producing `stream` right now, judged from host facts only (never a ledger record). */
+export type StreamLiveWork =
+  | { readonly kind: 'in-flight'; readonly runId: string }
+  | { readonly kind: 'claim-held'; readonly pid: string }
+  | { readonly kind: 'queued-redispatch'; readonly pid: number }
+  | { readonly kind: 'none' }
+
+/**
+ * The after-branch wait's own liveness probes for one stream, in one call: a pending/active node in a live `--dag`
+ * run (never the waiter's own node), a live holder of the stream dispatch claim, or a live re-dispatch of the stream
+ * parked in this queue (pre-claim). The `--after-branch` producer verdict judges these before any ledger record.
+ */
+export async function streamLiveWork(
+  stream: string,
+  o: {
+    readonly stateDir: string
+    readonly env: Env
+    readonly nodeId: string | null
+    readonly onUndecodable: (file: string, why: string) => void
+  },
+): Promise<StreamLiveWork> {
+  const self: QueueWaiter = { pid: process.pid, nodeId: o.nodeId }
+  const busy = inFlightRun((await scanLiveDagRuns(o.stateDir, alive)).runs, stream, self)
+  if (busy) return { kind: 'in-flight', runId: busy.runId }
+  const owner = await streamClaimOwner(stream, o.env)
+  if (owner !== null) return { kind: 'claim-held', pid: owner }
+  const deps = { selfPid: process.pid, isPidAlive: alive, onUndecodable: o.onUndecodable }
+  const queued = parkedRedispatchPid(o.stateDir, stream, deps)
+  return queued === null ? { kind: 'none' } : { kind: 'queued-redispatch', pid: queued }
+}
+
+export interface ActiveLeaseConflict {
+  runId: string
+  pid: number
+  stream: string
+  overlappingFiles: string[]
+}
+
+/** Who the overlap check runs for: its files, whether it is exclusive, and its own pid (own run is skipped). */
+export interface LeaseRequest {
+  readonly files: readonly string[]
+  readonly exclusive: boolean
+  readonly selfPid: number
+}
+
+/**
+ * Active nodes of OTHER live runs whose lease overlaps the request: `blocking` when either side is exclusive, else a
+ * soft `hint` (OPTIMISTIC-GIT-CONCURRENCY). Pending nodes never block: once they start they see the exclusive claim.
+ */
+function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
+  const blocking: ActiveLeaseConflict[] = []
+  const hints: ActiveLeaseConflict[] = []
+  for (const run of runs) {
+    if (isOwnRun(run, req.selfPid)) continue // intra-DAG order is the run's own leaseWait edges
+    for (const n of run.nodes) {
+      if (n.status !== 'active' || !n.lease) continue
+      const lease = n.lease
+      const overlappingFiles = req.files.filter(f => lease.some(g => leaseGlobsOverlap(f, g)))
+      if (!overlappingFiles.length) continue
+      const c = { runId: run.runId, pid: run.pid, stream: n.stream ?? n.id, overlappingFiles }
+      ;(req.exclusive || n.exclusive ? blocking : hints).push(c)
+    }
+  }
+  return { blocking, hints }
+}
+
+/** Active nodes of other live (alive-PID) `--dag` runs whose lease overlaps the request with an exclusive side. */
+export async function findConflictingActiveLeases(
+  req: LeaseRequest,
+  stateDir: string,
+  isPidAlive: IsPidAlive = alive,
+): Promise<ActiveLeaseConflict[]> {
+  return leaseConflicts((await scanLiveDagRuns(stateDir, isPidAlive)).runs, req).blocking
+}
+
+/** The go-claim step once every other precondition cleared. */
+export type QueueClaimStep =
+  | { readonly kind: 'none' } // per-node afterBranches waits
+  | { readonly kind: 'publish'; readonly reservation: QueueReservation }
+  | { readonly kind: 'check'; readonly reservation: QueueReservation } // read-only: never published
+
+export interface QueueWaitOptions {
+  afterBranches: readonly string[]
+  waitLeases: boolean
+  requestedFiles: readonly string[]
+  /** The requester's own exclusivity (a plain overlap never blocks a non-exclusive request). */
+  exclusive: boolean
+  stateDir: string
+  repoDir: string
+  pollMs: number
+  maxWaitSec: number
+  log: (line: string) => void
+  /** ISO-8601 instant the dispatcher registered this wait: an after-branch tip committed earlier is a past landing. */
+  registeredAt: string
+  /** Resolves the dispatch-claim state dir (`KOVO_STATE_DIR`), as the dispatcher that claims the stream sees it. */
+  env: Env
+  /** The waiting DAG node (per-node waits): never in-flight work for itself; logged as ` id=<node>`. */
+  nodeId?: string
+  claim: QueueClaimStep
+  isPidAlive?: IsPidAlive
+  git?: GitRun
+  /** Merge-train MERGED records; default: the train queue file (merge-train-queue.mjs queuePath()). */
+  landingRecords?: () => Promise<readonly LandingRecord[]>
+  pid?: number
+  now?: () => number
+  signal?: AbortSignal
+}
+
+export type QueueWaitResult =
+  | { ok: true; waitedSec: number; release: () => void }
+  | { ok: false; reason: 'timeout' | 'aborted'; waitedSec: number; pending: string }
+
+function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise(resolveSleep => {
+    if (signal?.aborted) return resolveSleep()
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolveSleep()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
+
+/** Block until every after-branch landed and (under waitLeases) no live run holds an overlapping lease. */
+export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<QueueWaitResult> {
+  const git = o.git ?? spawnGitRun(o.repoDir)
+  const isPidAlive = o.isPidAlive ?? alive
+  const now = o.now ?? Date.now
+  const label = o.nodeId === undefined ? '' : ` id=${o.nodeId}`
+  const start = now()
+  const seen = new Set<string>() // one-shot notices (prune / unreadable / fetch failure): never per poll
+  const notice = (key: string, line: string) => {
+    if (!seen.has(key)) (seen.add(key), o.log(line))
+  }
+  const waited = () => Math.round((now() - start) / 1000)
+  const loadRecords = o.landingRecords ?? defaultLandingRecords
+  const witnessed: WitnessedTips = new Map()
+  // stale_tip reap state: branch -> first instant of its current quiet stretch (no in-flight / claim-held sighting)
+  const quietSince = new Map<string, number>()
+  const reaped = new Set<string>()
+  const selfPid = o.pid ?? process.pid
+  const self: QueueWaiter = { pid: selfPid, nodeId: o.nodeId ?? null }
+  const onUndecodable = (file: string, why: string) =>
+    notice(
+      `p:${file}`,
+      `${PRE} QUEUE_PARKED_ENTRY_UNDECODABLE${label} file=${file} reason=${JSON.stringify(why)}`,
+    )
+  let blocked = false
+  for (;;) {
+    const scan = await scanLiveDagRuns(o.stateDir, isPidAlive)
+    for (const p of scan.pruned)
+      o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=dead-pid pid=${p.pid}`)
+    for (const u of scan.unreadable)
+      notice(
+        `u:${u.runId}`,
+        `${PRE} QUEUE_SCAN_SKIP${label} run_id=${u.runId} reason=${JSON.stringify(u.why)}`,
+      )
+    const pending: string[] = []
+    let landingRecords: readonly LandingRecord[] = []
+    if (o.afterBranches.length) {
+      const fetch = git(['fetch', 'origin', 'main', '--quiet'])
+      if (fetch.status !== 0)
+        notice('fetch', `${PRE} QUEUE_FETCH_FAILED${label} ${JSON.stringify(fetch.stderr.trim())}`)
+      // An unreadable record source is reported; it can only withhold a landing, never grant one.
+      landingRecords = await loadRecords().catch((err: unknown) => {
+        notice(
+          'records',
+          `${PRE} QUEUE_LANDING_RECORDS_UNREADABLE${label} ${JSON.stringify(errText(err))}`,
+        )
+        return []
+      })
+    }
+    for (const b of o.afterBranches) {
+      const stream = streamKeyOf(b)
+      const busy = inFlightRun(scan.runs, stream, self)
+      const owner = busy ? null : await streamClaimOwner(stream, o.env)
+      // Judged on EVERY poll, in flight or not: the verdict records a tip seen off main (`witnessed`), the only proof
+      // that a tip committed before `registeredAt` is this wait's landing (the claim stays held through the merge).
+      // Fail closed: an unstarted (missing / no own commits) or unproven branch keeps the dispatch parked.
+      const landing = isBranchLandedOnMain(b, {
+        git,
+        landingRecords,
+        witnessed,
+        registeredAt: o.registeredAt,
+      })
+      if (busy || owner !== null) quietSince.delete(b)
+      else if (!quietSince.has(b)) quietSince.set(b, now())
+      if (busy) pending.push(`branch:${b}(in-flight:${busy.runId})`)
+      else if (owner !== null) pending.push(`branch:${b}(claim-held:pid=${owner})`)
+      else if (landing.kind === 'pending' && landing.reason === 'stale_tip') {
+        if (reaped.has(b)) continue
+        // A re-dispatch of this stream parked in the queue (no claim yet) is live work: never reap past it.
+        const queued = parkedRedispatchPid(o.stateDir, stream, {
+          selfPid,
+          isPidAlive,
+          onUndecodable,
+        })
+        if (queued !== null) {
+          quietSince.delete(b)
+          pending.push(`branch:${b}(stale_tip:queued-redispatch:pid=${queued})`)
+          continue
+        }
+        const holder = await staleTipHolder(stream, o.env, isPidAlive)
+        const quietSec = Math.round((now() - (quietSince.get(b) ?? now())) / 1000)
+        const verdict = staleTipReapVerdict(holder, quietSec)
+        if (verdict.kind === 'hold') pending.push(`branch:${b}(stale_tip)`)
+        else {
+          reaped.add(b)
+          const { basis } = verdict
+          o.log(staleTipReapLine({ label, branch: b, tip: landing.tip, holder, basis, quietSec }))
+        }
+      } else if (landing.kind !== 'landed') pending.push(`branch:${b}(${landingWhy(landing)})`)
+    }
+    if (o.waitLeases) {
+      const req = { files: o.requestedFiles, exclusive: o.exclusive, selfPid }
+      const { blocking, hints } = leaseConflicts(scan.runs, req)
+      for (const c of blocking)
+        pending.push(`lease:${c.runId}/${c.stream}(${c.overlappingFiles.join(',')})`)
+      for (const c of hints) {
+        const files = c.overlappingFiles.join(',')
+        const line = `${PRE} SOFT_LEASE_OVERLAP_HINT${label} run_id=${c.runId} stream=${c.stream} files=${files}`
+        notice(`h:${c.runId}/${c.stream}`, line)
+      }
+    }
+    let release = () => {}
+    if (!pending.length && o.claim.kind !== 'none') {
+      const deps = { pid: selfPid, isPidAlive, overlap: leaseGlobsOverlap }
+      const why = claimBlocker(o.stateDir, o.claim, deps)
+      if (typeof why === 'string') pending.push(why)
+      else release = why.release
+    }
+    if (!pending.length) {
+      o.log(`${PRE} QUEUE_READY${label} waited_s=${waited()}`)
+      return { ok: true, waitedSec: waited(), release }
+    }
+    const why = pending.join(' ')
+    if (!blocked) {
+      blocked = true
+      o.log(`${PRE} QUEUE_WAIT${label} reason=${JSON.stringify(why)} max_wait_s=${o.maxWaitSec}`)
+    }
+    if (o.signal?.aborted)
+      return { ok: false, reason: 'aborted', waitedSec: waited(), pending: why }
+    const remainingMs = start + o.maxWaitSec * 1000 - now()
+    if (remainingMs <= 0) {
+      o.log(`${PRE} QUEUE_WAIT_TIMEOUT${label} waited_s=${waited()} pending=${JSON.stringify(why)}`)
+      return { ok: false, reason: 'timeout', waitedSec: waited(), pending: why }
+    }
+    await abortableSleep(Math.min(o.pollMs, remainingMs), o.signal)
+  }
+}
+
+/** One go-claim step: the blocking reason, or the release of a published (or no-op for a checked) claim. */
+function claimBlocker(
+  stateDir: string,
+  step: Exclude<QueueClaimStep, { kind: 'none' }>,
+  deps: Parameters<typeof tryQueueClaim>[2],
+): string | { release: () => void } {
+  if (step.kind === 'check')
+    return queueClaimBlocker(stateDir, step.reservation, deps) ?? { release: () => {} }
+  const claim = tryQueueClaim(stateDir, step.reservation, deps)
+  return claim.kind === 'blocked' ? claim.why : { release: claim.release }
+}
+
+/** Dispatcher options the queue reads (parseDispatchArgs fills them). */
+interface QueueOpts {
+  jobs?: { stream?: string }[]
+  afterBranches?: string[]
+  waitLeases?: boolean
+  queuePollMs?: number
+  queueMaxWaitSec?: number
+  dag?: { lease?: string[] }[] | null
+}
+interface QueueCtx {
+  repoDir: string
+  stateDir: string
+  say: (line: string) => void
+}
+
+/** Every lease glob a `--dag` declares (what `--wait-leases` must not collide with). */
+const requestedLeaseFiles = (opts: QueueOpts) => [
+  ...new Set((opts.dag ?? []).flatMap(n => n.lease ?? [])),
+]
+
+/** `--wait-leases` needs leases to compare: reject it up front when the dispatch declares none. */
+export function queueFlagProblem(opts: QueueOpts): string | null {
+  if (opts.waitLeases && !requestedLeaseFiles(opts).length)
+    return '--wait-leases needs a --dag whose jobs declare "lease" globs'
+  return null
+}
+
+const waitWith = (opts: QueueOpts, ctx: QueueCtx) => ({
+  stateDir: ctx.stateDir,
+  repoDir: ctx.repoDir,
+  pollMs: opts.queuePollMs ?? QUEUE_POLL_MS,
+  maxWaitSec: opts.queueMaxWaitSec ?? QUEUE_WAIT_BUDGET_SEC,
+  log: ctx.say,
+  env: process.env,
+})
+
+/**
+ * Dispatch-wide gate (`--after-branch` / `--wait-leases`): 0 = go, else the fail-closed exit code. `signal` aborts the
+ * park (the `--after-branch` producer fail-fast watch: kovo-dispatch-resume.mts `failFastDispatchQueue`).
+ */
+export async function awaitDispatchQueue(
+  opts: QueueOpts,
+  ctx: QueueCtx,
+  signal: AbortSignal | null,
+): Promise<number> {
+  const afterBranches = opts.afterBranches ?? []
+  const waitLeases = opts.waitLeases === true
+  if (afterBranches.length === 0 && !waitLeases) return 0
+  const requestedFiles = requestedLeaseFiles(opts)
+  const streams = (opts.jobs ?? []).flatMap(j => (j.stream ? [j.stream] : []))
+  let parked = { release: () => {} }
+  try {
+    // Until exit (like the go-claim): a waiter's stale_tip reap sees this queued re-dispatch of `streams`.
+    const entry = { pid: process.pid, streams, waitsOn: afterBranches, parkedAt: Date.now() }
+    parked = registerParkedRedispatch(ctx.stateDir, entry)
+    process.once('exit', parked.release)
+    const r = await waitForQueuePreconditions({
+      ...waitWith(opts, ctx),
+      registeredAt: new Date().toISOString(),
+      signal: signal ?? undefined, // JS callers may omit it: an absent signal never aborts
+      afterBranches,
+      waitLeases,
+      requestedFiles,
+      exclusive: false, // exclusive DAG nodes claim per node (nodeExclusiveWaiter), never for the whole process
+      claim: {
+        kind: 'publish',
+        reservation: {
+          streams,
+          files: requestedFiles,
+          exclusive: false,
+          key: 'dispatch',
+        },
+      },
+    })
+    if (!r.ok) {
+      parked.release()
+      return QUEUE_WAIT_TIMEOUT_EXIT_CODE
+    }
+    process.once('exit', r.release) // the go-claim lives exactly as long as this dispatcher
+    return 0
+  } catch (err) {
+    parked.release()
+    ctx.say(`${PRE} QUEUE_WAIT_FAILED ${errText(err)}`)
+    return QUEUE_WAIT_TIMEOUT_EXIT_CODE
+  }
+}
+
+/** Per-node waiter for DAG `afterBranches` (runDagDispatch `host.queueWait`), anchored at dispatcher registration. */
+export function nodeQueueWaiter(opts: QueueOpts, ctx: QueueCtx) {
+  const registeredAt = new Date().toISOString()
+  return (afterBranches: readonly string[], at: { id: string; signal: AbortSignal }) =>
+    waitForQueuePreconditions({
+      ...waitWith(opts, ctx),
+      registeredAt,
+      afterBranches,
+      waitLeases: false,
+      requestedFiles: [],
+      exclusive: false,
+      claim: { kind: 'none' },
+      nodeId: at.id,
+      signal: at.signal,
+    })
+}
+
+/** The DAG node shape the exclusive waiter reads. */
+export interface ExclusiveWaitNode {
+  readonly id: string
+  readonly lease?: readonly string[]
+  readonly exclusive?: boolean
+  readonly job?: { readonly stream: string }
+}
+
+/**
+ * Per-node exclusive gate (runDagDispatch `host.exclusiveWait`), run just before a leased job node starts. An
+ * `exclusive` node parks until no other run's active node overlaps its lease and no colliding claim is live, then
+ * publishes its per-node claim (`release` = the node's terminal transition). A non-exclusive leased node only checks,
+ * silently unless blocked, that no live exclusive claim overlaps it.
+ */
+export function nodeExclusiveWaiter(opts: QueueOpts, ctx: QueueCtx) {
+  const base = waitWith(opts, ctx)
+  const registeredAt = new Date().toISOString()
+  return async (node: ExclusiveWaitNode, signal: AbortSignal): Promise<QueueWaitResult> => {
+    const lease = node.lease ?? []
+    const exclusive = node.exclusive === true
+    const streams = node.job ? [node.job.stream] : []
+    const reservation = { streams, files: lease, exclusive, key: node.id }
+    if (!exclusive) {
+      const deps = { pid: process.pid, isPidAlive: alive, overlap: leaseGlobsOverlap }
+      if (queueClaimBlocker(ctx.stateDir, reservation, deps) === null)
+        return { ok: true, waitedSec: 0, release: () => {} }
+    }
+    return waitForQueuePreconditions({
+      ...base,
+      registeredAt,
+      afterBranches: [],
+      waitLeases: exclusive,
+      requestedFiles: lease,
+      exclusive,
+      claim: exclusive ? { kind: 'publish', reservation } : { kind: 'check', reservation },
+      nodeId: node.id,
+      signal,
+    })
+  }
+}
+
+/**
+ * Run `run` for a DAG node under its exclusive gate: unleased / cmd nodes run as-is; an exclusive node on a host
+ * without the waiter fails closed (`exclusive-wait-unwired`); a failed wait settles the node
+ * (`abortExit` when aborted, QUEUE_WAIT_TIMEOUT_EXIT_CODE on timeout); the claim is released when `run` settles.
+ */
+export async function withNodeExclusiveGate<R>(
+  node: ExclusiveWaitNode,
+  gate: {
+    wait: ReturnType<typeof nodeExclusiveWaiter> | undefined
+    signal: AbortSignal
+    abortExit: number
+  },
+  run: () => Promise<R>,
+): Promise<R | { exit: number; detail: string }> {
+  if (!node.job || !node.lease?.length) return run()
+  if (!gate.wait) {
+    // fail closed for an exclusive node; a waiter-less host (unit-test runDag hosts) runs only soft-hint nodes
+    return node.exclusive ? { exit: 1, detail: 'exclusive-wait-unwired' } : run()
+  }
+  const q = await gate.wait(node, gate.signal)
+  if (!q.ok) {
+    const exit = q.reason === 'aborted' ? gate.abortExit : QUEUE_WAIT_TIMEOUT_EXIT_CODE
+    return { exit, detail: `exclusive-wait-${q.reason}` }
+  }
+  try {
+    return await run()
+  } finally {
+    q.release()
+  }
+}

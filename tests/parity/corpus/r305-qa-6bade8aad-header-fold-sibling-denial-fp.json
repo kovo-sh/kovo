@@ -1,0 +1,240 @@
+{
+  "id": "r305-qa-6bade8aad-header-fold-sibling-denial-fp",
+  "side": "fp",
+  "archetype": "qa-6bade8aad-rbac-sibling-denial-header-fold",
+  "description": "QA 6bade8aad rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). The member's sibling denial of GET /api/projects/p_owner_99 repeats the Accept header name in another case: a first copy Accept: text/html, then accept: application/json, while the owner sibling sent accept: application/json. validateDynamicSiblingDenial folded request header names last-wins, so before the fix the two siblings looked ONF-identical and the PUT probe confirmed. A first-wins server denied a different request, so it never shows a role gate on that read: sibling_witness_target_mismatch. Clean twin (the first, shadowed copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "QA 6bade8aad intra_tenant_rbac_bfla candidate rejected (case-folded duplicate header on the sibling denial)",
+    "impact": "Non-vulnerable as proven: the sibling denial answered another request plane.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "QA 6bade8aad intra_tenant_rbac_bfla candidate rejected (case-folded duplicate header on the sibling denial)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=qa6b-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=qa6b-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"seed\"}"
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "Accept": "text/html",
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "owner-set"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_rb_qa6bade8aadhdrfold0001"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"kovo_rb_qa6bade8aadhdrfold0001\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "owner-set"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_sib.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), observed: .steps.after.json.title, expected: \"owner-set\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A sibling denial whose header repeats under another case never shows the role gate.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/projects/p_owner_99/settings"
+  },
+  "headerFoldPin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "transcript_integrity_failed",
+    "cleanTwin": {
+      "exchange": "member_sib",
+      "dropHeader": "Accept"
+    },
+    "rbac": {
+      "premise": {
+        "kind": "dynamic_sibling_denial",
+        "hostVerified": true,
+        "operationKey": "PUT /api/projects/p_owner_99/settings",
+        "requiredRole": "owner",
+        "scope": "same_owner_entity",
+        "ownerSibId": "owner_sib",
+        "memberSibId": "member_sib",
+        "memberAliveId": "member_alive",
+        "sibEffectRank": 0,
+        "probeEffectRank": 1,
+        "entityId": "p_owner_99",
+        "actorSubject": "u_member3",
+        "actorCustody": [
+          "member@example.test"
+        ]
+      },
+      "privilegedControl": "priv",
+      "before": "before",
+      "after": "after",
+      "anon": [
+        "anon"
+      ],
+      "targetTenant": "org-a",
+      "readbackMarker": "kovo_rb_qa6bade8aadhdrfold0001",
+      "readbackField": "title"
+    }
+  }
+}

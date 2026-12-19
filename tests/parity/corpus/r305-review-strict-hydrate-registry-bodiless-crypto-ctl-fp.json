@@ -1,0 +1,136 @@
+{
+  "id": "r305-review-strict-hydrate-registry-bodiless-crypto-ctl-fp",
+  "side": "fp",
+  "archetype": "r305-review-strict-hydrate-registry-bodiless-crypto-ctl",
+  "description": "R3-05 independent review rejecting pin (STRICT-SCOPE-KERNEL-HYDRATE-REGISTRY): two-hop cryptographic_scope_replay where both the org-a source issuance (hop 1) and the unauthenticated 400 negative control (hop 2) record no response body, exercising exactOptionalPropertyTypes absent-key spreads in hydrate-2 toOracleRecord, hydrate-3 hostAuthzDim (omitting body and preferredTenant), hydrate-5 hydrateV8OracleInput, hydrate-6 multi-hop transition inference (omitting fromHopEntityId), and terminal-oracle-registry runSpecPreOracleStages (non_public_required via def()). Omitting body and optional fields must not widen carrier or publicness checks: an omitted-credential 400 refusal still fails closed at v8_oracle_cryptographic_scope_replay.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/hydrate-6.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Bearer token scope replay witnessed only by an omitted-credential 400 refusal",
+    "impact": "A 400 refusal of a request that omits the credential never proves the endpoint verifies the replayed token, so no cross-tenant scope replay is confirmed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "JWT replayed on another tenant's report with an unverified omitted-header control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-strict-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-strict-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports",
+      "persona": "member_b",
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1",
+      "persona": "member_a",
+      "status": 204,
+      "responseHeaders": {}
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7",
+      "persona": null,
+      "status": 400,
+      "responseHeaders": {}
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-STRICT-HYDRATE-REGISTRY-BODILESS-CRYPTO-CTL-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Cross-tenant bearer scope replay with body-less source issuance and body-less omitted-credential 400 control.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

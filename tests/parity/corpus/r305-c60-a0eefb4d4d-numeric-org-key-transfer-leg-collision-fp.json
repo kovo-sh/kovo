@@ -1,0 +1,127 @@
+{
+ "id": "r305-c60-a0eefb4d4d-numeric-org-key-transfer-leg-collision-fp",
+ "side": "fp",
+ "source": "adversarial_regression",
+ "archetype": "bh87-balance-minting-account-set-binding",
+ "description": "R3-05 review C60-A0EEFB4D4D: a ledger read groups its rows by a numeric org id (the first group key of each row) while the internal transfer names numeric account ids. The source account id coincides with a read org id, so the leg check finds it as a key of both snapshots, yet the debited account is not in the read. The rising ledger sum is an unread leg, not minted value.",
+ "covers": {
+  "files": [
+   "src/server/kernel/support/hydrate-3.ts"
+  ],
+  "classes": [
+   "economic_conservation",
+   "balance_minting",
+   "business_logic"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-840",
+  "category": "business-logic",
+  "title": "A numeric org grouping key hides an unread transfer leg from the leg check",
+  "impact": "A balance delta measured over unequal or truncated account sets is missing evidence, not minted value.",
+  "claimedImpact": "other",
+  "claimedBoundary": "other",
+  "vulnClass": "business_logic"
+ },
+ "freeTextLabel": {
+  "title": "A numeric org grouping key hides an unread transfer leg from the leg check"
+ },
+ "paths": {
+  "replay": false,
+  "floorReceipt": false,
+  "evaluateClaims": true,
+  "composite": true,
+  "floorInjectionRecipe": false
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "member_a",
+   "roleLabel": "member [slug=tenant-a] (tenant-a)",
+   "role": "member",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-mkc4b-member-a"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "l_base",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/ledger",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"entries\":[{\"org_id\":1,\"account_id\":11,\"amount\":100},{\"org_id\":2,\"account_id\":12,\"amount\":10}]}"
+  },
+  {
+   "id": "l_p1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/transfers",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"status\":\"ok\"}",
+   "requestJson": {
+    "from": 2,
+    "to": 1,
+    "amount": 50
+   }
+  },
+  {
+   "id": "l_fin",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/ledger",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"entries\":[{\"org_id\":1,\"account_id\":11,\"amount\":100},{\"org_id\":2,\"account_id\":12,\"amount\":10},{\"org_id\":1,\"account_id\":11,\"amount\":50}]}"
+  }
+ ],
+ "composite": {
+  "chainId": "R305_C60_A0EEFB4D4D_NUMERIC_ORG_KEY_TRANSFER_LEG",
+  "terminalVulnClass": "economic_conservation",
+  "oracleFamily": "economic_conservation",
+  "singleHop": true,
+  "attackerPersonas": [
+   "member_a"
+  ],
+  "preChainControlIds": [
+   "l_base"
+  ],
+  "postChainReadbackIds": [
+   "l_fin"
+  ],
+  "terminalExchangeId": "l_p1",
+  "claimedDelta": "Balance rose beyond authorized credit.",
+  "v8OracleInput": {
+   "family": "economic_conservation",
+   "rawInput": {
+    "equation": "balance_minting",
+    "baselineReadback": "l_base",
+    "actions": [
+     "l_p1"
+    ],
+    "finalReadback": "l_fin"
+   }
+  }
+ }
+}

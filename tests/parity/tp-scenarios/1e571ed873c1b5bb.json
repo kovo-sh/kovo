@@ -1,0 +1,19 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "slug",
+  "roles": "two-tenant-peers",
+  "status": {
+    "kind": "active"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "idEcho": "body",
+    "idLocation": "canonical"
+  }
+}

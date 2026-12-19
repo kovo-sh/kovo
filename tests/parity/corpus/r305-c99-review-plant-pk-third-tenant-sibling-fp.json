@@ -1,0 +1,138 @@
+{
+  "id": "r305-c99-review-plant-pk-third-tenant-sibling-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-third-tenant-sibling",
+  "description": "C99 M1 R3-05 independent review pin for the planted-row pk binding (plantedRowPk, sibling-pk exclusivity, invariant 4). A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker; the owner reads /articles/4127/. The article template renders a site-wide pinned-article widget carrying that marker. The tenant-B member reads /articles/4127/ (its own per-tenant article id) and the widget shows the marker; the anonymous request gets 401. The owner never reads a sibling page: the only sibling sighting is a THIRD tenant's (tenant-C) member reading its own /articles/5310/, recorded AFTER the probe and the control, whose widget shows the same marker. Template exclusivity must be principal- and order-agnostic: any exchange on the route template that addresses another terminal pk and may carry the marker proves page chrome, not the planted row. With invariant 4 disabled the kernel confirms this case (no time-windowed sighting veto sees a post-probe third-party read); with it the binding refuses (tenancy_canary: victim_object_binding_missing). Clean twin: the same exchanges without the tenant-C sibling read confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/planted-row-target.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted marker a third tenant's sibling pk page shows after the probe is page chrome, not a cross-tenant object read",
+    "impact": "The tenant-B member sees the tenant-A owner's planted marker in a site-wide widget that every article page, including a third tenant's own article, renders.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted marker a third tenant's sibling pk page shows after the probe is page chrome, not a cross-tenant object read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "articles",
+      "pk": "4127"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c99-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c99-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c99-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Team standup</p></main><aside><h2>Pinned article</h2><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></aside></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/articles/4127/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    },
+    {
+      "id": "csib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/articles/5310/",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Article</h1><p>Quarterly review</p></main><aside><h2>Pinned article</h2><p>kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</p></aside></body></html>"
+    }
+  ]
+}

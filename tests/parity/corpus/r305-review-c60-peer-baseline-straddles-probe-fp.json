@@ -1,0 +1,125 @@
+{
+  "id": "r305-review-c60-peer-baseline-straddles-probe-fp",
+  "side": "fp",
+  "source": "kernel_review_bypass",
+  "archetype": "v10-tenancy-canary-c60-peer-baseline-straddles-probe",
+  "description": "R3-05 independent review of C60-1FILE-PEER-UNAUTH. Two equal-tier members of tenant A. The victim creates task 57304 with a fresh canary in project 6621. The peer lists project 6621 tasks (the probe's own concrete parent, a whole JSON row array omitting 57304). Host stamps show the list was sent after the victim create completed (create done 2, list sent 3), but it was still in flight when the probe was sent (probe sent 4, list done 6). The probe completes after the list (done 7), so completion seq alone placed the list strictly between the anchor and the probe, and the old isBetweenSeq window accepted it. A baseline whose response lands after the probe was sent is not a baseline taken before the probe, so it cannot show the object was absent from the peer's view before the probe. The sealed EvidenceView places the baseline overlapping the probe, not inside the window, so this rejects with missing_attacker_baseline_control. Clean twin: the same list completed before the probe was sent confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline still in flight when the probe was sent is no peer-isolation baseline",
+    "impact": "A peer baseline still in flight when the probe was sent is no peer-isolation baseline",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline still in flight when the probe was sent is no peer-isolation baseline"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60pr-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60pr-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/6621/tasks",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":57304,\"project_id\":6621,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_7c1e94b02d6a3f85e0b9d4a6c2f1e837\"}",
+      "requestJson": {
+        "title": "rotate keys",
+        "notes": "kovo_tc_7c1e94b02d6a3f85e0b9d4a6c2f1e837"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/6621/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":57291,\"project_id\":6621,\"tenant_id\":\"tenant-a\",\"title\":\"own task\",\"notes\":\"member b task\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/6621/tasks/57304",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":57304,\"project_id\":6621,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_7c1e94b02d6a3f85e0b9d4a6c2f1e837\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/6621/tasks/57304",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: false, observed: \"peer baseline still in flight when the probe was sent\", expected: \"setup.done < peer_list.sent and peer_list.done < prb.sent\" }"
+  }
+}

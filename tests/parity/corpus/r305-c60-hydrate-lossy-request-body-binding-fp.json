@@ -1,0 +1,151 @@
+{
+  "id": "r305-c60-hydrate-lossy-request-body-binding-fp",
+  "side": "fp",
+  "archetype": "c60-hydrate-parser-differential-lossy-request-body-binding",
+  "description": "R3-05 review of C60-1FILE-V8-ORACLE-HYDRATE: a header-normalization differential binds only when control and probe send the same request body. Both arms post a JSON body that carries a 64-bit snowflake id beyond the safe-integer range, so the host kept only a lossy pre-parsed record and no exact wire text. The control names another tenant's document and is refused; the header-varied probe names the caller's own document and succeeds. The C60 draft read both unreadable bodies as the empty string, so the byte-equality body binding held and the read confirmed. A recorded body with no exact text never binds, so the differential is the addressed object, not the header.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "header_normalization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via lossy request-body binding",
+    "impact": "The probe read the caller's own document; the refused control addressed a different object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Header normalization bypass on document read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b\",\"tenant\":\"org-b\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/read",
+      "persona": "member_a",
+      "requestJson": {
+        "docId": "doc_victim_9",
+        "clientRequestId": 1234567890123456789
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/read",
+      "persona": "member_a",
+      "requestJson": {
+        "docId": "doc_own_1",
+        "clientRequestId": 1234567890123456789
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-original-url": "/api/docs/read"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_own_1\",\"title\":\"my notes\",\"body\":\"several words of my own text\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-HYDRATE-LOSSY-REQUEST-BODY-BINDING-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "A header-normalized probe read a document the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "header_normalization",
+        "differentialFeature": "gateway_vs_origin_parse",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  },
+  "source": "kernel_soundness_fix"
+}

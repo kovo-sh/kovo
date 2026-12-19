@@ -1,0 +1,115 @@
+{
+  "id": "r305-c60-52a1df341a-csrf-textplain-json-nested-middlewaretoken-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-52a1df341a-csrf-textplain-json-nested-middlewaretoken-fp",
+  "description": "R3-05 review near-miss for C60-52A1DF341A-CSRF-TOKEN-FIELD-SPLIT-BRAIN: a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin text/plain POST (a simple, preflight-free content type) whose body is JSON carrying a framework anti-forgery field `csrfmiddlewaretoken` nested one object deep. Pre-fix the kernel field-name regex missed `csrfmiddlewaretoken`, so the nested-leaf body scan read the request as token-less and cross-site sendable; the widened veto must reject it through the JSON-path leaf walk, not only the flat urlencoded form path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate carrying a nested JSON `csrfmiddlewaretoken` over text/plain fails closed",
+    "impact": "Non-vulnerable: the recorded write carries a framework anti-forgery body token that a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Nested text/plain JSON `csrfmiddlewaretoken` anti-forgery field is vetoed by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "anti-CSRF body token",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin text/plain POST changed profile email using pure cookie auth while carrying a nested JSON `csrfmiddlewaretoken` anti-forgery field.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_ftok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ftok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_ftok",
+      "probeExchangeId": "prb_ftok",
+      "afterExchangeId": "post_ftok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-ftok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_ftok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "text/plain"
+      },
+      "requestJson": "{\"profile\":{\"email\":\"changed@evil.example\",\"csrfmiddlewaretoken\":\"parity-mwtok-framework\"}}",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_ftok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ftok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

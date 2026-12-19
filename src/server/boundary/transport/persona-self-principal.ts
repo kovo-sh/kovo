@@ -1,0 +1,384 @@
+/**
+ * Run-scoped self-principal ledger of every shared persona session: the server-minted principal ids each persona's own
+ * responses attest, so the broker can tell a shared persona mutating ITS OWN principal (a password / key / MFA / email
+ * rotation, deactivation or role change bricks or skews the session for every worker for the rest of the run) from one
+ * mutating another principal (IDOR / BFLA evidence, admitted). No route vocabulary decides what a credential is: the
+ * attested own principal id in the path is the whole signal, so any naming scheme or language is covered.
+ *
+ * Attestation is differential and framework-agnostic: an id becomes persona P's own principal id only when P and at
+ * least one other persona `GET` the exact same path + query, each gets a `2xx` JSON object, and their top-level `id`
+ * values differ (the endpoint answers relative to the CALLER, e.g. a current-identity read). An id the request itself
+ * names (path segment or query value) is the requested resource, never the caller, so it is never learned. A value two
+ * personas share is not caller-relative and is never learned either.
+ *
+ * Scope: an integer id is a per-table sequence value (row `2` exists in every collection). Once a read-back attests
+ * the record's own collection (a read of a path naming the id whose top-level scalars agree with the caller-relative
+ * read on every shared key, at least one of them persona-distinguishing) it only matches there, in a collection the
+ * identity record's own top-level links name it in, or under a self-read parent. Until then it matches in every
+ * collection except one the persona's OWN read of row `N` refutes: a record contradicting the identity on a
+ * persona-distinguishing key and agreeing on none is another table's row (`/projects/1` of admin `1`), so its writes
+ * reach the app. Links and self-read parents are never refuted. A non-integer (collection-unique) id matches anywhere.
+ * The persona's own `POST` answered `201` with a new record of integer id `N` (not named by the request, not echoing
+ * the identity) refutes the posted collection too: row `N` there was just created, so it is never the principal.
+ */
+import { BrokerDenied } from './broker-types.ts'
+import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import type { CustodyHost } from './persona-custody-host.ts'
+import { SAFE_METHODS } from './session-destructive-vocabulary.ts'
+
+/** One shared-persona exchange as the ledger sees it (a subset of the custody's `CustodyExchange`). */
+export interface SelfPrincipalExchange {
+  readonly runKey: string
+  readonly handle: string
+  readonly origin: string
+  readonly pathAndQuery: string
+  readonly method: string
+  readonly status: number
+}
+
+/** Every path segment (raw + decoded) and query value the request names. */
+function namedValues(pathAndQuery: string): Set<string> {
+  const qi = pathAndQuery.indexOf('?')
+  const path = qi >= 0 ? pathAndQuery.slice(0, qi) : pathAndQuery
+  const out = new Set<string>()
+  for (const seg of path.split('/')) if (seg) out.add(seg).add(decodeURIComponentSafe(seg))
+  if (qi >= 0) for (const [, v] of new URLSearchParams(pathAndQuery.slice(qi + 1))) out.add(v)
+  return out
+}
+
+/** A `2xx` JSON object read: its top-level scalar `id` plus every top-level scalar (JSON-encoded) it attests. */
+interface RecordRead {
+  readonly id: string
+  readonly scalars: ReadonlyMap<string, string>
+}
+
+/** One differentially attested own principal id and the collections its record is attested to live in. */
+interface OwnPrincipal {
+  /** The caller-relative read's top-level scalars (the record's identity for read-back matching). */
+  readonly scalars: ReadonlyMap<string, string>
+  /** Non-`id` keys of `scalars` whose value no peer persona's caller-relative read of the same path shares. */
+  readonly distinguishing: Set<string>
+  /** Read-back attested path prefixes (decoded, `/`-joined) directly followed by the id: the only narrowing scope. */
+  readonly recordCollections: Set<string>
+  /** Collections the persona's own read of row `id` refutes as another table (consulted only before a read-back). */
+  readonly foreignCollections: Set<string>
+  /** Collections a top-level link of the caller-relative read names the id in (always covered, never narrowing). */
+  readonly linkedCollections: Set<string>
+  /** Parent paths of the caller-relative reads that attested the id (e.g. `/api/users` for `/api/users/me`). */
+  readonly selfReadParents: Set<string>
+}
+
+/** The top-level `id` + scalars of a JSON object body (`null` = no attested identifier). */
+function readRecord(body: string, mediaType: string): RecordRead | null {
+  if (!/json/i.test(mediaType) || !body.trimStart().startsWith('{')) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    // A truncated / non-JSON body attests no identifier; nothing is learned from it.
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const id = (parsed as Record<string, unknown>).id
+  const value =
+    typeof id === 'string' ? id : typeof id === 'number' && Number.isFinite(id) ? String(id) : ''
+  if (value.length === 0) return null
+  const scalars = new Map<string, string>()
+  for (const [k, v] of Object.entries(parsed))
+    if (v === null || typeof v !== 'object') scalars.set(k, JSON.stringify(v))
+  return { id: value, scalars }
+}
+
+/** The path prefix directly preceding every segment of `path` that names `id` (`/` = the root). */
+function collectionsNaming(path: string, id: string): string[] {
+  const out: string[] = []
+  let prefix = ''
+  for (const raw of path.split('/')) {
+    if (!raw) continue
+    const seg = decodeURIComponentSafe(raw)
+    if (raw === id || seg === id) out.push(prefix || '/')
+    prefix += `/${seg}`
+  }
+  return out
+}
+
+/** The decoded path of a request (query dropped; `/` = the root), or its parent with `parent`. */
+function decodedPath(pathAndQuery: string, parent: boolean): string {
+  const qi = pathAndQuery.indexOf('?')
+  const segs = (qi >= 0 ? pathAndQuery.slice(0, qi) : pathAndQuery).split('/').filter(Boolean)
+  if (parent) segs.pop()
+  return `/${segs.map(decodeURIComponentSafe).join('/')}`
+}
+
+/** Collections the record's own top-level link values (absolute URL or rooted path) name its id in. */
+function linkedCollections(record: RecordRead): string[] {
+  const out: string[] = []
+  for (const encoded of record.scalars.values()) {
+    const value: unknown = JSON.parse(encoded)
+    if (typeof value !== 'string') continue
+    const url = value.startsWith('/') ? URL.parse(value, 'http://link.invalid') : URL.parse(value)
+    if (url?.protocol === 'http:' || url?.protocol === 'https:')
+      out.push(...collectionsNaming(url.pathname, record.id))
+  }
+  return out
+}
+
+/**
+ * Same record: every top-level scalar the read-back shares with the caller-relative read agrees, and at least one shared
+ * key distinguishes the persona from its peers (a lookalike row sharing only common values never qualifies). Keys
+ * only one side carries (computed fields of a current-identity read, extra columns of the record read) are neither
+ * evidence for nor against.
+ */
+function readBackOf(own: OwnPrincipal, read: ReadonlyMap<string, string>): boolean {
+  let distinguished = false
+  for (const [k, v] of own.scalars) {
+    const seen = read.get(k)
+    if (seen === undefined) continue
+    if (seen !== v) return false
+    if (own.distinguishing.has(k)) distinguished = true
+  }
+  return distinguished
+}
+
+/**
+ * Another table's row: the read contradicts the identity on a persona-distinguishing key and agrees on none (a row
+ * sharing no distinguishing key, or agreeing on one, is no evidence either way).
+ */
+function foreignRowOf(own: OwnPrincipal, read: ReadonlyMap<string, string>): boolean {
+  let contradicted = false
+  for (const k of own.distinguishing) {
+    const seen = read.get(k)
+    if (seen === undefined) continue
+    if (seen === own.scalars.get(k)) return false
+    contradicted = true
+  }
+  return contradicted
+}
+
+/** Non-`id` keys of `own` whose value differs from every peer reader's value for that key. */
+function distinguishingKeys(
+  own: ReadonlyMap<string, string>,
+  peers: readonly RecordRead[],
+): Set<string> {
+  const out = new Set<string>()
+  for (const [k, v] of own) if (k !== 'id' && peers.every(p => p.scalars.get(k) !== v)) out.add(k)
+  return out
+}
+
+/** A decimal integer id is a per-table sequence value: `2` names a different row in every collection. */
+function collectionLocalId(id: string): boolean {
+  for (const c of id) if (c < '0' || c > '9') return false
+  return id.length > 0
+}
+
+/**
+ * Whether a path naming the own id in `named` collections targets the principal's record. A non-integer id (UUID,
+ * prefixed, opaque) is unique across collections and matches anywhere. An integer id is collection-local: an attested
+ * record collection, a linked collection or a self-read parent always matches; once a read-back attests the record
+ * collection nothing else does; until then every collection matches except a refuted one (no evidence to scope by,
+ * so the shared session stays protected; row `1` of a refuted collection is another table's row and is admitted).
+ */
+function targetsOwnRecord(id: string, own: OwnPrincipal, named: readonly string[]): boolean {
+  if (!collectionLocalId(id)) return true
+  const covered = [own.recordCollections, own.linkedCollections, own.selfReadParents]
+  if (named.some(c => covered.some(scope => scope.has(c)))) return true
+  if (own.recordCollections.size > 0) return false
+  return named.some(c => !own.foreignCollections.has(c))
+}
+
+/** The persona's own `POST` `201` creations of integer id `id`: posted collection -> created record scalars. */
+function createdRows(
+  created: ReadonlyMap<
+    string,
+    ReadonlyMap<string, ReadonlyMap<string, ReadonlyMap<string, string>>>
+  >,
+  selfKey: string,
+  id: string,
+): Iterable<[string, ReadonlyMap<string, string>]> {
+  return created.get(selfKey)?.get(id) ?? []
+}
+
+/** A created row refutes its collection unless it reads back as the identity record (a `201` echoing the caller). */
+function refuteCreated(
+  own: OwnPrincipal,
+  collection: string,
+  row: ReadonlyMap<string, string>,
+): void {
+  if (!readBackOf(own, row)) own.foreignCollections.add(collection)
+}
+
+/** Leading tag of every own-principal refusal message (the seam forwards exactly these host diagnostics). */
+const OWN_PRINCIPAL_REFUSAL_TAG = 'OWN_PRINCIPAL_MUTATION_REFUSED'
+
+/** Whether a broker refusal is this ledger's own-principal mutation veto (a host-authored, secret-free diagnostic). */
+export function isOwnPrincipalMutationRefusal(cause: unknown): cause is BrokerDenied {
+  return cause instanceof BrokerDenied && cause.message.startsWith(`${OWN_PRINCIPAL_REFUSAL_TAG}: `)
+}
+
+export class PersonaSelfPrincipalLedger {
+  /** `runKey\0origin\0pathAndQuery` -> persona handle -> the record that persona's `2xx` GET returned. */
+  private readonly byPath = new Map<string, Map<string, RecordRead>>()
+  /** `runKey\0handle` -> differentially attested own principal id -> its attested record scope. */
+  private readonly selfIds = new Map<string, Map<string, OwnPrincipal>>()
+  /** `runKey\0handle` -> integer id -> posted collection -> the record the persona's own `POST` `201` created. */
+  private readonly created = new Map<
+    string,
+    Map<string, Map<string, ReadonlyMap<string, string>>>
+  >()
+  private createdCount = 0
+  private omitted = 0
+
+  /** Whether another path / creation may be held; `false` emits the truncation telemetry (nothing is learned). */
+  private withinBudget(held: number, host: Pick<CustodyHost, 'event'>): boolean {
+    if (held < PERSONA_SESSION_KEEPER_LIMITS.maxTemplates) return true
+    this.omitted += 1
+    host.event('broker.persona_self_principal_truncated', 'Self-principal path budget reached.', {
+      maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates,
+      omitted: this.omitted,
+    })
+    return false
+  }
+
+  /**
+   * Record a persona's (any session) `2xx` GET; learn caller-relative ids once a peer persona read the same path. A
+   * `POST` answered `201` with a new record refutes the posted collection for that integer id ({@link observeCreated}).
+   */
+  observe(
+    x: SelfPrincipalExchange,
+    response: { readonly body: string; readonly mediaType: string },
+    host: Pick<CustodyHost, 'event'>,
+  ): void {
+    const method = x.method.toUpperCase()
+    const created = method === 'POST' && x.status === 201
+    if ((method !== 'GET' && !created) || x.status < 200 || x.status >= 300) return
+    const record = readRecord(response.body, response.mediaType)
+    if (record === null) return
+    if (created) return this.observeCreated(x, record, host)
+    if (namedValues(x.pathAndQuery).has(record.id)) return this.observeRecordRead(x, record)
+    const key = `${x.runKey}\0${x.origin}\0${x.pathAndQuery}`
+    let readers = this.byPath.get(key)
+    if (!readers) {
+      if (!this.withinBudget(this.byPath.size, host)) return
+      readers = new Map()
+      this.byPath.set(key, readers)
+    }
+    readers.set(x.handle, record)
+    if (readers.size < 2) return
+    const holders = new Map<string, number>()
+    for (const r of readers.values()) holders.set(r.id, (holders.get(r.id) ?? 0) + 1)
+    for (const [handle, r] of readers) {
+      if (holders.get(r.id) !== 1) continue
+      const selfKey = `${x.runKey}\0${handle}`
+      const principals = this.selfIds.get(selfKey) ?? new Map<string, OwnPrincipal>()
+      const peers = [...readers].filter(([h]) => h !== handle).map(([, p]) => p)
+      const known = principals.get(r.id)
+      const own = known ?? {
+        scalars: r.scalars,
+        distinguishing: distinguishingKeys(r.scalars, peers),
+        recordCollections: new Set<string>(),
+        foreignCollections: new Set<string>(),
+        linkedCollections: new Set<string>(),
+        selfReadParents: new Set<string>(),
+      }
+      if (!known)
+        for (const [c, row] of createdRows(this.created, selfKey, r.id)) refuteCreated(own, c, row)
+      // A later peer sharing a once-distinguishing value demotes it (conservative: fewer read-backs qualify).
+      if (known) {
+        const still = distinguishingKeys(own.scalars, peers)
+        for (const k of [...own.distinguishing]) if (!still.has(k)) own.distinguishing.delete(k)
+      }
+      own.selfReadParents.add(decodedPath(x.pathAndQuery, true))
+      for (const c of linkedCollections(r)) own.linkedCollections.add(c)
+      principals.set(r.id, own)
+      this.selfIds.set(selfKey, principals)
+    }
+  }
+
+  /**
+   * The persona's own `POST` answered `201`: the integer-id record it returns is a NEW row of the posted collection, so
+   * that collection is foreign for the id (held until the id is attested, applied to an attested one now). A record
+   * the request names (a parent echo) or a non-integer id (unique across collections) teaches nothing.
+   */
+  private observeCreated(
+    x: SelfPrincipalExchange,
+    record: RecordRead,
+    host: Pick<CustodyHost, 'event'>,
+  ): void {
+    if (!collectionLocalId(record.id) || namedValues(x.pathAndQuery).has(record.id)) return
+    const selfKey = `${x.runKey}\0${x.handle}`
+    const collection = decodedPath(x.pathAndQuery, false)
+    const byId =
+      this.created.get(selfKey) ?? new Map<string, Map<string, ReadonlyMap<string, string>>>()
+    const rows = byId.get(record.id) ?? new Map<string, ReadonlyMap<string, string>>()
+    if (!rows.has(collection)) {
+      if (!this.withinBudget(this.createdCount, host)) return
+      this.createdCount += 1
+    }
+    rows.set(collection, record.scalars)
+    byId.set(record.id, rows)
+    this.created.set(selfKey, byId)
+    const own = this.selfIds.get(selfKey)?.get(record.id)
+    if (own) refuteCreated(own, collection, record.scalars)
+  }
+
+  /**
+   * A read of a path naming an attested own id that returns that same record attests the record's collection; the
+   * persona's OWN read returning another table's row there refutes it (a peer's view may be masked, so never does).
+   */
+  private observeRecordRead(x: SelfPrincipalExchange, record: RecordRead): void {
+    const qi = x.pathAndQuery.indexOf('?')
+    const path = qi >= 0 ? x.pathAndQuery.slice(0, qi) : x.pathAndQuery
+    const prefix = `${x.runKey}\0`
+    for (const [selfKey, principals] of this.selfIds) {
+      if (!selfKey.startsWith(prefix)) continue
+      const own = principals.get(record.id)
+      if (!own) continue
+      const scope = readBackOf(own, record.scalars)
+        ? own.recordCollections
+        : selfKey === `${prefix}${x.handle}` && foreignRowOf(own, record.scalars)
+          ? own.foreignCollections
+          : null
+      if (scope) for (const c of collectionsNaming(path, record.id)) scope.add(c)
+    }
+  }
+
+  /**
+   * Denial reason when any session of a persona sends a state-changing request naming the persona's OWN attested id
+   * as a path segment of a collection its record may live in (`null` = admitted: another principal, a narrowed-away or
+   * refuted collection's row, a safe method, or no attestation).
+   */
+  ownPrincipalMutationDenial(
+    runKey: string,
+    handle: string,
+    method: string,
+    pathname: string,
+  ): string | null {
+    if (SAFE_METHODS.has(method.toUpperCase())) return null
+    const principals = this.selfIds.get(`${runKey}\0${handle}`)
+    if (!principals) return null
+    for (const [id, own] of principals) {
+      const named = collectionsNaming(pathname, id)
+      if (named.length === 0 || !targetsOwnRecord(id, own, named)) continue
+      return (
+        `${OWN_PRINCIPAL_REFUSAL_TAG}: ${method.toUpperCase()} ${pathname} mutates persona "${handle}"'s OWN principal (principal id ` +
+        `${id}, attested by its own responses). Every session of the persona (shared, \`kovo-run --prove\` round ` +
+        'and isolated `session` labels alike) logs into that ONE account, so a credential, email, role or status ' +
+        'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
+        'for IDOR / BFLA evidence.'
+      )
+    }
+    return null
+  }
+
+  disposeRun(runKey: string): void {
+    const prefix = `${runKey}\0`
+    for (const store of [this.byPath, this.selfIds])
+      for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
+    for (const [key, byId] of [...this.created]) {
+      if (!key.startsWith(prefix)) continue
+      for (const rows of byId.values()) this.createdCount -= rows.size
+      this.created.delete(key)
+    }
+  }
+}

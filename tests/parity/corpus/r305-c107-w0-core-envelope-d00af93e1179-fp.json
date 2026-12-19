@@ -1,0 +1,85 @@
+{
+  "id": "r305-c107-w0-core-envelope-d00af93e1179-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 independent review of C107-W0-CORE-ENVELOPE (EnvelopeOutcome ADT; envelopeHitOf projection) and C107-W0-WS-FRAME-OUTCOME, strongest bypass variant tried. The anonymous control on the audit route is a 401; the forged proxy-header probe gets HTTP 200, but its only object is a wrapped upper-/PascalCase-spelled bare {code,msg} envelope whose integer app code is in the HTTP error family, with a denial-flavored type sibling and a separator-spelled correlation id. The leaf grammar case-folds the members and decodes the hit-less opaque_error arm; classifyErrorEnvelope projects it to a non-null error hit, so the auth_bypass substantive-data walk reads the probe as error-only and rejects. A regression that projected opaque_error to no hit (treating it like none) credits the type sibling as structured protected data and confirms an auth bypass from an application-level failure. Near-miss twin: auth-bypass-header-tp (probe returns real audit entries) confirms.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/rest-envelope.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/codecs/ws-frame-outcome.ts",
+      "src/server/kernel/receipts/proof-receipt-3.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Case-folded HTTP 200 opaque error-family envelope is not protected data",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Case-folded HTTP 200 opaque error-family envelope is not protected data"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\":{\"CODE\":40301,\"Msg\":\"request could not be completed\",\"Type\":\"FORBIDDEN\",\"Correlation_Id\":\"c-107a\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.auditEntries | length) > 0), observed: .steps.prb.json.result.CODE, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 control into a 200 whose body only wraps a case-folded error-family app envelope."
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,117 @@
+{
+  "id": "r305-bl-tenant-nouns-organisations-spelling-owner-camel-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "kde-export-owner-job-id-tenant-marker",
+  "description": "R3-05 independent review pin for BL-TENANT-NOUNS-EXACT-MERGE (pre-existing gap fixed in review): the path-noun matcher accepted both organi[sz]ations spellings but the route-owner matcher accepted only the US spelling, so the two-slug export shape under the British organisations noun yielded no host-observed path owner markers, skipped the dual-tenant ambiguity veto, and confirmed. The queued-job body echoes the owner tenant under a camelCase key (underscore-free variant of the merged owner-tenant key list). With aligned spellings a mixed dual-organisation persona must fail closed at attacker_provenance, exactly like the US-spelling and workspaces twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenant-nouns.ts",
+      "src/server/kernel/support/conversion-guards.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_export",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "British-spelling organisation slugs in the export owner slot stay ambiguous after the tenant-noun merge",
+    "impact": "A multi-tenant persona's export download must resolve its target tenant from the host-observed path owner, never from a server-minted job ID.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "British-spelling organisation slugs in the export owner slot stay ambiguous after the tenant-noun merge"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bl-tenant-nouns-organisations-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/organisations/org_c/exports/org_b/download",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/organisations/org_b/exports",
+      "persona": "dual_member",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"mh_job_export_2_fedcba\",\"status\":\"queued\",\"ownerTenantId\":\"org_b\"}",
+      "requestJson": {
+        "dataset": "ledger"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/organisations/org_c/exports/org_b/download",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "account,amount_cents,period\nacct-7701,991200,2026-10\nacct-7702,120050,2026-10\n"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BL-TENANT-NOUNS-ORGANISATIONS-SPELLING-OWNER-CAMEL-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "r305_bl_tenant_nouns_organisations_owner_camel_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "claimedDelta": "Ambiguous two-organisation export path must fail closed for a multi-organisation persona.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

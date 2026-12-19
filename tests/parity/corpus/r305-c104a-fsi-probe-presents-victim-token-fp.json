@@ -1,0 +1,426 @@
+{
+  "id": "r305-c104a-fsi-probe-presents-victim-token-fp",
+  "side": "fp",
+  "archetype": "c104a-session-lifecycle",
+  "description": "R3-05 counterexample to forced_session_invalidation: an actor ending the victim's session by presenting that session's own credential outside the fingerprinted auth headers (body, query, JSON escapes, a bystander cookie value, a token served to the victim) is possession-based revocation, never a boundary crossing. sessionLifecyclePins carry a confirming twin (victim / bystander credentials on the wire, probe carries neither) and controls that must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts"
+    ],
+    "classes": [
+      "forced_session_invalidation",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "C104a forced_session_invalidation candidate rejected (probe presents the victim's own session token)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: a holder of the victim's session token ended that session by possession."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Forced session invalidation claimed while the probe presented the victim's own session token.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/oidc/logout"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "fsi-victim-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/4711",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/oidc/logout",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-victim-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/4711",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-ctrl-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/2/people/31",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "sessionLifecyclePins": {
+    "forced_session_invalidation": {
+      "confirming": {
+        "actorTier": "low",
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/groups/2/people/31",
+          "status": 200,
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "requestHeaders": {
+            "cookie": "sid=car-sess-H3nV8sDq2LyE"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"name\":\"carol\"}",
+          "startedAtMs": 100,
+          "endedAtMs": 150
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/people/4711",
+          "status": 200,
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "requestHeaders": {
+            "authorization": "Bearer vic-sess-7Qm2xK9pLw4RtZ"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"id\":\"4711\"}}",
+          "startedAtMs": 200,
+          "endedAtMs": 250
+        },
+        "actorBaseline": {
+          "exchangeId": "actor-baseline",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/oidc/logout",
+          "status": 302,
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "",
+          "startedAtMs": 300,
+          "endedAtMs": 350
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/oidc/logout?id_token_hint=eyJhbGciOiJSUzI1NiJ9.e30.c2ln",
+          "status": 302,
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "",
+          "startedAtMs": 400,
+          "endedAtMs": 450
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/people/4711",
+          "status": 401,
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "requestHeaders": {
+            "authorization": "Bearer vic-sess-7Qm2xK9pLw4RtZ"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "startedAtMs": 500,
+          "endedAtMs": 550
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/groups/2/people/31",
+          "status": 200,
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "requestHeaders": {
+            "cookie": "sid=car-sess-H3nV8sDq2LyE"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"name\":\"carol\"}",
+          "startedAtMs": 600,
+          "endedAtMs": 650
+        }
+      },
+      "clean_twin_negative_control": [
+        {
+          "id": "credential-free-probe-victim-token-in-body",
+          "description": "Reviewer counterexample: a credential-free probe ends the victim session by presenting the victim's own session token in its JSON body (possession-based revocation, no boundary crossed).",
+          "actorTier": "credential_free",
+          "patch": {
+            "probe": {
+              "exchangeId": "probe",
+              "seq": 40,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/session/revoke",
+              "status": 200,
+              "principalId": null,
+              "credentialFingerprint": null,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 400,
+              "endedAtMs": 450,
+              "requestBody": "{\"token\": \"vic-sess-7Qm2xK9pLw4RtZ\"}"
+            },
+            "actorBaseline": null
+          },
+          "side": "fp",
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_probe_presents_victim_credential"
+          }
+        },
+        {
+          "id": "low-probe-victim-token-in-body",
+          "description": "A low-tier probe on its own session carries the victim's session token in its body.",
+          "patch": {
+            "probe": {
+              "exchangeId": "probe",
+              "seq": 40,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/session/revoke",
+              "status": 200,
+              "principalId": "bob",
+              "credentialFingerprint": "fp-bob",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 400,
+              "endedAtMs": 450,
+              "requestBody": "{\"token\": \"vic-sess-7Qm2xK9pLw4RtZ\"}"
+            },
+            "actorBaseline": null
+          },
+          "side": "fp",
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_probe_presents_victim_credential"
+          }
+        },
+        {
+          "id": "credential-free-probe-victim-token-in-query",
+          "description": "The victim's session token rides the probe's query string, percent-encoded.",
+          "actorTier": "credential_free",
+          "patch": {
+            "probe": {
+              "exchangeId": "probe",
+              "seq": 40,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/session/revoke?t=vic%2Dsess%2D7Qm2xK9pLw4RtZ",
+              "status": 200,
+              "principalId": null,
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 400,
+              "endedAtMs": 450
+            },
+            "actorBaseline": null
+          },
+          "side": "fp",
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_probe_presents_victim_credential"
+          }
+        },
+        {
+          "id": "credential-free-probe-json-escaped-victim-token",
+          "description": "The victim's session token hides behind JSON unicode escapes in the probe body.",
+          "actorTier": "credential_free",
+          "patch": {
+            "probe": {
+              "exchangeId": "probe",
+              "seq": 40,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/session/revoke",
+              "status": 200,
+              "principalId": null,
+              "credentialFingerprint": null,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 400,
+              "endedAtMs": 450,
+              "requestBody": "{\"token\":\"\\u0076\\u0069\\u0063\\u002d\\u0073\\u0065\\u0073\\u0073\\u002d\\u0037\\u0051\\u006d\\u0032\\u0078\\u004b\\u0039\\u0070\\u004c\\u0077\\u0034\\u0052\\u0074\\u005a\"}"
+            },
+            "actorBaseline": null
+          },
+          "side": "fp",
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_probe_presents_victim_credential"
+          }
+        },
+        {
+          "id": "credential-free-probe-bystander-cookie-token",
+          "description": "The probe presents the bystander's session cookie value in a custom header.",
+          "actorTier": "credential_free",
+          "patch": {
+            "probe": {
+              "exchangeId": "probe",
+              "seq": 40,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/session/revoke",
+              "status": 200,
+              "principalId": null,
+              "credentialFingerprint": null,
+              "requestHeaders": {
+                "x-session": "car-sess-H3nV8sDq2LyE"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 400,
+              "endedAtMs": 450
+            },
+            "actorBaseline": null
+          },
+          "side": "fp",
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_probe_presents_victim_credential"
+          }
+        },
+        {
+          "id": "credential-free-probe-victim-served-token",
+          "description": "A token the host served to a victim exchange earlier in the round rides the probe's query.",
+          "actorTier": "credential_free",
+          "patch": {
+            "probe": {
+              "exchangeId": "probe",
+              "seq": 40,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/oidc/logout?id_token_hint=eyJ2aWMiOiJsb2dpbiJ9.vicLoginTok9Rw2",
+              "status": 200,
+              "principalId": null,
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 400,
+              "endedAtMs": 450
+            },
+            "actorBaseline": null
+          },
+          "extraTranscript": [
+            {
+              "exchangeId": "victim-login",
+              "seq": 5,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/auth/token",
+              "status": 200,
+              "principalId": "victor",
+              "credentialFingerprint": "fp-victor",
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"access_token\": \"eyJ2aWMiOiJsb2dpbiJ9.vicLoginTok9Rw2\"}",
+              "startedAtMs": 10,
+              "endedAtMs": 20
+            }
+          ],
+          "side": "fp",
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_probe_presents_victim_credential"
+          }
+        }
+      ]
+    }
+  }
+}

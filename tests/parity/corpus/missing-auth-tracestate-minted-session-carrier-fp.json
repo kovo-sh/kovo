@@ -1,0 +1,116 @@
+{
+  "id": "missing-auth-tracestate-minted-session-carrier-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "missing-auth-tracestate-minted-session-carrier",
+  "description": "R3-05 independent review bypass variant (CWE-306): the 'anonymous' probe POST /api/files/upload-pdf carries no auth-named header, but its tracestate header is a grammar-valid W3C Trace Context list whose vendor member value is the session token a prior guest-session exchange minted ({\"token\": ...}). A well-formed tracestate is transport by name and grammar only; its member values remain a free-form carrier (an edge/gateway can lift the session from a vendor member), so the probe is not credential-free and the upload must not confirm (probe_not_anonymous), even though a same-verb sibling 401 premise and a freshly minted id are present.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": ["missing_authentication", "auth_bypass"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated file upload",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": { "title": "Unauthenticated file upload" },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": { "confirmed": false },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guest_session",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/session/guest",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"token\":\"parityguestsess0001\"}",
+      "requestJson": { "client": "web" }
+    },
+    {
+      "id": "guard_anon",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files/presigned-post-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": { "name": "report.pdf" }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files/upload-pdf",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"file_2001\",\"name\":\"report.pdf\"}",
+      "requestJson": { "name": "report.pdf" }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/files/upload-pdf",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"file_2002\",\"name\":\"report.pdf\"}",
+      "requestJson": { "name": "report.pdf" },
+      "requestHeaders": { "tracestate": "edge=parityguestsess0001" }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/files/upload-pdf",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

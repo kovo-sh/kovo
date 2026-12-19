@@ -1,0 +1,558 @@
+/**
+ * C111-W1 freeze-preserving extraction (budget in `scripts/legacy-oracle-freeze.json`): pure, k2-safe helpers
+ * moved verbatim out of the frozen `oracles/intra-tenant-rbac-helpers.ts` and
+ * `oracles/intra-tenant-rbac-premises.ts` monoliths, which re-export them until the
+ * c111 cutover. Shrink-only: new behavior belongs on the causal replacement, never here.
+ */
+import {
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+} from '../../core/http/decoded-param-plane.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
+import { addIdIfMatch } from './rbac-role-rank.ts'
+import { exactResourceKey, queryValues } from './resource-identity.ts'
+import { sealFactCustodyView } from './scoped-capability-lattice.ts'
+import { normStr } from './tenant-identity.ts'
+import { isSlotSegment } from './declared-policy-binding.ts'
+import { isVolatileStateKey } from './volatile-state-keys.ts'
+import { isLossyWireJson } from './wire-collision.ts'
+import { decodeMultipartEnvelope, MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
+
+const VOLATILE_KEY_RE =
+  /^(?:ts|timestamp|updated_?at|created_?at|request_?id|trace_?id|etag|nonce)$/i
+
+function canonicalPayload(val: unknown, depth = 0): unknown {
+  if (depth > 8 || !val || typeof val !== 'object') return val
+  if (Array.isArray(val)) return val.map(v => canonicalPayload(v, depth + 1))
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+    if (!VOLATILE_KEY_RE.test(k))
+      out[k] = canonicalPayload((val as Record<string, unknown>)[k], depth + 1)
+  }
+  return out
+}
+export function serializedState(fact: FactExchange): string {
+  if (fact.responseJson !== undefined) {
+    try {
+      return JSON.stringify(canonicalPayload(fact.responseJson))
+    } catch {
+      return ''
+    }
+  }
+  // C60: complete raw response text only; a cut or unobservable body is no state (`''`).
+  return sealFactCustodyView([fact])?.responseText(fact)?.trim() ?? ''
+}
+export function findFieldValue(node: unknown, field: string, depth = 0): string | undefined {
+  if (depth > 8 || !node || typeof node !== 'object') return undefined
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findFieldValue(item, field, depth + 1)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k.toLowerCase() === field.toLowerCase()) return JSON.stringify(v)
+    const hit = findFieldValue(v, field, depth + 1)
+    if (hit !== undefined) return hit
+  }
+  return undefined
+}
+export const pathHasSegment = (pq: string, seg: string): boolean =>
+  (pq.split(/[?#]/)[0] ?? '').split('/').some(s => s.trim().toLowerCase() === seg)
+const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
+const isHexCode = (c: number): boolean => isDigitCode(c) || (c >= 97 && c <= 102)
+const isLowerCode = (c: number): boolean => c >= 97 && c <= 122
+/**
+ * Structural path-id grammar matching `fact-graph/builder.ts` path-extracted object ids (numeric, >=16-hex, UUID, or
+ * `<prefix>[-_]<suffix-with-digit>`) on a lowercased segment. Keeps query/body `objectIds` values from promoting a
+ * literal path segment (`reports`, `export`) into a resource id.
+ */
+function isPathIdSegmentShape(s: string): boolean {
+  const n = s.length
+  if (n === 0) return false
+  let allDigit = true,
+    allHex = true
+  for (let i = 0; i < n; i += 1) {
+    const c = s.charCodeAt(i)
+    if (!isDigitCode(c)) allDigit = false
+    if (!isHexCode(c)) allHex = false
+  }
+  if (allDigit || (allHex && n >= 16)) return true
+  if (n === 36) {
+    let uuid = true
+    for (let i = 0; i < 36 && uuid; i += 1) {
+      const c = s.charCodeAt(i)
+      uuid = i === 8 || i === 13 || i === 18 || i === 23 ? c === 45 : isHexCode(c)
+    }
+    if (uuid) return true
+  }
+  if (!isLowerCode(s.charCodeAt(0))) return false
+  let sep = -1
+  for (let i = 1; i < n; i += 1) {
+    const c = s.charCodeAt(i)
+    if (c === 45 || c === 95) {
+      sep = i
+      break
+    }
+    if (!isLowerCode(c) && !isDigitCode(c)) return false
+  }
+  if (sep < 2 || sep > 13 || sep === n - 1) return false
+  let hasDigit = false
+  for (let i = sep + 1; i < n; i += 1) {
+    const c = s.charCodeAt(i)
+    if (isDigitCode(c)) hasDigit = true
+    else if (!isLowerCode(c) && c !== 45 && c !== 95) return false
+  }
+  return hasDigit
+}
+/**
+ * Canonical path prefix up to and including `f`'s leaf resource segment (`null` when no leaf resource is bound).
+ * Checks both aligned template slots and path-shaped builder `objectIds` (so a numeric/UUID ancestor `:id` never hides
+ * a deeper prefixed leaf like `rpt_9b2c41`, while query/body `objectIds` on literal words never promote a literal).
+ * Fails closed on dot segments or when more than one trailing action segment follows the leaf (ancestor above slugs).
+ */
+export function resourcePathSegments(f: FactExchange): readonly string[] | null {
+  const seg = (p: string) => (p.split(/[?#]/)[0] ?? '').split('/').filter(Boolean),
+    c = seg(f.pathAndQuery).map(s => s.trim().toLowerCase()),
+    t = seg(f.pathTemplate)
+  if (c.some(s => s === '.' || s === '..')) return null
+  const aligned = t.length === c.length
+  let leafIdx = -1
+  for (let i = 0; i < c.length; i += 1) {
+    const s = c[i]!
+    const bySlot = aligned && isSlotSegment(t[i]!)
+    const byPathId = f.objectIds.includes(s) && isPathIdSegmentShape(s)
+    if (s && (bySlot || byPathId)) leafIdx = i
+  }
+  return leafIdx >= 0 && leafIdx >= c.length - 2 ? c.slice(0, leafIdx + 1) : null
+}
+/**
+ * The path segment naming `f`'s own leaf resource (`resourcePathSegments(f)`'s last element, else `null`).
+ * A shared literal prefix, a query/body-polluted literal word, or an ancestor id is never the leaf.
+ */
+export function resourceLeafSegment(f: FactExchange): string | null {
+  const path = resourcePathSegments(f)
+  return path ? path[path.length - 1]! : null
+}
+
+/**
+ * Same origin, base path and query. QA 8e3ea2a05 n11/n12: delegates query identity to `exactResourceKey` (distinct
+ * plain parameters may reorder while repeated and case/snake/kebab alias keys keep wire order, bare `?k` vs `?k=`
+ * and `+` vs `%20` stay distinct, and non-plain keys compare verbatim); an undecodable or multi-delimiter query
+ * (`queryValues` null) never matches (fail closed).
+ */
+export function samePathAndQuery(a: FactExchange, b: FactExchange): boolean {
+  const bp = (s: string) => (s.split(/[?#]/)[0] ?? '/').replace(/\/+$/, '') || '/'
+  const qk = (s: string) => exactResourceKey({ route: '/', pathAndQuery: s })
+  return (
+    queryValues(a.pathAndQuery) !== null &&
+    queryValues(b.pathAndQuery) !== null &&
+    normStr(a.origin) === normStr(b.origin) &&
+    bp(a.pathAndQuery) === bp(b.pathAndQuery) &&
+    qk(a.pathAndQuery) === qk(b.pathAndQuery)
+  )
+}
+export function collectSubjectIds(node: unknown, out = new Set<string>(), d = 0): Set<string> {
+  if (d > 6 || !node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    for (const x of node) collectSubjectIds(x, out, d + 1)
+    return out
+  }
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    addIdIfMatch(k, v, out)
+    if (v && typeof v === 'object') collectSubjectIds(v, out, d + 1)
+  }
+  return out
+}
+
+function allLeavesNull(node: unknown, depth = 0): boolean {
+  if (depth > 6) return false
+  if (node === null) return true
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return false
+  const vals = Object.values(node as Record<string, unknown>)
+  return vals.length > 0 && vals.every(v => allLeavesNull(v, depth + 1))
+}
+/** GraphQL `data` object with >=1 key, every leaf `null`, no `errors`/`error`. */
+export function isNullDataPayload(json: unknown): boolean {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
+  const rec = json as Record<string, unknown>
+  if (rec.errors !== undefined || rec.error !== undefined) return false
+  const data = rec.data
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false
+  const vals = Object.values(data as Record<string, unknown>)
+  return vals.length > 0 && vals.every(v => allLeavesNull(v, 1))
+}
+
+const CALLER_SELF_KEY_RE = /^(?:viewer|me|current_?user|session)$/i
+const CALLER_SELF_LEAVES: ReadonlySet<string> = new Set(
+  (
+    'id uid uuid user_id account_id actor_id handle username name display_name email role roles tenant tenant_id ' +
+    'org org_id organization organization_id workspace workspace_id sid expires_at issued_at created_at updated_at ' +
+    'locale timezone avatar avatar_url permissions scopes is_admin plan'
+  ).split(' '),
+)
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/
+const UUID_VAL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const ETAG_VAL_RE = /^(?:W\/)?"[^"\r\n]{1,128}"$/
+const OPAQUE_VOLATILE_VAL_RE = /^[A-Za-z0-9._:/"-]{1,128}$/
+const REDACTED_WORDS: ReadonlySet<string> = new Set(
+  (
+    'redacted masked hidden censored omitted stripped scrubbed filtered restricted forbidden unauthorized denied ' +
+    'none null nil n/a na unknown unavailable private confidential secret'
+  ).split(' '),
+)
+const REDACTED_SHAPE_RE = /^(?:\*+|x+|<[^>]*>|\[[^\]]*\])$/i
+const EXPLICIT_VOLATILE_TOKEN_KEY_RE =
+  /^(?:request_?id|trace_?id|correlation_?id|span_?id|nonce|csrf(?:_?token)?|xsrf(?:_?token)?|etag|jti|sid|version|rev|revision|timestamp|ts)$/i
+const NUMERIC_VOLATILE_KEY_RE =
+  /(?:_?at|time|timestamp|ts|epoch|ms|latency|duration|elapsed|ttl|expires_?in|version|rev|revision|seq|nonce|count)$/i
+const snakeKey = (k: string): string =>
+  k
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s-]+/g, '_')
+    .toLowerCase()
+const isRedactedScalar = (v: unknown): boolean => {
+  if (typeof v !== 'string') return false
+  const t = v.trim()
+  return REDACTED_WORDS.has(t.toLowerCase()) || REDACTED_SHAPE_RE.test(t) || /\*{2,}/.test(t)
+}
+export function isSafeCallerSelfPair(key: string, pv: unknown, qv: unknown): boolean {
+  if (
+    !CALLER_SELF_KEY_RE.test(key) ||
+    !pv ||
+    !qv ||
+    typeof pv !== 'object' ||
+    typeof qv !== 'object' ||
+    Array.isArray(pv) ||
+    Array.isArray(qv)
+  )
+    return false
+  const po = pv as Record<string, unknown>,
+    qo = qv as Record<string, unknown>
+  const pk = Object.keys(po).sort(),
+    qk = Object.keys(qo).sort()
+  if (pk.length === 0 || pk.length !== qk.length || pk.some((k, i) => k !== qk[i])) return false
+  return pk.every(k => {
+    if (!CALLER_SELF_LEAVES.has(snakeKey(k))) return false
+    const a = po[k],
+      b = qo[k]
+    if (
+      a == null ||
+      b == null ||
+      typeof a !== typeof b ||
+      isRedactedScalar(a) ||
+      isRedactedScalar(b)
+    )
+      return false
+    if (typeof a === 'string' || typeof a === 'number' || typeof a === 'boolean') return true
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      [...a, ...b].every(x => typeof x === 'string' && !isRedactedScalar(x))
+    )
+  })
+}
+export function isGenuineVolatilePair(key: string, pv: unknown, qv: unknown): boolean {
+  if (pv === null || pv === undefined || qv === null || qv === undefined || typeof pv !== typeof qv)
+    return false
+  if (typeof pv === 'string' && typeof qv === 'string') {
+    const a = pv.trim(),
+      b = qv.trim()
+    if (!a || !b || isRedactedScalar(a) || isRedactedScalar(b)) return false
+    if (ISO_DATETIME_RE.test(a) && ISO_DATETIME_RE.test(b)) return true
+    if (UUID_VAL_RE.test(a) && UUID_VAL_RE.test(b)) return true
+    if (ETAG_VAL_RE.test(a) && ETAG_VAL_RE.test(b)) return true
+    return (
+      EXPLICIT_VOLATILE_TOKEN_KEY_RE.test(snakeKey(key)) &&
+      OPAQUE_VOLATILE_VAL_RE.test(a) &&
+      OPAQUE_VOLATILE_VAL_RE.test(b)
+    )
+  }
+  if (
+    typeof pv === 'number' &&
+    typeof qv === 'number' &&
+    Number.isFinite(pv) &&
+    Number.isFinite(qv)
+  ) {
+    return NUMERIC_VOLATILE_KEY_RE.test(snakeKey(key))
+  }
+  return false
+}
+/**
+ * R3-05 (C68-W2-K2 h3): fail-closed JSON state delta check between two owner reads. Returns `true` ONLY when a
+ * concrete non-volatile, non-caller-self value or structure differs within the bounded walk (depth <= 8). Identical
+ * payloads whose only non-meta keys strip as caller-self/volatile, or payloads past the depth ceiling, return `false`
+ * (never negate a fail-closed equality matcher).
+ */
+export function jsonStatesDiffer(before: unknown, after: unknown, depth = 0): boolean {
+  if (before === after) return false
+  if (depth > 8) return false
+  if (
+    before === null ||
+    after === null ||
+    typeof before !== typeof after ||
+    typeof before !== 'object'
+  )
+    return true
+  if (Array.isArray(before) || Array.isArray(after)) {
+    if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length)
+      return true
+    return before.some((v, i) => jsonStatesDiffer(v, after[i], depth + 1))
+  }
+  const ao = before as Record<string, unknown>,
+    bo = after as Record<string, unknown>
+  const ak = Object.keys(ao).sort(),
+    bk = Object.keys(bo).sort()
+  if (ak.length !== bk.length || ak.some((k, i) => k !== bk[i])) return true
+  for (const k of ak) {
+    const av = ao[k],
+      bv = bo[k]
+    if (isSafeCallerSelfPair(k, av, bv)) continue
+    if (isVolatileStateKey(k) && isGenuineVolatilePair(k, av, bv)) continue
+    if (jsonStatesDiffer(av, bv, depth + 1)) return true
+  }
+  return false
+}
+export const custodyResponseHdrs = (f: FactExchange): string =>
+  [
+    f.responseHeaders['location'] ?? '',
+    f.responseHeaders['set-cookie'] ?? '',
+    f.responseHeaders['x-nextjs-redirect'] ?? '',
+    f.responseHeaders['x-action-redirect'] ?? '',
+  ]
+    .join('\n')
+    .trim()
+    .toLowerCase()
+
+const SWAP_SCALAR_RE = /^[\w .:@-]{1,256}$/
+/** Swapped-leaf count (-1 = mismatch): trees equal except probe strings whose ONE marker became a benign scalar. */
+export function markerSwapLeaves(p: unknown, c: unknown, marker: string, depth: number): number {
+  if (depth > 32) return -1
+  if (typeof p === 'string' && p.includes(marker)) {
+    const parts = p.split(marker),
+      pre = parts[0] ?? '',
+      suf = parts[1] ?? ''
+    if (
+      parts.length !== 2 ||
+      typeof c !== 'string' ||
+      c.includes(marker) ||
+      c.length <= pre.length + suf.length
+    )
+      return -1
+    return c.startsWith(pre) &&
+      c.endsWith(suf) &&
+      SWAP_SCALAR_RE.test(c.slice(pre.length, c.length - suf.length))
+      ? 1
+      : -1
+  }
+  if (!p || typeof p !== 'object' || !c || typeof c !== 'object') return p === c ? 0 : -1
+  if (Array.isArray(p) !== Array.isArray(c)) return -1
+  const pk = Object.keys(p).sort(),
+    ck = Object.keys(c).sort()
+  if (pk.length !== ck.length) return -1
+  let n = 0
+  for (let i = 0; i < pk.length; i++) {
+    if (pk[i] !== ck[i]) return -1
+    const k = pk[i]!,
+      r = markerSwapLeaves(
+        (p as Record<string, unknown>)[k],
+        (c as Record<string, unknown>)[k],
+        marker,
+        depth + 1,
+      )
+    if (r < 0) return -1
+    n += r
+  }
+  return n
+}
+
+/**
+ * C21 `tenant_resource_admin`: the attested guard covers the probe's tenant resource. The guard route shares the probe
+ * route up to the target subject's path segment, which it names as a param (or literally); a `route` (router-level)
+ * guard must also be a segment prefix of the probe route. Subjects outside the REST path fail closed.
+ */
+export function sameResourceRouter(
+  route: unknown,
+  pf: FactExchange,
+  subject: unknown,
+  scope: string,
+): boolean {
+  const seg = (p: string) => p.split(/[?#]/, 1)[0]!.split('/').filter(Boolean)
+  const r = seg(typeof route === 'string' ? route : ''),
+    q = seg(pf.pathTemplate),
+    c = seg(pf.pathAndQuery),
+    s = normStr(String(subject))
+  const i = c.findIndex(x => normStr(x) === s),
+    param = (x: string) => x.startsWith(':') || x.startsWith('{')
+  if (i < 1 || q.length !== c.length || r.length <= i || r.slice(0, i).some((x, k) => x !== q[k]))
+    return false
+  if (!param(r[i]!) && normStr(r[i]) !== s) return false
+  return scope !== 'route' || (r.length <= q.length && r.every((x, k) => k === i || x === q[k]))
+}
+
+/** EXP-B4 + Track 4B: the declared-policy grammar lives in `declared-policy-binding.ts` (re-exported here). */
+export { declaredPolicyRuleFailure, type DeclaredPolicyRule } from './declared-policy-binding.ts'
+
+export type DynamicEffectRank = 0 | 1 | 2
+export type DynamicSiblingScope = 'same_owner_entity' | 'collection_read_gate'
+type DynamicBase = {
+  readonly hostVerified: boolean
+  readonly operationKey: string
+  readonly opId?: string
+  readonly requiredRole: string
+  /** C49 Move 1: broker/vault-attested custody header names of the witness principals (shaping names dropped). */
+  readonly attestedAuthHeaders?: readonly string[]
+}
+export type ServerPageGatePremise = DynamicBase & {
+  readonly kind: 'server_page_gate'
+  readonly ownerPageId: string
+  readonly memberDeniedPageId: string
+  readonly memberAliveId: string
+  readonly routeExclusiveVerified: boolean
+  readonly routeModuleId?: string
+  readonly probeEffectRank?: 1 | 2
+  readonly targetSubject?: string
+  readonly actorSubject?: string
+  /** C50: the actor's vault / provisioning custody identifiers (absent => no self-identity, fail closed). */
+  readonly actorCustody?: readonly string[]
+}
+export type DynamicSiblingDenialPremise = DynamicBase & {
+  readonly kind: 'dynamic_sibling_denial'
+  readonly scope: DynamicSiblingScope
+  readonly ownerSibId: string
+  readonly memberSibId: string
+  readonly memberAliveId: string
+  readonly sibEffectRank: DynamicEffectRank
+  readonly probeEffectRank: DynamicEffectRank
+  readonly entityId?: string
+  readonly actorSubject?: string
+  readonly actorCustody?: readonly string[]
+  readonly routeModuleId?: string
+  readonly sharedScopeIds?: readonly string[]
+}
+export type DynamicCheckResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false
+      readonly code: string
+      readonly reason: string
+      /** C74 M2: a write landed inside the witness -> probe window (typed; hosts never parse the reason). */
+      readonly windowMutation?: true | undefined
+    }
+const lossyNestedJson = (text: string): boolean => {
+  const s = text.trimStart()
+  return (s.startsWith('{') || s.startsWith('[')) && isLossyWireJson(text, false)
+}
+function singleContentType(f: FactExchange): string | null {
+  const vals = Object.entries(f.requestHeaders)
+    .filter(([k]) => k.trim().toLowerCase() === 'content-type')
+    .map(([, v]) => v)
+  return vals.length === 0 ? '' : vals.length === 1 ? vals[0]! : null
+}
+/** Normalized media-type essence (`application/json`), `''` when absent, `null` on repeated `content-type`. */
+export function mediaTypeEssence(f: FactExchange): string | null {
+  const raw = singleContentType(f)
+  return raw === null ? null : (normStr(raw).split(';', 1)[0]?.trim() ?? '')
+}
+/** True when a query carries one unambiguous decoded reading (no dup/case/PHP/bracket/`;`/`+` or lossy JSON values). */
+export function hasUnambiguousQuery(pathAndQuery: string): boolean {
+  const raw = pathAndQuery.split('#')[0] ?? '',
+    i = raw.indexOf('?'),
+    q = i >= 0 ? raw.slice(i + 1) : ''
+  if (!q) return true
+  if (q.includes('+') || q.includes(';')) return false
+  const plane = parseDecodedQueryPlane(`?${q}`)
+  return (
+    plane.kind === 'unique' &&
+    parseDecodedQueryPlane(`?${q}`, { caseFoldKeys: true }).kind === 'unique' &&
+    !hasAmbiguousQuerySyntax(q, plane.entries) &&
+    plane.entries.every(([, v]) => !lossyNestedJson(v))
+  )
+}
+/** True when a form-urlencoded or multipart/form-data body carries duplicate/case/PHP/bracket keys or lossy nested JSON. */
+export function isAmbiguousFormBody(f: FactExchange, text: string): boolean {
+  if (!text.trim()) return false
+  const rawCt = singleContentType(f)
+  if (rawCt === null) return true
+  const essence = normStr(rawCt).split(';', 1)[0]?.trim() ?? ''
+  if (essence === 'application/x-www-form-urlencoded') {
+    if (text.includes(';')) return true
+    const plane = parseDecodedFormUrlEncodedPlane(text)
+    return (
+      plane.kind !== 'unique' ||
+      parseDecodedFormUrlEncodedPlane(text, { caseFoldKeys: true }).kind !== 'unique' ||
+      hasAmbiguousQuerySyntax(text, plane.entries) ||
+      plane.entries.some(([, v]) => lossyNestedJson(v))
+    )
+  }
+  if (essence !== 'multipart/form-data') return false
+  const env = text.length > MAX_JSON_PARSE_CHARS ? null : decodeMultipartEnvelope(rawCt, text)
+  if (!env || env.boundarySource !== 'header') return true
+  const seen = new Set<string>(),
+    entries: Array<readonly [string, string]> = []
+  for (const part of env.parts) {
+    if (lossyNestedJson(part.rawBody)) return true
+    if (part.name === null) continue
+    const low = part.name.toLowerCase()
+    if (seen.has(low)) return true
+    seen.add(low)
+    entries.push([part.name, part.rawBody] as const)
+  }
+  return hasAmbiguousQuerySyntax('', entries)
+}
+const PRIMARY_ID_KEYS: readonly string[] = Object.freeze(['id', '_id', 'uuid'])
+/**
+ * FIX-C10V9-RBAC-SERIAL-ID-AND-HTML-ALIVE: an eligible normalized entity / primary id is 2..128 chars, or one positive
+ * serial digit `1`-`9` (a serial PK); `0` and any other one-char value never bind (shared with the host resolver).
+ */
+export const isSerialEntityId = (s: string): boolean =>
+  s.length <= 128 && (s.length >= 2 || (s.length === 1 && s >= '1' && s <= '9'))
+export function readOwnPrimaryId(rec: Record<string, unknown>): string | null {
+  for (const k of PRIMARY_ID_KEYS) {
+    const v = rec[k]
+    if (typeof v === 'string' || typeof v === 'number') {
+      const s = normStr(String(v))
+      if (isSerialEntityId(s)) return s
+    }
+  }
+  return null
+}
+/** Primary ids of collection items (`[{id}]`, `[{node:{id}}]`) up to depth 3; shared with the host resolver. */
+export function collectCollectionItemPrimaryIds(
+  node: unknown,
+  out = new Set<string>(),
+  d = 0,
+): Set<string> {
+  if (d > 3 || !node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    for (const el of node) {
+      if (!el || typeof el !== 'object' || Array.isArray(el)) continue
+      const rec = el as Record<string, unknown>
+      const direct = readOwnPrimaryId(rec)
+      if (direct) {
+        out.add(direct)
+        continue
+      }
+      const inner = rec.node
+      if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+        const nid = readOwnPrimaryId(inner as Record<string, unknown>)
+        if (nid) out.add(nid)
+      }
+    }
+    return out
+  }
+  for (const v of Object.values(node as Record<string, unknown>)) {
+    if (v && typeof v === 'object') collectCollectionItemPrimaryIds(v, out, d + 1)
+  }
+  return out
+}
+export const isDynamicDeleteProbe = (
+  p: { readonly kind: string; readonly probeEffectRank?: number },
+  pf: FactExchange,
+): boolean =>
+  p.kind === 'dynamic_sibling_denial'
+    ? p.probeEffectRank === 2
+    : p.kind === 'server_page_gate' && (p.probeEffectRank === 2 || pf.method === 'DELETE')

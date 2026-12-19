@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/protocol/codecs/query-filter-codec.ts",
+      "to": "src/server/protocol/query-filter-term.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    }
+  ]
+}

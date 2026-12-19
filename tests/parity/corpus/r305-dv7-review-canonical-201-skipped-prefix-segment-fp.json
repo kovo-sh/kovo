@@ -1,0 +1,110 @@
+{
+  "id": "r305-dv7-review-canonical-201-skipped-prefix-segment-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "R3-05 review near-miss (DISTILLED-V7-CANONICAL-201-LOCATION): a nested victim create (`POST /api/v1/workspaces/ws_boreal/records`, `201`, empty body) answers `Location: /api/v1/ws_boreal/records/rec_991`. The id is fresh, never reflected, and sits directly after the POST trailing collection segment `records`, but the segments before it (`/api/v1/ws_boreal`) are a non-contiguous subsequence of the POST path (the `workspaces` segment is skipped), never a leading prefix of it. The canonical-route extension must keep requiring an exact leading prefix: the Location id stays unbound and the cross-tenant probe `GET /api/v1/ws_boreal/records/rec_991` returning a canary-bearing record with that id rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Skipped-segment canonical Location prefix is not a created-object route",
+    "impact": "The 201 Location prefix is not a leading prefix of the create path, so its trailing segment never binds the victim created record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Skipped-segment canonical Location prefix is not a created-object route"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspaces/ws_boreal/records",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/v1/ws_boreal/records/rec_991"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_8c3e5a71d9f24b06a2c4e6d8f0b1a3c5"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ws_boreal/records/rec_991",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"rec_991\", \"workspace_id\": \"ws_boreal\", \"tenant_id\": \"tenant-a\", \"title\": \"kovo_tc_8c3e5a71d9f24b06a2c4e6d8f0b1a3c5\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ws_boreal/records/rec_991",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

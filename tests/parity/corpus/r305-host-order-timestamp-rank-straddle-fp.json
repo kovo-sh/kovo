@@ -1,0 +1,175 @@
+{
+  "id": "r305-host-order-timestamp-rank-straddle-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-host-order-timestamp-rank-straddle",
+  "description": "R3-05 rejecting pin (FIX-QA-3E3142DEB-HOST-ORDER-MISSED-SITES). A 1-hop forged settlement webhook whose only secret provenance is an in-hop salt leak. On the host clock the leak was sent at 150 ms and completed at 260 ms, and the signature attestation was derived at 240 ms. The leak was still in flight then, so the derivation cannot have consumed its response. Before the fix, composite-receipt dagMintedCaps compared only the leak's send stamp (timestampMs 150 <= 240), counted the salt as minted in the DAG, and the crypto-forgery provenance guard passed, so the chain confirmed. dagMintedCaps now orders the leak span against the attestation instant through kernel/support/host-order.ts (the leak must be done strictly before the attestation), so the straddling salt is unproven and the guard rejects. The parity harness signs the declared host clocks (composite.hostClocks). Harnesses that replay the untimed 250 ms ladder (leak stamped at 250 > 240) also reject. The twin r305-host-order-timestamp-rank-straddle-twin-tp differs only in the attestation instant (300 ms, after the leak completed) and confirms in both modes. The sibling site (flow-canary.ts victim-write window) is pinned with base-confirming fixtures in tests/kernel-host-order-missed-sites.test.ts. Flow-canary facts carry no send stamps, so a victim write completing after the seed may straddle the probe/anon window, and it now taints that window.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/oracles/flow-canary.ts"
+    ],
+    "classes": [
+      "crypto_forgery",
+      "economic_conservation",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Forged settlement webhook signed with a leaked signing salt",
+    "impact": "A member derives a webhook signature from a leaked signing salt and credits a settlement the signature check refused; the derivation must follow the leak's completion.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "integrity",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Forged settlement webhook signed with a leaked signing salt"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_alpha)",
+      "role": "member",
+      "tenant": "org_alpha",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-host-order-rank-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-HOST-ORDER-TIMESTAMP-RANK-STRADDLE-FP",
+    "terminalVulnClass": "webhook_forgery",
+    "singleHop": true,
+    "hostClocks": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "wh_prb",
+    "preChainControlIds": [
+      "bal_base",
+      "wh_ctl"
+    ],
+    "postChainReadbackIds": [
+      "bal_fin"
+    ],
+    "claimedDelta": "Forged settlement webhook bypassed the 401 signature check and credited +5000."
+  },
+  "exchanges": [
+    {
+      "id": "salt_leak",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/templates/diagnostics",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signingSalt\": \"salt_leaked_9911\"}",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 260,
+      "emittedCapabilities": [
+        "cap:hop_1:salt"
+      ]
+    },
+    {
+      "id": "bal_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balanceCents\": 1000}",
+      "startedAtOffsetMs": 270,
+      "endedAtOffsetMs": 280
+    },
+    {
+      "id": "wh_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"invalid_sig\"}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 310,
+      "requestHeaders": {
+        "x-signature": "bad"
+      },
+      "requestJson": {
+        "settlementId": "stl_9001"
+      }
+    },
+    {
+      "id": "wh_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settled\": true}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "requestHeaders": {
+        "x-signature": "forged_valid"
+      },
+      "requestJson": {
+        "settlementId": "stl_9001"
+      },
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:salt",
+          "alg": "hmac-sha256",
+          "artifactDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "timestampMs": 1700000000240
+        }
+      ]
+    },
+    {
+      "id": "bal_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/webhooks/settlement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balanceCents\": 6000}",
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 460
+    }
+  ]
+}

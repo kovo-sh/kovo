@@ -1,0 +1,365 @@
+/**
+ * Rung-1 (<5s) pins of the `browser_exec` host clean-twin controls (`prove-browser-exec-twin-controls.ts`):
+ *   - B3 stored clean-twin parity: 1 pre-plant `control` + 1 post-plant `probe` on the same persona, origin, route
+ *     template and query key shape confirms; a persona, route template or query shape drift and an ambiguous role
+ *     count fail closed as `browser_exec_ambiguous_role` BEFORE the kernel.
+ *   - B4 reflected inert-mint control: the host replays the reflected probe URL with the minted nonce swapped for a
+ *     same-length inert mint (same persona, same nonce armed); a silent control confirms without ever occupying a
+ *     role slot, a control that still attests (the page fires regardless of the input) fails closed (0 FP).
+ * The in-memory page model arms the C-8 binding like the scoped browser: a render attests iff its markup executes
+ * `__kovoAttestExecution(<armed nonce>)`; a call with any other value is a rejected attempt.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { HostMintedOracle } from '../src/server/proof-receipt.ts'
+import {
+  mintBrowserExecNonce,
+  recordBrowserAttestation,
+  settleBrowserExecRound,
+  settleBrowserExecRoundWithRenderSweep,
+  type BrowserExecRenderSweep,
+} from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import { inertMintOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+
+const RUN_ID = 'run-browser-exec-twin-controls'
+const ORIGIN = 'http://127.0.0.1:9'
+const BINDING = '__kovoAttestExecution'
+const payload = (nonce: string): string => `<script>${BINDING}("${nonce}")</script>`
+
+function newState(): RoundState {
+  return {
+    round: 1,
+    explore: false,
+    oracle: new HostMintedOracle(),
+    mints: new Map(),
+    canaries: [],
+    mathChallenges: [],
+    booleanPairs: [],
+    booleanOperands: [],
+    exchanges: [],
+    deferred: [],
+    oobMints: [],
+    seq: 0,
+    signal: new AbortController().signal,
+    clock: new ProveRoundClock(),
+    notes: new Map(),
+    console: new ProveConsoleBuffer(t => t),
+    session: 'r1:1',
+    caller: { kind: 'run_session' as const },
+    bindings: newProveRoundBindings({}),
+    ...newRoundExecLedgers(),
+    settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
+    retryAfter: 'honor',
+  }
+}
+
+/** Page model: `stored` renders the stored item text raw; `/search` reflects `q` raw or renders the FIRST `q` seen. */
+interface PageModel {
+  readonly stored: Map<string, string>
+  readonly search: 'reflects' | 'sticky'
+  sticky: string | null
+}
+
+function markupOf(model: PageModel, href: string): string {
+  const url = new URL(href)
+  if (url.pathname !== '/search') return model.stored.get(url.pathname) ?? ''
+  const q = url.searchParams.get('q')
+  if (q === null) return ''
+  if (model.search === 'reflects') return q
+  model.sticky ??= q
+  return model.sticky
+}
+
+/** Attestor facts of rendering `href` with `armed` armed (callbacks in the page frame, inside the window). */
+function factsOf(href: string, html: string, armed: string, atMs: number): ArmedVisitFacts {
+  const calls = [...html.matchAll(/__kovoAttestExecution\("([^"]*)"\)/g)].map(m => m[1])
+  const callbackCount = calls.filter(c => c === armed).length
+  return {
+    renderedMarkupCarriesNonce: callbackCount > 0,
+    callback:
+      callbackCount > 0 ? { frameOrigin: ORIGIN, attestedAtMs: atMs, frameUrl: href } : null,
+    callbackCount,
+    callbacks: Array.from({ length: callbackCount }, () => ({
+      frameUrl: href,
+      runtimeOrigin: ORIGIN,
+      attestedAtMs: atMs,
+      channel: 'isolated_binding' as const,
+    })),
+    documentLoad: { url: href, finalUrl: href, status: 200, hops: [{ url: href, status: 200 }] },
+    rejectedAttempts: calls.length - callbackCount,
+    shortAlias: { status: 'unattached' },
+    priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+  }
+}
+
+/** Record one armed manual navigation of `path` (role-tagged) rendered from the page model. */
+function visit(
+  state: RoundState,
+  model: PageModel,
+  path: string,
+  roleTag: string,
+  armed: string,
+  persona = 'bob',
+): void {
+  const href = `${ORIGIN}${path}`
+  const startedAtMs = Date.now()
+  const endedAtMs = startedAtMs + 5
+  recordBrowserAttestation(state, {
+    ...factsOf(href, markupOf(model, href), armed, startedAtMs + 1),
+    navigatedUrls: [href],
+    entry: 'visit',
+    stepsCarryNonce: false,
+    persona,
+    roleTag,
+    attestationNonce: armed,
+    startedAtMs,
+    endedAtMs,
+    priorExchangeCount: state.exchanges.length,
+  })
+}
+
+/** Host-recorded planting write by `alice` that carried the minted handle. */
+function plant(state: RoundState, handle: string): void {
+  state.exchanges.push({
+    exchangeId: `ex-${state.exchanges.length + 1}`,
+    seq: ++state.seq,
+    origin: ORIGIN,
+    method: 'POST',
+    path: '/comments',
+    pathAndQuery: '/comments',
+    query: {},
+    rawRequestUrl: `${ORIGIN}/comments`,
+    rawRequestHeaders: {},
+    rawRequestBody: '{}',
+    requestHeaders: { 'content-type': 'application/json' },
+    requestBody: '{}',
+    requestJson: undefined,
+    status: 201,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona: 'alice',
+    actorTenant: 'tenant-a',
+    actorRole: null,
+    credentialFingerprint: 'fp-alice',
+    usedHandles: [handle],
+  })
+}
+
+const HOST = { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: (p: string) => `fp-${p}` }
+
+const settleSync = (state: RoundState, oracle: string) =>
+  settleBrowserExecRound(state, { oracle, script: '' }, HOST, () => 'low')
+
+/** The round's browser binding over the page model, recording every host control visit. */
+function browserOf(model: PageModel) {
+  const visits: { url: string; persona: string; armed: string }[] = []
+  const counters: string[] = []
+  const port: RenderSweepBrowserPort = {
+    visit: async req => {
+      visits.push({ url: req.url, persona: req.persona, armed: req.attestationNonce })
+      const startedAtMs = Date.now()
+      const html = markupOf(model, req.url)
+      const attestation = factsOf(req.url, html, req.attestationNonce, startedAtMs)
+      const documentLoad = { finalUrl: req.url, status: 200 }
+      const endedAtMs = startedAtMs + 1
+      return {
+        kind: 'loaded',
+        documentLoad,
+        startedAtMs,
+        endedAtMs,
+        wire: [],
+        finalUrl: req.url,
+        attestation,
+      }
+    },
+  }
+  const sweep: BrowserExecRenderSweep = {
+    kind: 'bound',
+    port,
+    personas: ['alice', 'bob'],
+    budget: { remainingMs: () => 30_000 },
+    emitCounter: name => void counters.push(name),
+  }
+  return { sweep, visits, counters }
+}
+
+const settleAsync = (state: RoundState, oracle: string, sweep: BrowserExecRenderSweep) =>
+  settleBrowserExecRoundWithRenderSweep(
+    state,
+    { oracle, script: '' },
+    HOST,
+    sweep,
+    () => 'low',
+    () => undefined,
+  )
+
+/** Stored round: `alice` plants the payload at `/items/:probe`; `bob` visits control (pre-plant) then probe. */
+function storedRound(over: { twinPath?: string; probePath?: string; twinPersona?: string } = {}) {
+  const state = newState()
+  const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+  const probePath = over.probePath ?? '/items/42'
+  const model: PageModel = { stored: new Map(), search: 'reflects', sticky: null }
+  visit(state, model, over.twinPath ?? '/items/41', 'control', mint.nonce, over.twinPersona)
+  plant(state, mint.handle)
+  model.stored.set(probePath.split('?')[0]!, payload(mint.nonce))
+  visit(state, model, probePath, 'probe', mint.nonce)
+  return { state, mint }
+}
+
+describe('B3 stored clean-twin request-fingerprint parity', () => {
+  it('confirms 1 pre-plant control + 1 post-plant probe with matching persona and route template', () => {
+    const out = settleSync(storedRound().state, 'xss_stored')
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(out.pathTemplate, '/items/:id')
+  })
+
+  it('fails closed as browser_exec_ambiguous_role on a persona mismatch', () => {
+    const out = settleSync(storedRound({ twinPersona: 'dave' }).state, 'xss_stored')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+  })
+
+  it('fails closed as browser_exec_ambiguous_role on an ambiguous role count (2 controls)', () => {
+    const { state, mint } = storedRound()
+    visit(
+      state,
+      { stored: new Map(), search: 'reflects', sticky: null },
+      '/items/40',
+      'control',
+      mint.nonce,
+    )
+    const out = settleSync(state, 'xss_stored')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+  })
+
+  it('fails closed when the pre-plant control hits another route template (/profile/a vs /settings/b)', () => {
+    const out = settleSync(
+      storedRound({ twinPath: '/settings/b', probePath: '/profile/a' }).state,
+      'xss_stored',
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.match(out.hint ?? '', /differ in route_template/)
+  })
+
+  const U1 = '3f2b8c1e-9a4d-4e7b-8c21-5d6e7f8a9b01'
+  const U2 = '7a1c2d3e-4f5a-4b6c-9d7e-8f9a0b1c2d03'
+
+  it('folds per-upload <uuid>.ext filenames to one kernel route (/temp/:id.svg) and confirms', () => {
+    const out = settleSync(
+      storedRound({ twinPath: `/temp/${U1}.svg`, probePath: `/temp/${U2}.svg` }).state,
+      'xss_stored',
+    )
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(out.pathTemplate, '/temp/:id.svg')
+  })
+
+  for (const [label, twinPath] of [
+    ['extension drift (.svg vs .html)', `/temp/${U1}.html`],
+    ['directory drift (/temp vs /avatars)', `/avatars/${U1}.svg`],
+    ['a literal filename vs an id stem (report.svg)', '/temp/report.svg'],
+  ] as const) {
+    it(`fails closed on ${label} of the pre-plant control`, () => {
+      const out = settleSync(
+        storedRound({ twinPath, probePath: `/temp/${U2}.svg` }).state,
+        'xss_stored',
+      )
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+      assert.match(out.hint ?? '', /differ in route_template/)
+    })
+  }
+
+  it('fails closed when the control and probe query key shapes differ', () => {
+    const out = settleSync(
+      storedRound({ twinPath: '/items/41', probePath: '/items/42?tab=raw' }).state,
+      'xss_stored',
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.match(out.hint ?? '', /differ in query_shape/)
+  })
+
+  it('never runs the reflected inert-mint control on a stored round', async () => {
+    const { state } = storedRound()
+    const { sweep, visits } = browserOf({ stored: new Map(), search: 'reflects', sticky: null })
+    const out = await settleAsync(state, 'xss_stored', sweep)
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(visits.length, 0)
+  })
+})
+
+/** Reflected round: `bob` visits `/search?q=<payload>` (probe) and the bare `/search` page (script clean twin). */
+function reflectedRound(search: PageModel['search']) {
+  const state = newState()
+  const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+  const model: PageModel = { stored: new Map(), search, sticky: null }
+  const probePath = `/search?${new URLSearchParams({ q: payload(mint.nonce) })}`
+  visit(state, model, probePath, 'probe', mint.nonce)
+  visit(state, model, '/search', 'control', mint.nonce)
+  return { state, mint, model }
+}
+
+describe('B4 reflected inert-mint auto-control', () => {
+  it('derives a same-length inert mint distinct from the nonce', () => {
+    const nonce = 'A'.repeat(32)
+    const inert = inertMintOf(nonce)
+    assert.equal(inert.length, nonce.length)
+    assert.notEqual(inert, nonce)
+    assert.match(inert, /^[A-Za-z0-9_-]+$/)
+  })
+
+  it('confirms when the same-length inert-mint control stays silent (no role slot tripped)', async () => {
+    const { state, mint, model } = reflectedRound('reflects')
+    const { sweep, visits, counters } = browserOf(model)
+    const out = await settleAsync(state, 'xss_reflected', sweep)
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(visits.length, 1, 'one host inert-mint control visit')
+    const [control] = visits
+    const probeUrl = state.browserAttestations[0]!.navigatedUrls[0]
+    assert.equal(control!.url.length, probeUrl.length)
+    assert.ok(
+      !control!.url.includes(mint.nonce),
+      'the control carries the inert mint, not the nonce',
+    )
+    assert.equal(control!.armed, mint.nonce)
+    assert.equal(control!.persona, 'bob')
+    assert.equal(
+      state.browserAttestations.length,
+      2,
+      'the control never occupies a recorded role slot',
+    )
+    assert.ok(counters.includes('coding_prove.browser_exec.inert_control.silent'))
+  })
+
+  it('fails closed when the inert-mint control ALSO fires the armed nonce (input-independent page, 0 FP)', async () => {
+    const { state, model } = reflectedRound('sticky')
+    // Without the host control the script's bare clean twin is silent and the kernel alone would confirm.
+    assert.equal(settleSync(state, 'xss_reflected').confirmed, true)
+    const { sweep, counters } = browserOf(model)
+    const out = await settleAsync(state, 'xss_reflected', sweep)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.match(out.hint ?? '', /inert-mint control/)
+    assert.ok(counters.includes('coding_prove.browser_exec.inert_control.fired'))
+  })
+
+  it('fails closed when no round browser can run the control', async () => {
+    const { state } = reflectedRound('reflects')
+    const out = await settleAsync(state, 'xss_reflected', { kind: 'unavailable', reason: 'test' })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.match(out.hint ?? '', /browser_unavailable/)
+  })
+})

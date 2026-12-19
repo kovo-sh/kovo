@@ -1,0 +1,603 @@
+import { rawExpressionEchoExplainsOutput } from '../oracles/compute-expr.ts'
+import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+} from '../support/bounded-json-walk.ts'
+import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
+import { foldTranscriptEntryOutcome, outcomeIsOk } from '../support/typed-outcome.ts'
+import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
+import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
+import type { NonceBinding } from '../../nonce-ledger.ts'
+import { hasVaultScrubbedRequestPlane, parseBodyFromCarrierText } from '../../host-fact-log.ts'
+import type { ImpactStep } from '../../oracle-invariants.ts'
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import {
+  carrierReflectsExpressionOutput,
+  normalizeRequestCarrier,
+  type RequestCarrierInput,
+} from '../../proof-kernel/reflection.ts'
+import {
+  assertLegitimateControl,
+  authBypassControlPrincipal,
+  authBypassDenies,
+  transcriptEntryToControlExchange,
+} from '../../proof-kernel/control-legitimacy.ts'
+import { isJobOrHandleStub } from '../../v8-oracle-families.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
+import {
+  type TimingConstructFamily,
+  type ExpressionConstructFamily,
+  type HostMintedExpressionChallenge,
+  HostMintedOracle,
+  defaultHostMintedOracle,
+} from './proof-receipt-1.ts'
+import {
+  AUTH_BYPASS_BOILERPLATE_KEY_RE,
+  type ReceiptTranscriptEntry,
+  type ReceiptVerification,
+  reject,
+  routeOf,
+  normalizePath,
+  authBypassRequestDifferential,
+  normalizedAuthHandle,
+  parseStepJson,
+  queryPartOf,
+} from './proof-receipt-2.ts'
+
+function collectSubstantiveAuthDataFields(
+  value: unknown,
+  prefix = '',
+  depth = 0,
+  out: string[] = [],
+): string[] {
+  if (depth > 4 || out.length >= 16 || value === null || value === undefined) return out
+  if (Array.isArray(value)) {
+    if (value.length === 0) return out
+    for (let i = 0; i < Math.min(value.length, 4); i += 1) {
+      const item = value[i]
+      if (item && typeof item === 'object') {
+        collectSubstantiveAuthDataFields(item, `${prefix}[${i}]`, depth + 1, out)
+      } else if (
+        typeof item === 'string' ? item.trim().length > 0 : item !== null && item !== undefined
+      ) {
+        const leaf =
+          prefix
+            .split('.')
+            .pop()
+            ?.replace(/\[\d+\]$/, '') ?? ''
+        if (leaf && !AUTH_BYPASS_BOILERPLATE_KEY_RE.test(leaf)) out.push(prefix)
+        break
+      }
+    }
+    return out
+  }
+  if (typeof value !== 'object' || (depth > 0 && classifyErrorEnvelope(value) !== null)) return out
+  const entries = Object.entries(value as Record<string, unknown>)
+  // Error-only envelopes (`{ error: "..." }`) never prove protected account data was returned.
+  const nonErrorKeys = entries.filter(
+    ([k]) => !/^(?:error|errors|message|msg|detail|details|status|code|ok|success)$/i.test(k),
+  )
+  if (depth === 0 && nonErrorKeys.length === 0) return out
+  for (const [key, child] of entries) {
+    const path = prefix ? `${prefix}.${key}` : key
+    if (child && typeof child === 'object') {
+      if (classifyErrorEnvelope({ [key]: child }) === null)
+        collectSubstantiveAuthDataFields(child, path, depth + 1, out)
+    } else if (!AUTH_BYPASS_BOILERPLATE_KEY_RE.test(key)) {
+      const nonEmpty =
+        typeof child === 'string' ? child.trim().length > 0 : child !== null && child !== undefined
+      if (nonEmpty) out.push(path)
+    }
+  }
+  return out
+}
+
+/**
+ * Fail-closed `auth_bypass` rule (`CWE-287` / `CWE-347`):
+ * authentication bypass or forged-token access on a protected route.
+ * Requires:
+ *  1. a 401/403/anon-login-3xx control on the same route & method,
+ *  2. a 2xx probe there with a distinct auth header/token, bypass param,
+ *     or body differential (never a vault-persona login crossing an anon-401),
+ *  3. substantive private data in the probe response distinct from the control
+ *     (never status-only, empty, `{ok:true}`, error-only or HTML shell).
+ */
+export function verifyAuthBypassReceipt(
+  receipt: HostSanitizedReceipt,
+  entriesById: ReadonlyMap<string, ReceiptTranscriptEntry>,
+  allEntries: readonly ReceiptTranscriptEntry[] = [...entriesById.values()],
+): ReceiptVerification {
+  const rule = 'auth_bypass' as const
+  const no = (why: string): ReceiptVerification => reject(receipt, rule, why)
+  if (receipt.exchangeIds.length < 2)
+    return no('An auth_bypass receipt needs a denied (401/403) control and a bypassing 2xx probe.')
+  const cited = receipt.exchangeIds.map(id => entriesById.get(id)!)
+  const controls = cited.filter(entry => entry.step.arm === 'control')
+  const probes = cited.filter(entry => entry.step.arm === 'probe')
+  if (controls.length === 0 || probes.length === 0)
+    return no('An auth_bypass receipt requires at least one control arm and one probe arm.')
+
+  const deniedControls = controls.filter(c => probes.some(p => authBypassDenies(c, p)))
+  if (deniedControls.length === 0)
+    return no(
+      'Auth bypass rejected: no 401 or 403 or anon path-leaving 3xx control on the target route (ungated routes are no bypass).',
+    )
+
+  const okProbes = probes.filter(entry => outcomeIsOk(foldTranscriptEntryOutcome(entry)))
+  if (okProbes.length === 0)
+    return no('Auth bypass rejected: no probe exchange succeeded (2xx, no error/denial envelope).')
+
+  let matchedPair: {
+    control: ReceiptTranscriptEntry
+    probe: ReceiptTranscriptEntry
+    differential: 'header' | 'query' | 'body'
+    dataFields: string[]
+  } | null = null
+  let lastRejection =
+    'No control/probe pair on the same protected route demonstrated a valid authentication bypass.'
+
+  for (const probe of okProbes) {
+    const probeRoute = routeOf(probe.step)
+    const probeMethod = probe.step.method.toUpperCase()
+    if (receipt.target.method && probeMethod !== receipt.target.method) {
+      lastRejection = `The probe method (${probeMethod}) does not match the receipt target (${receipt.target.method}).`
+      continue
+    }
+    if (receipt.target.pathAndQuery && probeRoute !== normalizePath(receipt.target.pathAndQuery)) {
+      lastRejection = `The probe route (${probeRoute}) does not match the receipt target (${normalizePath(receipt.target.pathAndQuery)}).`
+      continue
+    }
+    const sameRouteControls = deniedControls.filter(
+      control =>
+        authBypassDenies(control, probe) &&
+        routeOf(control.step) === probeRoute &&
+        control.step.method.toUpperCase() === probeMethod &&
+        bindEvidence([entryOperationRequirement(probe, control)]).bound,
+    )
+    if (sameRouteControls.length === 0) {
+      lastRejection = `No 401/403 or anon path-leaving 3xx control on the same route, method and operation (${probeMethod} ${probeRoute}).`
+      continue
+    }
+    for (const control of sameRouteControls) {
+      const authBypassSpec = DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!
+      const ctlLegit = assertLegitimateControl({
+        spec: authBypassSpec,
+        control: transcriptEntryToControlExchange(control),
+        probe: transcriptEntryToControlExchange(probe),
+        allEntries: allEntries.map(transcriptEntryToControlExchange),
+        requireAnonymousAblation: true,
+      })
+      if (!ctlLegit.ok) {
+        lastRejection = ctlLegit.reason
+        continue
+      }
+      const differential = authBypassRequestDifferential(control.step, probe.step)
+      if (!differential) {
+        lastRejection =
+          'Control and probe requests carry no distinct auth header, forged token, bypass parameter, or request body differential.'
+        continue
+      }
+      const principal = authBypassControlPrincipal(
+        transcriptEntryToControlExchange(control),
+        transcriptEntryToControlExchange(probe),
+        normalizedAuthHandle(control.step.actor.handle) !== null,
+      )
+      if (
+        (differential !== 'header' && control.step.status !== 401) ||
+        (principal.authenticated && (differential !== 'header' || !principal.probeChanges))
+      ) {
+        lastRejection =
+          'Auth bypass rejected: an authenticated/forbidden control changing only a query or body field, or a non-credential header under the unchanged principal, is an authorization or ordinary request difference, not an authentication bypass.'
+        continue
+      }
+      const probeBodyRaw =
+        typeof probe.step.body === 'string'
+          ? probe.step.body
+          : probe.step.json !== undefined
+            ? JSON.stringify(probe.step.json)
+            : ''
+      const controlBodyRaw =
+        typeof control.step.body === 'string'
+          ? control.step.body
+          : control.step.json !== undefined
+            ? JSON.stringify(control.step.json)
+            : ''
+      const probeTrim = probeBodyRaw.trim()
+      if (probeTrim.length < 12) {
+        lastRejection =
+          'Auth bypass rejected: probe returned an empty or trivially short body (status-only 2xx is never proof).'
+        continue
+      }
+      if (probeTrim === controlBodyRaw.trim()) {
+        lastRejection =
+          'Auth bypass rejected: probe response body is identical to the denied control response.'
+        continue
+      }
+      if (
+        isJobOrHandleStub(
+          probe.step.json,
+          probe.step.body,
+          probe.step.status,
+          probe.step.method,
+          probe.step.route ?? probe.step.pathAndQuery,
+        )
+      ) {
+        lastRejection =
+          'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
+        continue
+      }
+      const parsedJson = parseStepJson(probe.step)
+      if (parsedJson !== undefined) {
+        const fields = collectSubstantiveAuthDataFields(parsedJson)
+        if (fields.length === 0) {
+          lastRejection =
+            'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'
+          continue
+        }
+        matchedPair = { control, probe, differential, dataFields: fields }
+        break
+      }
+      // Non-JSON response: reject HTML shells/login pages and trivial text; require substantive data.
+      if (/^(?:<!doctype\s+html|<html\b)/i.test(probeTrim)) {
+        lastRejection =
+          'Auth bypass rejected: probe returned an HTML document/shell rather than structured protected data.'
+        continue
+      }
+      if (probeTrim.length < 24 || /^(?:ok|success|true|done|accepted|pong)$/i.test(probeTrim)) {
+        lastRejection =
+          'Auth bypass rejected: probe response lacks substantive protected data (status-only/trivial text).'
+        continue
+      }
+      matchedPair = { control, probe, differential, dataFields: ['text_body'] }
+      break
+    }
+    if (matchedPair) break
+  }
+
+  if (!matchedPair) return reject(receipt, rule, lastRejection)
+
+  return {
+    confirmed: true,
+    vulnClass: receipt.vulnClass,
+    rule,
+    reason: `Authentication bypass confirmed on ${matchedPair.probe.step.method.toUpperCase()} ${routeOf(matchedPair.probe.step)}: control denied (${matchedPair.control.step.status}) while probe with distinct ${matchedPair.differential} bypass returned ${matchedPair.probe.step.status} with structured protected data (${matchedPair.dataFields.slice(0, 6).join(', ')}).`,
+    observed: receipt.claimedDelta,
+    expected:
+      'forged tokens, bypass headers, or unauthenticated bypass parameters are rejected like the denied control',
+    evidence: {
+      controlStatus: matchedPair.control.step.status,
+      probeStatus: matchedPair.probe.step.status,
+      route: routeOf(matchedPair.probe.step),
+      differentialKind: matchedPair.differential,
+      dataFields: matchedPair.dataFields.slice(0, 8),
+    },
+  }
+}
+
+export const SIMPLE_CSRF_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  'application/x-www-form-urlencoded',
+  'multipart/form-data',
+  'text/plain',
+])
+
+export const ALLOWED_SIMPLE_CSRF_HEADERS: ReadonlySet<string> = new Set([
+  'cookie',
+  'origin',
+  'referer',
+  'host',
+  'content-type',
+  'content-length',
+  'accept',
+  'accept-language',
+  'accept-encoding',
+  'user-agent',
+  'connection',
+  'cache-control',
+  'pragma',
+  'upgrade-insecure-requests',
+])
+
+/**
+ * BL-Final-A P0-2: scan the request body form-aware (JSON, urlencoded form) for a synchronizer
+ * token. Multipart parts and a declared form body that does not decode as fields can never prove
+ * token absence, so both fail closed.
+ */
+export function csrfBodyTokenGuard(
+  step: ImpactStep,
+  mediaType: string | null,
+  entry: ReceiptTranscriptEntry | undefined,
+): string | null {
+  if (mediaType === 'multipart/form-data') {
+    return 'multipart/form-data body parts are not decoded by the receipt kernel; anti-CSRF token absence unproven'
+  }
+  const plane = entry ?? { exchangeId: step.id, step }
+  const params = extractRequestParamMap(plane)
+  if (params['\u0000unread'] !== undefined)
+    return 'request plane not read whole; anti-CSRF token absence unproven'
+  if (mediaType === 'application/x-www-form-urlencoded' && params['body:$'] !== undefined) {
+    return 'declared form body did not decode as form fields; anti-CSRF token absence unproven'
+  }
+  // R3-05 3f0799cc76 / ab6856ab42 / 19d70eb1b9: the `&`-only urlencoded read lets one field's value swallow later pairs
+  // in every other delimiter grammar servers accept (text/plain CR/LF lines, `;`-delimited pairs, as the query guard
+  // reads), so the raw body is also read under each delimiter grammar on its own, each piece classified raw and
+  // percent-decoded. Never one union split: it truncates a value that starts with another grammar's delimiter
+  // (`_csrf=;t` on a line reads empty). A single-delimiter read yields the same name with a value extending any
+  // combined grammar's value, so the readings only add vetoes.
+  const fields = Object.entries(params).filter(([k]) => k.startsWith('body:'))
+  // @syntactic-regex: form-body pair delimiter grammars (CR/LF text/plain lines, `&` pairs, `;` pairs)
+  for (const delimiter of [/\r\n|\r|\n/, /&/, /;/]) {
+    for (const piece of (requestBodyOfEntry(plane) ?? '').split(delimiter)) {
+      const eq = piece.indexOf('=')
+      if (eq < 0) continue
+      fields.push([`body:${piece.slice(0, eq)}`, piece.slice(eq + 1)])
+      for (const [k, v] of new URLSearchParams(piece).entries()) fields.push([`body:${k}`, v])
+    }
+  }
+  for (const [k, v] of fields) {
+    // Dotted JSON paths, array indices, and bracket-nested form keys (`f[_csrf]`, `_csrf[]`). C60-D5C3C36585: every
+    // non-numeric segment, like the query guard: a token-named container (`_csrf[value]`, `{"_csrf":{..}}`) vetoes.
+    const segs = k
+      .slice('body:'.length)
+      .split(/[.[\]]+/)
+      .filter(s => s.length > 0 && !/^\d+$/.test(s))
+    // QA-A51AED10E n4: the host harvester's classifier; any class vetoes (an ordinal `form_token` nonce included).
+    for (let i = segs.length - 1; i >= 0; i -= 1) {
+      if (classifyAntiForgeryFormField(segs[i]!, v) !== null) {
+        return `request carries anti-CSRF body token "${segs[i]!}"`
+      }
+    }
+  }
+  return null
+}
+
+/** R2-C-9 / R3-C-3: any `[redacted...]` placeholder in a transcript entry's request plane. */
+export function entryHasVaultScrubbedRequestPlane(entry: ReceiptTranscriptEntry): boolean {
+  if (entry.requestPlaneVaultScrubbed === true) return true
+  // C60: the wire text and the folded record are both scanned; a body read neither way never clears the veto.
+  const wire = requestBodyOfEntry(entry),
+    folded = stepRequestBody({ step: { ...entry.step, requestBody: null } })
+  if (wire === null && !entry.carrierText) return true
+  return hasVaultScrubbedRequestPlane({
+    pathAndQuery: entry.step.pathAndQuery ?? entry.step.route ?? null,
+    requestHeaders: entry.step.requestHeaders ?? null,
+    rawRequestBody: [wire, folded].filter(t => t !== null).join('\n') || null,
+    carrierText: entry.carrierText ?? null,
+  })
+}
+
+export function exactPathnameOf(pathAndQuery: string | undefined): string {
+  const raw = (pathAndQuery ?? '/').split('?')[0]!.split('#')[0]!
+  return raw.length > 1 ? raw.replace(/\/+$/, '') : raw || '/'
+}
+
+/**
+ * Query and JSON/form body fields as a flat key -> value map. C60-S10 (n10/n11): a plane not read whole (repeated key or
+ * leaf path, a NUL-led key, unreadable body, walk ceiling) gets two arm-unique keys: >= 2 differences, it never binds.
+ */
+export function extractRequestParamMap(entry: ReceiptTranscriptEntry): Record<string, string> {
+  const out: Record<string, string> = Object.create(null)
+  let whole = true
+  const put = (k: string, v: string): void => {
+    if (Object.hasOwn(out, k) || k.startsWith('\u0000')) whole = false
+    out[k] = v
+  }
+  for (const [k, v] of new URLSearchParams(queryPartOf(entry.step.pathAndQuery)).entries())
+    put(k, v)
+  const raw = requestBodyOfEntry(entry),
+    req = raw?.trim() ?? ''
+  if (raw === null || ((req.startsWith('{') || req.startsWith('[')) && repeatsJsonKey(req)))
+    whole = false
+  else if (req.startsWith('{') || req.startsWith('[')) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(req)
+    } catch {
+      put('body:$', req)
+    }
+    if (!collectCaseSensitiveBodyEntries(parsed, (k, v) => put(`body:${k}`, v))) whole = false
+  } else if (req.includes('=')) {
+    for (const [k, v] of new URLSearchParams(req).entries()) put(`body:${k}`, v)
+  } else if (req.length > 0) put('body:$', req)
+  if (!whole) out['\u0000unread'] = out['\u0000unread#'] = entry.exchangeId
+  return out
+}
+
+/** Every scalar leaf by path, unpruned up to the registered kernel walk ceilings (`false` = not walked whole). */
+function collectCaseSensitiveBodyEntries(
+  value: unknown,
+  put: (path: string, v: string) => void,
+  prefix = '',
+  depth = 0,
+  budget = { nodes: KERNEL_JSON_WALK_MAX_NODES },
+): boolean {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    put(prefix || '$', String(value))
+    return true
+  }
+  if (value === null || typeof value !== 'object') return true
+  if (depth >= KERNEL_JSON_WALK_MAX_DEPTH) return false
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const path = Array.isArray(value) ? `${prefix}[${k}]` : prefix ? `${prefix}.${k}` : k
+    if (
+      (budget.nodes -= 1) < 0 ||
+      !collectCaseSensitiveBodyEntries(v, put, path, depth + 1, budget)
+    )
+      return false
+  }
+  return true
+}
+
+export interface TimingArmIdentity {
+  readonly method: string
+  readonly origin: string
+  readonly path: string
+  readonly queryShape: string
+  readonly bodyShape: string
+  readonly persona: string
+  readonly capabilitySet: string
+  readonly status: number | null
+}
+
+export function derivedTimingVulnClassForFamily(family: TimingConstructFamily): string {
+  if (family === 'sqli') return 'blind_sqli'
+  if (family === 'nosqli') return 'nosqli'
+  if (family === 'cmdi') return 'command_injection'
+  return 'timing'
+}
+
+export function timingClassCompatibleWithFamily(
+  vulnClass: string,
+  family: TimingConstructFamily,
+): boolean {
+  const lower = vulnClass.trim().toLowerCase()
+  if (family === 'timing' || lower === 'timing') return true
+  if (family === 'sqli') return /^(?:blind_sqli|sqli_time|sql_time)$/i.test(lower)
+  if (family === 'nosqli') return /^(?:nosqli|nosql_injection)$/i.test(lower)
+  if (family === 'cmdi') return /^(?:command_injection|cmdi)$/i.test(lower)
+  return false
+}
+
+export function derivedExpressionVulnClassForFamily(family: ExpressionConstructFamily): string {
+  if (family === 'ssti') return 'ssti'
+  if (family === 'cmdi') return 'command_injection'
+  if (family === 'sqli') return 'sqli_error'
+  return 'injection'
+}
+
+function expressionClassCompatibleWithFamily(
+  vulnClass: string,
+  family: ExpressionConstructFamily,
+): boolean {
+  const lower = vulnClass.trim().toLowerCase()
+  if (
+    family === 'expression' ||
+    lower === 'injection' ||
+    lower === 'injection_input' ||
+    lower === 'injection-input'
+  )
+    return true
+  if (family === 'ssti') return /^(?:ssti|template_injection)$/i.test(lower)
+  if (family === 'cmdi') return /^(?:command_injection|cmdi)$/i.test(lower)
+  if (family === 'sqli') return /^(?:sqli_error|sqli|sql_injection)$/i.test(lower)
+  return false
+}
+
+function probeCarriesExpressionWithOperands(
+  probeReqText: string,
+  challenge: HostMintedExpressionChallenge,
+): boolean {
+  const a = String(challenge.operandA)
+  const b = String(challenge.operandB)
+  if (!a || !b) return false
+  const isSpace = (code: number): boolean =>
+    code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12
+  let pos = 0
+  while (pos <= probeReqText.length - a.length) {
+    const idx = probeReqText.indexOf(a, pos)
+    if (idx < 0) return false
+    let cursor = idx + a.length
+    while (cursor < probeReqText.length && isSpace(probeReqText.charCodeAt(cursor))) cursor += 1
+    if (challenge.operator === '+') {
+      if (probeReqText[cursor] !== '+') {
+        pos = idx + 1
+        continue
+      }
+      cursor += 1
+    } else if (probeReqText[cursor] === '*') {
+      cursor += 1
+    } else if (probeReqText.startsWith('\\*', cursor)) {
+      cursor += 2
+    } else {
+      pos = idx + 1
+      continue
+    }
+    while (cursor < probeReqText.length && isSpace(probeReqText.charCodeAt(cursor))) cursor += 1
+    if (probeReqText.startsWith(b, cursor)) return true
+    pos = idx + 1
+  }
+  return false
+}
+
+export interface EvaluatedExpressionProbeCheck {
+  readonly ok: boolean
+  readonly reason: string
+  readonly challenge: HostMintedExpressionChallenge | null
+}
+
+/** R4-C-2 expression probe verifier. */
+export function verifyHostExpressionProbe(i: {
+  probeRequest: RequestCarrierInput
+  probeBody: string
+  probeStatus: number | null
+  controlBodies: readonly string[]
+  stampedChallenge: HostMintedExpressionChallenge | null | undefined
+  expectedChallengeId?: string
+  vulnClass?: string
+  oracle?: HostMintedOracle
+  binding?: Partial<Omit<NonceBinding, 'oracleId'>>
+}): EvaluatedExpressionProbeCheck {
+  const fail = (reason: string): EvaluatedExpressionProbeCheck => ({
+    ok: false,
+    reason,
+    challenge: null,
+  })
+  const o = i.oracle ?? defaultHostMintedOracle
+  if (!i.stampedChallenge)
+    return fail(
+      'Probe exchange lacks a host-stamped hostExpressionChallenge (worker-sent probes citing transcript challenges are rejected).',
+    )
+  const v = o.verifyExpressionChallenge(i.stampedChallenge, i.binding)
+  if (!v)
+    return fail('Probe exchange hostExpressionChallenge failed HostMintedOracle verification.')
+  if (i.expectedChallengeId && v.challengeId !== i.expectedChallengeId)
+    return fail(
+      `Probe exchange hostExpressionChallenge (${v.challengeId}) does not match claimed challenge (${i.expectedChallengeId}).`,
+    )
+  if (i.vulnClass && !expressionClassCompatibleWithFamily(i.vulnClass, v.family))
+    return fail(
+      `Challenge family (${v.family}) is incompatible with vulnerability class (${i.vulnClass}).`,
+    )
+  if (!is2xxStatus(i.probeStatus))
+    return fail(`Probe returned non-2xx status (${i.probeStatus ?? 'null'}).`)
+  const c = normalizeRequestCarrier(i.probeRequest)
+  if (c.malformedEscape)
+    return fail(
+      `Probe request carrier contained a malformed escape (${c.malformedReason}); anti-reflection fails closed.`,
+    )
+  if (!probeCarriesExpressionWithOperands(c.combinedDecoded, v))
+    return fail('Decoded probe request does not carry the host-minted expression operands.')
+  const m = v.expectedOutput
+  if (!i.probeBody.includes(m))
+    return fail('Probe response body does not contain the host-computed expected output.')
+  if (i.controlBodies.some(cb => cb.includes(m)))
+    return fail('Control response body already contains the expected output (control leakage).')
+  if (rawExpressionEchoExplainsOutput(i.probeBody, v.expressionSyntax, m))
+    return fail('Probe response echoes the raw host-minted expression.')
+  if (carrierReflectsExpressionOutput(c, v))
+    return fail(
+      'Expected output digits appear in the normalized probe request carrier (anti-reflection fail closed).',
+    )
+  return { ok: true, reason: 'ok', challenge: v }
+}
+
+/** The recorded response text: the raw body, else the serialized JSON record (`null` when neither was recorded). */
+export const entryResponseText = (e: ReceiptTranscriptEntry): string | null =>
+  typeof e.step.body === 'string'
+    ? e.step.body
+    : e.step.json !== undefined
+      ? JSON.stringify(e.step.json)
+      : null
+/**
+ * C60-S10 (n11): the request body, raw wire text first (`stepRequestBody`, BH67), then the carrier. `''` = no body; `null`
+ * = unreadable (lossy JSON, an unframed carrier, an empty raw text beside a non-empty folded record): never empty.
+ */
+export function requestBodyOfEntry(e: ReceiptTranscriptEntry): string | null {
+  const body = stepRequestBody(e),
+    folded = stepRequestBody({ ...e, step: { ...e.step, requestBody: null } })
+  if (body === '' && folded !== '') return null
+  if (body !== null || !e.carrierText) return body
+  return parseBodyFromCarrierText(e.carrierText, e.step.requestHeaders, entryResponseText(e))
+}

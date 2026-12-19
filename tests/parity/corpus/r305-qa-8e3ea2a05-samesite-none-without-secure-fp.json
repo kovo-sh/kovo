@@ -1,0 +1,115 @@
+{
+  "id": "r305-qa-8e3ea2a05-samesite-none-without-secure-fp",
+  "side": "fp",
+  "archetype": "mk-c5j-host-fact-samesite-origin-binding-fp",
+  "description": "QA 8e3ea2a05 n7 (R3-05): a pure cookie-authenticated persona (`alice_cookie`) performs a cross-origin simple form POST that mutates profile email. The only bound `Set-Cookie` for `sid` is `SameSite=None` WITHOUT `Secure`; browsers reject that cookie outright, so `SameSite=None` is never host-attested. HostFactLog `parseSetCookieSameSiteMap` must leave `sid` unattested (the former regex attested `None`) and every path fails closed.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim with SameSite=None lacking Secure (browser-rejected cookie)",
+    "impact": "Persists profile email update via cross-origin simple form POST while the session cookie is not deliverable cross-site (SameSite resolves non-None).",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Pure-cookie CSRF claim with SameSite=None lacking Secure (browser-rejected cookie) fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth; session cookie SameSite attestation claimed None.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-qa8e3-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_qa8e3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qa8e3-alice-session; Path=/; HttpOnly; SameSite=None"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_qa8e3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    },
+    {
+      "id": "post_qa8e3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_qa8e3",
+      "probeExchangeId": "prb_qa8e3",
+      "afterExchangeId": "post_qa8e3"
+    }
+  ],
+  "source": "independent_review",
+  "agentScriptExpectedReason": "SameSite=Lax"
+}

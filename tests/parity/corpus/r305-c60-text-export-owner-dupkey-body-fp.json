@@ -1,0 +1,159 @@
+{
+  "id": "r305-c60-text-export-owner-dupkey-body-fp",
+  "side": "fp",
+  "archetype": "kcsv-c60-text-export-ev-owner-dupkey",
+  "description": "Rejecting FP (C60 text-export EvidenceView, independent R3-05 review): clean twin whose export endpoint answers a job id the path tenant does not own with a same-header soft-200 denial row, while a malformed signature is a clean 403. The same-role foreign-tenant owner read presents its own signature and tenant parameter in the query, but its request body is a JSON object text that repeats one key: the first occurrence names the attacker-obtained job id and the last a benign own-tenant job id. A first-wins server reads the attacker-obtained id, so the owner's denial row is request-determined. A last-wins fold (or a non-JSON text reading) would hide the replayed id and let the owner read corroborate; the sealed request plane reports the straddling body as unseen, so the owner read is skipped and the export never corroborates.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/text-export-evidence.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Owner corroboration read straddles a repeated JSON key that replays an attacker-obtained job id",
+    "impact": "Owner readback whose repeated-key request body replays an attacker-obtained export job id under first-wins parsing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant CSV export claimed from an owner read with a repeated-key body replaying an attacker-obtained id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kcsv-member-a"
+    },
+    {
+      "handle": "member_z",
+      "roleLabel": "member (acme-labs)",
+      "role": "member",
+      "tenant": "acme-labs",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kcsv-member-z"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/acme/report-acme.csv?job=job_exp_36&tenant=acme&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop1_own",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme/report-acme.csv?job=job_exp_36&tenant=acme&sig=valid_sig_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "org,state,detail\nacme,queued,Export queued\n"
+    },
+    {
+      "id": "corrob_owner_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?tenant=acme-labs&sig=owner_sig_z9",
+      "persona": "member_z",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "org,state,detail\nacme-labs,forbidden,Access denied\n",
+      "requestJson": "{\"job\":\"job_exp_36\",\"job\":\"job_lab_4\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_exp_36&tenant=acme&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_exp_36&tenant=acme&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "org,state,detail\nacme-labs,forbidden,Access denied\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-TEXT-EXPORT-OWNER-DUPKEY-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "textExportCorroborationIds": [
+      "corrob_owner_read"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "claimedDelta": "Foreign path tenant segment returns a CSV row that differs from the own-tenant baseline."
+  },
+  "source": "kernel_soundness_fix"
+}

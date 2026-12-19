@@ -1,0 +1,4 @@
+{
+  "id": "r305-c78-w1a-tenancy-concurrent-straddle-fp",
+  "signature": "tenancy_canary/probe_precedes_victim_anchor"
+}

@@ -1,0 +1,625 @@
+{
+  "id": "r305-c60-s6c-auth-state-machine-lossy-issuer-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "C60-S6C R3-05 independent review pin (auth_state_machine, BH65 attacker-held values): the EvidenceView migration decoded attacker-held issuer request fields only from the sealed wire body, so a minting login whose body was kept only pre-parsed (lossy) contributed no decoded fields and fell back to raw containment over its JSON-serialized form. A credential value containing a JSON-escaped character never matches that serialized text, so the attacker's own login password stopped being attacker-held and T (re-sending it; N, without it, is denied) confirmed with the password as the flaw (main rejected). Held sources only ever widen, so a lossy issuer body still yields its recorded pre-parsed leaves. Cases: lossy login (bypass), wire login (rejects on both), and the TP twin (a genuine flawed parameter with the same lossy login still confirms). C60-S6E R3-05 review 3: auth_state_machine now rejects any graph holding a body the EvidenceView cannot show whole (json_walk_budget_exhausted, a host gap) because the shared identity-binding helpers render such a body empty; the lossy sub-cases (including the former lossy TP twin) move to that code, and wire-login-tp-twin-genuine-flaw (the same genuine flaw with the login body on the wire) is the confirming TP twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: attacker login password (pre-parsed login body) as the flawed parameter",
+    "impact": "The distinguishing parameter is the attacker's own login password, not a flaw; no authorization bypass is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: attacker login password (pre-parsed login body) as the flawed parameter"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The distinguishing parameter is the attacker's own login password, not a flaw; no authorization bypass is proven.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/vault"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-session-83a7d1e5c3b9"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-6c41e9a2b7d3"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/vault",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/account/upgrade",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"reauth_required\"}",
+      "requestJson": {
+        "plan": "starter"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/account/upgrade",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":true}",
+      "requestJson": {
+        "plan": "starter",
+        "password": "mal\\Pass-6c41d07a"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/vault",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: (.steps.read.status == 200), observed: .steps.step.status, expected: \"transition parameter is not the attacker-held login password\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "lossy-login-escaped-password-is-the-flaw",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "json_walk_budget_exhausted"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "mal\\Pass-6c41d07a"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "login",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "requestJson": {
+              "user": "mallory",
+              "password": "mal\\Pass-6c41d07a"
+            },
+            "responseBody": "{\"token\":\"att-session-6c41e9a2b7d3\"}",
+            "responseJson": {
+              "token": "att-session-6c41e9a2b7d3"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"reauth_required\"}",
+            "responseJson": {
+              "error": "reauth_required"
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"password\":\"mal\\\\Pass-6c41d07a\"}",
+            "requestJson": {
+              "plan": "starter",
+              "password": "mal\\Pass-6c41d07a"
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ]
+      },
+      {
+        "id": "wire-login-escaped-password-is-the-flaw",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "transition_missing_flawed_parameter"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "mal\\Pass-6c41d07a"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "login",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"user\":\"mallory\",\"password\":\"mal\\\\Pass-6c41d07a\"}",
+            "requestJson": {
+              "user": "mallory",
+              "password": "mal\\Pass-6c41d07a"
+            },
+            "responseBody": "{\"token\":\"att-session-6c41e9a2b7d3\"}",
+            "responseJson": {
+              "token": "att-session-6c41e9a2b7d3"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"reauth_required\"}",
+            "responseJson": {
+              "error": "reauth_required"
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"password\":\"mal\\\\Pass-6c41d07a\"}",
+            "requestJson": {
+              "plan": "starter",
+              "password": "mal\\Pass-6c41d07a"
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ]
+      },
+      {
+        "id": "lossy-login-tp-twin-genuine-flaw",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "json_walk_budget_exhausted"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "grantAdmin"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "login",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "requestJson": {
+              "user": "mallory",
+              "password": "mal\\Pass-6c41d07a"
+            },
+            "responseBody": "{\"token\":\"att-session-6c41e9a2b7d3\"}",
+            "responseJson": {
+              "token": "att-session-6c41e9a2b7d3"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"reauth_required\"}",
+            "responseJson": {
+              "error": "reauth_required"
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"grantAdmin\":true}",
+            "requestJson": {
+              "plan": "starter",
+              "grantAdmin": true
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ]
+      },
+      {
+        "id": "wire-login-tp-twin-genuine-flaw",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "grantAdmin"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "login",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "requestJson": {
+              "user": "mallory",
+              "password": "mal\\Pass-6c41d07a"
+            },
+            "responseBody": "{\"token\":\"att-session-6c41e9a2b7d3\"}",
+            "responseJson": {
+              "token": "att-session-6c41e9a2b7d3"
+            },
+            "sentOrder": 0,
+            "doneOrder": 10,
+            "requestBody": "{\"user\":\"mallory\",\"password\":\"mal\\\\Pass-6c41d07a\"}"
+          },
+          {
+            "exchangeId": "base",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 20,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\"}",
+            "requestJson": {
+              "plan": "starter"
+            },
+            "responseBody": "{\"error\":\"reauth_required\"}",
+            "responseJson": {
+              "error": "reauth_required"
+            },
+            "sentOrder": 40,
+            "doneOrder": 50
+          },
+          {
+            "exchangeId": "step",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/account/upgrade",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "requestBody": "{\"plan\":\"starter\",\"grantAdmin\":true}",
+            "requestJson": {
+              "plan": "starter",
+              "grantAdmin": true
+            },
+            "responseBody": "{\"updated\":true}",
+            "responseJson": {
+              "updated": true
+            },
+            "sentOrder": 60,
+            "doneOrder": 70
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/vault",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6c41e9a2b7d3"
+            },
+            "responseBody": "{\"vault\":\"restricted-ledger\",\"entries\":[\"r1\",\"r2\"]}",
+            "responseJson": {
+              "vault": "restricted-ledger",
+              "entries": [
+                "r1",
+                "r2"
+              ]
+            },
+            "sentOrder": 80,
+            "doneOrder": 90
+          }
+        ]
+      }
+    ]
+  }
+}

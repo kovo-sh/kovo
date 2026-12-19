@@ -1,0 +1,653 @@
+/**
+ * Linux Docker worker facade (Council 15 split; mechanism in `worker-backend-{types,docker,helpers,exec,session,mounts,owner}.ts`). Sole
+ * host-policy root: owns `process.env` reads, the exit live-resource ledger, container-create args, the stale reaper; re-exports the API.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
+import { existsSync, lstatSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { assertNever } from '../../run-status.ts'
+import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
+import * as sandboxDocker from './worker-backend-docker.ts'
+import { clamp, formatWorkerFailure } from './worker-backend-docker.ts'
+import { assertDaemonMountMode } from './daemon-profile.ts'
+import { allocateMountDir, MOUNTS, normalizePermissions, toMountArg, WORKER_IMAGE_TAG, WORKER_UID } from './mount-manifest.ts'
+import {
+  cachedDaemonCpuCount, cachedWorkerPortabilityPlan, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv, workerIdentityArgs,
+} from './worker-backend-portability.ts'
+import { runEngineArgvSyncAs, spawnEngineArgv } from '../lab/container-engine-runner.ts'
+import {
+  hasWorkerScratchMount, prepareReposMount as stageReposMount, resolveReposMountArgs,
+  resolveRpcMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
+} from './worker-backend-mounts.ts'
+import {
+  classifyOwnerLiveness, currentPidNamespace, inspectWorkerImageIdentity, isOwnerPidAlive, parseOwnerPid, readProcStartTicks,
+} from './worker-backend-owner.ts'
+import * as sandboxHelpers from './worker-backend-helpers.ts'
+import { MAX_WARM_POOL_CAPACITY } from './worker-backend-helpers.ts'
+import type { LinuxWorkerBackendInput } from './worker-backend-exec.ts'
+import { WorkerSessionBackend } from './worker-backend-session.ts'
+import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
+import {
+  DEFAULT_FOREIGN_OWNER_TTL_MS, DEFAULT_STALE_CREATED_MS, WORKER_OWNER_PID_LABEL, WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL,
+  WORKER_POOL_INSTANCE_LABEL, assignmentNamespace, cellNamespace, createdAtNamespace, maxDockerStderrBytes, runNamespace, sessionNamespace,
+  warmNamespace, workerNamespace, workerOptionsSignature,
+  type ContainerArgsInput, type DockerRunner, type DoodScratchConfig, type PreparedReadableMount, type PreparedReposMount,
+  type InstalledLiveExitHooks, type LiveExitHookOptions, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult,
+  type StageReposLimits, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
+  type WorkerSessionOptions as BaseWorkerSessionOptions,
+} from './worker-backend-types.ts'
+
+export {
+  BoundedLineDecoder, DEFAULT_FOREIGN_OWNER_TTL_MS, MAX_WORKER_LINE_BYTES, WORKER_OWNER_PID_LABEL,
+  WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL, WORKER_POOL_INSTANCE_LABEL,
+  shellExecRequestSchema, shellExecResultSchema, workerOptionsSignature, WorkerOutputStreamError,
+} from './worker-backend-types.ts'
+export type {
+  DockerRunner, DoodScratchConfig, PreparedReadableMount, PreparedReposMount,
+  ShellExecRequest, ShellExecResult, StageReposLimits, WorkerContainerStats, WorkerJob,
+  WorkerResult, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
+} from './worker-backend-types.ts'
+export type WorkerSessionOptions = BaseWorkerSessionOptions & WorkerScratchMountOptions
+export { DOCKER_VERIFY_MAX_CEILING, DOCKER_VERIFY_RAM_GB_PER_SLOT, DockerVerifySemaphore, formatWorkerFailure } from './worker-backend-docker.ts'
+export { DEFAULT_MAX_STAGE_BYTES, DEFAULT_MAX_STAGE_DEPTH, DEFAULT_MAX_STAGE_FILES, RepoStagingQuotaExceededError } from './worker-backend-helpers.ts'
+export { MAX_WARM_POOL_CAPACITY }
+export { MAX_ACTIVE_WARM_POOLS } from './worker-backend-exec.ts'
+export { classifyOwnerLiveness, currentPidNamespace, isOwnerPidAlive, readProcStartTicks } from './worker-backend-owner.ts'
+import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile-time host <-> worker wire parity only (erased at runtime)
+/** JSON wire view: an optional key's explicit `undefined` never reaches the wire, so parity widens optional keys with
+ * `| undefined` on both sides (zod infers `x?: T | undefined`), i.e. the relation is exactOptionalPropertyTypes-neutral. */
+type WireView<T> = { [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] }
+type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[
+  WorkerProtocol.ProtocolParity<WireView<WorkerJob>, WireView<WorkerProtocol.WorkerJob>>,
+  WorkerProtocol.ProtocolParity<WireView<WorkerResult>, WireView<WorkerProtocol.WorkerResult>>,
+  WorkerProtocol.ProtocolParity<WireView<ShellExecRequest>, WireView<WorkerProtocol.ShellExecRequest>>,
+  WorkerProtocol.ProtocolParity<WireView<ShellExecResult>, WireView<WorkerProtocol.ShellExecResult>>,
+]>
+
+const processSessionId = randomUUID()
+const liveContainers = new Set<string>()
+// The per-run verify pool multiplexes RPC only. Custom filesystem mounts need a dedicated container.
+const dedicatedSession = new AsyncLocalStorage<true>()
+// Shared with the storage orphan sweeper so live staged snapshots are never GC'd mid-run.
+const liveStagedRepoDirs = liveStagedScratchDirRegistry()
+/** Process-scoped label value carried by every worker container (test/diagnostic seam). */
+export function workerProcessSessionId() {
+  return processSessionId
+}
+let liveExitHookInstalled = false
+function removeLiveStagedRepoDirs() {
+  for (const dir of [...liveStagedRepoDirs]) {
+    try { rmSync(dir, { recursive: true, force: true }) } catch { /* best-effort */ }
+    liveStagedRepoDirs.delete(dir)
+  }
+}
+function removeLiveContainers(budgetMs = 4_000) {
+  const deadline = Date.now() + budgetMs
+  for (const container of [...liveContainers]) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) break
+    // SANDBOX-RULE admitted, best-effort (failures are logged by the runner; startup reconciliation reaps the rest).
+    runEngineArgvSyncAs(['container', 'rm', '--force', container], 'worker', Math.min(5_000, remaining), workerHost.env)
+    liveContainers.delete(container)
+  }
+  removeLiveStagedRepoDirs()
+}
+/**
+ * Install bounded container/tempdir cleanup hooks on `exit`, `SIGTERM`, and `SIGINT`.
+ *
+ * Uses `prependOnceListener` on signals and only terminates the process when no other sibling
+ * listener remains registered for that signal, so graceful HTTP server, SQLite WAL, and LabRunner
+ * shutdown handlers always run without preemption.
+ */
+export function installLiveExitHooks(options: LiveExitHookOptions = {}): InstalledLiveExitHooks {
+  const cleanup = options.cleanup ?? removeLiveContainers
+  const exit = options.exit ?? (code => process.exit(code))
+  const target = options.target ?? process
+
+  const onExit = () => cleanup(1_500)
+  const makeSignalHandler = (signal: 'SIGTERM' | 'SIGINT', exitCode: number) => () => {
+    cleanup(2_000)
+    if (target.listenerCount(signal) === 0) {
+      exit(exitCode)
+    }
+  }
+  const onSigterm = makeSignalHandler('SIGTERM', 143)
+  const onSigint = makeSignalHandler('SIGINT', 130)
+
+  target.once('exit', onExit)
+  target.prependOnceListener('SIGTERM', onSigterm)
+  target.prependOnceListener('SIGINT', onSigint)
+
+  return {
+    dispose() {
+      target.removeListener('exit', onExit)
+      target.removeListener('SIGTERM', onSigterm)
+      target.removeListener('SIGINT', onSigint)
+    },
+  }
+}
+
+function ensureLiveExitHooks() {
+  if (liveExitHookInstalled) return
+  liveExitHookInstalled = true
+  // Reap containers this process created but never started/closed (aborted `docker create` -> `start`, a SIGTERM'd
+  // Playwright server); shutdown cleanup is strictly bounded so a slow Docker daemon never blocks exit/E2E teardown.
+  installLiveExitHooks()
+}
+function trackLiveContainer(name: string) {
+  liveContainers.add(name)
+  ensureLiveExitHooks()
+}
+function trackLiveStagedRepoDir(dir: string) {
+  liveStagedRepoDirs.add(dir)
+  ensureLiveExitHooks()
+}
+
+/** The single host binding injected into the mechanism modules (live `process.env` + exit ledger + host policy). */
+const workerHost: WorkerHost = {
+  env: process.env,
+  processSessionId,
+  liveContainers,
+  liveStagedRepoDirs,
+  trackLiveContainer,
+  trackLiveStagedRepoDir,
+  dockerCliRunner: docker,
+  workerContainerCreateArgs,
+  inspectWorkerImageIdentity: imageRef => inspectWorkerImageIdentity(imageRef, dockerEnv()),
+  sharedWarmPool: input => sharedWarmPool(input),
+  dockerEnv: () => dockerEnv(),
+  dockerVerifyHardwareCap: () => computeDockerVerifyHardwareCap(),
+  warmWorkersEnabled: () => !dedicatedSession.getStore() && warmWorkersEnabled(),
+  warmPoolCapacity: () => warmPoolCapacity(),
+  ensureWorkerImageAvailable: (image, dockerRunner, signal) => ensureWorkerImageAvailable(image, dockerRunner, signal),
+  prepareReposMount: (reposDir, options) => prepareReposMount(reposDir, options),
+  makeOneShotIpcDir: sessionId => makeOneShotIpcDir(sessionId),
+  resolveWorkerImage: explicitImage => resolveWorkerImage(explicitImage),
+}
+const workerName = /^kovo-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+/** Process session label stamped on every worker container. */
+export const WORKER_SESSION_LABEL = sessionNamespace
+
+export interface WorkerSession extends Partial<AsyncDisposable> {
+  readonly ptcHostDir?: string
+  /** Native `/bin/bash -c` (`shell_exec`) over the stdio bridge (`EXEC=0` safe); the session's only operation. */
+  shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
+  close(): Promise<void> // `[Symbol.asyncDispose]` (when present) = idempotent `close()` for `RunScope.use` reaping.
+}
+
+export interface WorkerBackend {
+  run(job: WorkerJob, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerResult>
+  openSession(assignmentId: string, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession>
+  /** Container image tag used by this backend (container-visible isolation input for warm-pool keying). */
+  readonly workerImage?: string
+  /** Immutable Docker image digest/ID (`sha256:...`), or `null` when unavailable. */
+  readonly workerImageId?: string | null
+  /** Build-time `kovo.worker.source_hash` LABEL from the worker image, or `null` when unavailable. */
+  readonly workerSourceHash?: string | null
+  /** Container-reuse counters (diagnostic seam; optional for test/fake backends). */
+  containerStats?(): WorkerContainerStats | undefined
+  /** Size the warm idle pool to the run's worker-slot count (one container per slot). */
+  setWarmCapacity?(slots: number): void
+  /**
+   * Install the run's pool policy (run identity + container-visible mount/image policy, plus
+   * optional read-only repo mount). A changed policy discards idle containers instead of reusing
+   * them across runs, tenants, or repo mounts.
+   */
+  setWarmPoolPolicy?(policy: string, options?: { reposDir?: string }): void
+  /** Evict and close all warm-pool containers/leases owned by `runId` on run disposal. */
+  evictRunWarmPool?(runId: string): Promise<void>
+  /** Remove idle warm containers on teardown instead of leaving them on the host. */
+  closeWarmPool?(): Promise<void>
+}
+
+/** Hardware concurrency cap for CPU/RAM-bound Docker verification containers (`max(1, min(cpu, floor(availGb / 1.0)))`). */
+export function computeDockerVerifyHardwareCap(input: {
+  cpuCount?: number; availMemBytes?: number; ceiling?: number; env?: NodeJS.ProcessEnv
+} = {}): number {
+  return sandboxDocker.computeDockerVerifyHardwareCap({ ...input, env: input.env ?? process.env })
+}
+/** Validated endpoint: `DOCKER_HOST`, else the active Docker CLI context (Desktop/Colima/rootless), else the default socket. */
+export function dockerHost(env: NodeJS.ProcessEnv = process.env): string { return resolveWorkerDockerHost(env) }
+export function dockerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv { return workerDockerCliEnv(env, dockerHost(env)) }
+export function resolveDoodScratchConfig(env: NodeJS.ProcessEnv = process.env): DoodScratchConfig | null {
+  return sandboxDocker.resolveDoodScratchConfig(env)
+}
+export function prepareSessionScratchDir(sessionId: string, subdir?: string, env: NodeJS.ProcessEnv = process.env): string {
+  return sandboxDocker.prepareSessionScratchDir(sessionId, subdir, env)
+}
+/** One `--mount` spec string (the value after `--mount`) from the single `toMountArg` producer. */
+export function resolveDoodMountArg(
+  containerPath: string,
+  targetPath: string,
+  options: { readonly?: boolean; env?: NodeJS.ProcessEnv } = {},
+): string {
+  const [, mountSpec] = toMountArg({ target: targetPath, readonly: options.readonly === true }, containerPath, options.env ?? process.env)
+  if (mountSpec === undefined) throw new Error('toMountArg produced no --mount value.')
+  return mountSpec
+}
+export function workerAutoPullEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.KOVO_WORKER_AUTO_PULL?.trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
+}
+export async function ensureWorkerImageAvailable(
+  image: string,
+  dockerRunner: DockerRunner,
+  signal: AbortSignal,
+  options: { env?: NodeJS.ProcessEnv; pullTimeoutMs?: number } = {},
+): Promise<void> {
+  const env = options.env ?? process.env
+  if (!workerAutoPullEnabled(env)) return
+  const pullOptions = { env, ...(options.pullTimeoutMs !== undefined ? { pullTimeoutMs: options.pullTimeoutMs } : {}) }
+  return sandboxDocker.pullWorkerImageIfMissing(image, dockerRunner, signal, pullOptions)
+}
+/**
+ * Resolve the supplementary host GID passed to `--group-add` so non-root container UID `10001`
+ * can access group-scoped (`0o750`/`0o770`/`0o640`/`0o660`) RPC/IPC mounts without world bits.
+ * Returns `null` when host runs as UID `10001` (owner-only `0o700`/`0o600`), root (`uid=0`),
+ * or when no positive non-root GID is available (never emits `--group-add 0`).
+ */
+export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv = process.env): number | null {
+  return sandboxDocker.resolveWorkerSharedGid(env)
+}
+
+/** Per-container host tmpfs (or DooD scratch) dir mounted at `/kovo-ipc` (one-shot and `--session`). */
+function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.env): { ipcDir: string; cleanupDir: string } {
+  const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix: 'kovo-ipc-' })
+  try {
+    normalizePermissions(ipcDir, 'rw-dir', resolveWorkerSharedGid(env))
+  } catch (error) {
+    rmSync(ipcDir, { recursive: true, force: true })
+    throw error
+  }
+  return { ipcDir, cleanupDir: ipcDir }
+}
+
+/** Worker image resolution: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */
+function resolveWorkerImage(explicitImage: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  return explicitImage ?? (env.KOVO_WORKER_IMAGE?.trim() || WORKER_IMAGE_TAG)
+}
+
+/** Every worker engine command: SANDBOX-RULE admitted (`worker` role) and spawned in a process group reaped on exit. */
+async function docker(args: string[], signal: AbortSignal, input?: string): Promise<string> {
+  signal.throwIfAborted()
+  await using teardown = new AsyncDisposableStack()
+  const { child: cli } = spawnEngineArgv(teardown, args, 'worker', workerHost.env)
+  const { stdin, stdout, stderr } = cli
+  if (!stdin || !stdout || !stderr) throw new Error('Docker CLI stdio pipes are unavailable.')
+  return await new Promise<string>((resolve, reject) => {
+    teardown.use(addAbortListener(signal, () => reject(signal.reason)))
+    const chunks: Buffer[] = []
+    let size = 0
+    const stderrChunks: Buffer[] = []
+    let stderrBytes = 0
+    const limit = 16 * 1024 * 1024
+    stdout.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > limit) {
+        cli.kill()
+        reject(new Error('Worker output exceeded its limit.'))
+      } else chunks.push(chunk)
+    })
+    stderr.on('data', (chunk: Buffer) => {
+      if (stderrBytes >= maxDockerStderrBytes) return
+      const remaining = maxDockerStderrBytes - stderrBytes
+      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
+      stderrChunks.push(slice)
+      stderrBytes += slice.length
+    })
+    stdin.on('error', () => { /* Early exit closes stdin. */ })
+    stdin.end(input)
+    cli.once('error', error => reject(signal.aborted ? signal.reason : error))
+    cli.once('close', code => {
+      if (code === 0) resolve(Buffer.concat(chunks).toString('utf8'))
+      else {
+        const stderr = Buffer.concat(stderrChunks).toString('utf8')
+        if (process.env.KOVO_WORKER_DEBUG === '1') {
+          console.error('[worker-docker]', args.slice(0, 3).join(' '), 'exit', code, stderr.trim().split('\n').slice(0, 2).join(' | '))
+        }
+        reject(new Error(formatWorkerFailure(stderr, code)))
+      }
+    })
+  })
+}
+
+/** The real CLI executor, exported so Docker-gated tests can wrap it (e.g. force a start failure). */
+export const dockerCliRunner: DockerRunner = docker
+
+export function stageReadableReposTree(
+  resolvedRoot: string,
+  targetDir?: string,
+  options?: StageReposLimits & { env?: NodeJS.ProcessEnv; onTargetResolved?: (mountDir: string) => void },
+): { mountDir: string; excludedCount: number; stagedBytes: number; stagedFiles: number } {
+  return sandboxHelpers.stageReadableReposTree(workerHost, resolvedRoot, targetDir, options)
+}
+
+/** Prepare a read-only repository snapshot tracked in the worker host's exit ledger. */
+export function prepareReposMount(
+  reposDir?: string,
+  doodOptions?: StageReposLimits & { sessionId?: string; env?: NodeJS.ProcessEnv },
+): PreparedReposMount | null {
+  const env = doodOptions?.env ?? process.env
+  return stageReposMount(workerHost, reposDir, { ...doodOptions, env }, stageReadableReposTree)
+}
+
+/**
+ * Ensure a host verification RPC mount directory and its expected IPC artifacts (`token`,
+ * `context.json`, `verify.sock`) are traversable/accessible by non-root container UID `10001`
+ * even when created under a restrictive host `umask 0077`.
+ */
+export function ensureRpcMountReadable(rpcDir: string, sharedGid: number | null = resolveWorkerSharedGid()): string {
+  if (/[\0,\r\n]/.test(rpcDir)) throw new Error('Invalid verification RPC mount path.')
+  if (!existsSync(rpcDir)) throw new Error('Verification RPC mount path does not exist.')
+  const st = statSync(rpcDir)
+  if (!st.isDirectory()) throw new Error('Verification RPC mount path must be a directory.')
+  const resolved = realpathSync(rpcDir)
+  if (/[\0,\r\n]/.test(resolved)) throw new Error('Invalid resolved verification RPC mount path.')
+
+  normalizePermissions(resolved, 'ro-dir', sharedGid)
+  for (const name of [VERIFY_RPC_TOKEN_NAME, VERIFY_RPC_CONTEXT_NAME]) {
+    const filePath = join(resolved, name)
+    if (existsSync(filePath) && lstatSync(filePath).isFile()) normalizePermissions(filePath, 'file', sharedGid)
+  }
+  const socketPath = join(resolved, VERIFY_RPC_SOCKET_NAME)
+  if (existsSync(socketPath)) {
+    const sockStat = lstatSync(socketPath)
+    if (sockStat.isSocket() || sockStat.isFile()) normalizePermissions(socketPath, 'socket', sharedGid)
+  }
+  return resolved
+}
+
+/**
+ * The single container-create argument builder (cold and warm-pool containers share it, so
+ * security flags can never drift between the two paths).
+ */
+export function workerContainerCreateArgs(input: ContainerArgsInput & { options?: WorkerSessionOptions }): string[] {
+  // Default 1536m RAM, 2.0 CPU, 256 PIDs (ceiling: 4096m / 4.0 / 384)
+  const options = input.options
+  const memoryMb = Math.round(clamp(options?.memoryMb, 1536, 512, 4096))
+  const cpus = capWorkerCpus(clamp(options?.cpus, 2.0, 0.5, 4.0), cachedDaemonCpuCount(workerHost.env))
+  const pidsLimit = Math.round(clamp(options?.pidsLimit, 256, 64, 384))
+  const tmpfsMb = Math.round(clamp(options?.tmpfsMb, 128, 64, 512))
+  const ownerPidNs = input.ownerPidNs !== undefined ? input.ownerPidNs : currentPidNamespace()
+  const ownerStartTime = input.ownerStartTime !== undefined ? input.ownerStartTime : readProcStartTicks('self')
+  const sessionId = input.sessionId ?? processSessionId
+  const sharedGid = resolveWorkerSharedGid(input.env)
+  const mountEnv = input.env ?? process.env
+  assertDaemonMountMode(mountEnv)
+  return [
+    // No `--rm`: Docker's automatic removal races the explicit `rm --force` below and the
+    // daemon answers "removal of container ... is already in progress", which previously
+    // surfaced as a failed worker session. Explicit removal is the single mechanism.
+    'container', 'create', '--name', input.name, '--interactive', '--pull', 'never',
+    '--network', 'none', '--user', `${WORKER_UID}:${WORKER_UID}`,
+    ...workerIdentityArgs(cachedWorkerPortabilityPlan(mountEnv), WORKER_UID, sharedGid),
+    '--read-only', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges',
+    '--pids-limit', String(pidsLimit),
+    '--cpus', String(cpus),
+    '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,
+    '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${tmpfsMb}m,mode=1777`,
+    ...resolveReposMountArgs(options?.reposDir, mountEnv),
+    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir, sharedGid), mountEnv) : []),
+    ...(input.ptcHostDir && !options?.rpcMountDir
+      ? toMountArg(MOUNTS.ptc, realpathSync(input.ptcHostDir), mountEnv)
+      : []),
+    ...(input.ipcDir
+      ? [...toMountArg(MOUNTS.ipc, realpathSync(input.ipcDir), mountEnv), '--env', `KOVO_IPC_DIR=${MOUNTS.ipc.target}`]
+      : []),
+    ...resolveScratchMountArgs(options, input.env ?? runtimeConfigEnv(), sharedGid),
+    '--label', `${assignmentNamespace}=` + input.assignmentId,
+    '--label', `${runNamespace}=${input.runLabel}`,
+    ...(input.owner ? ['--label', `${workerNamespace}=${input.owner}`] : []),
+    ...(input.cell ? ['--label', `${cellNamespace}=${input.cell}`] : []),
+    ...(input.warm ? ['--label', `${warmNamespace}=1`] : []),
+    '--label', `${WORKER_OWNER_PID_LABEL}=${input.ownerPid ?? process.pid}`,
+    ...(ownerPidNs ? ['--label', `${WORKER_OWNER_PID_NS_LABEL}=${ownerPidNs}`] : []),
+    ...(ownerStartTime ? ['--label', `${WORKER_OWNER_START_TIME_LABEL}=${ownerStartTime}`] : []),
+    ...(input.poolInstanceId ? ['--label', `${WORKER_POOL_INSTANCE_LABEL}=${input.poolInstanceId}`] : []),
+    '--label', `${sessionNamespace}=${sessionId}`,
+    '--label', `${createdAtNamespace}=` + Date.now(),
+    input.image,
+    ...(input.extraArgs ?? []),
+  ]
+}
+
+/** Warm-pool escape hatch: `KOVO_WARM_WORKERS=0` (or false/off) disables pooling. */
+export function warmWorkersEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.KOVO_WARM_WORKERS
+  return value !== '0' && value !== 'false' && value !== 'off'
+}
+
+/** Idle warm containers kept per cell (one per worker slot); bounded 1..12. */
+export function warmPoolCapacity(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.KOVO_WARM_SLOTS)
+  if (!Number.isFinite(raw) || raw <= 0) return 1
+  return Math.max(1, Math.min(MAX_WARM_POOL_CAPACITY, Math.floor(raw)))
+}
+
+/**
+ * One pool per (cell, image, runLabel, owner, options) per process: Execution may construct more
+ * than one backend, and a cell must not accumulate one idle container per backend.
+ */
+const warmPools = new Map<string, WarmWorkerPool>()
+function sharedWarmPool(input: SharedWarmPoolInput): WarmWorkerPool {
+  const sanitizedOptions = input.options ? { ...input.options } : undefined
+  if (sanitizedOptions) {
+    delete sanitizedOptions.rpcMountDir
+    delete sanitizedOptions.warmPoolPolicy
+    delete sanitizedOptions.runId
+  }
+  // Owner (tenant/workspace) and container options (including read-only reposDir) are part of the
+  // key: two tenants or different repo mounts must never share an idle container.
+  const key = `${input.cell}\0${input.image}\0${input.runLabel}\0${input.owner ?? ''}\0${workerOptionsSignature(sanitizedOptions)}`
+  const existing = warmPools.get(key)
+  if (existing && existing.state !== 'closed') {
+    if (input.capacity !== undefined) existing.setCapacity(input.capacity)
+    return existing
+  }
+  if (existing) warmPools.delete(key)
+  const pool = new WarmWorkerPool({ ...input, ...(sanitizedOptions ? { options: sanitizedOptions } : {}), registryKey: key })
+  warmPools.set(key, pool)
+  return pool
+}
+
+/**
+ * Best-effort warm session pool: pre-created `--session` containers, one per worker slot
+ * (`setCapacity`), reused across assignments inside a run. A container is never started until a
+ * session takes it; when the session ends cleanly the bridge resets `/tmp` in-band and the backend returns the
+ * stopped container to the pool, so the next assignment pays only a `container start` instead of
+ * a cold `create`. Any create/reuse failure permanently disables the pool and callers fall back to
+ * the cold create path unchanged.
+ */
+export class WarmWorkerPool extends sandboxHelpers.WarmWorkerPoolCore {
+  constructor(input: sandboxHelpers.WarmWorkerPoolInput) { super(input, workerHost) }
+
+  override take(signal: AbortSignal, options?: WorkerSessionOptions): Promise<string | null> {
+    return hasWorkerScratchMount(options) ? Promise.resolve(null) : super.take(signal, options)
+  }
+
+  override async close(): Promise<void> {
+    if (this.registryKey && warmPools.get(this.registryKey) === this) {
+      warmPools.delete(this.registryKey)
+    }
+    await super.close()
+  }
+}
+
+export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBackend {
+  private readonly staleCreatedMs: number
+  private readonly foreignOwnerTtlMs: number
+  private readonly ownerPidNs: string | null
+  private readonly isPidAlive: (pid: number) => boolean
+  private readonly readPidStartTime: (pid: number) => string | null
+  private reclaiming: Promise<void> | undefined
+
+  constructor(input: LinuxWorkerBackendInput = {}) {
+    super(input, workerHost)
+    const { staleCreatedMs, foreignOwnerTtlMs, ownerPidNs, isPidAlive, readPidStartTime } = input
+    this.staleCreatedMs = Math.max(0, staleCreatedMs ?? DEFAULT_STALE_CREATED_MS)
+    this.foreignOwnerTtlMs = Math.max(0, foreignOwnerTtlMs ?? DEFAULT_FOREIGN_OWNER_TTL_MS)
+    this.ownerPidNs = ownerPidNs !== undefined ? ownerPidNs : currentPidNamespace()
+    this.isPidAlive = isPidAlive ?? isOwnerPidAlive
+    this.readPidStartTime = readPidStartTime ?? readProcStartTicks
+  }
+
+  override openSession(assignmentId: string, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession> {
+    if (!hasWorkerScratchMount(options)) return super.openSession(assignmentId, signal, options)
+    return dedicatedSession.run(true, () => super.openSession(assignmentId, signal, options))
+  }
+
+  /**
+   * Reclaim leftovers from earlier workers. This runs on every operation and also from
+   * Execution's 30 s sweep. Ownerless backends (preflight probes, benchmark clients) must
+   * sweep too: they were the ones accumulating unattributed `created` containers.
+   *
+   * Housekeeping is strictly best-effort: a 404/409 from a concurrent removal must never
+   * fail the worker operation that happened to trigger the sweep (that surfaced as a false
+   * "Verification container failed" during inline replay verification).
+   */
+  reclaimInactive() {
+    return this.reclaiming ??= (async () => {
+      try {
+        if (this.owner) await this.removeInactive(this.owner)
+        await this.removeStaleCreated()
+      } catch (error) {
+        if (process.env.KOVO_WORKER_DEBUG === '1') {
+          console.error('[worker-docker] reclaim skipped:', error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160))
+        }
+      } finally {
+        this.reclaiming = undefined
+      }
+    })()
+  }
+
+  /**
+   * Remove kovo containers abandoned before use (`created`) or after they stopped
+   * (`exited`/`dead`) — e.g. a SIGKILLed test process or a crashed CLI. Running (`Up`)
+   * containers are left alone: they may belong to a concurrent stream.
+   *
+   * Ownership safety (H-31):
+   * - Containers stamped with `kovo.owner_pid` in the **same** PID namespace are ONLY swept when
+   *   that owner PID is provably dead (`ESRCH` or start-time mismatch).
+   * - Containers from a **foreign** PID namespace (e.g. host CLI vs DooD container) are never
+   *   probed against our local PID table and are spared until `foreignOwnerTtlMs` elapses.
+   * - Legacy unlabelled containers are only swept past `staleCreatedMs`.
+   */
+  private async removeStaleCreated() {
+    const signal = AbortSignal.timeout(5_000)
+    let rows: string
+    try {
+      rows = await this.docker([
+        'container', 'ls', '--all', '--no-trunc',
+        '--filter', 'status=created', '--filter', 'status=exited', '--filter', 'status=dead',
+        '--format',
+        [
+          '{{.ID}}', '{{.Names}}', `{{.Label "${createdAtNamespace}"}}`, '{{.CreatedAt}}', `{{.Label "${WORKER_OWNER_PID_LABEL}"}}`,
+          `{{.Label "${WORKER_POOL_INSTANCE_LABEL}"}}`, `{{.Label "${WORKER_OWNER_PID_NS_LABEL}"}}`,
+          `{{.Label "${WORKER_OWNER_START_TIME_LABEL}"}}`, `{{.Label "${sessionNamespace}"}}`, '{{.State}}',
+        ].join('\t'),
+      ], signal)
+    } catch {
+      return
+    }
+    const now = Date.now()
+    const stale: string[] = []
+    for (const row of rows.trim().split('\n')) {
+      if (!row) continue
+      const [id, name, createdLabel, createdAt, ownerPidLabel, _poolInst, ownerPidNs, ownerStartTime, session, state] = row.split('\t')
+      if (!id || !name || !/^[a-f0-9]{64}$/.test(id) || !workerName.test(name)) continue
+      // Never reap a container this process still tracks: pool-parked idle containers sit in `created`
+      // or `exited` state between assignments and are removed by the pool, not by the stale sweep.
+      if (this.activeContainers.has(name) || liveContainers.has(name)) continue
+      const stamped = Number(createdLabel)
+      const age = Number.isFinite(stamped) && stamped > 0 ? now - stamped : now - Date.parse(createdAt ?? '')
+      if (session === processSessionId) {
+        // Own-session orphan: an aborted/timed-out `create` the daemon completed after the name left both
+        // ledgers. Only never-started (`created`) containers past the grace threshold qualify.
+        if (state === 'created' && Number.isFinite(age) && age >= this.staleCreatedMs) stale.push(id)
+        continue
+      }
+      const ownerPid = parseOwnerPid(ownerPidLabel)
+      if (ownerPid !== null) {
+        const liveness = classifyOwnerLiveness(
+          { pid: ownerPid, pidNs: ownerPidNs ?? null, startTime: ownerStartTime ?? null },
+          { currentPidNs: this.ownerPidNs, isPidAlive: this.isPidAlive, readPidStartTime: this.readPidStartTime },
+        )
+        switch (liveness) {
+          case 'dead':
+            stale.push(id)
+            break
+          case 'alive':
+            break
+          case 'foreign_ns':
+            // Foreign PID namespace: fall back to foreign TTL instead of local kill(pid, 0).
+            if (Number.isFinite(age) && age >= this.foreignOwnerTtlMs) stale.push(id)
+            break
+          default:
+            assertNever(liveness, 'Unexpected OwnerLiveness')
+        }
+        continue
+      }
+      // Unlabelled legacy container: only sweep after the safe grace threshold.
+      if (!Number.isFinite(age) || age < this.staleCreatedMs) continue
+      stale.push(id)
+    }
+    if (stale.length) {
+      if (process.env.KOVO_WORKER_DEBUG === '1') {
+        console.error('[worker-docker] removeStaleCreated ids', stale.map(i => i.slice(0, 12)).join(','), 'rows', rows.trim().split('\n').length)
+      }
+      await this.docker(['container', 'rm', '--force', ...stale], signal).catch(() => undefined)
+    }
+  }
+
+  private async removeInactive(owner: string) {
+    const signal = AbortSignal.timeout(5_000)
+    let inactive: string[] = []
+    try {
+      const rows = await this.docker([
+        'container', 'ls', '--all', '--no-trunc', '--filter', `label=${workerNamespace}=${owner}`,
+        '--format',
+        `{{.ID}}\t{{.Names}}\t{{.Label "${createdAtNamespace}"}}\t{{.CreatedAt}}\t{{.Label "${sessionNamespace}"}}\t{{.Label "${WORKER_OWNER_PID_LABEL}"}}\t{{.Label "${WORKER_OWNER_PID_NS_LABEL}"}}\t{{.Label "${WORKER_OWNER_START_TIME_LABEL}"}}`,
+      ], signal)
+      const now = Date.now()
+      inactive = rows.trim().split('\n').flatMap(row => {
+        if (!row) return []
+        const [id, name, createdLabel, createdAt, session, ownerPidLabel, ownerPidNs, ownerStartTime] = row.split('\t')
+        if (id === undefined || name === undefined || !/^[a-f0-9]{64}$/.test(id) || !workerName.test(name)) return []
+        // Never touch this process's own containers or any live sibling process's containers.
+        if (this.activeContainers.has(name) || liveContainers.has(name) || session === processSessionId) return []
+        const ownerPid = parseOwnerPid(ownerPidLabel)
+        if (ownerPid !== null) {
+          const liveness = classifyOwnerLiveness(
+            { pid: ownerPid, pidNs: ownerPidNs ?? null, startTime: ownerStartTime ?? null },
+            { currentPidNs: this.ownerPidNs, isPidAlive: this.isPidAlive, readPidStartTime: this.readPidStartTime },
+          )
+          switch (liveness) {
+            case 'dead':
+              return [id]
+            case 'alive':
+              return []
+            case 'foreign_ns': {
+              const stamped = Number(createdLabel)
+              const age = Number.isFinite(stamped) && stamped > 0 ? now - stamped : now - Date.parse(createdAt ?? '')
+              return Number.isFinite(age) && age >= this.foreignOwnerTtlMs ? [id] : []
+            }
+            default:
+              return assertNever(liveness, 'Unexpected OwnerLiveness')
+          }
+        }
+        return [id]
+      })
+    } catch {
+      return
+    }
+    if (!inactive.length) return
+    if (process.env.KOVO_WORKER_DEBUG === '1') {
+      console.error('[worker-docker] removeInactive owner', owner.slice(0, 8), 'active', this.activeContainers.size, 'ids', inactive.map(i => i.slice(0, 12)).join(','))
+    }
+    await this.docker(['container', 'rm', '--force', ...inactive], signal).catch(() => undefined)
+  }
+}

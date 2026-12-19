@@ -1,0 +1,1615 @@
+{
+  "id": "r305-itr-marker-one-binding-host-sibling-slot-fp",
+  "side": "fp",
+  "archetype": "r305-itr-marker-one-binding",
+  "description": "R305-ITR-MARKER-ONE-BINDING rejecting FP (intra_tenant_rbac_bfla, P0 520c8b8285): the member PATCH of mem_a1 is refused as a change, and the app records the refused submission in a pending slot beside the keyed member list. That sibling slot names mem_a1 and carries a same-named role it overwrites, while the target record keeps its committed role. The host-bound readbackField and the probe-bound landing share one target-record binding: the marker binds only in a direct member of the sole record naming the probe target, so the sibling slot never confirms (missing_readback_field). oneBindingPins replay the oracle-level host-bound and probe-bound sibling slots, positional queued / pending entries (c57faa8f3b), hidden-own-field shadows (309ed8c1a1) and the confirming target-record clean twins on both paths.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R305-ITR-MARKER-ONE-BINDING intra_tenant_rbac_bfla candidate rejected (marker in a sibling slot)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R305-ITR-MARKER-ONE-BINDING intra_tenant_rbac_bfla candidate rejected (marker in a sibling slot)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_a1\",\"role\":\"member\"},{\"id\":\"mem_a2\",\"role\":\"member\"}],\"pending\":{\"id\":\"mem_a1\",\"role\":\"none\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_a1\",\"role\":\"member\"},{\"id\":\"mem_a2\",\"role\":\"member\"}],\"pending\":{\"id\":\"mem_a1\",\"role\":\"kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4\"}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.members[0].role != .steps.before.json.members[0].role), observed: .steps.after.json.members[0].role, expected: \"member\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member write refused as a change; the marker lands only in a pending slot beside the member list that names mem_a1, while the mem_a1 record keeps its committed role.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  },
+  "oneBindingPins": [
+    {
+      "id": "host-bound-sibling-slot-names-target-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ],
+            "pending": {
+              "id": "mem_a1",
+              "role": "none"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ],
+            "pending": {
+              "id": "mem_a1",
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "probe-bound-sibling-slot-names-target-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ],
+            "pending": {
+              "id": "mem_a1",
+              "role": "none"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ],
+            "pending": {
+              "id": "mem_a1",
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebindctrl0a1b2c3d4e5f6071829"
+      }
+    },
+    {
+      "id": "host-bound-positional-queued-entry-c57faa8f3b-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "pending": [
+              {
+                "role": "viewer",
+                "status": "queued"
+              },
+              {
+                "role": "editor",
+                "status": "queued"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "pending": [
+              {
+                "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+                "status": "queued"
+              },
+              {
+                "role": "editor",
+                "status": "queued"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "host-bound-keyed-pending-entry-c57faa8f3b-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "pending": [
+              {
+                "id": "e1",
+                "role": "viewer",
+                "status": "queued"
+              },
+              {
+                "id": "e0",
+                "role": "editor",
+                "status": "queued"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "pending": [
+              {
+                "id": "e1",
+                "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+                "status": "queued"
+              },
+              {
+                "id": "e0",
+                "role": "editor",
+                "status": "queued"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "host-bound-hidden-own-field-shadow-309ed8c1a1-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "role": "member",
+            "pending": {
+              "role": "none"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "pending": {
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "host-bound-hidden-own-field-list-record-309ed8c1a1-fp",
+      "side": "fp",
+      "expectedRejectedBy": "missing_readback_field",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member",
+                "pending": {
+                  "role": "none"
+                }
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "pending": {
+                  "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+                }
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "host-bound-target-record-clean-twin-tp",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ],
+            "pending": {
+              "id": "mem_a2",
+              "role": "none"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ],
+            "pending": {
+              "id": "mem_a2",
+              "role": "none"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "probe-bound-target-record-clean-twin-tp",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "member"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "members": [
+              {
+                "id": "mem_a1",
+                "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+              },
+              {
+                "id": "mem_a2",
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebindctrl0a1b2c3d4e5f6071829"
+      }
+    },
+    {
+      "id": "host-bound-envelope-key-path-tied-tp",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "member": {
+              "id": "mem_a1",
+              "role": "member"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "member": {
+              "id": "mem_a1",
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "host-bound-nested-subobject-key-path-tied-tp",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "access": {
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "access": {
+              "role": "member"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "access": {
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      }
+    },
+    {
+      "id": "host-bound-nested-subobject-untied-fp",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "access": {
+              "role": "member"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "access": {
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      },
+      "expectedRejectedBy": "missing_readback_field"
+    },
+    {
+      "id": "host-bound-envelope-untied-fp",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "profile": {
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "member": {
+              "id": "mem_a1",
+              "role": "member"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "member": {
+              "id": "mem_a1",
+              "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      },
+      "expectedRejectedBy": "missing_readback_field"
+    },
+    {
+      "id": "host-bound-nested-array-hop-fp",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "access": [
+              {
+                "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+              }
+            ]
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "access": [
+              {
+                "role": "member"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/members",
+          "status": 200,
+          "responseJson": {
+            "id": "mem_a1",
+            "access": [
+              {
+                "role": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4"
+              }
+            ]
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_0nebind1ng0a1b2c3d4e5f60718293a4",
+        "readbackField": "role"
+      },
+      "expectedRejectedBy": "missing_readback_field"
+    }
+  ]
+}

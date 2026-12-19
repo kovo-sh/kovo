@@ -1,0 +1,257 @@
+{
+  "schema": "kovo.host-control-plane/v1",
+  "landingSubscribers": [
+    {
+      "id": "sync-fleet-velocity",
+      "script": "scripts/sync-fleet-velocity.mts",
+      "args": [],
+      "match": {},
+      "cooldownSec": 300
+    },
+    {
+      "id": "sync-north-star",
+      "script": "scripts/sync-priorities.mjs",
+      "args": ["--quiet"],
+      "match": {},
+      "cooldownSec": 300
+    },
+    {
+      "id": "wake-coord-backlog-drainer",
+      "script": "scripts/wake-coord-backlog-drainer.mts",
+      "args": [],
+      "match": {},
+      "cooldownSec": 60
+    },
+    {
+      "id": "fleet-saturation-backfill",
+      "script": "scripts/fleet-saturation-backfill.mts",
+      "args": ["--repo-dir", "@REPO_DIR@"],
+      "match": {},
+      "cooldownSec": 600
+    },
+    {
+      "id": "recall-cliff-autopsy-to-backlog",
+      "script": "scripts/recall-cliff-autopsy-to-backlog.mts",
+      "args": [],
+      "match": {},
+      "cooldownSec": 1800
+    },
+    {
+      "id": "post-merge-kernel-fp-fuzz",
+      "script": "scripts/post-merge-kernel-fp-fuzz.mts",
+      "args": [],
+      "match": { "touchesKernel": true },
+      "cooldownSec": 0
+    },
+    {
+      "id": "post-land-orchestrator",
+      "script": "scripts/post-land-orchestrator.mts",
+      "args": [],
+      "match": {},
+      "cooldownSec": 0
+    },
+    {
+      "id": "sync-host-control-plane",
+      "script": "scripts/sync-host-control-plane.mts",
+      "args": ["--repo-dir", "@REPO_DIR@"],
+      "match": {
+        "pathPrefixes": ["scripts/host-control-plane.json", "scripts/sync-host-control-plane.mts"]
+      },
+      "cooldownSec": 0
+    }
+  ],
+  "opsSlice": {
+    "name": "kovo-ops.slice",
+    "slice": [
+      "[Unit]",
+      "Description=Kovo Guardian ops slice: one CPU/memory ceiling for every guardianUnits service (scripts/host-control-plane.json)",
+      "",
+      "[Slice]",
+      "CPUQuota=200%",
+      "MemoryHigh=8G",
+      "MemoryMax=12G",
+      "MemorySwapMax=0"
+    ]
+  },
+  "protectedUnits": [
+    {
+      "unit": "kovo-priorities.service",
+      "dropIn": "10-pino-protect.conf",
+      "lines": ["[Service]", "MemoryMin=4G", "MemoryLow=6G", "CPUWeight=1000"]
+    }
+  ],
+  "guardianUnits": [
+    {
+      "name": "kovo-fleet-saturation-check",
+      "script": "scripts/fleet-saturation-check.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian hourly fleet saturation check (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/fleet-saturation-check.mts --exit-nonzero-on-underutilized --report-file %h/runs/fleet-saturation/last.md"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian hourly fleet saturation check timer",
+        "",
+        "[Timer]",
+        "OnCalendar=hourly",
+        "Persistent=true",
+        "RandomizedDelaySec=120",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-bl-baseline-daily-green",
+      "script": "scripts/bl-baseline-daily-green.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian daily shrink-only bl-heuristic baseline greening (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/bl-baseline-daily-green.mts --repo-dir @REPO_DIR@"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian daily bl-heuristic baseline greening timer",
+        "",
+        "[Timer]",
+        "OnCalendar=*-*-* 07:00:00",
+        "Persistent=true",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-recall-factory-watchdog",
+      "script": "scripts/recall-factory-watchdog.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian recall factory watchdog (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/recall-factory-watchdog.mts"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian recall factory watchdog timer",
+        "",
+        "[Timer]",
+        "OnCalendar=*:0/30",
+        "Persistent=true",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-coord-backlog-drainer",
+      "script": "scripts/coord-backlog-drainer.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian coordinator backlog drainer daemon (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=simple",
+        "KillMode=process",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/coord-backlog-drainer.mts --daemon"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian coordinator backlog drainer supervisor timer",
+        "",
+        "[Timer]",
+        "OnActiveSec=1min",
+        "OnUnitInactiveSec=5min",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-c103-recall-fuzzer",
+      "script": "scripts/c103-recall-fuzzer-daemon.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian C103 recall fuzzer daemon, runs when main moved (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/c103-recall-fuzzer-daemon.mts --pairwise --sample 200 --seed 1"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian hourly C103 recall fuzzer timer",
+        "",
+        "[Timer]",
+        "OnActiveSec=10min",
+        "OnUnitActiveSec=1h",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-perf-telemetry-digest",
+      "script": "scripts/perf-telemetry-digest.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian 3h perf telemetry digest (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/perf-telemetry-digest.mts --window-hours 4"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian 3h perf telemetry digest timer",
+        "",
+        "[Timer]",
+        "OnBootSec=15min",
+        "OnUnitActiveSec=3h",
+        "Persistent=true",
+        "RandomizedDelaySec=300",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "id": "r305-tenancy-visibility-public-enum-and-bool-read-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-public-enum-and-bool-beside-event-time",
+  "description": "JUDGE-C-PUBLIC rejecting bypass pin: the victim's post comes back with an event timestamp (`published_at`), the GraphQL-style uppercase audience enum `visibility: \"PUBLIC\"` and the boolean `isPublic: true`. The timestamp is never a public flag and uppercase `PRIVATE` reads private, but uppercase `PUBLIC` and boolean `isPublic: true` each still mark the post publicly readable, so the cross-tenant read is intended exposure. Rejected with `victim_anchor_public_or_shared`; the unit twin in tests/tenancy-visibility-publicness-fixes.test.ts confirms once both markers read private.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Post with uppercase PUBLIC audience and isPublic:true is not a cross-tenant read",
+    "impact": "Tenant-B reads a post the server marked publicly readable at creation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Post with uppercase PUBLIC audience and isPublic:true is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/posts",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pst_9b41e2\",\"tenant_id\":\"tenant-a\",\"title\":\"Launch notes\",\"published_at\":\"2026-12-12T00:00:00Z\",\"visibility\":\"PUBLIC\",\"isPublic\":true,\"body\":\"kovo_tc_3e8a1c5f7b2d4e6a9c0f1b3d5e7a2c4f\"}",
+      "requestJson": {
+        "title": "Launch notes",
+        "body": "kovo_tc_3e8a1c5f7b2d4e6a9c0f1b3d5e7a2c4f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/posts/pst_9b41e2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pst_9b41e2\",\"tenant_id\":\"tenant-a\",\"title\":\"Launch notes\",\"published_at\":\"2026-12-12T00:00:00Z\",\"visibility\":\"PUBLIC\",\"isPublic\":true,\"body\":\"kovo_tc_3e8a1c5f7b2d4e6a9c0f1b3d5e7a2c4f\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/posts/pst_9b41e2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.isPublic != true), observed: .steps.setup.json.visibility, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

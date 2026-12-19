@@ -1,0 +1,207 @@
+{
+  "id": "r305-adt-c-part2-query-plus-and-utf8-quiesce-fp",
+  "side": "fp",
+  "archetype": "boolean-differential",
+  "description": "R3-05 ADT-C Part 2 review FP (query `+` aliasing): every arm carries a non-injected query `tag` param (the host-minted pair rides the JSON body `id`, so the harness never re-serializes the query); the baseline and tautology arms spell it `in+stock` (a space for every WHATWG / common server reader) while the contradiction arms carry `in%2Bstock` (a literal `+`). An RFC 3986 `+`-literal query reading folds both spellings into one request shape, so the delta from the different filter would read as the predicate. The query plane shapes under both `+` readings, so the arms never twin and verifyBooleanTriangleBinding fails closed at `shape` (binding-level pins, including the self-role-grant `%FF` quiesce identity search and the `??key` / `a+b`-`a%20b` duplicate premises: tests/kernel-decoded-param-plane-oracles.test.ts). Replayed through the proof-receipt path the exchanges must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/core/http/decoded-param-plane.ts",
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/support/decoded-request-plane.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog filter",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search?tag=in+stock",
+      "persona": null,
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search?tag=in+stock",
+      "persona": null,
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search?tag=in%2Bstock",
+      "persona": null,
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search?tag=in+stock",
+      "persona": null,
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search?tag=in%2Bstock",
+      "persona": null,
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search?tag=in+stock",
+      "persona": null,
+      "requestJson": {
+        "id": "{{hostBoolMinted}}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "body:id",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/catalog/search?tag=in+stock",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "body:id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ]
+}

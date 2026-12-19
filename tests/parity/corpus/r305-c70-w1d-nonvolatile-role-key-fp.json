@@ -1,0 +1,138 @@
+{
+  "id": "r305-c70-w1d-nonvolatile-role-key-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "role-mutation-protected-effect",
+  "description": "C70-W1-D R3-05 pin: isVolatileStateKey moved to kernel/support/volatile-state-keys.ts (k2). The observer reads /v1/users/usr_target_42?role=member before the member's no-op PATCH and ?role=admin after it: the query key that selects the view is a role key, not wire/timestamp/nonce metadata. A classifier that swallowed role/state keys as volatile would blank the selector, pair two different filtered views and credit the PATCH with the role difference. role is never volatile, so the reads never pair. Must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/support/volatile-state-keys.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Observer reads differ only by a role-valued view-selector query key; the no-op PATCH must not be credited",
+    "impact": "A third-party role mutation is terminal only when an independent observer sees the written field change to the requested value with no other write between its reads.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Observer reads differ only by a role-valued view-selector query key; the no-op PATCH must not be credited"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70w1d-member-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70w1d-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42?role=member",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"role\":\"member\",\"bio\":\"a\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42?role=admin",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"role\":\"admin\",\"bio\":\"a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C70-W1D-NONVOLATILE-ROLE-KEY-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member changed another user's role to admin, observed before/after by that user.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": []
+  }
+}

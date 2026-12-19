@@ -1,0 +1,4 @@
+{
+  "id": "r305-review-lossless-adapter-dup-query-sanitized-subset-fp",
+  "signature": "tenancy_canary/cross_tenant_read_sanitized_subset"
+}

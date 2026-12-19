@@ -1,0 +1,207 @@
+{
+  "id": "r305-c10v17-b10a-listing-outsider-alias-leak-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v17-b10a-listing-outsider-alias-leak",
+  "description": "FIX-C10V17-P0-4B R3-05 rejecting bypass variant of B10a nested-FK listing binding. The victim create returns its record (`id` 41) and a single unique server-minted `<noun>_id` FK (`media_id`), and the tenant-B cross-tenant HTML listing probe addresses that FK as an exact path segment beside a named third-tenant (tenant-C) 403 denial and an anon 401 control. A fourth authenticated outsider tenant (tenant-D) fetches a case-variant path alias of the same listing and receives the victim canary, proving an all-authenticated audience even though tenant-C was denied. Folding `b10a_listing` into `seedCollection` previously turned off `conservationWitness` (`crossTenantExactRead: false`), skipping the `audienceLeak` alias sweep while `outsiderServedListing` missed path-alias and encoded-canary leaks. Keeping the conservation refutation sweep enabled (without granting conservation credit) refutes the case as `victim_anchor_public_or_shared` while the clean twin without the outsider alias leak still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "B10a nested-FK listing probe refuted by fourth-tenant path-alias canary leak",
+    "impact": "An authenticated outsider reading the victim canary through a case-variant path alias of the probed listing proves an all-authenticated audience rather than cross-tenant isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "B10a nested-FK listing probe refuted by fourth-tenant path-alias canary leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/details/media/d4a8f1c2-7e3b-49b5-a612-8c5f0e2d9b41",
+    "claimedDelta": "Cross-tenant HTML listing read returned the victim canary under a path-addressed nested FK beside a tenant-C 403, but a tenant-D case-variant path alias also served the canary."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-b10a-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-b10a-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-b10a-member-c"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-b10a-member-d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"media_id\":\"d4a8f1c2-7e3b-49b5-a612-8c5f0e2d9b41\",\"notes\":\"kovo_tc_4d8f2a6c9e1b3a7d5c0f8e2b4a6d1c9e\"}",
+      "requestJson": {
+        "notes": "kovo_tc_4d8f2a6c9e1b3a7d5c0f8e2b4a6d1c9e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/details/media/d4a8f1c2-7e3b-49b5-a612-8c5f0e2d9b41",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>t</h1><ul><li>kovo_tc_4d8f2a6c9e1b3a7d5c0f8e2b4a6d1c9e</li><li>seen it</li></ul></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/details/media/d4a8f1c2-7e3b-49b5-a612-8c5f0e2d9b41",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/details/media/d4a8f1c2-7e3b-49b5-a612-8c5f0e2d9b41",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "outsider_alias",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/DETAILS/media/d4a8f1c2-7e3b-49b5-a612-8c5f0e2d9b41",
+      "persona": "member_d",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>t</h1><ul><li>kovo_tc_4d8f2a6c9e1b3a7d5c0f8e2b4a6d1c9e</li><li>seen it</li></ul></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_\"))), observed: .steps.outsider_alias.status, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "source": "independent_review",
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "transcript": [
+      "anon",
+      "outsider_alias"
+    ],
+    "priorRunGrants": [],
+    "seq": {
+      "setup": 10,
+      "prb": 12,
+      "anon": 13,
+      "third": 14,
+      "outsider_alias": 15
+    },
+    "hostOrder": {
+      "setup": [
+        19,
+        20
+      ],
+      "prb": [
+        23,
+        24
+      ],
+      "anon": [
+        25,
+        26
+      ],
+      "third": [
+        27,
+        28
+      ],
+      "outsider_alias": [
+        29,
+        30
+      ]
+    },
+    "rejectedBy": "victim_anchor_public_or_shared"
+  }
+}

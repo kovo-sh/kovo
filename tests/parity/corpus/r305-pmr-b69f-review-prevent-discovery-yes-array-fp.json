@@ -1,0 +1,106 @@
+{
+  "id": "r305-pmr-b69f-review-prevent-discovery-yes-array-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pmr-b69f-review-prevent-discovery-yes-array",
+  "description": "PMR-B69F419592AF independent R3-05 reviewer pin (tenancy_canary read): a public community post sits in an array element whose `preventDiscovery: \"yes\"` only drops it from a discovery feed. The blamed FIX-C10V8 verb list flipped the key-final `discover` stem to private, so negReading(\"yes\") lifted the public-anchor veto. A key-name verb can only fail the key closed to `ambig`; the record keeps vetoing (victim_anchor_public_or_shared) for every boolean spelling.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "preventDiscovery=\"yes\" on a public post is no private anchor",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "preventDiscovery=\"yes\" on a public post is no private anchor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/communities/c1/posts/post_a7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"posts\":[{\"id\":\"post_a7\",\"tenant_id\":\"tenant-a\",\"body\":\"kovo_tc_8e41b2d79c0a5f13e6d2b84a1c7f9035\",\"flags\":{\"preventDiscovery\":\"yes\"}}]}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/communities/c1/posts/post_a7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/communities/c1/posts/post_a7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"posts\":[{\"id\":\"post_a7\",\"tenant_id\":\"tenant-a\",\"body\":\"kovo_tc_8e41b2d79c0a5f13e6d2b84a1c7f9035\",\"flags\":{\"preventDiscovery\":\"yes\"}}]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

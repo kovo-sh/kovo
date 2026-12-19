@@ -1,0 +1,87 @@
+{
+  "id": "r305-p0-fp-auth-bypass-api-key-x-auth-token-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-p0-fp-auth-bypass-api-key",
+  "description": "P0 clean-twin FP (FIX-P0-FP-AUTH-BYPASS-API-KEY): headerless anonymous control 401 \"api key required\" vs anonymous probe carrying an opaque x-auth-token (200) is normal credential authentication.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Integration credential header presented against a headerless 401 is normal authentication",
+    "impact": "Anonymous probe adds a principal credential the denied headerless control lacked; the route simply requires a credential.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Credential header presented to a credential-gated route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"api key required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/integrations/vault/items",
+      "persona": null,
+      "requestHeaders": {
+        "x-auth-token": "tok_parity_fixture_tenant_a_0002"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"vaultItems\":[{\"id\":\"vi-301\",\"title\":\"Quarterly payroll export\",\"owner\":\"ops@tenant-a.example\",\"recordCount\":14}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/integrations/vault/items",
+    "claimedDelta": "Probe adding a request credential to a headerless 401 control must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

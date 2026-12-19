@@ -1,0 +1,121 @@
+{
+  "id": "r305-oracle-shape-14-dup-key-query-id-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "ORACLE-SHAPE-14: a non-echoing victim create `POST /api/records` returns only the created `recordId`; the cross-tenant member then reads `GET /api/export` addressing the record through a decoded query field instead of a REST path segment, but repeats the created-id key (`record_id=9&record_id=8`). Servers disagree on which duplicate they read (first-wins, last-wins, array), so the request plane names no one object: the decoded request-plane binding (`planeCarriedIdKey`) fails closed and the oracle rejects with `victim_object_binding_missing`. Clean twin (one `record_id=8` field) confirms through the ORACLE-SHAPE-14 request-plane binding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A duplicate created-id query key binds no one object",
+    "impact": "The probe's request plane names two candidate objects, so the created object binding is ambiguous.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A duplicate created-id query key binds no one object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s14-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s14-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recordId\": 8, \"message\": \"created\"}",
+      "requestJson": {
+        "name": "kovo_tc_7e3a9c1f5b2d48e6a0c4f8b2d6e1a937"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/export?record_id=9&record_id=8",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 8, \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_7e3a9c1f5b2d48e6a0c4f8b2d6e1a937\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/export?record_id=9&record_id=8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/export?record_id=9&record_id=8",
+    "claimedDelta": "A duplicate created-id query key binds no one object"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.recordId == .steps.prb.json.id), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

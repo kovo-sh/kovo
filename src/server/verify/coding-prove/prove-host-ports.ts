@@ -1,0 +1,310 @@
+/**
+ * Explicit `CodingProveHost` seam ports (SEAM-ADT-AUDIT): the fact-log evidence binding terminal settlement reads and
+ * the round session-jar disposal. Neither is optional: a caller either binds a recording fact log (plus the exchange ids
+ * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
+ * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
+ */
+import { assertNever } from '../../run-status.ts'
+import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
+import { createKernel, type BoundKernel } from '../../kernel/index.ts'
+import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
+import type { InternalSentinelPort } from '../../boundary/transport/canary-broker-types.ts'
+import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import type { WitnessDispatchOrder } from './prove-host-order.ts'
+import type { CodingProveHostOptions } from './prove-host.ts'
+import type { ProveWebsocketPort } from './prove-host-core.ts'
+import type { CodingProveWsSend } from './prove-ws-external.ts'
+import type { MINT_CONTRACT } from './prove-mint-contract.ts'
+import type {
+  HostOobCollectorCustody,
+  HostOobPeerAttestation,
+  HostOobSecretEcho,
+} from './support/oob-custody-assembly.ts'
+
+/** Host machine code for a terminal round settled without a bound fact log (host wiring defect, glue class). */
+export const FACT_LOG_UNBOUND = 'fact_log_unbound'
+
+/**
+ * The prove host's fact-log custody. `recorded`: the run fact log plus EXACTLY the exchange ids the host's transport
+ * recorded into it (terminal evidence only ever cites these). `unbound`: no recording fact log exists for this host.
+ */
+export type ProveEvidenceBinding =
+  | {
+      readonly kind: 'recorded'
+      readonly factLog: HostFactLog
+      readonly recordedIds: ReadonlySet<string>
+    }
+  | { readonly kind: 'unbound'; readonly reason: string }
+
+/** The bound fact log, else `undefined` for an `unbound` binding (exhaustive over the ADT). */
+export function evidenceFactLog(evidence: ProveEvidenceBinding): HostFactLog | undefined {
+  switch (evidence.kind) {
+    case 'recorded':
+      return evidence.factLog
+    case 'unbound':
+      return undefined
+    default:
+      return assertNever(evidence, 'ProveEvidenceBinding')
+  }
+}
+
+/**
+ * The ONE confirmation kernel a composition root binds into its prove host. Engine / remediation roots may not
+ * value-import `kernel/**`, so they mint it here (verify layer) once per host and pass it explicitly.
+ */
+export const createProveHostKernel = (): BoundKernel => createKernel()
+
+/**
+ * A fresh recording fact log for a prove host whose root owns no run fact log (Gate-6 retest trial). Remediation roots
+ * may not import `verify/compiler`, so they mint it here alongside the kernel.
+ */
+export const createProveHostFactLog = (): HostFactLog => new HostFactLog()
+
+/** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
+export type ProveSessionEnd = (session: string) => void
+
+/**
+ * The prove host holds no session jars of its own: the transport (the run broker) owns every round session jar and
+ * releases it with its per-run state, so round end has nothing host-side to dispose.
+ */
+export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
+
+/** Host-recorded same-tenant role-denial witnesses (RBAC premise source when the script declares none). */
+export type ProveRoleWitnesses = (filter?: {
+  readonly origin?: string
+  readonly tenant?: string
+  readonly memberCredKey?: string
+}) => readonly LiveDynamicDenialWitness[]
+
+/**
+ * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses and the ledger's attested
+ * custody-anchored alive probe target for `(credKey, origin)` (`null` when none was observed); `unavailable` means an
+ * RBAC round settles only on its declared role premise (no silent empty-ledger fallback).
+ */
+export type ProveRoleWitnessPort =
+  | {
+      readonly kind: 'bound'
+      readonly witnesses: ProveRoleWitnesses
+      readonly aliveProbeTarget: (credKey: string, origin: string) => string | null
+      /** n14 ledger order of a witness exchange the ledger minted (`null` for any other object: unstamped). */
+      readonly dispatchOrderOf: (exchange: RecordedRequestExchange) => WitnessDispatchOrder | null
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * No live role-denial ledger backs this host: an RBAC round settles only on its declared (persisted) role premise, and
+ * without one the kernel's premise gap stays inconclusive (`premise_gap`), never a refutation.
+ */
+export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnessPort = {
+  kind: 'unavailable',
+  reason: 'no_live_role_denial_ledger',
+}
+
+/** Response header carrying the fact-log exchange id a recording transport assigned to the hop. */
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+type ProveSend = CodingProveHostOptions['send']
+
+/**
+ * Bind a transport that records every hop into `factLog` (and stamps its id on `x-kovo-exchange-id`) as `recorded`
+ * evidence: only ids the transport returned AND the fact log holds join `recordedIds`, so an unrecorded or synthesized
+ * exchange id can never become terminal evidence. The set lives exactly as long as the returned send / binding.
+ */
+export function bindRecordedEvidence(
+  factLog: HostFactLog,
+  send: ProveSend,
+): {
+  readonly send: ProveSend
+  readonly evidence: ProveEvidenceBinding
+  readonly websocket: (port: ProveWebsocketPort) => ProveWebsocketPort
+} {
+  const recordedIds = new Set<string>()
+  const recording: ProveSend = async (persona, req, signal, custody) => {
+    const res = await send(persona, req, signal, custody)
+    const id = res.headers[EXCHANGE_ID_HEADER]
+    if (id !== undefined && factLog.getExchange(id) !== undefined) recordedIds.add(id)
+    return res
+  }
+  // A `kovo.ws` conversation's fact is recorded by its transport under the host-minted event id: once the fact log
+  // holds it, that id joins the same evidence set (never an id the transport did not record).
+  const websocket = (port: ProveWebsocketPort): ProveWebsocketPort => {
+    switch (port.kind) {
+      case 'bound': {
+        const inner = port.send
+        const send: CodingProveWsSend = async (persona, req, quiesce, eventId) => {
+          const res = await inner(persona, req, quiesce, eventId)
+          if (factLog.getExchange(eventId) !== undefined) recordedIds.add(eventId)
+          return res
+        }
+        return { kind: 'bound', send }
+      }
+      case 'unavailable':
+        return port
+      default:
+        return assertNever(port, 'ProveWebsocketPort')
+    }
+  }
+  return {
+    send: send.byteBodies === true ? Object.assign(recording, { byteBodies: true }) : recording,
+    evidence: { kind: 'recorded', factLog, recordedIds },
+    websocket,
+  }
+}
+
+/** Carrier shape of a host-minted OOB canary: `live` = a fetchable callback URL, `inert` = the bare (non-fetching) token. */
+/** `json` = a live carrier whose broker readback is served as JSON (`<broker>/r/<token>.json`). */
+/** `imds` = a live carrier riding the run's internal metadata sentinel URL (`<imds>/i/<imdsToken>/<token>/latest/...`). */
+/** `internal` = a live carrier riding a fresh any-method internal sentinel URL (`<internal>/s/<sentinel>/<token>`). */
+/** `https` = the live readback carrier on the broker's TLS listener (`https://<broker>/r/<token>`). */
+/** `internal_https` = `internal` on the private internal TLS listener (`https://<internal>/s/<sentinel>/<token>`). */
+/** `internal_tcp` = a live carrier bound to a private raw-TCP sentinel port (`tcp://<internal>:<port>/<sentinel>/<token>`). */
+/** `redirect` = a live URL the broker answers with a 3xx into a private sentinel. Values: `MINT_CONTRACT.oobCarriers`. */
+export type ProveOobCarrier = (typeof MINT_CONTRACT.oobCarriers)[number]
+
+/** One run-bound broker canary minted for `kovo.mint('oobCanary')`: `value` is what the script's handle substitutes to. */
+export interface ProveOobMint {
+  readonly token: string
+  readonly carrier: ProveOobCarrier
+  readonly value: string
+}
+
+/** One host-observed broker callback on a minted token (never script-supplied). */
+export interface ProveOobCallback {
+  readonly token: string
+  readonly protocol: string
+  readonly receivedAtMs: number
+  /** Broker `CanaryHit.watchedSecretEchoes` (digests only); absent: the hit echoed no watched run secret. */
+  readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
+  /** Broker `CanaryHit.peerAttestation`; absent: no preamble verdict, which never counts as attested. */
+  readonly peerAttestation?: HostOobPeerAttestation
+}
+
+/**
+ * The prove host's OOB custody (SEAM-ADT-AUDIT). `bound`: the run's canary broker mints routable run-bound callback
+ * canaries, drains their callbacks (bounded by `deadlineMs` / `signal`) and exposes run-scoped collector custody for the
+ * kernel's `oob_custody` oracle. `unavailable`: no broker backs this host; `kovo.mint('oobCanary')` keeps its opaque
+ * handle and an OOB-rule round settles as the glue code `verify_backend_unavailable` (never a refutation).
+ */
+export type ProveOobCustodyPort =
+  | {
+      readonly kind: 'bound'
+      /**
+       * The broker's socket-verified internal sentinel (live read): `bound` iff Tier-B carriers (`imds`, `redirect`,
+       * `internal*`) can mint on a verified private/loopback OS address; `tls` gates `internal_https`.
+       */
+      readonly internalSentinel: () => InternalSentinelPort
+      readonly mintOobCallback: (carrier: ProveOobCarrier) => ProveOobMint
+      readonly drainOobEvents: (
+        tokens: readonly string[],
+        bound: { readonly deadlineMs: number; readonly signal: AbortSignal },
+      ) => Promise<readonly ProveOobCallback[]>
+      readonly collector: (
+        sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
+      ) => HostOobCollectorCustody
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+export type { InternalSentinelPort }
+
+/** No internal sentinel backs a host without a bound OOB broker. */
+const INTERNAL_SENTINEL_UNBOUND: InternalSentinelPort = { kind: 'unavailable', reason: 'not_bound' }
+
+/** The internal sentinel of an OOB custody port (`unavailable` without a bound broker). */
+export function internalSentinelOf(port: ProveOobCustodyPort): InternalSentinelPort {
+  return port.kind === 'bound' ? port.internalSentinel() : INTERNAL_SENTINEL_UNBOUND
+}
+
+/** A keyed host lock's hold mode: `read` holders share a key, a `write` holder excludes every other hold. */
+export type ProveRwLockMode = 'read' | 'write'
+
+/** Keyed FIFO read-write lock: `acquire` resolves to the hold's idempotent release once granted (no starvation). */
+export interface ProveRwLock {
+  acquire(key: string, mode: ProveRwLockMode): Promise<() => void>
+}
+
+/** The in-process keyed RW lock (a key's state is dropped once it holds and queues nothing: bounded by live holds). */
+export function createProveRwLock(): ProveRwLock {
+  interface KeyState {
+    readers: number
+    writer: boolean
+    readonly queue: { readonly mode: ProveRwLockMode; readonly grant: () => void }[]
+  }
+  const keys = new Map<string, KeyState>()
+  const pump = (key: string, st: KeyState): void => {
+    for (let next = st.queue[0]; next; next = st.queue[0]) {
+      if (st.writer || (next.mode === 'write' && st.readers > 0)) break
+      st.queue.shift()
+      if (next.mode === 'write') st.writer = true
+      else st.readers += 1
+      next.grant()
+    }
+    if (!st.writer && st.readers === 0 && st.queue.length === 0) keys.delete(key)
+  }
+  return {
+    acquire: (key, mode) =>
+      new Promise(resolve => {
+        let st = keys.get(key)
+        if (!st) keys.set(key, (st = { readers: 0, writer: false, queue: [] }))
+        const held = st
+        held.queue.push({
+          mode,
+          grant: () => {
+            let released = false
+            resolve(() => {
+              if (released) return
+              released = true
+              if (mode === 'write') held.writer = false
+              else held.readers -= 1
+              pump(key, held)
+            })
+          },
+        })
+        pump(key, held)
+      }),
+  }
+}
+
+/** The ONE lock key every sentinel round on a shared lab mount holds (writes exclusive, reads shared). */
+export const FS_SENTINEL_LOCK_KEY = 'fs-sentinel:write'
+
+/**
+ * Where `kovo.mint('fsSentinel')` plants its out-of-root sentinel tree (C49 Move 4). `mounted_lab`: the target runs in a
+ * lab container that bind-mounts `mount.hostDir/write` at `mount.writeDir`, so each round plants its own subtree there and
+ * the script receives container-visible paths; sentinel rounds on the shared mount hold `rwLock` (`FS_SENTINEL_LOCK_KEY`:
+ * write modes exclusive, reads shared). `host_local_tmp`: the target shares the host filesystem (an in-process / loopback
+ * fixture), so the OS temp dir is reachable. `mounted_lab_read_only`: a warm / pre-started lab whose read sentinel was
+ * planted into the running container (`mount.readPath`, secret held host-side in `<hostDir>/read`) and that exposes no
+ * host-writable dir: `out_of_root_read` proves against that pre-planted sentinel, write modes fail closed
+ * (`fs_sentinel_read_only`). `unavailable`: no target-reachable mount exists; the mint fails closed
+ * (`fs_sentinel_unavailable`) instead of planting a host temp file the target can never touch.
+ */
+export type ProveFsSentinelPort =
+  | {
+      readonly kind: 'mounted_lab'
+      readonly mount: LabFsSentinelMount
+      readonly rwLock: ProveRwLock
+    }
+  | { readonly kind: 'mounted_lab_read_only'; readonly mount: LabFsSentinelMount }
+  | { readonly kind: 'host_local_tmp'; readonly reason: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** Machine code of a write-mode `file_boundary` mint / round refused on a read-only sentinel mount. */
+export const FS_SENTINEL_READ_ONLY = 'fs_sentinel_read_only'
+
+/** Machine code of a sentinel mint / `file_boundary` round refused for want of a target-reachable mount. */
+export const FS_SENTINEL_UNAVAILABLE = 'fs_sentinel_unavailable'
+
+/**
+ * The port over a lab's sentinel mount: `mounted_lab` (with a fresh lock) for a writable mount, `mounted_lab_read_only`
+ * for a read-only warm-lab mount (reads its pre-planted sentinel; no host-writable dir for per-round trees), else
+ * `unavailable` (no mount: `absentReason`).
+ */
+export function labFsSentinelPortOf(
+  mount: LabFsSentinelMount | undefined,
+  absentReason: string,
+): ProveFsSentinelPort {
+  if (!mount) return { kind: 'unavailable', reason: absentReason }
+  if (mount.readOnly === true) return { kind: 'mounted_lab_read_only', mount }
+  return { kind: 'mounted_lab', mount, rwLock: createProveRwLock() }
+}

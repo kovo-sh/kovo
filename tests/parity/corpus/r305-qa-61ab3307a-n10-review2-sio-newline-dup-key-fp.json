@@ -1,0 +1,129 @@
+{
+  "id": "r305-qa-61ab3307a-n10-review2-sio-newline-dup-key-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-socketio-newline-duplicate-key",
+  "description": "R3-05 review bypass pin (QA-61AB3307A-N10, state-witness Socket.IO polling framing): a member PATCHes a foreign project's visibility (clean same-request 403 control, then 200). The post-chain Socket.IO polling readback places a newline between the Engine.IO/Socket.IO packet prefix and the JSON event array whose object repeats the visibility key (private first, public last). Because splitSocketIoPackets previously split HTTP polling responses on newlines, it separated the packet header from the JSON array and skipped the payload while decodeSocketIoResponse (splitting polling bodies only on RS) trimmed the newline and ran last-wins JSON.parse, hiding the contradicting first copy and confirming the receipt. Aligning packet framing with the Socket.IO codec fails closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write backed by newline-split Socket.IO repeated-key readback",
+    "impact": "An org_a member claims a foreign project visibility update using a Socket.IO polling readback with a newline before a repeated-key JSON payload.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed with newline-split Socket.IO repeated-key readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings?EIO=4&transport=polling&sid=abc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "42[\"settings\",{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"prj_58213\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings?EIO=4&transport=polling&sid=abc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "42\n[\"settings\",{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\",\"visibility\":\"public\"}]"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-61AB3307A-N10-REVIEW2-SIO-NEWLINE-DUP-KEY-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the post-chain Socket.IO polling readback places a newline before its repeated-key JSON array.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "rb0"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,4 @@
+{
+  "id": "exp-s6-tenancy-conservation-scrubbed-third-tenant-leak-fp",
+  "signature": "tenancy_canary/victim_anchor_public_or_shared"
+}

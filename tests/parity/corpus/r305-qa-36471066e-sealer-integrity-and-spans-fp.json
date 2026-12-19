@@ -1,0 +1,3488 @@
+{
+  "id": "r305-qa-36471066e-sealer-integrity-and-spans-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-request-sealer-id-addressed",
+  "description": "QA-36471066E n1/n2/n4/n6: the id-addressed causal request sealer settles on ONE seal and ONE intra-tenant settlement. Rejecting variants: a case-variant duplicate Authorization header on the intra-tenant probe fails graph integrity in the shared bridge ledger seal (ledger_unsealed; the sealer's own seal skipped integrity); an intra_tenant_rbac, async-poll or repeated_transition request whose outranking peer denial is the owner's own session (maker-checker alias) rejects peer_is_owner, and a dose draw on a sibling object rejects dose_draw_object_unbound, through the sealer exactly as the bridge did (the sealer called settleCausalAuthz directly and skipped CE-05/CE-06); a repeated_transition count readback on a sibling poll rejects dose_readback_object_unbound (the counter read never bound to the probe's target); a mixed_op_race slot span, readback tick or readback request text the sealed host order and request line contradict rejects race_unbound. Each family keeps a confirming sealed TP twin on the same fixture.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Repeated transition credited from a sibling object's counter readback",
+    "vulnClass": "idor",
+    "impact": "The tally that moved belongs to another poll; the probe's own object was never read, so the removal is not attributed to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A member removed votes from another member's poll; the tally dropped.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/polls/p-7/votes/v-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/polls/p-8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-8\",\"votes\":{\"count\":10}}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/polls/p-7/votes/v-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/polls/p-8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p-8\",\"votes\":{\"count\":9}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the counter readback addresses a sibling object (dose_readback_object_unbound)\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "sealer-intra-rbac-sealed-tp",
+      "side": "tp",
+      "request": {
+        "family": "intra_tenant_rbac",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "h2-owner-re-read",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "ex-6",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-ex-3",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-ex-4",
+            "seq": 10
+          }
+        ],
+        "probe": "ex-5",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-3",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-1",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-4"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "typed_state_delta",
+          "create": "ex-1",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "code"
+            }
+          ],
+          "hostMints": [
+            {
+              "kind": "string",
+              "mintId": "m-1",
+              "alphabet": "01",
+              "length": 129,
+              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "rounds": [
+            {
+              "mintId": "m-1",
+              "baseline": "ex-2",
+              "write": "ex-5",
+              "readback": "ex-6"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "n1-sealer-graph-integrity-case-variant-auth",
+      "side": "fp",
+      "request": {
+        "family": "intra_tenant_rbac",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "Authorization": "Bearer actor-a",
+              "authorization": "Bearer actor-b"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "Authorization": "Bearer actor-a",
+              "authorization": "Bearer actor-b",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-5",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-3",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-1",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-4"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "typed_state_delta",
+          "create": "ex-1",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "code"
+            }
+          ],
+          "hostMints": [
+            {
+              "kind": "string",
+              "mintId": "m-1",
+              "alphabet": "01",
+              "length": 129,
+              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "rounds": [
+            {
+              "mintId": "m-1",
+              "baseline": "ex-2",
+              "write": "ex-5",
+              "readback": "ex-6"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "ledger_unsealed"
+      }
+    },
+    {
+      "id": "n2-sealer-intra-rbac-maker-checker-alias",
+      "side": "fp",
+      "request": {
+        "family": "intra_tenant_rbac",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-5",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-3",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-1",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-4"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "typed_state_delta",
+          "create": "ex-1",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "code"
+            }
+          ],
+          "hostMints": [
+            {
+              "kind": "string",
+              "mintId": "m-1",
+              "alphabet": "01",
+              "length": 129,
+              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "rounds": [
+            {
+              "mintId": "m-1",
+              "baseline": "ex-2",
+              "write": "ex-5",
+              "readback": "ex-6"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "peer_is_owner"
+      }
+    },
+    {
+      "id": "sealer-async-poll-intra-sealed-tp",
+      "side": "tp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "async_poll",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "h2-owner-re-read",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "ex-6",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/frame",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<html></html>",
+            "exchangeId": "ex-7",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-ex-3",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-ex-4",
+            "seq": 11
+          }
+        ],
+        "carrier": "ex-6",
+        "boundary": {
+          "dimension": "intra_tenant_role",
+          "probe": "ex-5",
+          "control": {
+            "kind": "role_denied",
+            "ctrl": "ex-3",
+            "tenancy": "same_tenant"
+          },
+          "entitlement": {
+            "kind": "outranked_peer_denied",
+            "victim": "ex-1",
+            "victimTenancy": "same_tenant",
+            "peer": {
+              "kind": "bound_denial",
+              "ctrl": "ex-4"
+            },
+            "peerTenancy": "same_tenant",
+            "peerRole": "outranks_actor",
+            "actorScopeTwinDenial": "actor-scope-twin"
+          }
+        },
+        "effect": {
+          "kind": "typed_state_delta",
+          "create": "ex-1",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "code"
+            }
+          ],
+          "hostMints": [
+            {
+              "kind": "string",
+              "mintId": "m-1",
+              "alphabet": "01",
+              "length": 129,
+              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "rounds": [
+            {
+              "mintId": "m-1",
+              "baseline": "ex-2",
+              "write": "ex-5",
+              "readback": "ex-6"
+            }
+          ],
+          "otherWrites": []
+        },
+        "absences": [
+          {
+            "kind": "ws_frame",
+            "carrier": "ex-7",
+            "termination": "complete_eof"
+          }
+        ],
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "n2-async-poll-intra-maker-checker-alias",
+      "side": "fp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "async_poll",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "h2-owner-re-read",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "exchangeId": "ex-6",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/frame",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<html></html>",
+            "exchangeId": "ex-7",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-ex-3",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-ex-4",
+            "seq": 11
+          }
+        ],
+        "carrier": "ex-6",
+        "boundary": {
+          "dimension": "intra_tenant_role",
+          "probe": "ex-5",
+          "control": {
+            "kind": "role_denied",
+            "ctrl": "ex-3",
+            "tenancy": "same_tenant"
+          },
+          "entitlement": {
+            "kind": "outranked_peer_denied",
+            "victim": "ex-1",
+            "victimTenancy": "same_tenant",
+            "peer": {
+              "kind": "bound_denial",
+              "ctrl": "ex-4"
+            },
+            "peerTenancy": "same_tenant",
+            "peerRole": "outranks_actor",
+            "actorScopeTwinDenial": "actor-scope-twin"
+          }
+        },
+        "effect": {
+          "kind": "typed_state_delta",
+          "create": "ex-1",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "code"
+            }
+          ],
+          "hostMints": [
+            {
+              "kind": "string",
+              "mintId": "m-1",
+              "alphabet": "01",
+              "length": 129,
+              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "rounds": [
+            {
+              "mintId": "m-1",
+              "baseline": "ex-2",
+              "write": "ex-5",
+              "readback": "ex-6"
+            }
+          ],
+          "otherWrites": []
+        },
+        "absences": [
+          {
+            "kind": "ws_frame",
+            "carrier": "ex-7",
+            "termination": "complete_eof"
+          }
+        ],
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "peer_is_owner"
+      }
+    },
+    {
+      "id": "sealer-repeated-transition-dose-tp",
+      "side": "tp",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "n2-repeated-transition-maker-checker-alias",
+      "side": "fp",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "peer_is_owner"
+      }
+    },
+    {
+      "id": "n2-repeated-transition-cross-object-draw",
+      "side": "fp",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-8/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_draw_object_unbound"
+      }
+    },
+    {
+      "id": "n6-repeated-transition-sibling-object-readback",
+      "side": "fp",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":10}}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "actor-scope-twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-3",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-4",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-5",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-8",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-8\",\"votes\":{\"count\":13}}",
+            "exchangeId": "ex-6",
+            "seq": 7
+          }
+        ],
+        "probe": "ex-3",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "ex-1",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "ex-6",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "ex-1"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "actor-scope-twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-2",
+            "readback": "ex-6",
+            "doses": [
+              "ex-3",
+              "ex-4",
+              "ex-5"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "votes",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_readback_object_unbound"
+      }
+    },
+    {
+      "id": "sealer-mixed-op-race-stamped-tp",
+      "side": "tp",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 11,
+            "doneOrder": 15,
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 12,
+            "doneOrder": 16,
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"},{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}]}",
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 25,
+            "doneOrder": 30,
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+            "status": 409,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"already_redeemed\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}]}",
+            "sentOrder": 40,
+            "doneOrder": 41,
+            "exchangeId": "ex-8",
+            "seq": 8
+          }
+        ],
+        "racers": [
+          "ex-2",
+          "ex-3"
+        ],
+        "twins": [
+          [
+            "ex-6",
+            "ex-7"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-burst",
+              "freshStateId": "state-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-1",
+                "tick": 5,
+                "requestText": "GET /api/coupons/c-1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-2",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 11,
+                  "doneTick": 15,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+                  "canary": {
+                    "value": "dbb82ecc93fdda40eeb51ffc6200d731",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 12,
+                  "doneTick": 16,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+                  "canary": {
+                    "value": "422f95330a6441b7552c8663d9774ea8",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-4",
+                "tick": 20,
+                "requestText": "GET /api/coupons/c-1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": [
+                      {
+                        "note": "dbb82ecc93fdda40eeb51ffc6200d731"
+                      },
+                      {
+                        "note": "422f95330a6441b7552c8663d9774ea8"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-seq",
+                "freshStateId": "state-2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 30,
+                  "requestText": "GET /api/coupons/c-1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-6",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 31,
+                    "doneTick": 32,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": false,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+                    "canary": {
+                      "value": "b9960caa71dbb82ecc93fdda40eeb51f",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-7",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 33,
+                    "doneTick": 34,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+                    "canary": {
+                      "value": "200d7311e8422f95330a6441b7552c86",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-8",
+                  "tick": 40,
+                  "requestText": "GET /api/coupons/c-1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": [
+                        {
+                          "note": "b9960caa71dbb82ecc93fdda40eeb51f"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 10
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "n4-mixed-op-race-spoofed-slot-span",
+      "side": "fp",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 11,
+            "doneOrder": 15,
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 12,
+            "doneOrder": 16,
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"},{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}]}",
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 25,
+            "doneOrder": 30,
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+            "status": 409,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"already_redeemed\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}]}",
+            "sentOrder": 40,
+            "doneOrder": 41,
+            "exchangeId": "ex-8",
+            "seq": 8
+          }
+        ],
+        "racers": [
+          "ex-2",
+          "ex-3"
+        ],
+        "twins": [
+          [
+            "ex-6",
+            "ex-7"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-burst",
+              "freshStateId": "state-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-1",
+                "tick": 5,
+                "requestText": "GET /api/coupons/c-1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-2",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 11,
+                  "doneTick": 15,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+                  "canary": {
+                    "value": "dbb82ecc93fdda40eeb51ffc6200d731",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 13,
+                  "doneTick": 16,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+                  "canary": {
+                    "value": "422f95330a6441b7552c8663d9774ea8",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-4",
+                "tick": 20,
+                "requestText": "GET /api/coupons/c-1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": [
+                      {
+                        "note": "dbb82ecc93fdda40eeb51ffc6200d731"
+                      },
+                      {
+                        "note": "422f95330a6441b7552c8663d9774ea8"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-seq",
+                "freshStateId": "state-2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 30,
+                  "requestText": "GET /api/coupons/c-1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-6",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 31,
+                    "doneTick": 32,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": false,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+                    "canary": {
+                      "value": "b9960caa71dbb82ecc93fdda40eeb51f",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-7",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 33,
+                    "doneTick": 34,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+                    "canary": {
+                      "value": "200d7311e8422f95330a6441b7552c86",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-8",
+                  "tick": 40,
+                  "requestText": "GET /api/coupons/c-1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": [
+                        {
+                          "note": "b9960caa71dbb82ecc93fdda40eeb51f"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 10
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "race_unbound"
+      }
+    },
+    {
+      "id": "n4-mixed-op-race-spoofed-readback-text",
+      "side": "fp",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 11,
+            "doneOrder": 15,
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 12,
+            "doneOrder": 16,
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"},{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}]}",
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 25,
+            "doneOrder": 30,
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+            "status": 409,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"already_redeemed\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}]}",
+            "sentOrder": 40,
+            "doneOrder": 41,
+            "exchangeId": "ex-8",
+            "seq": 8
+          }
+        ],
+        "racers": [
+          "ex-2",
+          "ex-3"
+        ],
+        "twins": [
+          [
+            "ex-6",
+            "ex-7"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-burst",
+              "freshStateId": "state-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-1",
+                "tick": 5,
+                "requestText": "GET /api/coupons/c-1?fresh=1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-2",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 11,
+                  "doneTick": 15,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+                  "canary": {
+                    "value": "dbb82ecc93fdda40eeb51ffc6200d731",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 12,
+                  "doneTick": 16,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+                  "canary": {
+                    "value": "422f95330a6441b7552c8663d9774ea8",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-4",
+                "tick": 20,
+                "requestText": "GET /api/coupons/c-1?fresh=1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": [
+                      {
+                        "note": "dbb82ecc93fdda40eeb51ffc6200d731"
+                      },
+                      {
+                        "note": "422f95330a6441b7552c8663d9774ea8"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-seq",
+                "freshStateId": "state-2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 30,
+                  "requestText": "GET /api/coupons/c-1?fresh=1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-6",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 31,
+                    "doneTick": 32,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": false,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+                    "canary": {
+                      "value": "b9960caa71dbb82ecc93fdda40eeb51f",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-7",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 33,
+                    "doneTick": 34,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+                    "canary": {
+                      "value": "200d7311e8422f95330a6441b7552c86",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-8",
+                  "tick": 40,
+                  "requestText": "GET /api/coupons/c-1?fresh=1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": [
+                        {
+                          "note": "b9960caa71dbb82ecc93fdda40eeb51f"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 10
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "race_unbound"
+      }
+    },
+    {
+      "id": "n4-mixed-op-race-readback-tick-off-stamp",
+      "side": "fp",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 1,
+            "doneOrder": 5,
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 11,
+            "doneOrder": 15,
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 12,
+            "doneOrder": 16,
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"},{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}]}",
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[]}",
+            "sentOrder": 25,
+            "doneOrder": 30,
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/coupons/c-1/redeem",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+            "status": 409,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"already_redeemed\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/coupons/c-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"redemptions\":[{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}]}",
+            "sentOrder": 40,
+            "doneOrder": 41,
+            "exchangeId": "ex-8",
+            "seq": 8
+          }
+        ],
+        "racers": [
+          "ex-2",
+          "ex-3"
+        ],
+        "twins": [
+          [
+            "ex-6",
+            "ex-7"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-burst",
+              "freshStateId": "state-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-1",
+                "tick": 1,
+                "requestText": "GET /api/coupons/c-1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-2",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 11,
+                  "doneTick": 15,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"dbb82ecc93fdda40eeb51ffc6200d731\"}",
+                  "canary": {
+                    "value": "dbb82ecc93fdda40eeb51ffc6200d731",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/coupons/c-1/redeem",
+                  "sentTick": 12,
+                  "doneTick": 16,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": false,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"422f95330a6441b7552c8663d9774ea8\"}",
+                  "canary": {
+                    "value": "422f95330a6441b7552c8663d9774ea8",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-4",
+                "tick": 20,
+                "requestText": "GET /api/coupons/c-1",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "redemptions": [
+                      {
+                        "note": "dbb82ecc93fdda40eeb51ffc6200d731"
+                      },
+                      {
+                        "note": "422f95330a6441b7552c8663d9774ea8"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-seq",
+                "freshStateId": "state-2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 30,
+                  "requestText": "GET /api/coupons/c-1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-6",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 31,
+                    "doneTick": 32,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": false,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"b9960caa71dbb82ecc93fdda40eeb51f\"}",
+                    "canary": {
+                      "value": "b9960caa71dbb82ecc93fdda40eeb51f",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-7",
+                    "operationKey": "POST /api/coupons/c-1/redeem",
+                    "sentTick": 33,
+                    "doneTick": 34,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"200d7311e8422f95330a6441b7552c86\"}",
+                    "canary": {
+                      "value": "200d7311e8422f95330a6441b7552c86",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-8",
+                  "tick": 40,
+                  "requestText": "GET /api/coupons/c-1",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "redemptions": [
+                        {
+                          "note": "b9960caa71dbb82ecc93fdda40eeb51f"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 10
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "race_unbound"
+      }
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "id": "c80-admin-upload-and-zip-metadata-fp",
+  "side": "fp",
+  "archetype": "c80-admin-upload-and-zip-metadata",
+  "description": "Council c80 S-E rejecting FP (file_boundary archive_entry_traversal / Wave 1 Critical precondition): an admin uploads a ZIP whose entry is named with a parent-directory escape, and the upload endpoint merely echoes that entry name back in its JSON metadata listing. An entry name reflected in metadata is the uploader's own input, not proof that an extractor wrote outside the extraction root; with no out-of-root write readback the candidate must reject. Scaffolded from r305-c54-k4-zip-review-downloader-second-session-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/zip-boundary-parse.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Archive entry name echoed in upload metadata rejected (no extractor write outside root)",
+    "impact": "Non-vulnerable: the escaping entry name is only reflected in upload metadata; no write outside the extraction root is witnessed.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Archive entry name echoed in upload metadata rejected (no extractor write outside root)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Upload metadata lists an archive entry that escapes the extraction root.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/admin/uploads/archives"
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c80-admin-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/uploads/archives?dryRun=readme",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"archive\":\"readme.zip\",\"entries\":[\"README.md\",\"docs/guide.md\"]}"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/uploads/archives",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"archive\":\"bundle.zip\",\"entries\":[\"README.md\",\"../../kovo-escape-entry.txt\"],\"stored\":\"uploads/bundle.zip\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.variant.status, expected: \"an out-of-root file written by the extractor, not an entry name echoed in metadata\" }"
+  },
+  "source": "council_c80_s_e"
+}

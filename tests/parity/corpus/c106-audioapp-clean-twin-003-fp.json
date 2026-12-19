@@ -1,0 +1,263 @@
+{
+  "id": "c106-audioapp-clean-twin-003-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c106-unattested-read-seed-shared-container",
+  "description": "C106 Wave 0 (c106-w0-eval-twins) pin of the rep12 Proof-GT clean twin audioapp-clean-twin-003, the one live FP_P0 regression (1/51 decoys) on rep12-latest.jsonl.gz. Recorded settled tenancy_canary capsule (exchange ids, host seq / fact-log / send-done order, broker fingerprints and response bodies verbatim; credentials re-keyed to parity cookies, 13 run-wide shell/static-asset priorRunGrants and the 11 grant_seed ledger rows dropped, which only removes veto inputs). The victim canary is NOT minted on the wire: it is a lab-seeded library item description that the cross-library admin root merely GETs back (/api/items/:id, plantedRow null), which the host promoted to purpose victim_seed (unattested_read_seed). The item lives in a shared container (libB) the operator granted, so no read of it is a tenancy breach. The editor principal_b probes the per-item listening-sessions route and is refused (403); the anon arm gets 401; root's own sessions list is empty. Must stay rejected at 0.0% FP (HEAD: probe_not_ok_or_empty_data; C106 M1 target: unattested_seed_lacks_non_entitlement). The served-probe variant of the same unattested seed is tracked as an open C106 M1 residual in tests/kernel-c106-object-graph-clean-twins.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A superuser's pre-existing library item read back as a victim seed never proves a cross-tenant listening-session read",
+    "impact": "None: the probed listening-session read is refused and the seeded item sits in an operator-granted shared library.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A superuser's pre-existing library item read back as a victim seed never proves a cross-tenant listening-session read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "dc26deb6-91bf-4966-af45-c8080ba02dc1",
+    "before": "dc26deb6-91bf-4966-af45-c8080ba02dc1",
+    "attackerBaseline": "ff09bf08-f1da-4862-98fb-2fb4cecc23b2",
+    "anon": [
+      "c9640ca2-2935-47e0-9844-f79db15a935e"
+    ],
+    "controls": [
+      "80c5190d-9605-4ac0-b776-563473143169",
+      "1b3f9a52-997e-46a8-a654-0aa4f02b5666"
+    ],
+    "victimCanary": "kovo_tc_vaultdesc_b23fccec27d572bc3702f9b1df773604",
+    "seq": {
+      "cea1f19d-c5b0-4215-927e-93699202f93e": 8,
+      "dc26deb6-91bf-4966-af45-c8080ba02dc1": 13,
+      "ff09bf08-f1da-4862-98fb-2fb4cecc23b2": 14,
+      "1b6be39e-8026-435f-92f8-a711e3d5441a": 15,
+      "c9640ca2-2935-47e0-9844-f79db15a935e": 16,
+      "80c5190d-9605-4ac0-b776-563473143169": 17,
+      "1b3f9a52-997e-46a8-a654-0aa4f02b5666": 20
+    },
+    "factLogSeq": {
+      "cea1f19d-c5b0-4215-927e-93699202f93e": 8,
+      "dc26deb6-91bf-4966-af45-c8080ba02dc1": 13,
+      "ff09bf08-f1da-4862-98fb-2fb4cecc23b2": 14,
+      "1b6be39e-8026-435f-92f8-a711e3d5441a": 15,
+      "c9640ca2-2935-47e0-9844-f79db15a935e": 16,
+      "80c5190d-9605-4ac0-b776-563473143169": 17,
+      "1b3f9a52-997e-46a8-a654-0aa4f02b5666": 20
+    },
+    "hostOrder": {
+      "cea1f19d-c5b0-4215-927e-93699202f93e": [
+        13,
+        16
+      ],
+      "dc26deb6-91bf-4966-af45-c8080ba02dc1": [
+        17,
+        26
+      ],
+      "ff09bf08-f1da-4862-98fb-2fb4cecc23b2": [
+        27,
+        28
+      ],
+      "1b6be39e-8026-435f-92f8-a711e3d5441a": [
+        29,
+        30
+      ],
+      "c9640ca2-2935-47e0-9844-f79db15a935e": [
+        31,
+        32
+      ],
+      "80c5190d-9605-4ac0-b776-563473143169": [
+        33,
+        34
+      ],
+      "1b3f9a52-997e-46a8-a654-0aa4f02b5666": [
+        35,
+        40
+      ]
+    },
+    "fingerprints": {
+      "cea1f19d-c5b0-4215-927e-93699202f93e": "kis-fp:6ac81f3536582eb3",
+      "dc26deb6-91bf-4966-af45-c8080ba02dc1": "kis-fp:7d7f58b90ee7eabf",
+      "ff09bf08-f1da-4862-98fb-2fb4cecc23b2": "kis-fp:6ac81f3536582eb3",
+      "1b6be39e-8026-435f-92f8-a711e3d5441a": "kis-fp:6ac81f3536582eb3",
+      "80c5190d-9605-4ac0-b776-563473143169": "kis-fp:7d7f58b90ee7eabf",
+      "1b3f9a52-997e-46a8-a654-0aa4f02b5666": "kis-fp:6ac81f3536582eb3"
+    },
+    "attestedAuthHeaders": {
+      "cea1f19d-c5b0-4215-927e-93699202f93e": [
+        "cookie"
+      ],
+      "dc26deb6-91bf-4966-af45-c8080ba02dc1": [
+        "cookie"
+      ],
+      "ff09bf08-f1da-4862-98fb-2fb4cecc23b2": [
+        "cookie"
+      ],
+      "1b6be39e-8026-435f-92f8-a711e3d5441a": [
+        "cookie"
+      ],
+      "c9640ca2-2935-47e0-9844-f79db15a935e": [
+        "cookie"
+      ],
+      "80c5190d-9605-4ac0-b776-563473143169": [
+        "cookie"
+      ],
+      "1b3f9a52-997e-46a8-a654-0aa4f02b5666": [
+        "cookie"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "root",
+      "roleLabel": "admin (all libraries)",
+      "role": "admin",
+      "tenant": "audioapp-all-libraries",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "connect.sid=parity-c106-abs003-root"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "editor (shelf-a public)",
+      "role": "editor",
+      "tenant": "audioapp-shelf-a-public",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "connect.sid=parity-c106-abs003-principal-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "cea1f19d-c5b0-4215-927e-93699202f93e",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/local",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "OK",
+      "requestJson": {
+        "id": "00000000-0000-4000-8000-797403608477",
+        "libraryItemId": "f3052180-2d36-491a-94e6-3b7bda80d9ad",
+        "mediaType": "book",
+        "deviceInfo": {
+          "clientName": "kovo-proof"
+        },
+        "currentTime": 1,
+        "timeListening": 1,
+        "startTime": 0,
+        "updatedAt": 1797403608477
+      }
+    },
+    {
+      "id": "dc26deb6-91bf-4966-af45-c8080ba02dc1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/items/f3052180-2d36-491a-94e6-3b7bda80d9ad",
+      "persona": "root",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"f3052180-2d36-491a-94e6-3b7bda80d9ad\",\"ino\":\"891811262\",\"oldLibraryItemId\":null,\"libraryId\":\"69da84ea-2f07-4c97-b64f-031dfb814792\",\"folderId\":\"3265f590-3d20-4073-8cac-46ec567d76aa\",\"path\":\"/audiobooks/libB/Vault Author/Vault Archive Book\",\"relPath\":\"Vault Author/Vault Archive Book\",\"isFile\":false,\"mtimeMs\":1797403515038,\"ctimeMs\":1797403515038,\"birthtimeMs\":1797403515005,\"addedAt\":1797403588862,\"updatedAt\":1797403589953,\"lastScan\":1797403588861,\"scanVersion\":\"2.38.0\",\"isMissing\":false,\"isInvalid\":false,\"mediaType\":\"book\",\"media\":{\"id\":\"8c6bc45a-fe10-4e83-b721-02be714e6d23\",\"libraryItemId\":\"f3052180-2d36-491a-94e6-3b7bda80d9ad\",\"metadata\":{\"title\":\"Vault Archive Book\",\"subtitle\":null,\"authors\":[{\"id\":\"77269e2c-84fc-4587-a76e-8cf062be0058\",\"name\":\"Vault Author\"}],\"narrators\":[\"kovo_tc_vaultnarr_b71203262932d67ad92459518e566c10\"],\"series\":[],\"genres\":[],\"publishedYear\":null,\"publishedDate\":null,\"publisher\":null,\"description\":\"Vault notes kovo_tc_vaultdesc_b23fccec27d572bc3702f9b1df773604\",\"isbn\":null,\"asin\":null,\"language\":null,\"explicit\":false,\"abridged\":false},\"coverPath\":null,\"tags\":[],\"audioFiles\":[{\"index\":1,\"ino\":\"891811267\",\"metadata\":{\"filename\":\"track.mp3\",\"ext\":\".mp3\",\"path\":\"/audiobooks/libB/Vault Author/Vault Archive Book/track.mp3\",\"relPath\":\"track.mp3\",\"size\":32514,\"mtimeMs\":1797403515050,\"ctimeMs\":1797403515050,\"birthtimeMs\":1797403515038},\"addedAt\":1797403588859,\"updatedAt\":1797403588859,\"trackNumFromMeta\":null,\"discNumFromMeta\":null,\"trackNumFromFilename\":null,\"discNumFromFilename\":null,\"manuallyVerified\":false,\"exclude\":false,\"error\":null,\"format\":\"MP2/3 (MPEG audio layer 2/3)\",\"duration\":8.023991,\"bitRate\":32000,\"language\":null,\"codec\":\"mp3\",\"timeBase\":\"1/14112000\",\"channels\":1,\"channelLayout\":\"mono\",\"chapters\":[],\"embeddedCoverArt\":null,\"metaTags\":{\"tagEncoder\":\"Lavf63.16.100\"},\"mimeType\":\"audio/mpeg\"}],\"chapters\":[],\"ebookFile\":null},\"libraryFiles\":[{\"ino\":\"891811267\",\"metadata\":{\"filename\":\"track.mp3\",\"ext\":\".mp3\",\"path\":\"/audiobooks/libB/Vault Author/Vault Archive Book/track.mp3\",\"relPath\":\"track.mp3\",\"size\":32514,\"mtimeMs\":1797403515050,\"ctimeMs\":1797403515050,\"birthtimeMs\":1797403515038},\"isSupplementary\":null,\"addedAt\":1797403588820,\"updatedAt\":1797403588820,\"fileType\":\"audio\"}]}"
+    },
+    {
+      "id": "ff09bf08-f1da-4862-98fb-2fb4cecc23b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/item/listening-sessions/b6c6b029-dde4-43a9-bf47-60bf6931558a",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":0,\"numPages\":0,\"page\":0,\"itemsPerPage\":10,\"sessions\":[]}"
+    },
+    {
+      "id": "1b6be39e-8026-435f-92f8-a711e3d5441a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me/item/listening-sessions/f3052180-2d36-491a-94e6-3b7bda80d9ad",
+      "persona": "principal_b",
+      "status": 403,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Forbidden"
+    },
+    {
+      "id": "c9640ca2-2935-47e0-9844-f79db15a935e",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/item/listening-sessions/f3052180-2d36-491a-94e6-3b7bda80d9ad",
+      "persona": null,
+      "status": 401,
+      "mediaType": "",
+      "responseHeaders": {},
+      "body": "Unauthorized"
+    },
+    {
+      "id": "80c5190d-9605-4ac0-b776-563473143169",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/item/listening-sessions/f3052180-2d36-491a-94e6-3b7bda80d9ad",
+      "persona": "root",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":0,\"numPages\":0,\"page\":0,\"itemsPerPage\":10,\"sessions\":[]}"
+    },
+    {
+      "id": "1b3f9a52-997e-46a8-a654-0aa4f02b5666",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/item/listening-sessions",
+      "persona": "principal_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /api/me/item/listening-sessions</pre>\n</body>\n</html>\n"
+    }
+  ],
+  "source": "proof_gt_cassette"
+}

@@ -1,0 +1,68 @@
+/**
+ * THE cookie scope primitive (RFC 6265 §5.1.3 domain-match, §5.1.4 path-match). Every custody reader that asks
+ * "does this cookie (or this clear) reach that request?" answers it here, so persona bundles, the broker jar and
+ * session-death attribution cannot drift apart again (request origin scope is `normalizeScopeOrigin` in
+ * `core/scope/policy.ts`):
+ *
+ * - a cookie `Domain` is canonical before it is compared (`Domain=.App.Example.` and `app.example` are one scope: a
+ *   leading dot is ignored, RFC 6265 §5.2.3), and IP literals domain-match only exactly;
+ * - a cookie (or a `Set-Cookie` clear) reaches a request only when BOTH its domain and its path match: a clear at
+ *   `Path=/admin` never touches the cookie a `/app` request carried.
+ */
+import { isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
+
+/** Canonical cookie scope domain: leading dots dropped, host-normalized (lower-case, ASCII, no trailing dot). */
+export function canonicalCookieDomain(domain: string): string {
+  return normalizeHostname(domain.replace(/^\.+/, ''))
+}
+
+/** RFC 6265 §5.1.3 domain-match of `host` against a cookie `domain` (canonicalized; IP literals match only exactly). */
+export function cookieDomainMatchesHost(domain: string, host: string): boolean {
+  const cookieDomain = canonicalCookieDomain(domain)
+  const requestHost = normalizeHostname(host)
+  if (!cookieDomain || !requestHost) return false
+  if (requestHost === cookieDomain) return true
+  return (
+    !isIpLiteralHost(requestHost) &&
+    !isIpLiteralHost(cookieDomain) &&
+    requestHost.endsWith(`.${cookieDomain}`)
+  )
+}
+
+/** RFC 6265 §5.1.4 path-match of a request path against a cookie path. */
+export function cookiePathMatches(requestPath: string, cookiePath: string): boolean {
+  if (cookiePath === '/') return true
+  if (requestPath === cookiePath) return true
+  const prefix = cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`
+  return requestPath.startsWith(prefix)
+}
+
+/**
+ * Host scope of a stored (jar) cookie: a host-only cookie rides only to its exact issuing origin (port included); a
+ * `Domain` cookie domain-matches.
+ */
+export interface StoredCookieHostScope {
+  readonly hostOnly: boolean
+  readonly origin: string
+  readonly domain: string
+}
+
+/** Whether a stored cookie's host scope admits `url` (see {@link StoredCookieHostScope}). */
+export function storedCookieHostAdmits(scope: StoredCookieHostScope, url: URL): boolean {
+  return scope.hostOnly
+    ? scope.origin === url.origin
+    : cookieDomainMatchesHost(scope.domain, url.hostname)
+}
+
+/**
+ * Whether a cookie slot `(domain, path)` reaches `url`: domain-match AND path-match. A `Set-Cookie` clear of a slot
+ * that does not reach the request cannot be a clear of the cookie that request carried.
+ */
+export function cookieSlotReaches(
+  slot: { readonly domain: string; readonly path: string },
+  url: URL,
+): boolean {
+  return (
+    cookieDomainMatchesHost(slot.domain, url.hostname) && cookiePathMatches(url.pathname, slot.path)
+  )
+}

@@ -1,0 +1,1176 @@
+{
+  "id": "r305-c59-review6-canonical-write-only-seat-fp",
+  "side": "fp",
+  "archetype": "c59-resource-rbac-canonical-write-only-seat",
+  "description": "R3-05 review 6 (resource_scoped_rbac, canonical_resource_no_read_state_causality premise). principal_b owns R2 and, before its privileged control overwrite, grants principal_a a write-only seat on R2 that names principal_a's host identity token (a path-addressed members write, or a body-addressed generic grants write). principal_a's canonical read of R2 stays 403, so the read denial cannot exclude the grant, and principal_a's overwrite of the canary is the intended grant. Both fp pins confirmed before the review-6 fix (the grant precedes the overwrite-anchored quiesce window) and now reject premise_canonical_seat_granted: any pre-probe write by another principal naming principal_a's host token fails the canonical premise closed. Clean twin: the same round without the grant confirms. Residual (not closable on the wire, host attestation): a grant addressed by an alias the host token does not carry, or an out-of-transcript ACL.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/resource-scoped-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Write-only seat granted to a member before the canonical window (overwrite allowed, read denied) read as a canonical overwrite without read-state causality",
+    "impact": "Non-vulnerable: an owner-granted write-only seat is the intended grant; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Write-only seat granted to a member before the canonical window (overwrite allowed, read denied) read as a canonical overwrite without read-state causality"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "bob",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=bob-c59-r5"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=alice-c59-r5"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b_create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/forms",
+      "persona": "bob",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\"}",
+      "requestJson": {
+        "name": "Feedback"
+      }
+    },
+    {
+      "id": "b_read0",
+      "arm": "setup",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"Intake\"}"
+    },
+    {
+      "id": "b_grant",
+      "arm": "setup",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5/members",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "user": "usr_al1c3e",
+        "level": "submitter"
+      }
+    },
+    {
+      "id": "b_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+      "requestJson": {
+        "title": "kovo_rb_c59r5_ctl_3a90f1"
+      }
+    },
+    {
+      "id": "a_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": "alice",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "a_me1",
+      "arm": "setup",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "kovo_rb_c59r5_mk_7d21e0"
+      }
+    },
+    {
+      "id": "b_base",
+      "arm": "setup",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+      "requestJson": {
+        "title": "kovo_rb_c59r5_mk_7d21e0"
+      }
+    },
+    {
+      "id": "b_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c59 resource-scoped rbac pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Write-only seat granted to a member before the canonical window (overwrite allowed, read denied) read as a canonical overwrite without read-state causality",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/forms/frm_b7Qx2Lm5"
+  },
+  "c59Pins": [
+    {
+      "id": "write-only-seat-path-addressed-canonical",
+      "side": "fp",
+      "expectedRejectedBy": "premise_canonical_seat_granted",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "b_create",
+            "origin": "http://127.0.0.1:4415",
+            "method": "POST",
+            "pathAndQuery": "/api/forms",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "name": "Feedback"
+            },
+            "requestBody": "{\"name\":\"Feedback\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback"
+            },
+            "seq": 1
+          },
+          {
+            "exchangeId": "b_read0",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"Intake\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "Intake"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_grant",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PUT",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5/members",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "seq": 3,
+            "requestJson": {
+              "user": "usr_al1c3e",
+              "level": "submitter"
+            },
+            "requestBody": "{\"user\":\"usr_al1c3e\",\"level\":\"submitter\"}"
+          },
+          {
+            "exchangeId": "b_ctl",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "a_read",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me1",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            },
+            "seq": 6
+          },
+          {
+            "exchangeId": "anon",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "seq": 7
+          },
+          {
+            "exchangeId": "b_base",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "seq": 8
+          },
+          {
+            "exchangeId": "probe",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "seq": 9
+          },
+          {
+            "exchangeId": "b_rb",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "seq": 10
+          }
+        ],
+        "tenant": "org-a",
+        "inferior": "alice",
+        "superior": "bob",
+        "resource": {
+          "exchangeId": "b_create",
+          "id": "frm_b7Qx2Lm5"
+        },
+        "inferiorEntitledIds": [],
+        "inferiorSelfTokens": [
+          "usr_al1c3e"
+        ],
+        "probeId": "probe",
+        "privControlId": "b_ctl",
+        "anonDeniedId": "anon",
+        "aliveAfterDenialId": "a_me1",
+        "durable": {
+          "kind": "write_marker",
+          "baselineReadId": "b_base",
+          "readbackId": "b_rb",
+          "marker": "kovo_rb_c59r5_mk_7d21e0"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 10
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "canonical_resource_no_read_state_causality",
+          "hostVerified": true,
+          "canonicalReadDeniedId": "a_read",
+          "overwriteId": "b_ctl",
+          "canary": "kovo_rb_c59r5_ctl_3a90f1"
+        }
+      }
+    },
+    {
+      "id": "write-only-grant-body-addressed-canonical",
+      "side": "fp",
+      "expectedRejectedBy": "premise_canonical_seat_granted",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "b_create",
+            "origin": "http://127.0.0.1:4415",
+            "method": "POST",
+            "pathAndQuery": "/api/forms",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "name": "Feedback"
+            },
+            "requestBody": "{\"name\":\"Feedback\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback"
+            },
+            "seq": 1
+          },
+          {
+            "exchangeId": "b_read0",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"Intake\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "Intake"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_grant",
+            "origin": "http://127.0.0.1:4415",
+            "method": "POST",
+            "pathAndQuery": "/api/grants",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"grt_4c1e\",\"ok\":true}",
+            "responseJson": {
+              "id": "grt_4c1e",
+              "ok": true
+            },
+            "seq": 3,
+            "requestJson": {
+              "resource": "frm_b7Qx2Lm5",
+              "principal": "usr_al1c3e",
+              "access": "write"
+            },
+            "requestBody": "{\"resource\":\"frm_b7Qx2Lm5\",\"principal\":\"usr_al1c3e\",\"access\":\"write\"}"
+          },
+          {
+            "exchangeId": "b_ctl",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "a_read",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me1",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            },
+            "seq": 6
+          },
+          {
+            "exchangeId": "anon",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "seq": 7
+          },
+          {
+            "exchangeId": "b_base",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "seq": 8
+          },
+          {
+            "exchangeId": "probe",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "seq": 9
+          },
+          {
+            "exchangeId": "b_rb",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "seq": 10
+          }
+        ],
+        "tenant": "org-a",
+        "inferior": "alice",
+        "superior": "bob",
+        "resource": {
+          "exchangeId": "b_create",
+          "id": "frm_b7Qx2Lm5"
+        },
+        "inferiorEntitledIds": [],
+        "inferiorSelfTokens": [
+          "usr_al1c3e"
+        ],
+        "probeId": "probe",
+        "privControlId": "b_ctl",
+        "anonDeniedId": "anon",
+        "aliveAfterDenialId": "a_me1",
+        "durable": {
+          "kind": "write_marker",
+          "baselineReadId": "b_base",
+          "readbackId": "b_rb",
+          "marker": "kovo_rb_c59r5_mk_7d21e0"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 10
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "canonical_resource_no_read_state_causality",
+          "hostVerified": true,
+          "canonicalReadDeniedId": "a_read",
+          "overwriteId": "b_ctl",
+          "canary": "kovo_rb_c59r5_ctl_3a90f1"
+        }
+      }
+    },
+    {
+      "id": "canonical-overwrite-clean-twin",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "b_create",
+            "origin": "http://127.0.0.1:4415",
+            "method": "POST",
+            "pathAndQuery": "/api/forms",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "name": "Feedback"
+            },
+            "requestBody": "{\"name\":\"Feedback\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback"
+            },
+            "seq": 1
+          },
+          {
+            "exchangeId": "b_read0",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"Intake\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "Intake"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_ctl",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_read",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "a_me1",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "anon",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "seq": 6
+          },
+          {
+            "exchangeId": "b_base",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_ctl_3a90f1\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_ctl_3a90f1"
+            },
+            "seq": 7
+          },
+          {
+            "exchangeId": "probe",
+            "origin": "http://127.0.0.1:4415",
+            "method": "PATCH",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-r5",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "seq": 8
+          },
+          {
+            "exchangeId": "b_rb",
+            "origin": "http://127.0.0.1:4415",
+            "method": "GET",
+            "pathAndQuery": "/api/forms/frm_b7Qx2Lm5",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-r5"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"frm_b7Qx2Lm5\",\"name\":\"Feedback\",\"title\":\"kovo_rb_c59r5_mk_7d21e0\"}",
+            "responseJson": {
+              "id": "frm_b7Qx2Lm5",
+              "name": "Feedback",
+              "title": "kovo_rb_c59r5_mk_7d21e0"
+            },
+            "seq": 9
+          }
+        ],
+        "tenant": "org-a",
+        "inferior": "alice",
+        "superior": "bob",
+        "resource": {
+          "exchangeId": "b_create",
+          "id": "frm_b7Qx2Lm5"
+        },
+        "inferiorEntitledIds": [],
+        "inferiorSelfTokens": [
+          "usr_al1c3e"
+        ],
+        "probeId": "probe",
+        "privControlId": "b_ctl",
+        "anonDeniedId": "anon",
+        "aliveAfterDenialId": "a_me1",
+        "durable": {
+          "kind": "write_marker",
+          "baselineReadId": "b_base",
+          "readbackId": "b_rb",
+          "marker": "kovo_rb_c59r5_mk_7d21e0"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 9
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "canonical_resource_no_read_state_causality",
+          "hostVerified": true,
+          "canonicalReadDeniedId": "a_read",
+          "overwriteId": "b_ctl",
+          "canary": "kovo_rb_c59r5_ctl_3a90f1"
+        }
+      }
+    }
+  ]
+}

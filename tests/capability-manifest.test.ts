@@ -1,0 +1,402 @@
+/**
+ * Composition-Root Capability Manifest Test (CQ-11).
+ *
+ * Builds the real `AppRuntime` + `Execution` composition root for `docker`, `dood`, and
+ * `local-jq` backends and snapshots:
+ *   - registered live tools (the pure-v9 Option 7 investigator actions, AST-pinned to `executeInvestigatorAction`)
+ *   - registered terminal oracle families (v8 families + single-hop rules)
+ *   - live approval & scope binders wired onto `Grant`, `RequestBroker`, and `Execution`
+ *
+ * Diffs against `tests/fixtures/capability-manifest.json`. Any capability removal must be
+ * intentional and accompanied by a `Contract-change:` commit trailer.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import ts from 'typescript-v6'
+import { LocalJqBackend } from './helpers/local-jq-backend.ts'
+import { runCommand } from '../src/domain.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { Execution } from '../src/server/execution.ts'
+import type { Assignment, Run, Store } from '../src/server/store.ts'
+import {
+  defaultTerminalOracleRegistry,
+  REGISTERED_V8_ORACLE_FAMILIES,
+  SINGLE_HOP_ORACLE_RULES,
+} from '../src/server/terminal-oracle-registry.ts'
+import {
+  LinuxWorkerBackend,
+  resolveDoodMountArg,
+  resolveDoodScratchConfig,
+  type WorkerBackend,
+} from '../src/server/runtime/sandbox/worker-backend.ts'
+
+const repoRoot = resolve(new URL('..', import.meta.url).pathname)
+const fixturePath = join(repoRoot, 'tests/fixtures/capability-manifest.json')
+
+export type BackendProfile = 'docker' | 'dood' | 'local-jq'
+
+export interface BackendCapabilitySnapshot {
+  backendKind: BackendProfile
+  doodMode: 'none' | 'host_bind' | 'volume_subpath'
+  supportsVerifyScript: boolean
+  registeredTools: string[]
+  oracleFamilies: {
+    singleHopRules: string[]
+    v8Families: string[]
+  }
+  approvalBinders: {
+    grantBinders: string[]
+    brokerReauthWired: boolean
+    tier3CoordinatorWired: boolean
+    stateChangeLedgerWired: boolean
+    burstApprovalInstancesWired: boolean
+  }
+}
+
+export interface CapabilityManifest {
+  version: 1
+  backends: Record<BackendProfile, BackendCapabilitySnapshot>
+}
+
+export interface CapabilityManifestDiff {
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
+function parseSourceFile(relPath: string): ts.SourceFile {
+  const full = join(repoRoot, relPath)
+  return ts.createSourceFile(relPath, readFileSync(full, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+}
+
+
+function findFirstNode<T extends ts.Node>(root: ts.Node, pred: (n: ts.Node) => n is T): T | undefined {
+  let found: T | undefined
+  const visit = (n: ts.Node) => {
+    if (found) return
+    if (pred(n)) { found = n; return }
+    ts.forEachChild(n, visit)
+  }
+  visit(root)
+  return found
+}
+
+/**
+ * Extract the live model-facing tool surface of the production coding swarm (C38 W3) via TypeScript AST over
+ * `src/server/engine/coding-swarm/tool-surface.ts`: every tool `dispatchCodingSwarmToolCall()` dispatches
+ * (`switch (call.function.name)`) plus every host builtin `dispatchCodingSwarmBuiltin()` serves (`switch (head)`), so
+ * any added or removed tool / builtin immediately shows up in the capability manifest diff.
+ */
+function discoverV9InvestigatorActions(): string[] {
+  const sf = parseSourceFile('src/server/engine/coding-swarm/tool-surface.ts')
+  const switchCases = (fnName: string, subject: string): string[] => {
+    const fn = findFirstNode(
+      sf,
+      (n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === fnName,
+    )
+    assert.ok(fn?.body, `tool-surface.ts ${fnName}() not found`)
+    const sw = findFirstNode(
+      fn.body,
+      (n): n is ts.SwitchStatement => ts.isSwitchStatement(n) && n.expression.getText(sf) === subject,
+    )
+    assert.ok(sw, `${fnName}() must dispatch on switch (${subject})`)
+    return sw.caseBlock.clauses.flatMap(c =>
+      ts.isCaseClause(c) && ts.isStringLiteral(c.expression) ? [c.expression.text] : [],
+    )
+  }
+  const actions = new Set([
+    ...switchCases('dispatchCodingSwarmToolCall', 'call.function.name'),
+    ...switchCases('dispatchCodingSwarmBuiltin', 'head'),
+  ])
+  assert.ok(actions.has('kovo-run'), 'the coding swarm surface must expose the unified kovo-run probe/verdict builtin')
+  for (const retired of ['kovo-http', 'kovo-prove']) {
+    assert.ok(!actions.has(retired), `retired builtin ${retired} must not be dispatched beside kovo-run (C40 W2)`)
+  }
+  return [...actions].sort()
+}
+
+async function emitBackendSnapshot(
+  profile: BackendProfile,
+  investigatorActions: readonly string[],
+): Promise<BackendCapabilitySnapshot> {
+  const dir = mkdtempSync(join(tmpdir(), `kovo-cap-manifest-${profile}-`))
+  const runtime = new AppRuntime({
+    dataDir: dir,
+    maintenance: false,
+    autoStartMaintenance: false,
+  })
+  let execution: Execution | null = null
+  try {
+    const doodEnv: NodeJS.ProcessEnv = profile === 'dood'
+      ? {
+          KOVO_HOST_SCRATCH_DIR: '/host/kovo-scratch',
+          KOVO_CONTAINER_SCRATCH_DIR: '/scratch',
+        }
+      : {}
+    const doodConfig = resolveDoodScratchConfig(doodEnv)
+    if (profile === 'dood') {
+      assert.equal(doodConfig?.mode, 'host_bind', 'DooD profile must resolve host_bind scratch config')
+      assert.equal(
+        resolveDoodMountArg('/scratch/session-1/rpc', '/kovo-rpc', { readonly: true, env: doodEnv }),
+        'type=bind,source=/host/kovo-scratch/session-1/rpc,target=/kovo-rpc,readonly',
+        'DooD mount resolver must translate container scratch subpath to host bind path',
+      )
+    } else {
+      assert.equal(doodConfig, null, `${profile} profile must not enable DooD scratch config`)
+    }
+
+    const backend: WorkerBackend = profile === 'local-jq'
+      ? new LocalJqBackend()
+      : new LinuxWorkerBackend({
+          workspace: { id: runtime.store.workspace.id, directory: dir },
+        })
+
+    execution = new Execution(runtime.store, { runtime, backend })
+    assert.equal(runtime.hasStore(), true, `${profile}: AppRuntime must own Store`)
+    assert.equal(runtime.hasCanaryBroker(), true, `${profile}: AppRuntime must attach CanaryBroker`)
+
+    const internals = execution as unknown as {
+      verifier: { backendSupportsVerifyScript(): boolean }
+      tier3Approvals: unknown
+      stateChangeApprovals: unknown
+      burstApprovalInstances: unknown
+      buildGrant: (
+        job: { assignment: Assignment; origins: Set<string>; controller: AbortController },
+        run: Run,
+        permitted: ReadonlySet<string>,
+      ) => { grant: Grant }
+    }
+
+    const supportsVerifyScript = internals.verifier.backendSupportsVerifyScript()
+
+    // The v9 investigator action surface is backend-independent; verify-script support is per-backend.
+    const registeredTools = [...investigatorActions]
+
+    // Build a live Grant through Execution.buildGrant() to verify all approval/scope binders.
+    const storage: Store = runtime.store
+    const origin = `https://${profile}.capability-manifest.example.invalid`
+    const project = storage.createProject({
+      requestId: randomUUID(),
+      name: `Manifest ${profile}`,
+      seeds: [origin],
+      environment: 'public',
+      sandboxWriteAllowlist: [{ origin, method: 'POST', pathPattern: '/api/safe/*' }],
+    })
+    const { id: runId } = storage.createRun({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'Snapshot composition-root capability manifest',
+      sourceMode: 'public',
+      capabilityTier: 3,
+      approvalPolicy: 'strict',
+      maxRpsPerOrigin: 5,
+    } as Parameters<Store['createRun']>[0])
+    storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
+    const discovered = storage.run(runId)
+    storage.command(runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'scope',
+      assetIds: discovered.candidates.map(c => c.id),
+      expectedScopeRevision: discovered.scopeRevision,
+      consent: true,
+    }))
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const liveRun = storage.run(runId)
+    const worker = storage.makeWorker(liveRun, 'investigation', liveRun.candidates[0], 'Manifest', 'Snapshot grant binders')
+    const { grant } = internals.buildGrant(
+      { assignment: worker, origins: new Set([origin]), controller: new AbortController() },
+      liveRun,
+      new Set([origin]),
+    )
+
+    const grantRecord = grant as unknown as Record<string, unknown>
+    const binderKeys = [
+      'approvalLeases',
+      'approvalPolicy',
+      'audit',
+      'canRead',
+      'getMaxRpsPerOrigin',
+      'isStateChangeApproved',
+      'mintCanary',
+      'sandboxWriteAllowlist',
+      'scopePolicy',
+    ].filter(key => grantRecord[key] !== undefined && grantRecord[key] !== null).sort()
+
+    const reauthHandler = (execution.broker as unknown as { reauthHandler?: unknown }).reauthHandler
+
+    return {
+      backendKind: profile,
+      doodMode: doodConfig?.mode ?? 'none',
+      supportsVerifyScript,
+      registeredTools,
+      oracleFamilies: {
+        singleHopRules: [...defaultTerminalOracleRegistry.listRegisteredRules()].sort(),
+        v8Families: [...defaultTerminalOracleRegistry.listRegisteredV8Families()].sort(),
+      },
+      approvalBinders: {
+        grantBinders: binderKeys,
+        brokerReauthWired: typeof reauthHandler === 'function',
+        tier3CoordinatorWired: Boolean(internals.tier3Approvals),
+        stateChangeLedgerWired: Boolean(internals.stateChangeApprovals),
+        burstApprovalInstancesWired: internals.burstApprovalInstances instanceof Map,
+      },
+    }
+  } finally {
+    if (execution) execution.stop()
+    await runtime.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+export async function emitCapabilityManifest(): Promise<CapabilityManifest> {
+  const investigatorActions = discoverV9InvestigatorActions()
+  const [docker, dood, localJq] = await Promise.all([
+    emitBackendSnapshot('docker', investigatorActions),
+    emitBackendSnapshot('dood', investigatorActions),
+    emitBackendSnapshot('local-jq', investigatorActions),
+  ])
+  return {
+    version: 1,
+    backends: {
+      docker,
+      dood,
+      'local-jq': localJq,
+    },
+  }
+}
+
+function diffStringList(prefix: string, expected: readonly string[], actual: readonly string[], diff: CapabilityManifestDiff): void {
+  const expSet = new Set(expected)
+  const actSet = new Set(actual)
+  for (const item of actual) {
+    if (!expSet.has(item)) diff.added.push(`${prefix}:${item}`)
+  }
+  for (const item of expected) {
+    if (!actSet.has(item)) diff.removed.push(`${prefix}:${item}`)
+  }
+}
+
+export function diffCapabilityManifests(expected: CapabilityManifest, actual: CapabilityManifest): CapabilityManifestDiff {
+  const diff: CapabilityManifestDiff = { added: [], removed: [], changed: [] }
+  const profiles: BackendProfile[] = ['docker', 'dood', 'local-jq']
+  for (const profile of profiles) {
+    const exp = expected.backends[profile]
+    const act = actual.backends[profile]
+    if (!exp || !act) {
+      diff.changed.push(`backends.${profile}:missing`)
+      continue
+    }
+    if (exp.doodMode !== act.doodMode) diff.changed.push(`${profile}.doodMode:${exp.doodMode}->${act.doodMode}`)
+    if (exp.supportsVerifyScript !== act.supportsVerifyScript) {
+      diff.changed.push(`${profile}.supportsVerifyScript:${exp.supportsVerifyScript}->${act.supportsVerifyScript}`)
+    }
+    diffStringList(`${profile}.registeredTools`, exp.registeredTools, act.registeredTools, diff)
+    diffStringList(`${profile}.oracleFamilies.singleHopRules`, exp.oracleFamilies.singleHopRules, act.oracleFamilies.singleHopRules, diff)
+    diffStringList(`${profile}.oracleFamilies.v8Families`, exp.oracleFamilies.v8Families, act.oracleFamilies.v8Families, diff)
+    diffStringList(`${profile}.approvalBinders.grantBinders`, exp.approvalBinders.grantBinders, act.approvalBinders.grantBinders, diff)
+    for (const flag of ['brokerReauthWired', 'tier3CoordinatorWired', 'stateChangeLedgerWired', 'burstApprovalInstancesWired'] as const) {
+      if (exp.approvalBinders[flag] !== act.approvalBinders[flag]) {
+        if (exp.approvalBinders[flag] && !act.approvalBinders[flag]) {
+          diff.removed.push(`${profile}.approvalBinders.${flag}`)
+        } else {
+          diff.added.push(`${profile}.approvalBinders.${flag}`)
+        }
+      }
+    }
+  }
+  return diff
+}
+
+/**
+ * The live manifest is a pure snapshot of the composition root, so every test below shares one
+ * emission (3 backend runtimes) instead of rebuilding it per test. Tests that need to mutate it
+ * (`diffCapabilityManifests` degradation) `structuredClone` first; the shared value stays pristine.
+ */
+let sharedManifest: Promise<CapabilityManifest> | null = null
+function liveCapabilityManifest(): Promise<CapabilityManifest> {
+  sharedManifest ??= emitCapabilityManifest()
+  return sharedManifest
+}
+
+test('Composition-root capability manifest matches checked-in fixture across docker, DooD, and local-jq', async () => {
+  const actual = await liveCapabilityManifest()
+  if (process.env.UPDATE_CAPABILITY_MANIFEST === '1') {
+    writeFileSync(fixturePath, `${JSON.stringify(actual, null, 2)}\n`, 'utf8')
+  }
+  const expected = JSON.parse(readFileSync(fixturePath, 'utf8')) as CapabilityManifest
+  const diff = diffCapabilityManifests(expected, actual)
+
+  const removalNotice = diff.removed.length > 0
+    ? `\nCAPABILITY REMOVED (requires explicit Contract-change: trailer): ${diff.removed.join(', ')}`
+    : ''
+  assert.deepEqual(
+    actual,
+    expected,
+    `Capability manifest drifted from tests/fixtures/capability-manifest.json.\n`
+      + `added=[${diff.added.join(', ')}] removed=[${diff.removed.join(', ')}] changed=[${diff.changed.join(', ')}]`
+      + removalNotice,
+  )
+})
+
+test('verify-script support is PRESENT on docker and DooD and ABSENT on local-jq; the v9 investigator surface is backend-independent', async () => {
+  const manifest = await liveCapabilityManifest()
+
+  assert.equal(manifest.backends.docker.supportsVerifyScript, true)
+  assert.equal(manifest.backends.docker.doodMode, 'none')
+  assert.ok(manifest.backends.docker.registeredTools.includes('kovo-run'), 'docker must register kovo-run')
+
+  assert.equal(manifest.backends.dood.supportsVerifyScript, true)
+  assert.equal(manifest.backends.dood.doodMode, 'host_bind')
+  assert.deepEqual(manifest.backends.dood.registeredTools, manifest.backends.docker.registeredTools)
+
+  assert.equal(manifest.backends['local-jq'].supportsVerifyScript, false)
+  assert.deepEqual(manifest.backends['local-jq'].registeredTools, manifest.backends.docker.registeredTools)
+  for (const profile of ['docker', 'dood', 'local-jq'] as const) {
+    const retired = ['kovo_verify', 'propose_chain_finding', 'request_http', 'verify_replay_spec', 'kovo-http', 'kovo-prove']
+    for (const legacy of retired) {
+      assert.ok(!manifest.backends[profile].registeredTools.includes(legacy), `${profile}: deleted v8 worker tool ${legacy} must not be registered`)
+    }
+  }
+})
+
+test('Terminal oracle families and approval binders are complete and aligned', async () => {
+  const manifest = await liveCapabilityManifest()
+
+  for (const profile of ['docker', 'dood', 'local-jq'] as const) {
+    const snap = manifest.backends[profile]
+    assert.deepEqual(snap.oracleFamilies.v8Families, [...REGISTERED_V8_ORACLE_FAMILIES].sort())
+    assert.deepEqual(snap.oracleFamilies.singleHopRules, [...SINGLE_HOP_ORACLE_RULES].sort())
+    assert.equal(snap.approvalBinders.brokerReauthWired, true)
+    assert.equal(snap.approvalBinders.tier3CoordinatorWired, true)
+    assert.equal(snap.approvalBinders.stateChangeLedgerWired, true)
+    assert.equal(snap.approvalBinders.burstApprovalInstancesWired, true)
+    for (const requiredBinder of ['approvalLeases', 'approvalPolicy', 'canRead', 'isStateChangeApproved', 'scopePolicy']) {
+      assert.ok(snap.approvalBinders.grantBinders.includes(requiredBinder), `${profile}: grant missing ${requiredBinder}`)
+    }
+  }
+})
+
+test('diffCapabilityManifests flags removed capabilities for Contract-change review', async () => {
+  const base = await liveCapabilityManifest()
+  const degraded: CapabilityManifest = structuredClone(base)
+  degraded.backends.docker.registeredTools = degraded.backends.docker.registeredTools.filter(t => t !== 'kovo-run')
+  degraded.backends.docker.oracleFamilies.v8Families = degraded.backends.docker.oracleFamilies.v8Families.filter(f => f !== 'dual_tenant_abac')
+  degraded.backends.docker.approvalBinders.brokerReauthWired = false
+
+  const diff = diffCapabilityManifests(base, degraded)
+  assert.ok(diff.removed.includes('docker.registeredTools:kovo-run'))
+  assert.ok(diff.removed.includes('docker.oracleFamilies.v8Families:dual_tenant_abac'))
+  assert.ok(diff.removed.includes('docker.approvalBinders.brokerReauthWired'))
+  assert.deepEqual(diff.added, [])
+})
+
+// The live-repo unwired-export / runtime import-cycle / ARCHITECTURE.md citation ratchet (zero
+// proof-kernel cycle) is asserted on the single live `runUnwiredCheck` walk in
+// tests/suite-gate-scoping-and-reachability.test.ts ("live repo check-unwired passes ...").
+

@@ -1,0 +1,490 @@
+/**
+ * Pure protocol-decoded readback views shared by the `protocol-state` oracles (sync, zero-I/O, fail-closed).
+ *
+ * C60-S5B: an arm's request body, response body and host order stamps are read only through one sealed `EvidenceView`
+ * (`protocol_state_arms`). Raw wire text wins over the host's pre-parsed records, so a readback body cut at the capture
+ * boundary (declared `Content-Length` exceeds the kept bytes), a body repeating a JSON key, or a request body whose
+ * folded record hides a second operation reading never decodes: it is unobserved, never credited.
+ */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
+import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
+import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import type { EvidenceBindingRequirement } from '../support/evidence-binding.ts'
+import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
+import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
+import * as H from './protocol-state-helpers.ts'
+import { decodeOp } from './protocol-state-mass-premise.ts'
+
+/** Readback arm + wire headers, lossless raw bodies and host order stamps for the sealed view (tRPC, GraphQL, Flight). */
+export interface ProtocolReadArm extends H.ProtocolExchange {
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly responseHeaders?: Readonly<Record<string, string>>
+  /** The wire request body as sent (repeated JSON keys intact); it wins over the folded `requestJson` record. */
+  readonly requestBody?: string
+  readonly responseBody?: string
+  /** Prove-host event-order stamps (`prove-host-order.ts`); absent or `null` = unstamped (never fabricated). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
+}
+export type ReadArm = ProtocolReadArm | null | undefined
+
+/** Same-operation identity + decoded data payload. */
+export interface ReadView {
+  readonly key: string
+  readonly payload: unknown
+}
+
+/** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
+function foldUnreserved(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    const hex = s[i] === '%' ? s.slice(i + 1, i + 3) : ''
+    const ch = hex.length === 2 ? String.fromCharCode(Number(`0x${hex}`)) : ''
+    const alnum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+    if (ch && (alnum || '-._~'.includes(ch))) {
+      out += ch
+      i += 2
+    } else out += s[i]
+  }
+  return out
+}
+
+/** Canonical raw query of a request target: pairs stably sorted by key (duplicates and their order kept), `''` if none. */
+function canonicalQuery(pathAndQuery: string): string {
+  const q = pathAndQuery.indexOf('?')
+  if (q < 0) return ''
+  const pairs = pathAndQuery
+    .slice(q + 1)
+    .split('&')
+    .map(foldUnreserved)
+  const key = (p: string) => p.split('=', 1)[0]!
+  return pairs.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).join('&')
+}
+
+/**
+ * C-BIND-2 shared-mapper operation rejects, spread into each control-binding oracle's table: a decoded contradiction
+ * refutes, an undecoded (sentinel / repeated-key) operation is missing evidence.
+ */
+export const OPERATION_REJECTS = {
+  operation_unbound: ['bound_operation', 'A control ran a different decoded operation.'],
+  operation_unobserved: ['observed_operation_fact', 'A control operation was not decoded.'],
+} as const
+
+/** BH51 route parity: same target and canonical query, neither a batch (operation identity: `armOperation`). */
+export function sameRoute(a: ProtocolReadArm, b: ProtocolReadArm): boolean {
+  const [x, y, da, db] = [H.targetOf(a), H.targetOf(b), decodeOp(a), decodeOp(b)]
+  if (!x || !y || !H.sameTarget(x, y) || da.isBatch || db.isBatch) return false
+  return canonicalQuery(a.pathAndQuery) === canonicalQuery(b.pathAndQuery)
+}
+
+/** BH51 `operation` requirement: the control decodes, from its sealed raw request body, to the probe's own operation. */
+export const armOperation = (
+  probe: ProtocolReadArm,
+  ctrl: ProtocolReadArm,
+): EvidenceBindingRequirement => ({
+  dimension: 'operation',
+  claim: sealedOperation(probe, sealArm(probe)),
+  citation: sealedOperation(ctrl, sealArm(ctrl)),
+})
+
+const ARM_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-arm' })
+
+/** One arm sealed in its own view. */
+interface SealedArm {
+  readonly view: EvidenceView
+  readonly ref: AttestedExchangeRef
+}
+
+/** One arm sealed alone (`null` = unsealable: unsequenced, status-less, or an id the sealer rejects). */
+function sealArm(ex: ProtocolReadArm): SealedArm | null {
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: ARM_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: [ex],
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+  const ref = view.ref(ex.exchangeId)
+  return 'kind' in ref ? null : { view, ref }
+}
+
+/** The arm's operation decoded from its sealed raw request body (`null` = unobserved: unsealable or a lossy body). */
+function sealedOperation(ex: ProtocolReadArm, s: SealedArm | null): DecodedRequest | null {
+  const body = s ? s.view.rawBodyText(s.ref, 'request') : null
+  if (!s || !body || ('kind' in body && body.suffix !== 'envelope_absent')) return null
+  return requestOperation({
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    requestHeaders: ex.requestHeaders ?? null,
+    ...('kind' in body ? {} : { requestBody: s.view.read(body) }),
+  })
+}
+
+/** The sealed response: complete raw text plus its JSON (`undefined` = not JSON); `null` = unobserved or two readings. */
+function sealedResponse(s: SealedArm): { readonly text: string; readonly json: unknown } | null {
+  const raw = s.view.rawBodyText(s.ref, 'response')
+  if ('kind' in raw) return null
+  const walk = s.view.walkPayload(s.ref, 'response', null)
+  if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return null
+  const json = s.view.responseJson(s.ref)
+  return { text: s.view.read(raw), json: 'kind' in json ? undefined : s.view.read(json) }
+}
+
+/**
+ * Read view: REST GET (keyed by path plus canonical query, so every readback reads the same object; JSON or Flight row)
+ * or non-batch tRPC / GraphQL `query` `dataPayload` (keyed by operation plus canonical args).
+ */
+function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
+  const s = sealArm(ex)
+  const d = sealedOperation(ex, s)
+  if (!s || !isObservedOperation(d) || !d.isReadOperation || d.isBatch) return null
+  const res = sealedResponse(s)
+  if (d.transport === 'rest') {
+    if (!H.isGet(t)) return null
+    const flight =
+      res && res.json === undefined
+        ? extractNextActionFlightData(ex.responseHeaders, res.text, t.origin)
+        : undefined
+    const key = `rest\u0001${t.origin}\u0001${t.path}\u0001${canonicalQuery(ex.pathAndQuery)}`
+    return { key, payload: res?.json ?? flight }
+  }
+  if (d.transport !== 'graphql' && d.transport !== 'trpc') return null
+  const decoded =
+    res &&
+    decodeProtocolResponse(d, {
+      status: s.view.read(s.view.status(s.ref)),
+      headers: ex.responseHeaders ?? {},
+      body: res.text,
+      ...(res.json !== undefined ? { json: res.json } : {}),
+    })
+  const key = `${d.transport}\u0001${t.origin}\u0001${d.operationKey}\u0001${H.canonicalJson(d.args)}`
+  return { key, payload: decoded?.outcome === 'ok' ? decoded.dataPayload : undefined }
+}
+
+/** Same-operation, same-origin readback group views (`null` otherwise). */
+export function readGroup(
+  arms: readonly ProtocolReadArm[],
+  targets: readonly H.Target[],
+  origin: string,
+): ReadView[] | null {
+  const views = arms.map((a, i) =>
+    targets[i]!.origin === origin ? readView(a, targets[i]!) : null,
+  )
+  if (views.some(v => !v || v.key !== views[0]!.key)) return null
+  return views as ReadView[]
+}
+
+/**
+ * The decoded data payload one readback arm exposes to the oracles (the coordinate space every read path param is
+ * resolved in: REST JSON body, GraphQL `data`, tRPC `result.data`); `undefined` when it is not a decodable read.
+ */
+export function readbackPayloadOf(ex: ReadArm): unknown {
+  const t = H.targetOf(ex)
+  return ex && t ? readView(ex, t)?.payload : undefined
+}
+
+/** Trims RFC 9110 optional whitespace (`SP` / `HTAB`) at edges only, leaving `\r` / `\n` visible to URI validation. */
+function trimHttpOws(s: string): string {
+  let [l, r] = [0, s.length]
+  while (l < r && (s[l] === ' ' || s[l] === '\t')) l += 1
+  while (r > l && (s[r - 1] === ' ' || s[r - 1] === '\t')) r -= 1
+  return s.slice(l, r)
+}
+
+/** A UTF-16 unit outside whitespace / controls / DEL, comma (folded header list) and backslash. */
+const isLocationUriUnit = (c: number): boolean => c > 0x20 && c !== 0x7f && c !== 0x2c && c !== 0x5c
+/** Single URI-reference: non-empty and every UTF-16 unit passes `isLocationUriUnit`. */
+const isSingleLocationUri = (loc: string): boolean =>
+  loc !== '' &&
+  Array.from({ length: loc.length }, (_, i) => loc.charCodeAt(i)).every(isLocationUriUnit)
+
+/** Strips Next.js's optional trailing `;push` / `;replace` mode suffix from `x-action-redirect` (zero regexes). */
+function stripActionRedirectMode(raw: string): string {
+  const trimmed = trimHttpOws(raw)
+  const lower = trimmed.toLowerCase()
+  if (lower.endsWith(';replace')) return trimHttpOws(trimmed.slice(0, -';replace'.length))
+  if (lower.endsWith(';push')) return trimHttpOws(trimmed.slice(0, -';push'.length))
+  return trimmed
+}
+
+/** Resolves one single-URI redirect target against the exchange's effective request URI on its own http(s) origin. */
+function resolveSameOriginLocation(
+  raw: string,
+  originRaw: string,
+  pathAndQuery: string,
+): string | null {
+  const loc = trimHttpOws(raw)
+  if (!isSingleLocationUri(loc) || !pathAndQuery.startsWith('/')) return null
+  let origin: URL, request: URL, target: URL
+  try {
+    origin = new URL(originRaw.trim())
+    request = new URL(pathAndQuery, origin)
+    target = new URL(loc, request)
+  } catch {
+    return null
+  }
+  if (
+    (origin.protocol !== 'http:' && origin.protocol !== 'https:') ||
+    request.origin !== origin.origin ||
+    target.origin !== origin.origin
+  )
+    return null
+  return target.href
+}
+
+/**
+ * ORACLE-SHAPE-B2 accepted write: a folded-`ok` exchange without a failure envelope, or a Post-Redirect-Get bounce
+ * (`exchangeIsPostRedirectGet`: same-origin `302` / `303`, never a login / SSO sink) read from its ONE sealed
+ * `Location` value resolved against the effective request URI (a repeated / comma-folded / control-char / unrecorded
+ * `Location`, a structured failure body, a conflicting auth `x-action-redirect`, or an unsealable arm is not accepted).
+ * Acceptance never proves persistence: every caller still demands the strictly-ordered before-absent -> write ->
+ * after-present readback delta.
+ */
+export function writeAccepted(ex: H.ProtocolExchange): boolean {
+  if (H.isAccepted(ex)) return true
+  if (H.isStructuredFailure(ex.responseJson)) return false
+  const s = sealArm(ex)
+  const location = s ? s.view.wireHeaders(s.ref, 'response', 'location') : null
+  const actionRedirect = s ? s.view.wireHeaders(s.ref, 'response', 'x-action-redirect') : null
+  if (
+    !s ||
+    !location ||
+    'kind' in location ||
+    location.length !== 1 ||
+    !actionRedirect ||
+    'kind' in actionRedirect ||
+    actionRedirect.length > 1
+  )
+    return false
+  const raw = s.view.rawBodyText(s.ref, 'response')
+  if ('kind' in raw) {
+    if (raw.suffix !== 'envelope_absent') return false
+  } else {
+    const walk = s.view.walkPayload(s.ref, 'response', null)
+    if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
+    const json = s.view.responseJson(s.ref)
+    if (!('kind' in json) && H.isStructuredFailure(s.view.read(json))) return false
+  }
+  const resolved = resolveSameOriginLocation(s.view.read(location[0]!), ex.origin, ex.pathAndQuery)
+  if (resolved === null) return false
+  const status = s.view.read(s.view.status(s.ref))
+  const isPrg = (href: string) =>
+    exchangeIsPostRedirectGet({
+      status,
+      origin: ex.origin,
+      pathAndQuery: ex.pathAndQuery,
+      responseHeaders: { location: href },
+    })
+  if (!isPrg(resolved)) return false
+  if (actionRedirect.length === 1) {
+    const actionHref = resolveSameOriginLocation(
+      stripActionRedirectMode(s.view.read(actionRedirect[0]!)),
+      ex.origin,
+      ex.pathAndQuery,
+    )
+    if (actionHref === null || !isPrg(actionHref)) return false
+  }
+  return true
+}
+
+/** Sentinel start tag spliced into a COPY of a body: the shared tokenizer emits it as a tag only from the data state. */
+const PROBE_TAG = 'kovo-readback-text-probe'
+const isHtmlSpace = (c: string | undefined): boolean =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
+const isAsciiLetter = (c: string | undefined): boolean =>
+  c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+const isAsciiDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9'
+const isAsciiHex = (c: string | undefined): boolean =>
+  isAsciiDigit(c) || (c !== undefined && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+const isPlainCanaryChar = (c: string): boolean =>
+  isAsciiLetter(c) || isAsciiDigit(c) || c === '-' || c === '_'
+
+/**
+ * Single-pass WHATWG character-reference decoder for plain `[A-Za-z0-9_-]` canary checks (zero regexes): numeric
+ * decimal (`&#...`) / hex (`&#x...`) with unlimited leading zeros and optional `;` (scalar `1..0x10FFFF`), XML
+ * predefined refs (`&amp;` `&quot;` `&apos;` `&lt;` `&gt;`), and the HTML5 `_` named refs (`&lowbar;` `&UnderBar;`).
+ */
+function decodeHtmlCanaryRefs(raw: string): string {
+  let out = ''
+  for (let i = 0; i < raw.length;) {
+    if (raw[i] !== '&') {
+      out += raw[i]
+      i += 1
+      continue
+    }
+    if (raw[i + 1] === '#') {
+      const hex = raw[i + 2] === 'x' || raw[i + 2] === 'X'
+      const dStart = hex ? i + 3 : i + 2
+      let j = dStart
+      while (j < raw.length && (hex ? isAsciiHex(raw[j]) : isAsciiDigit(raw[j]))) j += 1
+      if (j > dStart) {
+        let nz = dStart
+        while (nz < j - 1 && raw[nz] === '0') nz += 1
+        const sig = raw.slice(nz, j)
+        const cp = sig.length <= (hex ? 6 : 7) ? Number.parseInt(sig, hex ? 16 : 10) : -1
+        if (cp > 0 && cp <= 0x10ffff) {
+          out += String.fromCodePoint(cp)
+          i = raw[j] === ';' ? j + 1 : j
+          continue
+        }
+      }
+    } else {
+      const semi = raw.indexOf(';', i + 1)
+      if (semi > i + 1 && semi - i <= 10) {
+        const name = raw.slice(i + 1, semi)
+        const lower = name.toLowerCase()
+        const ch =
+          lower === 'amp'
+            ? '&'
+            : lower === 'quot'
+              ? '"'
+              : lower === 'apos'
+                ? "'"
+                : lower === 'lt'
+                  ? '<'
+                  : lower === 'gt'
+                    ? '>'
+                    : name === 'lowbar' || name === 'UnderBar'
+                      ? '_'
+                      : ''
+        if (ch !== '') {
+          out += ch
+          i = semi + 1
+          continue
+        }
+      }
+    }
+    out += raw[i]
+    i += 1
+  }
+  return out
+}
+
+/** Where a sentinel spliced at `at` tokenizes (`html-wire-codec.ts`): `data` (outside `<template>`), `inert`, `none`. */
+function probeAt(html: string, at: number): 'data' | 'inert' | 'none' {
+  const spliced = `${html.slice(0, at)}<${PROBE_TAG}>${html.slice(at)}`
+  const hit = htmlTokens(spliced).find(t => t.kind === 'tag' && t.name === PROBE_TAG)
+  return !hit ? 'none' : hit.inTemplate ? 'inert' : 'data'
+}
+
+/** `at` sits inside an unclosed or enclosing foreign-content `<![CDATA[...]]>` span. */
+function inCdata(html: string, at: number): boolean {
+  const cdata = html.lastIndexOf('<![CDATA[', at)
+  if (cdata === -1) return false
+  const cdataEnd = html.indexOf(']]>', cdata + 9)
+  return cdataEnd === -1 || cdataEnd > at
+}
+
+/** `gt` (`html[gt] === '>'`) closes a real non-template HTML start tag (never a comment / bogus comment / PI / CDATA). */
+function closesStartTag(html: string, gt: number): boolean {
+  const spliced = `${html.slice(0, gt)} "" ${PROBE_TAG}${html.slice(gt)}`
+  return htmlTokens(spliced).some(t => !t.inTemplate && htmlAttributeOf(t, PROBE_TAG) !== undefined)
+}
+
+/** `gt` (`html[gt] === '>'`) closes a real HTML end tag (`</name>`) opened in the data state outside CDATA. */
+function closesEndTag(html: string, gt: number): boolean {
+  let k = gt - 1
+  while (k >= 0 && isHtmlSpace(html[k])) k -= 1
+  const nameEnd = k + 1
+  while (k >= 0 && !isHtmlSpace(html[k]) && html[k] !== '/' && html[k] !== '<' && html[k] !== '>')
+    k -= 1
+  const nameStart = k + 1
+  return (
+    nameEnd > nameStart &&
+    k >= 1 &&
+    html[k] === '/' &&
+    html[k - 1] === '<' &&
+    isAsciiLetter(html[nameStart]) &&
+    !inCdata(html, k - 1) &&
+    probeAt(html, k - 1) === 'data'
+  )
+}
+
+/**
+ * One raw occurrence of `canary` is a WHOLE WHATWG text node: it sits in the data state outside `<template>` and
+ * foreign-content `<![CDATA[...]]>`, and only HTML whitespace separates it from a real HTML start/end tag `>` before
+ * it (never a comment `<!-- -->`, bogus comment, PI, or CDATA `]]>`, and never literal text) and a tag open (`<` +
+ * letter, or `</` + letter) after it. Attribute values, comments, RCDATA / RAWTEXT bodies and a canary inside a
+ * longer text run (including React SSR comment-split flash sentences) never count.
+ */
+function wholeTextNodeAt(html: string, at: number, end: number): boolean {
+  if (inCdata(html, at)) return false
+  let [l, r] = [at, end]
+  while (l > 0 && isHtmlSpace(html[l - 1])) l -= 1
+  while (isHtmlSpace(html[r])) r += 1
+  const next = html[r + 1] === '/' ? html[r + 2] : html[r + 1]
+  const tagOpen = html[r] === '<' && isAsciiLetter(next)
+  return (
+    l > 0 &&
+    html[l - 1] === '>' &&
+    tagOpen &&
+    probeAt(html, at) === 'data' &&
+    probeAt(html, l - 1) === 'none' &&
+    (closesStartTag(html, l - 1) || closesEndTag(html, l - 1))
+  )
+}
+
+/**
+ * ORACLE-SHAPE-B2 HTML readback canary (`[]` = not credited): the raw offsets of the first whole text node holding
+ * `canary` ({@link wholeTextNodeAt}). Fails closed when the canary is not plain `[A-Za-z0-9_-]` (raw text would differ
+ * from decoded text), the body already names the sentinel, a char-referenced spelling hides an occurrence, or any form
+ * control echoes it (`value` attribute / `<textarea>` body: reflected old input, never persisted state).
+ */
+function htmlTextNodeCanary(html: string, canary: string): string[] {
+  if (![...canary].every(isPlainCanaryChar) || html.toLowerCase().includes(PROBE_TAG)) return []
+  const raw = html.split(canary).length
+  if (decodeHtmlCanaryRefs(html).split(canary).length !== raw) return []
+  const echo = htmlTokens(html).some(t =>
+    [htmlAttributeOf(t, 'value'), t.kind === 'rawText' && t.name === 'textarea' ? t.text : ''].some(
+      v => v !== undefined && decodeHtmlCanaryRefs(v).includes(canary),
+    ),
+  )
+  if (echo) return []
+  for (let at = html.indexOf(canary); at !== -1; at = html.indexOf(canary, at + 1))
+    if (wholeTextNodeAt(html, at, at + canary.length)) return [`html_text_node@${at}`]
+  return []
+}
+
+/** A sealed readback response: complete raw text (`''` = no body), its JSON (`undefined` = not JSON), and `text/html`. */
+interface ReadbackBody {
+  readonly text: string
+  readonly json: unknown
+  readonly isHtml: boolean
+}
+
+/**
+ * ORACLE-SHAPE-B2 canary delta of a strictly-ordered before / after readback pair on one reader: the after canary
+ * coordinates (JSON leaf paths; when BOTH bodies are non-blank non-JSON `text/html`, one whole HTML text node), else
+ * the reject code. The before body never carries the canary (raw, char-referenced or in its JSON) and a JSON pair must
+ * change. Reflection by the readbacks' own requests stays the caller's veto.
+ */
+export function canaryReadbackDelta(
+  before: ReadbackBody,
+  after: ReadbackBody,
+  canary: string,
+): readonly string[] | 'readback_failed' | 'canary_preexisting' | 'state_not_persisted' {
+  const html = [before, after].every(r => r.isHtml && r.json === undefined && r.text.trim() !== '')
+  if (
+    !html &&
+    (!H.isSubstantiveObject(after.json) ||
+      before.isHtml ||
+      after.isHtml ||
+      (before.json === undefined && before.text.trim() !== ''))
+  )
+    return 'readback_failed'
+  const beforeJson = H.canonicalJson(before.json)
+  const carried = [beforeJson, before.text, decodeHtmlCanaryRefs(before.text)]
+  if (carried.some(t => t.includes(canary))) return 'canary_preexisting'
+  const paths = html ? htmlTextNodeCanary(after.text, canary) : H.leafPathsEqual(after.json, canary)
+  const changed = html || beforeJson !== H.canonicalJson(after.json)
+  return paths.length > 0 && changed ? paths : 'state_not_persisted'
+}

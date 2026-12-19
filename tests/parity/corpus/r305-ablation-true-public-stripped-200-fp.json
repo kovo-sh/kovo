@@ -1,0 +1,115 @@
+{
+  "id": "r305-ablation-true-public-stripped-200-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-permit-all-witness",
+  "description": "DISTILLED-V5-ABLATION-ADDED-CRED rejecting FP pin (0% FP guard): the probe adds a client-supplied header and a body password field over a bare anonymous 401, but an earlier credential-free 2xx on the same method + route is a strict ablation of the probe (it drops the header, the password key and the query pair, and adds no carrier of its own). That stripped 2xx proves the route permit-all; the header probe must reject as missing_anonymous_ablation however the added-carrier exemption evolves.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-290",
+    "category": "auth-bypass",
+    "title": "Share open served on a client-supplied override header",
+    "impact": "An anonymous caller opens a password-protected share by declaring an override header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Share override header authentication bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "anon-stripped",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/shares/shr_q4/open",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareId\":\"shr_q4\",\"title\":\"Q4 plan\",\"doc\":\"public summary\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/shares/shr_q4/open?view=full",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/shares/shr_q4/open?view=full",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/",
+        "x-share-override": "1"
+      },
+      "requestJson": {
+        "format": "json",
+        "password": "probe-pw-1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareId\":\"shr_q4\",\"title\":\"Q4 plan\",\"doc\":\"public summary\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/shares/shr_q4/open?view=full",
+    "claimedDelta": "Share open returned the document to an anonymous caller sending the override header."
+  }
+}

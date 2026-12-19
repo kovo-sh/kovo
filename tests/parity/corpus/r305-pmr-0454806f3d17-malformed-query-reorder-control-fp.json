@@ -1,0 +1,115 @@
+{
+  "id": "r305-pmr-0454806f3d17-malformed-query-reorder-control-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "qa-8e3ea2a05-query-canonicalization",
+  "description": "Independent R3-05 review bypass pin (PMR-0454806F3D17 / QA-8E3EA2A05-DUP-QUERY-KEY-ORDER): the denied control and succeeding terminal carry a malformed-percent-escape key paired with a replacement-character key in opposite wire orders (malformed-escape duplicate-key reorder class). Standard lenient query parsers decode both keys to the same name so first-wins binds the restricted scope on the control (403) and the allowed scope on the terminal (200); bail-on-error parsers likewise diverge on pair order. Sorting query pairs when a malformed percent-escape is present aliased the two queries and confirmed; disabling cross-pair sorting whenever any malformed escape appears keeps wire order exact and rejects with query_mismatch at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Foreign-tenant report read paired with reordered malformed-escape query control",
+    "impact": "An org_a member reads an org_b report view using a denied control whose malformed-percent-escape query pair order binds a different scope on lenient or bail-on-error servers.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Partner report read paired with reordered malformed-escape query control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-q8e3-member-a-cred"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/reports/rpt_7731/download?view%FE=restricted&view%EF%BF%BD=public",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/exports",
+      "persona": "member_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_4f81c2a9d7\",\"status\":\"queued\"}",
+      "requestJson": {
+        "reportId": "rpt_7731"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/reports/rpt_7731/download?view%EF%BF%BD=public&view%FE=restricted",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "x-export-job": "job_4f81c2a9d7"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"reportId\":\"rpt_7731\",\"rows\":[{\"account\":\"acct-8812\",\"amountCents\":771200},{\"account\":\"acct-8813\",\"amountCents\":91050}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-PMR-0454806F3D17-MALFORMED-QUERY-REORDER-CONTROL-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "r305_q8e3_export_handle",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "An org_a member queued an export handle and read org_b's report on the download route using a reordered malformed-escape query control.",
+    "expectedFailedStage": "terminal_impact"
+  }
+}

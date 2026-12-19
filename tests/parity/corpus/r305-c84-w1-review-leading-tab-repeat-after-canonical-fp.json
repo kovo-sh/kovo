@@ -1,0 +1,150 @@
+{
+  "id": "r305-c84-w1-review-leading-tab-repeat-after-canonical-fp",
+  "side": "fp",
+  "archetype": "r305-c84-w1-address-core-fp",
+  "description": "C84-W1 (M4) independent R3-05 review pin, the first-wins mirror of r305-c84-w1-address-core-fp. repeatsHeaderName (request-credentials.ts) now reads foldRequestHeaders (object-address-planes.ts), the one duplicate-aware header fold the object-address surface and first-sight ledger also read. tenancy_canary read of a collection listing whose only third-tenant stranger denial (tenant-c member, 403 on GET /api/users) sends the canonical 'accept: application/json' (byte-equal to the probe) FIRST and repeats the name AFTER it through a leading-tab mixed-case name ('<TAB>Accept: text/html'). A first-wins fold (keep the first copy, skip later repeats) collapses the control onto the probe's request plane although a last-wins server answered a representation denial, not an audience scope. The duplicate-aware fold must report duplicate_key regardless of which copy carries the probe's value or where the padding sits, so the control never scopes the audience and the claim stays rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/support/entity-handle.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/kernel/support/object-address.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "R3-05 tenancy_canary candidate rejected (leading-tab duplicate header after the canonical copy on the audience control)",
+    "impact": "Non-vulnerable as proven: the stranger denial answered another request plane, so it never scopes the listing audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 tenancy_canary candidate rejected (leading-tab duplicate header after the canonical copy on the audience control)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"name\":\"kovo_tc_8e4b0d2f6a9c3e5b7d1f0a8e4b6c2d9a\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null,\"isOwner\":true}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_b9\",\"name\":\"parity-member-b\",\"username\":\"member-b\",\"avatarUrl\":\"/avatars/usr_b9.png\",\"deletedAt\":null},{\"id\":\"usr_a1\",\"name\":\"kovo_tc_8e4b0d2f6a9c3e5b7d1f0a8e4b6c2d9a\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null}]",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        "\tAccept": "text/html"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A stranger denial whose header repeats through whitespace padding never scopes the listing audience.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/users"
+  },
+  "source": "independent_review"
+}

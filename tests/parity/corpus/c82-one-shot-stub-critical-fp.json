@@ -1,0 +1,179 @@
+{
+  "id": "c82-one-shot-stub-critical-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-one-shot-stub-critical",
+  "description": "C82 W0-P Sol-6 rejecting chain pin: a one_shot_transcript (Mode B) chain claims a critical cross-tenant export. It carries a bound Mode-A 409 (ticket already redeemed) and a pre-chain denied control, but the terminal hop and its post-chain readback only return a queued job stub ({jobId,status:\"queued\"}). A stub never proves persisted impact, so replay_mode + stub-terminal checks must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "One-shot stub terminal presented as critical export",
+    "impact": "Claims a critical cross-tenant export from a queued job stub in a one-shot transcript.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "One-shot stub terminal presented as critical export"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/run?ticket=exp_decoy_000000000000",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "tenant": "tenant-b"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/ticket",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ticket\":\"exp_live_0d4c8b2a91e7f365\"}",
+      "requestJson": {
+        "tenant": "tenant-b"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/run?ticket=exp_live_0d4c8b2a91e7f365",
+      "persona": "helper_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_4471\",\"status\":\"queued\"}",
+      "requestJson": {
+        "tenant": "tenant-b"
+      }
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/run?ticket=exp_live_0d4c8b2a91e7f365",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_4471\",\"status\":\"queued\"}"
+    },
+    {
+      "id": "hop2_modea",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/run?ticket=exp_live_0d4c8b2a91e7f365",
+      "persona": "helper_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"ticket already redeemed\"}",
+      "requestJson": {
+        "tenant": "tenant-b"
+      },
+      "replayAttempt": "mode_a"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-ONE-SHOT-STUB-CRITICAL-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the hop 1 export ticket to export tenant-b ledger data.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "da45ab6e098a6dd944c05b54f7a0f2d250d0d3c592a88c80082a40b67b7bf200",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "hop2_modea",
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ]
+  }
+}

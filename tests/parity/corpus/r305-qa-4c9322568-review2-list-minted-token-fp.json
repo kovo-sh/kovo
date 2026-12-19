@@ -1,0 +1,182 @@
+{
+  "id": "r305-qa-4c9322568-review2-list-minted-token-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "qa-4c9322568-bounded-walk-list-nested-minted-token",
+  "description": "R3-05 independent kernel review pin for QA-4C9322568 flush #2 (bounded JSON walk ADT across bounded-json-walk, missing-authentication, scoped-capability-lattice, resource-scoped-rbac, self-role-grant). An anonymous JSON-RPC call mints a distinct top-level result id (matching the authenticated control's response shape) while also returning minted session-token material inside a multi-element list. A pre-fix single-element array walker skipped multi-element lists in jsonLeaves, so credentialLifecycleReason missed the minted token and confirmed; under collectJsonLeavesBounded, jsonLeaves walks every list element and fails closed (credential_lifecycle).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/resource-scoped-rbac.ts",
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/support/bounded-json-walk.ts",
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated JSON-RPC call returning list-nested session token material",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated JSON-RPC call returning list-nested session token material"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"id\":\"exp_51aa20\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/app/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_7f3a91\",\"grants\":[{\"scope\":\"read\"},{\"access_token\":\"tok_ctl_8831a0f2\"}]}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "admin.users.create",
+        "params": {
+          "email": "new-admin@tenant-a.test",
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/app/rpc",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_c02e44\",\"grants\":[{\"scope\":\"read\"},{\"access_token\":\"tok_prb_9942b1e3\"}]}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "admin.users.create",
+        "params": {
+          "email": "kovo-canary-anon@tenant-a.test",
+          "role": "admin"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/app/rpc",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

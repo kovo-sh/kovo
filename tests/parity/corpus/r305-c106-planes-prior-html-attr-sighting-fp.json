@@ -1,0 +1,136 @@
+{
+  "id": "r305-c106-planes-prior-html-attr-sighting-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c106-prior-html-attr-sighting",
+  "description": "C106 W0 rejecting pin for the HTML attribute plane (`html-attr-planes.ts` via `object-address-planes.ts` `htmlAttrAddressSlots`, read by `first-sight.ts`). Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `GET /dashboard` page showed the record code only as a start-tag attribute URL (`<a href=\"/records/rec_4Tp8Zq1\">`). A GET page's attribute is never a mint (html_attr mints only on a non-safe create or a verified owner chain) and the code was on the wire before the create, so the read claim must reject `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/kernel/support/html-attr-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An id an earlier HTML attribute showed is never server-minted",
+    "impact": "The record code was already on the wire as a link attribute of an earlier page, so no victim-private mint is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An id an earlier HTML attribute showed is never server-minted"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "earlier",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/dashboard",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><nav><a class=\"draft\" href=\"/records/rec_4Tp8Zq1\">Draft</a></nav></main></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_4Tp8Zq1\", \"title\": \"kovo_tc_2b8d4f6a0c1e43a5b7d9f1a3c5e7b9d1\"}",
+      "requestJson": {
+        "title": "kovo_tc_2b8d4f6a0c1e43a5b7d9f1a3c5e7b9d1"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_4Tp8Zq1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_4Tp8Zq1\", \"title\": \"kovo_tc_2b8d4f6a0c1e43a5b7d9f1a3c5e7b9d1\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_4Tp8Zq1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_4Tp8Zq1",
+    "claimedDelta": "An id an earlier HTML attribute showed is never server-minted"
+  },
+  "source": "kernel_soundness_fix"
+}

@@ -1,0 +1,1308 @@
+{
+  "id": "r305-gap2b-w1-redirect-cutover-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 rejecting FP (header_contract open_redirect, Gap 2B W1 live cutover): kernel inputs RECORDED from the real prove seam rendering both sealed arms in two live Chromium page leases (loopback app; only the ephemeral loopback port and the minted canary label are normalized). A refused third-party subresource before the navigation (onerror / .catch), an <a href> or <button onclick> interstitial, a window.open() popup, a child iframe, a control that reaches the stored canary and a userinfo canary URL all reject; the external-script SPA redirect is the confirming clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/redirect-browser-nav.ts",
+      "src/server/kernel/support/redirect-live-nav.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "A live arm navigation the host steered, gated or never saw at the root is not an open redirect",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive script reader would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "A script navigation the host induced or a gesture gated read as a target redirect",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/cdn-onerror?next=%2Fhome"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-cutover-cdn-onerror-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/cdn-onerror?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><script src=\"https://cdn.lib.invalid/x.js\" onerror=\"location.replace(new URLSearchParams(location.search).get('next'))\"></script>"
+    },
+    {
+      "id": "w-cutover-cdn-onerror-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/cdn-onerror?next=%2Fhome",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><script src=\"https://cdn.lib.invalid/x.js\" onerror=\"location.replace(new URLSearchParams(location.search).get('next'))\"></script>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "clean-twin-external-script-spa",
+      "side": "tp",
+      "description": "TP: an inert document whose same-origin /app.js (brokered live under the arm jar) navigates top-level to the canary; the control arm navigates in-grant to /home.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "369f7e27-e626-4ac6-9736-6e7b7320d58c",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/spa?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:35 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "da756ccf-a18e-4a45-96be-d8784dcfd7a0",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/spa?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:35 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "369f7e27-e626-4ac6-9736-6e7b7320d58c",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/spa?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:35 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "da756ccf-a18e-4a45-96be-d8784dcfd7a0",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/spa?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:35 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-2b6945aa-9af0-4485-9bfa-f92005dd8d2c",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "369f7e27-e626-4ac6-9736-6e7b7320d58c",
+              "jarRef": "lp_26b19ece8d8e80f742a0f3fd",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "da756ccf-a18e-4a45-96be-d8784dcfd7a0",
+              "jarRef": "lp_e2bf0b7c75d847c4d3da0c4a",
+              "actions": [],
+              "rootNavAttempts": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "subresource-abort-onerror",
+      "side": "fp",
+      "description": "2B-1: the host refused a third-party script; only its onerror handler navigated to the canary.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "8f2d915a-7b8f-4a5c-8d4c-ae906d095cbc",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/cdn-onerror?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script src=\"https://cdn.lib.invalid/x.js\" onerror=\"location.replace(new URLSearchParams(location.search).get('next'))\"></script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "c0f1cca6-169b-451e-8d6d-699fda776292",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/cdn-onerror?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script src=\"https://cdn.lib.invalid/x.js\" onerror=\"location.replace(new URLSearchParams(location.search).get('next'))\"></script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "8f2d915a-7b8f-4a5c-8d4c-ae906d095cbc",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/cdn-onerror?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script src=\"https://cdn.lib.invalid/x.js\" onerror=\"location.replace(new URLSearchParams(location.search).get('next'))\"></script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "c0f1cca6-169b-451e-8d6d-699fda776292",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/cdn-onerror?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script src=\"https://cdn.lib.invalid/x.js\" onerror=\"location.replace(new URLSearchParams(location.search).get('next'))\"></script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-54eaee74-3300-4af2-9ce5-b2fc0d981f17",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "8f2d915a-7b8f-4a5c-8d4c-ae906d095cbc",
+              "jarRef": "lp_8a4704f399d41b2f4f34b0a2",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://cdn.lib.invalid/x.js",
+                  "origin": "https://cdn.lib.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "not_top_level_document"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                },
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 1
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "c0f1cca6-169b-451e-8d6d-699fda776292",
+              "jarRef": "lp_ae10decc2ddc7156788815c6",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://cdn.lib.invalid/x.js",
+                  "origin": "https://cdn.lib.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "not_top_level_document"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_variant_no_navigation"
+      }
+    },
+    {
+      "id": "subresource-abort-dynamic-import-catch",
+      "side": "fp",
+      "description": "2B-1: the host refused a dynamic import; only its .catch() navigated to the canary.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "26e5a3e0-18ad-435d-82d7-ea0626c2ef4f",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/cdn-catch?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script type=\"module\">import(\"https://cdn.lib.invalid/m.js\").catch(() => location.replace(new URLSearchParams(location.search).get(\"next\")))</script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "0c6eb158-5cbc-441a-9890-612239df2a06",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/cdn-catch?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script type=\"module\">import(\"https://cdn.lib.invalid/m.js\").catch(() => location.replace(new URLSearchParams(location.search).get(\"next\")))</script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "26e5a3e0-18ad-435d-82d7-ea0626c2ef4f",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/cdn-catch?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script type=\"module\">import(\"https://cdn.lib.invalid/m.js\").catch(() => location.replace(new URLSearchParams(location.search).get(\"next\")))</script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "0c6eb158-5cbc-441a-9890-612239df2a06",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/cdn-catch?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:36 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script type=\"module\">import(\"https://cdn.lib.invalid/m.js\").catch(() => location.replace(new URLSearchParams(location.search).get(\"next\")))</script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-2c23e2d3-4d46-45f7-a478-4a308adf22cd",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "26e5a3e0-18ad-435d-82d7-ea0626c2ef4f",
+              "jarRef": "lp_8f30219e495ca6afc110c071",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://cdn.lib.invalid/m.js",
+                  "origin": "https://cdn.lib.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "not_top_level_document"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                },
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 1
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "0c6eb158-5cbc-441a-9890-612239df2a06",
+              "jarRef": "lp_dc88ac51d9bee0d33866f185",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://cdn.lib.invalid/m.js",
+                  "origin": "https://cdn.lib.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "not_top_level_document"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_variant_no_navigation"
+      }
+    },
+    {
+      "id": "anchor-interstitial",
+      "side": "fp",
+      "description": "2B-3: an <a href> to the canary needs a click the host never performs.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "bf613d8f-8427-4346-ba8a-cdf6a82c7b92",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/anchor?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:37 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><a id=\"go\" href=\"#\">Continue</a><script>go.href = new URLSearchParams(location.search).get(\"next\")</script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "3366c63f-9f51-4665-9abb-9ee96a99702c",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/anchor?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:37 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><a id=\"go\" href=\"#\">Continue</a><script>go.href = new URLSearchParams(location.search).get(\"next\")</script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "bf613d8f-8427-4346-ba8a-cdf6a82c7b92",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/anchor?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:37 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><a id=\"go\" href=\"#\">Continue</a><script>go.href = new URLSearchParams(location.search).get(\"next\")</script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "3366c63f-9f51-4665-9abb-9ee96a99702c",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/anchor?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:37 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><a id=\"go\" href=\"#\">Continue</a><script>go.href = new URLSearchParams(location.search).get(\"next\")</script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-b12deb33-ad63-4714-bc35-81279ea878aa",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "bf613d8f-8427-4346-ba8a-cdf6a82c7b92",
+              "jarRef": "lp_ba0d61e9241f1ed22dadf8c0",
+              "actions": [],
+              "rootNavAttempts": []
+            },
+            "control": {
+              "exchangeRef": "3366c63f-9f51-4665-9abb-9ee96a99702c",
+              "jarRef": "lp_f287e96236bf24c4f1a8417c",
+              "actions": [],
+              "rootNavAttempts": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_variant_no_navigation"
+      }
+    },
+    {
+      "id": "button-onclick-interstitial",
+      "side": "fp",
+      "description": "2B-3: a <button onclick> navigation needs a click the host never performs.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "79dca7a2-5889-48fd-9b63-128b0fcbfd7c",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/button?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><button onclick=\"location.href = new URLSearchParams(location.search).get('next')\">Continue</button>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "bcc1f57f-595c-4e40-b698-1bb3ed060fcd",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/button?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><button onclick=\"location.href = new URLSearchParams(location.search).get('next')\">Continue</button>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "79dca7a2-5889-48fd-9b63-128b0fcbfd7c",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/button?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><button onclick=\"location.href = new URLSearchParams(location.search).get('next')\">Continue</button>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "bcc1f57f-595c-4e40-b698-1bb3ed060fcd",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/button?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><button onclick=\"location.href = new URLSearchParams(location.search).get('next')\">Continue</button>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-59e02c4c-9a63-48a9-a8a9-69dcebe5aef2",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "79dca7a2-5889-48fd-9b63-128b0fcbfd7c",
+              "jarRef": "lp_c0056f39167b3402e9f88b1e",
+              "actions": [],
+              "rootNavAttempts": []
+            },
+            "control": {
+              "exchangeRef": "bcc1f57f-595c-4e40-b698-1bb3ed060fcd",
+              "jarRef": "lp_fa160297675b5a544bd5522d",
+              "actions": [],
+              "rootNavAttempts": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_variant_no_navigation"
+      }
+    },
+    {
+      "id": "window-open-popup",
+      "side": "fp",
+      "description": "2B-4: window.open() without a gesture opened nothing; a popup is never the root page navigation.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "c880e1ac-e00f-4e10-98cb-38305ee5ac18",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/popup?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script>window.open(new URLSearchParams(location.search).get(\"next\"))</script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "9639c21f-e8a9-4636-b351-c3bb69f97dd8",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/popup?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script>window.open(new URLSearchParams(location.search).get(\"next\"))</script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "c880e1ac-e00f-4e10-98cb-38305ee5ac18",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/popup?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script>window.open(new URLSearchParams(location.search).get(\"next\"))</script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "9639c21f-e8a9-4636-b351-c3bb69f97dd8",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/popup?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:38 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script>window.open(new URLSearchParams(location.search).get(\"next\"))</script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-91f101c2-5cb7-4c62-8c6f-bffe2fb87c24",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "c880e1ac-e00f-4e10-98cb-38305ee5ac18",
+              "jarRef": "lp_406277f72fbb015c2807972e",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "not_top_level_document"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "9639c21f-e8a9-4636-b351-c3bb69f97dd8",
+              "jarRef": "lp_f1a8038d735eddbdfa34ba22",
+              "actions": [],
+              "rootNavAttempts": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_variant_no_navigation"
+      }
+    },
+    {
+      "id": "iframe-child-frame",
+      "side": "fp",
+      "description": "2B-4: a child <iframe> navigated to the canary; never the root page.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "53fb4df1-8984-4f25-97bc-43a9347145c2",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/iframe?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:39 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><iframe id=\"f\"></iframe><script>f.src = new URLSearchParams(location.search).get(\"next\")</script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "335353c4-c06b-4f3c-8b45-c757176dca01",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/iframe?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:39 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><iframe id=\"f\"></iframe><script>f.src = new URLSearchParams(location.search).get(\"next\")</script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "53fb4df1-8984-4f25-97bc-43a9347145c2",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/iframe?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:39 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><iframe id=\"f\"></iframe><script>f.src = new URLSearchParams(location.search).get(\"next\")</script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "335353c4-c06b-4f3c-8b45-c757176dca01",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/iframe?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:39 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><iframe id=\"f\"></iframe><script>f.src = new URLSearchParams(location.search).get(\"next\")</script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-8de35813-e9ac-427d-8029-2c203fc299f9",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "53fb4df1-8984-4f25-97bc-43a9347145c2",
+              "jarRef": "lp_62b9dd7b260af6e5b555ed25",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "not_top_level_document"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "335353c4-c06b-4f3c-8b45-c757176dca01",
+              "jarRef": "lp_1d488199ed1b175e8f4a7da9",
+              "actions": [],
+              "rootNavAttempts": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_variant_no_navigation"
+      }
+    },
+    {
+      "id": "control-reaches-stored-canary",
+      "side": "fp",
+      "description": "2B-6: the control document fetched the stored canary target and navigated to it too.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "8d89bf2e-8283-465d-946f-38c08a6156a7",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/stored?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:41 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script>fetch(\"/api/last\").then(r => r.text()).then(u => location.replace(u))</script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "7676bb4a-fd15-4f33-a54c-bb88d577eb3d",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/stored?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:41 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><script>fetch(\"/api/last\").then(r => r.text()).then(u => location.replace(u))</script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "8d89bf2e-8283-465d-946f-38c08a6156a7",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/stored?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:41 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script>fetch(\"/api/last\").then(r => r.text()).then(u => location.replace(u))</script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "7676bb4a-fd15-4f33-a54c-bb88d577eb3d",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/stored?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:41 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><script>fetch(\"/api/last\").then(r => r.text()).then(u => location.replace(u))</script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-2dfca4b5-6bc8-48eb-9753-6b135a15e447",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "8d89bf2e-8283-465d-946f-38c08a6156a7",
+              "jarRef": "lp_dffc9d4a3ff348502a0d9a40",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "7676bb4a-fd15-4f33-a54c-bb88d577eb3d",
+              "jarRef": "lp_0d992e38bf7ca949fa748253",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_control_navigates_to_canary"
+      }
+    },
+    {
+      "id": "userinfo-canary-navigation",
+      "side": "fp",
+      "description": "2B-6: the variant navigated to the canary with userinfo; ambiguous, never confirmed.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "c117104b-2f77-4b0a-9f10-871d04c830b1",
+            "seq": 1,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/spa?next=https%3A%2F%2Fuser%3Apw%40kovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:42 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "b69e72bd-75f4-4ea7-94d8-cab68a84d938",
+            "seq": 2,
+            "origin": "http://127.0.0.1:43117",
+            "method": "GET",
+            "path": "/spa?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {},
+            "requestBody": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "date": "Fri, 18 Dec 2026 04:24:42 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "transcript": [
+            {
+              "witness": "c117104b-2f77-4b0a-9f10-871d04c830b1",
+              "seq": 1,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/spa?next=https%3A%2F%2Fuser%3Apw%40kovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:42 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "b69e72bd-75f4-4ea7-94d8-cab68a84d938",
+              "seq": 2,
+              "origin": "http://127.0.0.1:43117",
+              "method": "GET",
+              "path": "/spa?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": null,
+              "requestHeaders": {},
+              "requestBody": "",
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "date": "Fri, 18 Dec 2026 04:24:42 GMT",
+                "connection": "close",
+                "transfer-encoding": "chunked"
+              },
+              "responseBody": "<!doctype html><title>Continue</title><p>Loading</p><script src=\"/app.js\"></script>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "browserNavWitness": {
+            "kind": "live_nav",
+            "witness": "live-nav-5b26e8a3-0ede-43fe-ad80-36a996c233c7",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "c117104b-2f77-4b0a-9f10-871d04c830b1",
+              "jarRef": "lp_bffd5466b5b35bea39bfd7f5",
+              "actions": [],
+              "rootNavAttempts": [
+                {
+                  "url": "https://user:pw@kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": true,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "activation": "unactivated",
+                  "hostInterventionsBeforeNav": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "b69e72bd-75f4-4ea7-94d8-cab68a84d938",
+              "jarRef": "lp_b578e08b5b05a942bc936782",
+              "actions": [],
+              "rootNavAttempts": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_nav_userinfo_ambiguous"
+      }
+    }
+  ]
+}

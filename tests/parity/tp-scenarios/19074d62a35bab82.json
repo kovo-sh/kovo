@@ -1,0 +1,19 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "int-seq",
+  "roles": "two-tenant-peers",
+  "status": {
+    "kind": "active"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "form-urlencoded",
+    "idEcho": "location-header",
+    "idLocation": "canonical"
+  }
+}

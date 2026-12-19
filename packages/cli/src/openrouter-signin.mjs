@@ -1,0 +1,310 @@
+// Background OpenRouter browser sign-in for `kovo setup` (step `model_key`).
+//
+// A coding agent's tool call times out after about two minutes, so `kovo setup --json` must never block on the user.
+// The PKCE loopback listener runs in a DETACHED child process (this file is its entry point) for up to 15 minutes.
+// The child owns the PKCE verifier and the key in memory only; it writes non-secret progress to
+// `<kovoHome>/run/openrouter-signin.json` (+ a pidfile). Setup reads that file on every run:
+//   waiting -> needs_human with the same live URL; saved/staged -> the step is done; failure -> recorded durably
+//   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure.
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { startDetachedNode } from './detached-process.mjs'
+import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { resolveConnection } from './rpc.mjs'
+import { runWindowsPowerShell } from './runtime/index.mjs'
+import { SIGN_IN_STAGES } from './setup-state.mjs'
+import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
+import { CliError, createContext } from './util.mjs'
+
+const STATE_FILE = 'openrouter-signin.json'
+const PID_FILE = 'openrouter-signin.pid'
+/** How long setup waits for a fresh listener to publish its sign-in URL. */
+const LISTENER_START_MS = 10_000
+
+/**
+ * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = DPAPI file for a Windows reboot
+ * @typedef {{ sink: SignInSink, home: string, conn: {url: string, origin: string} | null,
+ *   openRouterOrigin?: string, timeoutMs: number }} ListenerConfig
+ * @typedef {{source: string, profileId: string, profileName: string, model: string,
+ *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
+ * @typedef {{kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
+ *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
+ *   | {kind:'staged', pid:number, sink:'stage'}
+ *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
+ *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)} ListenerState
+ * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
+ * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
+ *   | {kind:'needs_human', reason:string, action:string, url:string|null}
+ *   | {kind:'retry', failure:SignInFailure, action:string, url:string} the previous listener failed (now recorded);
+ *     a fresh one waits at `url`
+ *   | {kind:'blocked', reason:string, remediation:{title:string, command:string}[]}} SignInResult
+ */
+
+/** `<kovoHome>/run`: pid, lock and progress files of background Kovo processes. */
+export const runDir = home => join(home, 'run')
+const statePath = home => join(runDir(home), STATE_FILE)
+const pidPath = home => join(runDir(home), PID_FILE)
+/** The DPAPI-protected sign-in staged on Windows until the server runs after the reboot. */
+export const pendingKeyFile = home => join(home, '.openrouter-setup.dpapi')
+
+/** True while `pid` names a live process (EPERM: alive but owned by someone else). */
+export function isPidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === 'EPERM'
+  }
+}
+
+function writeState(home, state) {
+  mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
+  writePrivateFile(statePath(home), `${JSON.stringify(state)}\n`)
+}
+
+/** @returns {ListenerState | null} */
+export function readSignInState(home) {
+  let parsed
+  try {
+    parsed = JSON.parse(readPrivateFile(statePath(home)))
+  } catch {
+    return null
+  }
+  const known = ['waiting', 'saved', 'staged', 'needs_human', 'blocked']
+  if (!parsed || !known.includes(parsed.kind) || !Number.isSafeInteger(parsed.pid)) return null
+  return listenerFailure(parsed) === null && (parsed.kind === 'needs_human' || parsed.kind === 'blocked') ? null : parsed
+}
+
+/** The failure a finished listener published, else null. @returns {SignInFailure | null} */
+function listenerFailure(state) {
+  if (state.kind !== 'needs_human' && state.kind !== 'blocked') return null
+  const ok = SIGN_IN_STAGES.includes(state.stage) && typeof state.reason === 'string' && typeof state.at === 'string'
+  return ok ? { stage: state.stage, reason: state.reason, at: state.at } : null
+}
+
+/**
+ * `kovo status --json`: record a failure the listener published, without starting or stopping a listener.
+ * @param {string} home @param {number} nowMs @returns {import('./setup-state.mjs').SetupState | null} the updated
+ *   state, or null when there is no failure to report
+ */
+export function recordListenerFailure(home, nowMs) {
+  const state = readSignInState(home)
+  const failure = state && listenerFailure(state)
+  return failure ? recordSignInFailure(home, failure, nowMs) : null
+}
+
+/** Real OS process port; tests inject a fake `{ kill, isAlive }`. */
+export const osProcessPort = { kill: (pid, sig) => process.kill(pid, sig), isAlive: isPidAlive }
+
+/** Stop a running listener and forget its progress. */
+export function stopSignInListener(home, port = osProcessPort) {
+  const state = readSignInState(home)
+  // Only an unexpired listener: after its lifetime the pid may belong to an unrelated process.
+  if (state?.kind === 'waiting' && Date.now() < state.expiresAt && port.isAlive(state.pid)) {
+    try {
+      port.kill(state.pid)
+    } catch {
+      // Already gone between the liveness check and the signal.
+    }
+  }
+  rmSync(statePath(home), { force: true })
+  rmSync(pidPath(home), { force: true })
+}
+
+/** Encrypt the prepared sign-in with Windows DPAPI (current user) until the server can save it. */
+export async function stageModel(ctx, home, prepared) {
+  const result = await runWindowsPowerShell(
+    ctx,
+    '$ErrorActionPreference = "Stop"; ' +
+      '$secret = ConvertTo-SecureString ([Console]::In.ReadToEnd()) -AsPlainText -Force; ConvertFrom-SecureString $secret',
+    { input: Buffer.from(JSON.stringify(prepared), 'utf8').toString('base64') },
+  )
+  if (result.code !== 0 || !/^[0-9a-f]+$/i.test(result.stdout.trim()))
+    throw new CliError('Could not protect the OpenRouter key.')
+  writePrivateFile(pendingKeyFile(home), result.stdout.trim())
+}
+
+/** Decrypt the staged sign-in as the same Windows user. */
+export async function readStagedModel(ctx, home) {
+  const result = await runWindowsPowerShell(
+    ctx,
+    '$ErrorActionPreference = "Stop"; ' +
+      '$secret = ConvertTo-SecureString ([Console]::In.ReadToEnd()); ' +
+      '[Net.NetworkCredential]::new("", $secret).Password',
+    { input: readFileSync(pendingKeyFile(home), 'utf8') },
+  )
+  if (result.code === 0) {
+    try {
+      return JSON.parse(Buffer.from(result.stdout.trim(), 'base64').toString('utf8'))
+    } catch (error) {
+      throw new CliError(
+        'The saved OpenRouter sign-in is unreadable. Run kovo setup --reset to start again.',
+        { cause: error },
+      )
+    }
+  }
+  throw new CliError('Could not unlock the staged OpenRouter key as this Windows user.')
+}
+
+/**
+ * The child half: wait for the browser callback, validate the key, then save or stage it. Never throws.
+ * @param {ReturnType<typeof createContext>} ctx @param {ListenerConfig} config @param {number} pid
+ */
+export async function runSignInListener(ctx, config, pid = process.pid) {
+  const { home, sink } = config
+  const publish = state => writeState(home, { pid, sink, ...state })
+  const at = () => new Date(ctx.now()).toISOString()
+  /** @param {import('./openrouter-auth.mjs').ConnectNeedsHuman | import('./openrouter-auth.mjs').ConnectBlocked} r */
+  const fail = r =>
+    publish(
+      r.kind === 'needs_human'
+        ? { kind: 'needs_human', stage: r.stage, at: at(), reason: r.reason, action: r.action, url: r.url }
+        : { kind: 'blocked', stage: r.stage, at: at(), reason: r.reason },
+    )
+  /** The browser tab that delivered the code; it waits until the key is saved (or staged) or fails. */
+  let answer = null
+  try {
+    const prepared = await prepareOpenRouter(ctx, {
+      openRouterOrigin: config.openRouterOrigin,
+      timeoutMs: config.timeoutMs,
+      openUrl: url => publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs }),
+    })
+    if (prepared.kind !== 'prepared') return fail(prepared) // prepareOpenRouter already answered the tab
+    answer = prepared.answer
+    if (sink === 'stage') {
+      await stageModel(ctx, home, prepared)
+      answer({ kind: 'connected' })
+      return publish({ kind: 'staged' })
+    }
+    if (config.conn === null) throw new CliError('No Kovo server to save the OpenRouter key to.')
+    const session = resolveConnection({ ...ctx, env: {} }, { home, url: config.conn.url })
+    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared)
+    if (saved.kind === 'ready') {
+      answer({ kind: 'connected' })
+      const { source, profileId, profileName, model, credit } = saved
+      return publish({
+        kind: 'saved',
+        profile: { source, profileId, profileName, model, credit },
+      })
+    }
+    answer({ kind: 'failed', reason: saved.reason })
+    return fail(saved)
+  } catch (error) {
+    const reason = redactText(error?.message ?? error, { max: 500 })
+    answer?.({ kind: 'failed', reason })
+    // Before a key exists only the callback can throw; after it, the key is being staged or saved.
+    return publish({ kind: 'blocked', stage: answer ? 'key_save' : 'callback', at: at(), reason })
+  }
+}
+
+/** Default spawner: this module as a detached, hidden Node process that outlives `kovo setup`. */
+function spawnDetached(ctx, config) {
+  // The listener is the browser path only: the shared spawner drops OPENROUTER_API_KEY.
+  return startDetachedNode({ entry: fileURLToPath(import.meta.url), payload: config, env: ctx.env })
+}
+
+const waitingResult = (url, fresh) => ({
+  kind: /** @type {const} */ ('needs_human'),
+  reason: fresh
+    ? `Sign in to OpenRouter and approve Kovo at ${url} (a browser window may already be open).`
+    : `Waiting for the OpenRouter sign-in. Open ${url} if the browser window is gone.`,
+  action: 'Sign in to OpenRouter in the browser, then run kovo setup --json again.',
+  url,
+})
+
+/**
+ * One non-blocking look at the background sign-in; starts a listener when none is live. Returns within ~10 s.
+ * @param {ReturnType<typeof createContext>} ctx @param {string} home
+ * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, openUrl: (url:string) => Promise<void>,
+ *   openRouterOrigin?: string, timeoutMs?: number,
+ *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options
+ * @returns {Promise<SignInResult>}
+ */
+export async function browserSignIn(ctx, home, options) {
+  const state = readSignInState(home)
+  /** @type {SignInFailure | null} */
+  let prior = null
+  if (state && state.sink === options.sink) {
+    switch (state.kind) {
+      case 'saved':
+        stopSignInListener(home)
+        return { kind: 'ready', ...state.profile }
+      case 'staged':
+        stopSignInListener(home)
+        return { kind: 'staged' }
+      case 'waiting':
+        if (isPidAlive(state.pid) && ctx.now() < state.expiresAt)
+          return waitingResult(state.url, false)
+        break
+      case 'needs_human':
+      case 'blocked':
+        prior = listenerFailure(state)
+        // Durable before the progress file is replaced below.
+        if (prior) recordSignInFailure(home, prior, ctx.now())
+        break
+      default:
+        throw new CliError('Unexpected OpenRouter sign-in state.')
+    }
+  }
+  stopSignInListener(home)
+  const config = {
+    sink: options.sink,
+    home,
+    conn: options.conn,
+    openRouterOrigin: options.openRouterOrigin,
+    timeoutMs: options.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
+  }
+  const pid = (options.spawnListener ?? spawnDetached)(ctx, config)
+  mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
+  writePrivateFile(pidPath(home), `${pid}\n`)
+  const deadline = ctx.now() + LISTENER_START_MS
+  for (;;) {
+    const now = readSignInState(home)
+    if (now?.pid === pid && now.kind === 'waiting') {
+      // This newer sign-in supersedes a recorded failure (the `retry` result below still names it once).
+      supersedeSignInFailure(home, ctx.now())
+      try {
+        await options.openUrl(now.url)
+      } catch {
+        // The live URL is in the envelope; the agent shows it to the user.
+      }
+      if (prior)
+        return {
+          kind: 'retry',
+          failure: prior,
+          action: 'Sign in to OpenRouter in the browser again, then run kovo setup --json.',
+          url: now.url,
+        }
+      return waitingResult(now.url, true)
+    }
+    if (now?.pid === pid && now.kind === 'blocked')
+      return {
+        kind: 'blocked',
+        reason: now.reason,
+        remediation: [{ title: 'Retry the sign-in', command: 'kovo setup --json' }],
+      }
+    if (ctx.now() >= deadline || !isPidAlive(pid))
+      return {
+        kind: 'blocked',
+        reason: 'Kovo could not start the OpenRouter sign-in listener.',
+        remediation: [
+          {
+            title: 'Paste an existing OpenRouter key instead',
+            command: 'kovo setup --json --key-stdin',
+          },
+        ],
+      }
+    await ctx.sleep(100)
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const config = JSON.parse(process.argv[2] ?? '{}')
+  const ctx = createContext({ env: process.env, stdout: () => {}, stderr: () => {} })
+  await runSignInListener(ctx, config)
+  process.exit(0)
+}

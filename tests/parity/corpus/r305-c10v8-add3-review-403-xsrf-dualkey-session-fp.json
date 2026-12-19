@@ -1,0 +1,140 @@
+{
+  "id": "r305-c10v8-add3-review-403-xsrf-dualkey-session-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-403-xsrf-expires-split-key-session-cookie",
+  "description": "FIX-C10V8-404-CSRFTOKEN-REDEMPTION independent R3-05 review near-miss. The principal_b owner's document read issues an invite code as a JSON leaf value. A principal_a member hop presents the code in its path and gets a 403 HTML page carrying TWO Set-Cookie header keys that differ only in casing: the mixed-case key sets a framework-conventional anti-forgery cookie (upper-case name, IMF-fixdate Expires whose comma must not split it), the lower-case key sets a server session cookie. The anti-forgery exemption must read EVERY Set-Cookie key (any casing) and fail closed on any non-anti-forgery cookie, so the denied hop still redeems the victim-issued handle. Must reject with `intervening_share_or_grant`; dropping the session-cookie key flips it to confirmed (the pin discriminates the all-keys arm).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A 403 that redeemed a victim invite and set a session cookie under a second Set-Cookie key is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant obtained a session cookie by redeeming an invite the victim tenant issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A 403 that redeemed a victim invite and set a session cookie under a second Set-Cookie key is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rv403xsrf-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rv403xsrf-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "pref=compact; Path=/; SameSite=Lax; HttpOnly"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\",\"invite\":{\"code\":\"inv_Wq7Lm3Zp9XcV2bN\"}}"
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/inv_Wq7Lm3Zp9XcV2bN",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "Set-Cookie": "XSRF-TOKEN=eyJpdiI6IkQ4cTJ6; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/; SameSite=Lax",
+        "set-cookie": "JSESSIONID=8F3C2A9B7D1E4F60A5B2C3D4E5F6A7B8; Path=/; HttpOnly"
+      },
+      "body": "<html><body><h1>Forbidden</h1></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt8nK2v\",\"title\":\"kovo_tc_3f9a2c7e5b1d8a4f6c0e9b2d7a5f3c81\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt8nK2v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.redeem.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

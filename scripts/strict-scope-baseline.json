@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "generator": "node scripts/check-strict-scope.ts --update-baseline",
+  "description": "Per-file native tsc error counts for this lane config. Down-only ratchet: counts may only fall.",
+  "files": {}
+}

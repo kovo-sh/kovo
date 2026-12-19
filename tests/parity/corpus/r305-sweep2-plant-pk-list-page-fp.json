@@ -1,0 +1,107 @@
+{
+  "id": "r305-sweep2-plant-pk-list-page-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-plant-pk-list-page",
+  "description": "SWEEP2-PLANT-ROW-PK-CUSTODY rejecting pin. A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker. The owner reads the server-rendered article listing at /articles/, then the tenant-B member reads the same listing and also sees the marker; the anonymous request gets 401. The planted pk is never a path segment of the listing, so the host-attested planted-row pk fallback must not bind it as the victim object id. A listing that shows a planted marker is a shared feed, not a tenant crossing on an addressed object, so the case must stay rejected (tenancy_canary: victim_object_binding_missing). Clean twin (tests/kernel-plant-row-pk-custody-fp.test.ts): the same owner and probe on the detail page /articles/4127/ confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted marker on a shared article listing is not a cross-tenant object read",
+    "impact": "The tenant-B member sees the tenant-A owner's planted marker on a listing page that never addresses the planted row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted marker on a shared article listing is not a cross-tenant object read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member sees the tenant-A owner's planted article marker on the article listing."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/articles/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><ul><li><a href=\"/articles/4127/\">kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</a></li></ul></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/articles/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><ul><li><a href=\"/articles/4127/\">kovo_tc_3e9a7c1d5b2f8e4a6c0d9b1f7e3a5c28</a></li></ul></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/articles/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
+    }
+  ]
+}

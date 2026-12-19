@@ -1,0 +1,372 @@
+{
+  "id": "r305-c111-uuid-and-flash-fp",
+  "side": "fp",
+  "archetype": "r3-05-c111-uniform-span-typed-delta",
+  "description": "c111 W1-A R3-05 pin (uniformSpanBits): a typed state delta credits a host string mint `floor(log2(|alphabet|^length - 1))` bits, never the domain's own log2. A 32-hex mint earns 127 bits and a UUID v4 (122 random bits; the version and variant nibbles are fixed, so it is never a uniform 32-hex draw) earns at most 121, both below the 128-bit bar: each rejects `entropy_below_bar` / `mint_outside_domain`. A PRG create whose readback is the 303 flash page (HTML, flash slot 0) is projected `unobserved` by `toCodecDocument`, so it never binds a readback even for a 34-hex mint (`readback_unbound`-class reject). Clean twin (tests/uniform-span-bits.test.ts): the 34-hex mint read back from a JSON 200 confirms with 135 bits.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/uniform-span-bits.ts",
+      "src/server/kernel/causal/delta-witness.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Sub-128-bit and flash-page typed deltas never confirm",
+    "impact": "A 32-hex or UUID-shaped mint, or a flash-page readback, credited as a typed state delta.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant prober overwrote a field of an item another tenant owns.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"v\":\"seed\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/items/it-1"
+      },
+      "body": ""
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>Saved.</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ flashReadback: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: sub-128-bit mints and flash-page readbacks never witness a typed delta\" }"
+  },
+  "source": "independent_review",
+  "typedStateDeltaPins": [
+    {
+      "id": "c111-32-hex-mint-fp",
+      "side": "fp",
+      "note": "a 32-hex mint read back exactly: 127 bits, below the bar",
+      "input": {
+        "createResponse": {
+          "kind": "json",
+          "root": {
+            "data": {
+              "id": 7,
+              "v": "seed"
+            }
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "v"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m0",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m0",
+            "baseline": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "seed"
+                }
+              }
+            },
+            "readback": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "c111-uuid-v4-mint-fp",
+      "side": "fp",
+      "note": "a UUID v4 laid out with hyphens is not a draw of the hex alphabet",
+      "input": {
+        "createResponse": {
+          "kind": "json",
+          "root": {
+            "data": {
+              "id": 7,
+              "v": "seed"
+            }
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "v"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m0",
+            "alphabet": "0123456789abcdef",
+            "length": 36,
+            "value": "9f3c1a7e-5b0d-42c8-a6a1-f07b3d9c5e24"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m0",
+            "baseline": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "seed"
+                }
+              }
+            },
+            "readback": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "9f3c1a7e-5b0d-42c8-a6a1-f07b3d9c5e24"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "c111-uuid-v4-nibbles-fp",
+      "side": "fp",
+      "note": "even the 32 bare UUID nibbles earn only 127 bits as a hex draw",
+      "input": {
+        "createResponse": {
+          "kind": "json",
+          "root": {
+            "data": {
+              "id": 7,
+              "v": "seed"
+            }
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "v"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m0",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8a6a1f07b3d9c5e24"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m0",
+            "baseline": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "seed"
+                }
+              }
+            },
+            "readback": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "9f3c1a7e5b0d42c8a6a1f07b3d9c5e24"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "c111-prg-flash-slot0-fp",
+      "side": "fp",
+      "note": "a 34-hex mint whose readback is the 303 flash page (projected unobserved)",
+      "input": {
+        "createResponse": {
+          "kind": "json",
+          "root": {
+            "data": {
+              "id": 7,
+              "v": "seed"
+            }
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "data"
+          },
+          {
+            "kind": "key",
+            "key": "v"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m0",
+            "alphabet": "0123456789abcdef",
+            "length": 34,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24a1"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m0",
+            "baseline": {
+              "kind": "json",
+              "root": {
+                "data": {
+                  "id": 7,
+                  "v": "seed"
+                }
+              }
+            },
+            "readback": {
+              "kind": "unobserved"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false
+      }
+    }
+  ]
+}

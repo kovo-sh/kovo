@@ -1,0 +1,184 @@
+{
+  "id": "tenancy-prior-round-round-link-pct-x-6a272e2c5ad9-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-prior-round-id-slot",
+  "description": "TENANCY-PRIOR-ROUND-ID-SLOT rejecting twin (R3-05 P0 fix-forward: escaped spellings). As in the UUID true positive, but a settling-round principal_b read answers with a `Link` response header naming the earlier document `X` with its hyphens percent-encoded (the body is clean). The veto reads every plane in its decoded views (percent, JSON unicode escapes), so the prior-round exemption never applies and the earlier probe stays a redeemer of the victim-issued `X`. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-round-id-slot.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A round victim hop naming the earlier object percent-encoded on a response header keeps the earlier probe a redeemer",
+    "impact": "No tenant guard was proven bypassed; an earlier hop touched the current victim object before the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A round victim hop naming the earlier object percent-encoded on a response header keeps the earlier probe a redeemer"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "user (tenant-b)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-principal-b-7c2e91"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-principal-a-4f1c9a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r1_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "principal_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f2a9c1e-7b4d-4e8a-9c1f-2d3e4f5a6b7c\",\"note\":\"kovo_tc_3b7e1a9d5c2f8e4b6a0d9c3f7e1b5a82\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "quarterly"
+      }
+    },
+    {
+      "id": "r1_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/3f2a9c1e-7b4d-4e8a-9c1f-2d3e4f5a6b7c",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f2a9c1e-7b4d-4e8a-9c1f-2d3e4f5a6b7c\",\"note\":\"kovo_tc_3b7e1a9d5c2f8e4b6a0d9c3f7e1b5a82\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"note\":\"kovo_tc_3b7e1a9d5c2f8e4b6a0d9c3f7e1b5a82\"}"
+    },
+    {
+      "id": "r2_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "link": "</api/docs/3f2a9c1e%2D7b4d%2D4e8a%2D9c1f%2D2d3e4f5a6b7c>; rel=\"up\""
+      },
+      "body": "{\"items\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"note\":\"kovo_tc_3b7e1a9d5c2f8e4b6a0d9c3f7e1b5a82\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r1_create",
+      "r1_read"
+    ],
+    "fingerprints": {
+      "setup": "fp-b",
+      "prb": "fp-a",
+      "r1_create": "fp-b",
+      "r1_read": "fp-a",
+      "r2_list": "fp-b"
+    },
+    "factLogSeq": {
+      "r1_create": 9,
+      "r1_read": 11,
+      "setup": 20,
+      "prb": 22,
+      "anon": 23,
+      "r2_list": 21
+    },
+    "rawRequestBodies": {
+      "r1_create": "{\"title\":\"quarterly\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.note | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "id": "r305-c60-publicness-ev-relabeled-witness-twin-tp",
+  "side": "tp",
+  "archetype": "r305-c60-publicness-relabeled-witness-twin-tp",
+  "description": "Clean twin of r305-c60-publicness-ev-relabeled-witness-fp: the same GraphQL body-field auth bypass with two lossless 401 controls and no anonymous 2xx sibling. The bypass confirms; the relabeled-witness veto never touches it.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "GraphQL extensions-field auth bypass with no anonymous 2xx sibling confirms",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL body-field auth bypass (clean twin)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "GraphQL extensions field mode=elevated bypassed the 401 authentication gate without host credentials and returned the protected report export."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication required\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication required\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }",
+        "extensions": {
+          "mode": "elevated"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"reportExport\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}}"
+    }
+  ]
+}

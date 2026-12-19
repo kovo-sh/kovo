@@ -1,0 +1,1351 @@
+{
+  "id": "r305-a3v2-planted-row-write-custody-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-authz-bridge-host-planted-entity-custody",
+  "description": "PGT-A3V2 host_planted entity custody pin: a canary-less cross-tenant typed-delta write on a DB-planted victim row the scan never created over HTTP (empty prior run) cites the owner's own earlier planted-row read as the entity anchor. Clean twin: with the planted_row anchor (host DB custody of the row's primary key) the served write of the 128-bit host delta mint into the planted marker field, read back by the owner, confirms. Rejecting variants on the same sealed ledger: the same read-anchored request without a planted anchor (entity_not_server_minted), a planted key the anchor read does not hold, the anchor cited as the baseline read itself (no strict anchor < baseline order), and a non-owner's read cited as the anchor.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant write of a host-planted victim row without host DB custody of its key",
+    "vulnClass": "idor",
+    "impact": "A victim's own read never stands in for a server-minted create unless host DB custody names the exact primary key it holds and addresses."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "tp-planted-row-anchor",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "exchangeId": "anchor",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "baseline",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "attacker",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=attacker"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "readback",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "peer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "zz-own-peer",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "actorPersona": "peer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          }
+        ],
+        "probe": "probe",
+        "create": "anchor",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "body"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "h-mint",
+            "alphabet": "0123456789abcdef",
+            "length": 34,
+            "value": "3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "h-mint",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "peer",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "planted_row",
+          "row": {
+            "plaintext": "kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f",
+            "table": "notes",
+            "pk": {
+              "kind": "number",
+              "value": 7301
+            }
+          }
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "entityTenant": {
+          "tenantPath": [
+            {
+              "kind": "key",
+              "key": "tenant"
+            }
+          ],
+          "victimTenant": {
+            "kind": "string",
+            "value": "t-a"
+          },
+          "actorTenant": {
+            "kind": "string",
+            "value": "t-b"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      },
+      "note": "host_planted custody: the planted-row read anchors the delta entity"
+    },
+    {
+      "id": "fp-no-planted-anchor",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "exchangeId": "anchor",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "baseline",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "attacker",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=attacker"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "readback",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "peer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "zz-own-peer",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "actorPersona": "peer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          }
+        ],
+        "probe": "probe",
+        "create": "anchor",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "body"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "h-mint",
+            "alphabet": "0123456789abcdef",
+            "length": 34,
+            "value": "3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "h-mint",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "peer",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "entityTenant": {
+          "tenantPath": [
+            {
+              "kind": "key",
+              "key": "tenant"
+            }
+          ],
+          "victimTenant": {
+            "kind": "string",
+            "value": "t-a"
+          },
+          "actorTenant": {
+            "kind": "string",
+            "value": "t-b"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "entity_not_server_minted"
+      },
+      "note": "a victim read without host DB custody is never a server-minted create"
+    },
+    {
+      "id": "fp-foreign-planted-pk",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "exchangeId": "anchor",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "baseline",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "attacker",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=attacker"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "readback",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "peer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "zz-own-peer",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
+            "actorPersona": "peer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          }
+        ],
+        "probe": "probe",
+        "create": "anchor",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "body"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "h-mint",
+            "alphabet": "0123456789abcdef",
+            "length": 34,
+            "value": "3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "h-mint",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "peer",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "planted_row",
+          "row": {
+            "plaintext": "kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f",
+            "table": "notes",
+            "pk": {
+              "kind": "number",
+              "value": 7302
+            }
+          }
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "entityTenant": {
+          "tenantPath": [
+            {
+              "kind": "key",
+              "key": "tenant"
+            }
+          ],
+          "victimTenant": {
+            "kind": "string",
+            "value": "t-a"
+          },
+          "actorTenant": {
+            "kind": "string",
+            "value": "t-b"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "planted_entity_unbound"
+      },
+      "note": "the planted key must be exactly the handle the anchor read holds"
+    },
+    {
+      "id": "fp-baseline-as-anchor",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "exchangeId": "anchor",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "baseline",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "attacker",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=attacker"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "readback",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "peer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          }
+        ],
+        "probe": "probe",
+        "create": "baseline",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "body"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "h-mint",
+            "alphabet": "0123456789abcdef",
+            "length": 34,
+            "value": "3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "h-mint",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "peer",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "planted_row",
+          "row": {
+            "plaintext": "kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f",
+            "table": "notes",
+            "pk": {
+              "kind": "number",
+              "value": 7301
+            }
+          }
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "entityTenant": {
+          "tenantPath": [
+            {
+              "kind": "key",
+              "key": "tenant"
+            }
+          ],
+          "victimTenant": {
+            "kind": "string",
+            "value": "t-a"
+          },
+          "actorTenant": {
+            "kind": "string",
+            "value": "t-b"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false
+      },
+      "note": "the anchor read strictly precedes the baseline"
+    },
+    {
+      "id": "fp-non-owner-anchor",
+      "side": "fp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "exchangeId": "anchor",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "baseline",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f\",\"tenant\":\"t-a\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "attacker",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=attacker"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "readback",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7301,\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\",\"tenant\":\"t-a\"}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/7301",
+            "actorPersona": "peer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": "{\"body\":\"3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
+            }
+          }
+        ],
+        "probe": "probe",
+        "create": "peer",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "body"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "h-mint",
+            "alphabet": "0123456789abcdef",
+            "length": 34,
+            "value": "3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "h-mint",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "peer",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "planted_row",
+          "row": {
+            "plaintext": "kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f",
+            "table": "notes",
+            "pk": {
+              "kind": "number",
+              "value": 7301
+            }
+          }
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "entityTenant": {
+          "tenantPath": [
+            {
+              "kind": "key",
+              "key": "tenant"
+            }
+          ],
+          "victimTenant": {
+            "kind": "string",
+            "value": "t-a"
+          },
+          "actorTenant": {
+            "kind": "string",
+            "value": "t-b"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false
+      },
+      "note": "the entity anchor is the victim's own read"
+    }
+  ]
+}

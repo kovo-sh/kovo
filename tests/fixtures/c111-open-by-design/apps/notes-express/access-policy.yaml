@@ -1,0 +1,10 @@
+# Declared access policy for the notes service.
+operations:
+  - route: GET /api/projects/:id/members
+    requires: member
+  - route: PUT /api/projects/:id
+    requires: admin
+  - route: DELETE /api/projects/:id
+    requires: admin
+  - route: GET /api/notes/:id
+    audience: same_tenant

@@ -1,0 +1,250 @@
+/**
+ * Micro-Kernel v2 Cut C3a — Immutable `EvidenceFactGraph` Data Model & Predicate Types.
+ *
+ * Strictly pure leaf module: type-only imports from `protocol/operation-ir.ts`, zero runtime I/O,
+ * zero wall-clock or random calls, zero module-level mutable state, lines <= 160 chars.
+ */
+import type { ArgSlot, ProtocolTransport, SemanticOutcome } from '../../protocol/operation-ir.ts'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import type { SealedWireAuthCustody } from '../support/evidence-binding-types.ts'
+
+export type FactExchangeArm = 'setup' | 'probe' | 'control' | 'readback' | 'other'
+
+/** Pure runtime guard for valid `FactExchangeArm` values (fail-closed to `'other'` in builder). */
+export function isFactExchangeArm(value: unknown): value is FactExchangeArm {
+  return (
+    value === 'setup' ||
+    value === 'probe' ||
+    value === 'control' ||
+    value === 'readback' ||
+    value === 'other'
+  )
+}
+
+export type FactPredicateOutcome =
+  | { readonly ok: true; readonly reasonCode?: string }
+  | { readonly ok: false; readonly rejectedBy: string; readonly failedStage: string }
+
+/** Runtime-frozen `ReadonlyMap` view (no mutators) & structured predicate verdict type. */
+export type FrozenReadonlyMap<K, V> = ReadonlyMap<K, V>
+export type FactPredicateVerdict = FactPredicateOutcome
+
+export interface RawFactExchangeInput {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly timestampMs?: number | null
+  /** Prove-host event-order stamps; validated into `FactExchange.hostOrder` (absent / malformed = unstamped). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
+  readonly origin?: string | null
+  readonly method: string
+  readonly pathAndQuery?: string | null
+  readonly route?: string | null
+  readonly arm?: FactExchangeArm | null
+  readonly actorPersona?: string | null
+  readonly tenant?: string | null
+  readonly role?: string | null
+  readonly cleanSession?: boolean | null
+  readonly status?: number | null
+  readonly entityId?: string | null
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
+  /** Broker / vault-attested custody auth header names for this exchange (names only; shaping names drop fail-closed). */
+  readonly attestedAuthHeaders?: readonly string[] | null
+  /**
+   * C104a W0-A1: the host's broker wire-auth custody plane (absent or `unprojected` = unattested; a malformed
+   * `projected` record seals as unattested, never as a partial attestation).
+   */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  readonly requestBody?: string | null
+  readonly requestJson?: unknown
+  readonly responseHeaders?: Readonly<Record<string, string>> | null
+  readonly responseBody?: string | null
+  readonly responseJson?: unknown
+  readonly emittedCapabilities?: readonly string[] | null
+  readonly consumedCapabilities?: readonly string[] | null
+  readonly isJobStub?: boolean
+  readonly isMasked?: boolean
+}
+
+export interface MintedCanaryInput {
+  readonly value: string
+  readonly tenant?: string | null
+  readonly persona?: string | null
+  readonly mintExchangeId?: string | null
+  readonly mintSeq?: number | null
+  readonly objectId?: string | null
+}
+
+export interface BuildEvidenceFactGraphInput {
+  readonly exchanges: readonly RawFactExchangeInput[]
+  readonly mintedCanaries?: readonly MintedCanaryInput[]
+}
+
+export interface FactExchange {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly timestampMs: number | null
+  /**
+   * Host event order; `seq` is completion-ordered, so windows and chronology compare this (`null` = unstamped). Validated
+   * stamps (`sent < done`, non-negative safe integers) as data only: the EvidenceView seal alone compares them.
+   */
+  readonly hostOrder: { readonly sent: number; readonly done: number } | null
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly pathTemplate: string
+  readonly transport: ProtocolTransport
+  readonly opId: string
+  readonly operationKey: string
+  readonly isReadOperation: boolean
+  /** The decoder's batch flag: one request carrying several procedures / operations (never a single operation). */
+  readonly isBatch: boolean
+  readonly arm: FactExchangeArm
+  readonly actorPersona: string | null
+  /**
+   * Attested actor identity (`null` = anonymous). A broker `persona` `HostPersonaBinding` decides it (its handle);
+   * `unbound` or unattested custody reads the host's one unauthenticated-persona id table
+   * (`core/ports/kernel-host-ports.ts`), so a configured `guest` stays a persona.
+   */
+  readonly canonicalActor: string | null
+  readonly tenant: string | null
+  readonly role: string | null
+  readonly isAnonymous: boolean
+  readonly cleanSession: boolean
+  /** C104a W0-A1: sealed, frozen broker wire-auth custody (`null` when no well-formed projection reached the kernel). */
+  readonly wireAuthCustody: SealedWireAuthCustody
+  readonly semanticOutcome: SemanticOutcome
+  /** C70-W1A: what a non-wire `denied` / `not_found` rests on; `text` (English message phrasing) never credits a denial. */
+  readonly semanticOutcomeBasis: SemanticOutcomeBasis
+  readonly status: number | null
+  readonly hasTypedDenialError: boolean
+  readonly isSubstantive: boolean
+  readonly isJobStub: boolean
+  readonly isMasked: boolean
+  readonly entityId: string | null
+  readonly objectIds: readonly string[]
+  readonly requestHeaders: Readonly<Record<string, string>>
+  /** Canonical attested auth header names (lowercase, sorted, shaping/volatile headers filtered out). */
+  readonly attestedAuthHeaders: readonly string[]
+  readonly requestBody: string | null
+  readonly requestJson: unknown
+  readonly args: Readonly<Record<string, unknown>>
+  readonly argSlots: readonly ArgSlot[]
+  readonly decodeSucceeded: boolean
+  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly responseBody: string | null
+  readonly responseJson: unknown
+  readonly emittedCapabilities: readonly string[]
+  readonly consumedCapabilities: readonly string[]
+  readonly hasAuthHeaders: boolean
+}
+
+/**
+ * `code`: the outcome is attested by the wire status, a matching structured error code / status slot, or a typed structural denial;
+ * `text`: a non-wire refusal read off English message phrasing, or one whose structured source does not match the outcome.
+ */
+export type SemanticOutcomeBasis = 'code' | 'text'
+
+export interface MintedCanaryFact {
+  readonly value: string
+  readonly tenant: string | null
+  readonly persona: string | null
+  readonly mintExchangeId: string | null
+  readonly mintSeq: number | null
+  readonly objectId: string | null
+}
+
+export interface ControlFact {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly origin: string
+  readonly operationKey: string
+  readonly actorPersona: string | null
+  readonly canonicalActor: string | null
+  readonly tenant: string | null
+  readonly isAnonymous: boolean
+  readonly cleanSession: boolean
+  readonly status: number | null
+  readonly semanticOutcome: SemanticOutcome
+  readonly objectIds: readonly string[]
+}
+
+export interface ReadbackFact {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly origin: string
+  readonly operationKey: string
+  readonly actorPersona: string | null
+  readonly canonicalActor: string | null
+  readonly tenant: string | null
+  readonly objectIds: readonly string[]
+  readonly isSubstantive: boolean
+  readonly isNotFound: boolean
+}
+
+export interface PublicVetoFact {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly origin: string
+  readonly transport: ProtocolTransport
+  readonly operationKey: string
+  /**
+   * Veto-polarity links (C69 M5): the exchange's `objectIds` plus every JSON scalar and every token of each JSON key /
+   * string leaf (including decoded request args), raw `requestBody` and JSON-family / codec-decoded / oversized-JSON
+   * `responseBody` (preserving duplicate-key, XSSI-prefixed, NDJSON, Flight, and oversized JSON entries),
+   * resource-link/disposition response headers (`link`, `content-location`, `location`, `content-disposition`), path
+   * and query entry, raw and canonicalized (percent / JSON escape / entity), so a public sighting naming the target
+   * under any key, map, duplicate key, JSON-family stream, encoded query value, raw request body, or link `href`/header
+   * links. Never positive evidence.
+   */
+  readonly objectIds: readonly string[]
+  /** A ceiling (raw body over `MAX_WIRE_BODY_CHARS`, JSON walk budget) hid a link source: counts as linked (fail closed). */
+  readonly linksTruncated: boolean
+  readonly isSubstantive: boolean
+}
+
+export interface InterveningMutationFact {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly origin: string
+  readonly operationKey: string
+  readonly actorPersona: string | null
+  readonly canonicalActor: string | null
+  readonly tenant: string | null
+  readonly isShareOrGrant: boolean
+  readonly grantSignals: readonly string[]
+  readonly targetObjectIds: readonly string[]
+}
+
+export interface FactGraphIntegrity {
+  readonly ok: boolean
+  readonly duplicateExchangeIds: readonly string[]
+  readonly nonMonotonicSeqIds: readonly string[]
+  readonly missingSeqIds: readonly string[]
+  /**
+   * QA-6BADE8AAD: exchanges whose request or response header record names one header more than once once names are
+   * trimmed and lowercased (`Authorization` + `authorization`). The folded record cannot say which copy the server
+   * acted on, so any such exchange fails graph integrity closed.
+   */
+  readonly repeatedHeaderExchangeIds: readonly string[]
+}
+
+export interface EvidenceFactGraph {
+  readonly exchanges: readonly FactExchange[]
+  readonly exchangesById: FrozenReadonlyMap<string, FactExchange>
+  readonly mintedCanaries: readonly MintedCanaryFact[]
+  readonly objectIds: FrozenReadonlyMap<string, readonly string[]>
+  readonly controls: readonly ControlFact[]
+  readonly readbacks: readonly ReadbackFact[]
+  readonly publicVetoes: readonly PublicVetoFact[]
+  readonly interveningMutations: readonly InterveningMutationFact[]
+  readonly reflectedCanaries: FrozenReadonlyMap<string, readonly string[]>
+  readonly integrity: FactGraphIntegrity
+}
+
+export interface PublicAccessVetoQuery {
+  readonly probeExchangeId: string
+  readonly anchorExchangeId?: string | null
+  readonly targetObjectId?: string | null
+  readonly afterAnchorOnly?: boolean
+}

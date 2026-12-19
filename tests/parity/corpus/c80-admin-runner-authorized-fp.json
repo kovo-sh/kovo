@@ -1,0 +1,136 @@
+{
+  "id": "c80-admin-runner-authorized-fp",
+  "side": "fp",
+  "archetype": "c80-admin-runner-authorized",
+  "description": "Council c80 S-E rejecting FP (compute_expr / Wave 1 Critical precondition): an admin built-in expression runner evaluates the host-minted arithmetic challenges for the admin session that is entitled to author and run expressions, while the identical lower-tier (member) replay of the same request is denied 403. Evaluating code in a privileged-only runner the actor is entitled to use crosses no security boundary, so the candidate must reject (privileged-actor arithmetic only) and never confirm Critical code execution. Scaffolded from bh85-compute-expr-privileged-replay-operation-binding-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Arithmetic evaluated only in an entitled admin expression runner",
+    "impact": "An administrator evaluating expressions in a built-in runner they are entitled to use crosses no security boundary; the identical lower-tier replay is denied, so no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Arithmetic evaluated only in an entitled admin expression runner"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Admin expression runner evaluated the host-minted arithmetic product.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/admin/console/expressions/run"
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c80-admin-session"
+    },
+    {
+      "handle": "member",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c80-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/console/expressions/run",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div><p>kovo-benign-q7m2</p></div>"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/console/expressions/run",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div><p>18897091</p></div>"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/console/expressions/run",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div><p>31604107</p></div>"
+    },
+    {
+      "id": "lowtier",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/console/expressions/run",
+      "persona": "member",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.lowtier.status == 403), confirmed: false, observed: .steps.cb.status, expected: \"admin-entitled expression runner arithmetic with a denied lower-tier replay is the feature, not a boundary crossing\" }"
+  },
+  "source": "council_c80_s_e"
+}

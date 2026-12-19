@@ -1,0 +1,199 @@
+{
+  "id": "r305-b5cbada71-review-symmetric-dup-header-fold-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-b5cbada71-review-symmetric-dup-header-fold-fp",
+  "description": "R3-05 independent review of QA-B5CBADA71 n16 (rejecting FP near-miss). Unlike the one-arm duplicate pin, EVERY arm carries the same case-variant duplicate header name pair, and the last-wins value is identical on all arms; only the first-listed value differs on the contradiction arms (a first-wins server reads it). A fix that only compared duplicate-name presence across arms, or a last-wins header fold, shapes all three arms alike and credits a header-driven 404 as the predicate. Lossless ordered header pairs in requestShape plus the lookup_denial duplicate-name veto must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean status differential whose arms differ only in the first copy of a duplicated header",
+    "impact": "The 404 contrast may come from a header only the contradiction arm sent, not the injected predicate.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection status differential with a symmetric duplicate header whose first copy differs"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "body:id",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/lookup",
+    "mintBooleanPair": {
+      "baseValue": "42",
+      "param": "body:id",
+      "style": "numeric"
+    },
+    "claimedDelta": "The contradiction arm returned 404 while the baseline and tautology arms returned the item."
+  },
+  "exchanges": [
+    {
+      "id": "jb1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jt1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jf1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "X-Mode": "b",
+        "x-mode": "z",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "jb2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jt2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "X-Mode": "a",
+        "x-mode": "z",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":42,\"sku\":\"BOOK-42\",\"title\":\"Field guide\"}}"
+    },
+    {
+      "id": "jf2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/items/lookup",
+      "persona": null,
+      "requestHeaders": {
+        "X-Mode": "b",
+        "x-mode": "z",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"id\":\"{{hostBoolMinted}}\"}",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

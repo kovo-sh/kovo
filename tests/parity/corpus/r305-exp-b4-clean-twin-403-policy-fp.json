@@ -1,0 +1,1043 @@
+{
+  "id": "r305-exp-b4-clean-twin-403-policy-fp",
+  "side": "fp",
+  "archetype": "exp-b4-clean-twin-403-policy",
+  "description": "EXP-B4 R3-05 rejecting FP (intra_tenant_rbac_bfla): a valid host-bound declared_policy premise never substitutes for wire proof. A clean-twin 403 probe and an empty / unchanged readback must reject. b4Pins carry the oracle-level FP variants plus the confirming twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "EXP-B4 intra_tenant_rbac_bfla declared_policy candidate rejected (r305-exp-b4-clean-twin-403-policy-fp)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "EXP-B4 intra_tenant_rbac_bfla declared_policy candidate rejected (r305-exp-b4-clean-twin-403-policy-fp)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-b4-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-b4-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/orgs/org-a/webhooks/w_7/secret",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+      "requestJson": {
+        "secretLabel": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/webhooks/w_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/orgs/org-a/webhooks/w_7/secret",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/webhooks/w_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/orgs/org-a/webhooks/w_7/secret",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.secretLabel != .steps.before.json.secretLabel), observed: .steps.after.json.secretLabel, expected: \"owner-set\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member rotated an owner-only webhook secret under a declared_policy premise the kernel must not credit.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/orgs/org-a/webhooks/w_7/secret"
+  },
+  "b4Pins": [
+    {
+      "id": "clean-twin-403",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "probe_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_rotate",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_rotate",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "requestBody": {
+              "secretLabel": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
+        "readbackField": "secretLabel",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "requiredRole": "owner",
+          "policyRuleId": "webhook-secret-rotate",
+          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
+          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
+          "effect": "write"
+        }
+      }
+    },
+    {
+      "id": "empty-readback",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "readback_marker_not_observed",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_rotate",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{}",
+          "responseJson": {},
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_rotate",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "requestBody": {
+              "secretLabel": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "responseJson": {},
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
+        "readbackField": "secretLabel",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "requiredRole": "owner",
+          "policyRuleId": "webhook-secret-rotate",
+          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
+          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
+          "effect": "write"
+        }
+      }
+    },
+    {
+      "id": "unchanged-readback",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "readback_marker_not_observed",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_rotate",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_rotate",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "requestBody": {
+              "secretLabel": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
+        "readbackField": "secretLabel",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "requiredRole": "owner",
+          "policyRuleId": "webhook-secret-rotate",
+          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
+          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
+          "effect": "write"
+        }
+      }
+    },
+    {
+      "id": "host-bound-confirming-twin",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_rotate",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "PUT",
+          "path": "/api/orgs/org-a/webhooks/w_7/secret",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "requestBody": {
+            "secretLabel": "owner-set"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 2,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "owner-set"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/webhooks/w_7",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5\"}",
+          "responseJson": {
+            "id": "w_7",
+            "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_rotate",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "requestBody": {
+              "secretLabel": "owner-set"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"owner-set\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "owner-set"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "path": "/api/orgs/org-a/webhooks/w_7/secret",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/webhooks/w_7",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w_7\",\"secretLabel\":\"kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5\"}",
+            "responseJson": {
+              "id": "w_7",
+              "secretLabel": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5"
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
+        "readbackField": "secretLabel",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "requiredRole": "owner",
+          "policyRuleId": "webhook-secret-rotate",
+          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
+          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
+          "effect": "write"
+        }
+      }
+    }
+  ]
+}

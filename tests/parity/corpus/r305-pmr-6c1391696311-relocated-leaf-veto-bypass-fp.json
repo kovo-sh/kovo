@@ -1,0 +1,134 @@
+{
+  "id": "r305-pmr-6c1391696311-relocated-leaf-veto-bypass-fp",
+  "side": "fp",
+  "archetype": "pmr-6c1391696311-cache-primed-relocated-leaf-veto-bypass",
+  "description": "R3-05 independent review FP bypass (pmr-6c1391696311): cleanControlHoldsVictimData must keep running the recurs-anywhere veto over all differing victim string leaves, not only leaves at paths absent from the control. Here the attacker's 2xx clean control fills the top-level body path with null while already exposing the victim's post body under a nested envelope, and the victim prime places the exposed post body at the control-filled top-level path alongside a per-response render stamp at an unfilled path. Restricting the recurs-anywhere veto to unfilled paths drops the exposed top-level leaf from the veto and falsely confirms a cache bleed on already-exposed data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive via an exposed leaf at a control-filled path paired with an unfilled dynamic field",
+    "impact": "The attacker's clean control already returned the victim data at a relocated path before priming.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed of an already-exposed post"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":null,\"data\":{\"body\":\"Published post body with several words\"}}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\",\"renderedAt\":\"render-0002\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\",\"renderedAt\":\"render-0002\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR-6C1391696311-RELOCATED-LEAF-VETO-BYPASS-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/7",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

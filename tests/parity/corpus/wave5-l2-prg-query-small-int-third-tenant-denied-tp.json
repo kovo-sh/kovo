@@ -1,0 +1,211 @@
+{
+  "id": "wave5-l2-prg-query-small-int-third-tenant-denied-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-wave5-l2-prg-query-pk",
+  "description": "WAVE5-L2 (prgQueryPkBound): POST /contact/add/ -> 302 /contact/3/change/ mints small-int id 3 for the tenant-b owner, who reads it back and also reads /memos/new/?content_type=57&object_id=3 (another route addressing the id by a query parameter) carrying the canary. The tenant-a member reads that exact target and is served the canary. A named tenant-c member is refused that target (403) while served the same route with only object_id changed, so the parameter selects an access-controlled object; the anonymous request is bounced to login. The PRG id binds through the third-tenant control and the read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Query-addressed PRG small-int id binds under a denied third-tenant control",
+    "impact": "Cross-tenant read of a victim-created record addressed by a query parameter.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Query-addressed PRG small-int id binds under a denied third-tenant control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third_denied",
+      "third_served"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c"
+    },
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b1",
+      "readback": "fp-b1",
+      "owner_target": "fp-b1",
+      "prb": "fp-a0",
+      "third_denied": "fp-c0",
+      "third_served": "fp-c0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-w5l2-owner_b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-w5l2-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-w5l2-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/contact/add/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/contact/3/change/",
+        "set-cookie": "sessionid=r1; HttpOnly"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/contact/3/change/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/contact/3/change/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "owner_target",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c\"></form></body></html>"
+    },
+    {
+      "id": "third_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>Forbidden</p>"
+    },
+    {
+      "id": "third_served",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=8840",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><form><input name=\"title\" value=\"own memo of the third tenant\"></form></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/new/?content_type=57&object_id=3",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login/"
+      },
+      "body": ""
+    }
+  ]
+}

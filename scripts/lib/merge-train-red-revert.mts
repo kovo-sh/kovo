@@ -1,0 +1,797 @@
+/**
+ * Merge train: auto-revert the ONE landing that turned main red (TRAIN-RELIABILITY a).
+ *
+ * A red `main-red.lock` used to idle the whole train until someone fixed forward. When the lock names its failing
+ * tests (`source=merge_batch_main_red` from merge-batch-main-red.mts, or a CI lock with `failed_tests=`:
+ * `source=ci_check` from merge-stream.sh / `source=ci_auto_heal` from ci-auto-heal.mjs, i.e. `CI_LOCK_SOURCES`),
+ * `attemptRedRevert()`:
+ *   1. maps main's first-parent history between the last green main (ci-auto-heal's `lastGreen`) and the lock's red
+ *      `sha=` onto the train's landing records (landed queue tickets: head `sha` + pushed landing tip `landedSha`):
+ *      a merge landing is the one commit whose 2nd parent is a ticket head, a fast-forward landing (merge-batch
+ *      `buildTip` fast-forwards onto a branch that already contains the base) is the first-parent segment ending at
+ *      the ticket head after <base>'s reflogged pre-landing value; a first-parent commit no ticket accounts for (a
+ *      direct push) is its own bisect step. It then bisects those steps, probing each one's post state with the
+ *      main-red classifier's base re-run (pool-placed like merge-batch's: `makeRemoteRerunOnBase`, never a local run
+ *      when `local` is disabled), the same BASE_CONFIRM_RUNS / RED_CONFIRM_MIN_FAILS confirmation: a state is red only when EVERY failing test is confirmed red there and green only when every
+ *      one passes 0/N; anything else is ambiguous;
+ *   2. builds `agents/revert-<culprit8>` on the current main head (`git merge-tree --merge-base=<post> head <pre>`,
+ *      the tree-level revert of exactly the landing's pre..post range; no checkout) and lands it through the gate:
+ *      `merge-batch.mjs <revert> --base <base> --remote-gate auto --clear-red-lock-if <lockId> [--push] --json`,
+ *      where <lockId> is the stable id (main-red-lock-ownership.mts `redLockToken`) of the lock this attempt
+ *      validated: a same-writer re-stamp of that red (fresh `locked_at=`, new tests list) keeps the id and is cleared,
+ *      while a lock another writer (operator `--set-red-lock`, a different CI source) stamped during the bisect has a
+ *      new id and is never waived or cleared by this revert (BLOCKED_RED_MAIN -> `land_failed`, the lock and the
+ *      culprit's ticket stay untouched);
+ *   3. re-opens the culprit's landed queue ticket as `failed` / REVERTED_RED (reason = failing tests + revert sha) so
+ *      its owner or the orphan-repair sweep re-applies the change with a fix and re-lands it.
+ *
+ * Fails closed (the lock stays, the train keeps idling, one `RED_REVERT_FAIL_CLOSED reason=…` line + record) when:
+ * the lock source is not one of those above or names no test files, no green bound precedes the red sha, a
+ * landing record is inconsistent (a landing merges in another landed ticket's head, a head two tickets claim), the
+ * bisect isolates a ticketless direct commit (`direct_commit_culprit`: probed like any landing, never reverted),
+ * the red sha is not red / the bound is not green now, the current head is no longer red (`head_healed`: CI healed
+ * main after the lock, logged as `RED_REVERT_SKIPPED`), any probe is ambiguous / inconclusive (the break cannot be isolated to
+ * ONE landing), the culprit touches the kernel lane (`src/server/kernel/**` or a kernel-manifest
+ * file: a revert is a kernel diff that needs independent review), the revert conflicts, the revert branch already
+ * exists, or the gate does not land it (a transient gate verdict, merge lock busy / base moved, is re-run within the
+ * merge-lock wait budget first: `land_deadline` when it never settles; merge-train-terminal-state.mts). A gate child that
+ * left no verdict row is settled by reading the base (merge-train-red-revert-landing.mts): a revert that reached it is
+ * REVERTED, an unreadable base is `landing_unknown`. Never force-pushes, never reverts more than the one culprit.
+ *
+ * Each lock (lock id + source + red sha + failing tests) is attempted once: the outcome is persisted in
+ * `<gate state>/red-revert.json` and reported by `merge-queue-daemon.mjs --status` (`RED_REVERT_*` line). An attempt
+ * the daemon's stop signal killed (QA f25ef5ceb: operator stop / consumer shutdown SIGTERMs probes and the gate) has
+ * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted.
+ */
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadState, writeFileAtomic } from './ci-heal-state.mts'
+import { readFileTextOrNull } from './file-lock.mts'
+import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { CI_LOCK_SOURCES, readRedLock } from './main-red-lock-ownership.mts'
+import { spawnGroup } from './merge-queue-consumer.mts'
+import {
+  BASE_CONFIRM_RUNS,
+  MAIN_RED_LOCK_SOURCE,
+  RED_CONFIRM_MIN_FAILS,
+  confirmOnSecondHost,
+  type RerunOnBase,
+  rerunTestsOnBase,
+} from './merge-batch-main-red.mts'
+import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-rerun.mts'
+import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
+import {
+  type ChildExit,
+  childVerdict,
+  closeExit,
+  foldInfraVerdict,
+} from './merge-infra-verdict.mts'
+import { type LandingRow, landRevertBranch } from './merge-train-red-revert-landing.mts'
+import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
+import {
+  TRANSIENT_RECHECK_POLL_MS,
+  type MergeOutcomeState,
+  type TransientWait,
+  abortableSleep,
+} from './merge-train-terminal-state.mts'
+
+type Env = Record<string, string | undefined>
+interface QueueTicket {
+  branch: string
+  sha: string
+  state: string
+  /** Pushed landing tip (merge-train-queue markLanded / applyBatchResults); null on legacy / unrecorded landings. */
+  landedSha?: string | null
+  [k: string]: unknown
+}
+const sibling = (rel: string) => new URL(rel, import.meta.url).href
+const { parseRedLock, withQueue } = (await import(sibling('./merge-train-queue.mjs'))) as {
+  parseRedLock(text: string): { source?: string; sha?: string; failedTests: string[] }
+  withQueue<T>(file: string, mutate: (q: { entries: QueueTicket[] }) => T): T
+}
+const kernelReview = (await import(sibling('./kovo-dispatch-kernel-review.mjs'))) as {
+  KERNEL_MANIFEST_REL: string
+  parseKernelManifest(text: string): Set<string>
+  kernelLaneFilesTouched(changed: string[], kernel: Set<string>): string[]
+}
+
+/** Queue status of a landed ticket whose landing was reverted off a red main (orphan-repairable). */
+export const REVERTED_RED_STATUS = 'REVERTED_RED'
+const RECORD_FILE = 'red-revert.json'
+const RECORD_SCHEMA = 'kovo.merge-train.red-revert/v1'
+/** Lock writers that name the red sha + failing tests a revert can be bisected from. */
+const REVERTIBLE_SOURCES: readonly string[] = [MAIN_RED_LOCK_SOURCE, ...CI_LOCK_SOURCES]
+const TEST_FILE_RE = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/
+const SHA_RE = /^[0-9a-f]{40}$/
+const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-batch.mjs')
+
+export type RedRevertFailReason =
+  | 'unsupported_source'
+  | 'no_failing_tests'
+  | 'unknown_red_sha'
+  | 'no_green_bound'
+  | 'red_sha_not_red'
+  | 'green_bound_not_green'
+  /** The lock's failing tests all pass on the CURRENT `<base>` head (CI healed it since the lock): never reverted. */
+  | 'head_healed'
+  | 'ambiguous'
+  | 'inconclusive'
+  | 'unmapped_landing'
+  /** The culprit is a first-parent commit no landed ticket accounts for (a direct push): never auto-reverted. */
+  | 'direct_commit_culprit'
+  | 'kernel_culprit'
+  | 'revert_conflict'
+  | 'revert_branch_exists'
+  | 'land_failed'
+  /** The revert's gate stayed transient (merge lock busy / base moving) until the landing budget ran out. */
+  | 'land_deadline'
+  /** The gate child left no verdict row and the base could not be read: whether the revert landed is unknown. */
+  | 'landing_unknown'
+  /** Unexpected git / spawn failure (detail = its message); recorded so the lock is not re-bisected every wake. */
+  | 'error'
+
+interface RecordBase {
+  readonly schema: typeof RECORD_SCHEMA
+  /**
+   * sha256(lock id, source, red sha, failing tests): one attempt per lock content under one id. A different writer's
+   * lock (new id) or a same-id rewrite naming another red sha / tests list is re-attempted.
+   */
+  readonly lockKey: string
+  readonly source: string
+  readonly redSha: string
+  readonly tests: readonly string[]
+  readonly at: string
+}
+export type RedRevertRecord =
+  | (RecordBase & {
+      readonly outcome: 'REVERTED'
+      readonly culprit: string
+      readonly revertBranch: string
+      readonly revertSha: string
+      readonly landedSha: string
+      /** Re-opened ticket's branch (null: the culprit's ticket left `landed` after the bisect mapped it). */
+      readonly ticket: string | null
+    })
+  | (RecordBase & {
+      readonly outcome: 'FAIL_CLOSED'
+      readonly reason: RedRevertFailReason
+      readonly detail: string
+      readonly culprit: string | null
+    })
+  /** Killed by the stop signal mid-attempt (`reason`: how it surfaced): no verdict, re-attempted on the next wake. */
+  | (RecordBase & {
+      readonly outcome: 'INTERRUPTED'
+      readonly reason: RedRevertFailReason
+      readonly detail: string
+      readonly culprit: string | null
+    })
+
+export interface RedRevertDeps {
+  readonly repo: string
+  readonly base: string
+  /** The revert gate publishes to origin (merge-batch --push resolution): a no-verdict landing reads origin too. */
+  readonly push: boolean
+  readonly lockFile: string
+  /** Gate state dir: `red-revert.json` lives here. */
+  readonly stateDir: string
+  readonly queueFile: string
+  /** Last known green `<base>` sha (ci-auto-heal `lastGreen`), or null. */
+  readonly greenBound: () => string | null
+  readonly rerunOnBase: RerunOnBase
+  /**
+   * Land `branch` through the normal gate, waiving / clearing (on PASS) only the red lock whose id (`redLockToken`)
+   * is `lockToken`; the branch's verdict row (`note`: merge-batch's reason, e.g. a foreign lock). Async: the gate
+   * runs off the daemon's event loop (signals, watch wakes and timers stay live for the whole gate).
+   */
+  readonly runMergeBatch: (branch: string, lockToken: string) => Promise<LandingRow>
+  /** Budget for re-running a transient gate verdict (merge-train-terminal-state.mts): the merge-lock wait budget. */
+  readonly landingWait: TransientWait
+  /** The shared consumer flock (null: busy, retried on the next wake). */
+  readonly acquireLock: () => { release(): void } | null
+  readonly log: (line: string) => void
+  readonly now: () => string
+}
+
+const short = (sha: string) => sha.slice(0, 8)
+
+/** A git porcelain call; a spawn failure / kill is inconclusive (fail closed), never a "not ok" answer. */
+function git(repo: string, args: readonly string[]) {
+  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 })
+  const exit: ChildExit = r.error
+    ? { kind: 'spawn_error', message: r.error.message }
+    : closeExit(r.status, r.signal, '')
+  const out = (r.stdout ?? '').trim()
+  const err = (r.stderr ?? '').trim()
+  const v = childVerdict(exit, `git ${args[0] ?? ''}`, code => ({ ok: code === 0, code, out, err }))
+  return foldInfraVerdict(v, {
+    conclusive: res => res,
+    inconclusive: (fault, detail) => {
+      throw new FailClosed('inconclusive', `${fault}: ${detail}`)
+    },
+  })
+}
+
+function mustGit(repo: string, args: readonly string[]): string {
+  const r = git(repo, args)
+  if (!r.ok) throw new Error(`git ${args.join(' ')} failed (rc=${r.code}): ${r.err.slice(0, 400)}`)
+  return r.out
+}
+
+const resolveSha = (repo: string, ref: string) =>
+  git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).out || null
+
+/** The last attempted lock's record (null when none / unreadable: --status shows `-`). */
+export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
+  const file = join(stateDir, RECORD_FILE)
+  const text = readFileTextOrNull(file)
+  if (text === null) return null
+  const rec = JSON.parse(text) as RedRevertRecord | null
+  return rec?.schema === RECORD_SCHEMA ? rec : null
+}
+
+/** `--status` line for the last red-revert attempt (null when none was ever made). */
+export function redRevertStatusLine(rec: RedRevertRecord | null): string | null {
+  if (!rec) return null
+  const lock = `lock=${rec.source}@${short(rec.redSha)} tests=${rec.tests.join(',')} at=${rec.at}`
+  switch (rec.outcome) {
+    case 'REVERTED':
+      return (
+        `  RED_REVERT_REVERTED culprit=${short(rec.culprit)} ticket=${rec.ticket ?? '-'} ` +
+        `revert=${rec.revertBranch}@${short(rec.revertSha)} landed=${short(rec.landedSha)} ${lock}`
+      )
+    case 'FAIL_CLOSED':
+    case 'INTERRUPTED':
+      return (
+        `  RED_REVERT_${rec.outcome} reason=${rec.reason} culprit=${rec.culprit ? short(rec.culprit) : '-'} ` +
+        `${lock} detail=${rec.detail}`
+      )
+    default:
+      return assertNeverRecord(rec)
+  }
+}
+
+function assertNeverRecord(x: never): never {
+  throw new Error(`unknown red-revert record ${JSON.stringify(x)}`)
+}
+
+/** A ledgered attempt through the shared terminality classifier: only a transient one is re-attempted. */
+function recordState(rec: RedRevertRecord): MergeOutcomeState {
+  switch (rec.outcome) {
+    case 'REVERTED':
+      return { kind: 'landed', status: rec.outcome }
+    case 'FAIL_CLOSED':
+      return { kind: 'failed', status: rec.reason }
+    case 'INTERRUPTED':
+      return { kind: 'transient', status: rec.reason, cause: 'no_verdict' }
+    default:
+      return assertNeverRecord(rec)
+  }
+}
+
+type Probe =
+  | { readonly kind: 'red' }
+  | { readonly kind: 'green' }
+  | { readonly kind: 'ambiguous'; readonly detail: string }
+  | { readonly kind: 'inconclusive'; readonly detail: string }
+
+/** BASE_CONFIRM_RUNS re-runs of `files` at `sha`: red (every file >= RED_CONFIRM_MIN_FAILS) / green (every 0). */
+async function probe(d: RedRevertDeps, sha: string, files: readonly string[]): Promise<Probe> {
+  const fails = new Map(files.map(f => [f, 0]))
+  const cases = new Map(files.map(f => [f, new Set<string>()]))
+  const first = new Set<string>()
+  for (let i = 0; i < BASE_CONFIRM_RUNS; i += 1) {
+    const r = await d.rerunOnBase({
+      repo: d.repo,
+      baseSha: sha,
+      files,
+      scope: { kind: 'any' },
+      ranOn: h => first.add(h),
+    })
+    if (r.kind === 'inconclusive')
+      return { kind: 'inconclusive', detail: `${short(sha)} ${r.fault}: ${r.detail}` }
+    for (const f of files) {
+      if (!Object.hasOwn(r.value, f)) continue
+      fails.set(f, (fails.get(f) ?? 0) + 1)
+      for (const c of r.value[f] as readonly string[]) cases.get(f)?.add(c)
+    }
+  }
+  const tally = files.map(f => fails.get(f) ?? 0)
+  // The MAIN_RED lock's confirm rule: N/N must also reproduce on a second host (host-specific = not red).
+  const nn = tally.every(n => n >= RED_CONFIRM_MIN_FAILS)
+  const second = nn
+    ? await confirmOnSecondHost({
+        repo: d.repo,
+        baseSha: sha,
+        rerunOnBase: d.rerunOnBase,
+        first: [...first].sort(),
+        firstCases: new Map(files.map(f => [f, [...(cases.get(f) ?? [])].sort()])),
+        say: d.log,
+      })
+    : new Map()
+  const hostSpecific = [...second.values()].some(v => v.kind === 'host_specific_flaky')
+  const kind = nn && !hostSpecific ? 'red' : tally.every(n => n === 0) ? 'green' : null
+  d.log(
+    `RED_REVERT_PROBE sha=${short(sha)} ${files.map((f, i) => `${f}=${tally[i]}/${BASE_CONFIRM_RUNS}`).join(' ')}`,
+  )
+  if (kind) return { kind }
+  return {
+    kind: 'ambiguous',
+    detail: `${short(sha)}: ${files.map((f, i) => `${f} ${tally[i]}/${BASE_CONFIRM_RUNS}`).join(', ')}`,
+  }
+}
+
+class FailClosed extends Error {
+  readonly reason: RedRevertFailReason
+  readonly detail: string
+  readonly culprit: string | null
+  constructor(reason: RedRevertFailReason, detail: string, culprit: string | null = null) {
+    super(`${reason}: ${detail}`)
+    this.reason = reason
+    this.detail = detail
+    this.culprit = culprit
+  }
+}
+
+function checkProbe(p: Probe, want: 'red' | 'green', reason: RedRevertFailReason, sha: string) {
+  if (p.kind === want) return
+  if (p.kind === 'inconclusive') throw new FailClosed('inconclusive', p.detail)
+  if (p.kind === 'ambiguous') throw new FailClosed('ambiguous', p.detail)
+  throw new FailClosed(reason, `${short(sha)} is ${p.kind}`)
+}
+
+/** One ticket's landing on main: `pre` -> `post` (a first-parent commit), reverted as exactly that range. */
+interface Landing {
+  readonly kind: 'merge' | 'fast_forward'
+  readonly pre: string
+  readonly post: string
+  readonly ticket: QueueTicket
+}
+/** One bisect step on main's first-parent chain: a ticket landing, or ONE ticketless direct commit (`pre` = its
+ *  mainline parent), probed like any landing but never reverted (direct_commit_culprit). */
+type Step = Landing | { readonly kind: 'direct'; readonly pre: string; readonly post: string }
+
+const isAncestor = (d: RedRevertDeps, a: string, b: string) =>
+  git(d.repo, ['merge-base', '--is-ancestor', a, b]).ok
+
+/** Landed tickets with a landing record, by head sha (a head two tickets share maps to neither: fail closed). */
+function landedByHead(d: RedRevertDeps): Map<string, QueueTicket | null> {
+  const landed = withQueue(d.queueFile, q =>
+    q.entries.filter(e => e.state === 'landed' && SHA_RE.test(String(e.landedSha ?? ''))),
+  )
+  const byHead = new Map<string, QueueTicket | null>()
+  for (const e of landed) byHead.set(e.sha, byHead.has(e.sha) ? null : { ...e })
+  return byHead
+}
+
+/**
+ * Partition red's first-parent commits after `green` into bisect steps (never by commit shape alone: a
+ * fast-forward landing lands N first-parent commits, a batch tip lands one merge per ticket). Each landing must sit
+ * inside its ticket's recorded landing tip (`post` ancestor of `landedSha` ancestor of red). A landing is its
+ * first-parent segment: side history it merges in lands with it (QA 55351bc6b: a sibling-rebased head
+ * `commit-tree -p <main> -p <its old head>` fast-forwards with its own old commits), unless that side history holds
+ * another landed ticket's head (that ticket's landing: fail closed). First-parent commits no record accounts for (a
+ * direct push, e.g. CI auto-heal) are one `direct` step each, also before a fast-forward landing: it spans only the
+ * commits after <base>'s reflogged pre-landing value (inseparable: fail closed, never blamed on the ticket).
+ */
+function mapLandings(d: RedRevertDeps, green: string, red: string): Step[] {
+  const range = mustGit(d.repo, ['rev-list', '--first-parent', '--reverse', `${green}..${red}`])
+    .split('\n')
+    .filter(Boolean)
+  // Green must sit on red's first-parent chain: the oldest commit's mainline parent IS the green bound.
+  const first = range[0] ? resolveSha(d.repo, `${range[0]}^1`) : null
+  if (range.at(-1) !== red || first !== green)
+    throw new FailClosed(
+      'no_green_bound',
+      `green ${short(green)} is not on red ${short(red)}'s first-parent chain`,
+    )
+  const byHead = landedByHead(d)
+  const unmapped = (detail: string) => new FailClosed('unmapped_landing', detail)
+  const ticketAt = (sha: string) => {
+    const t = byHead.get(sha)
+    if (t === null) throw unmapped(`head ${short(sha)} is claimed by two landed tickets`)
+    return t
+  }
+  const out: Step[] = []
+  let pre = green
+  let pending: string[] = [] // ticketless first-parent commits since `pre` (direct, or a fast-forward's own)
+  const flushDirect = () => {
+    for (const c of pending) {
+      out.push({ kind: 'direct', pre, post: c })
+      pre = c
+    }
+    pending = []
+  }
+  for (const c of range) {
+    const parents = mustGit(d.repo, ['rev-list', '--parents', '-n', '1', c]).split(' ').slice(1)
+    const ff = ticketAt(c)
+    const merged = !ff && parents.length === 2 ? ticketAt(parents[1] as string) : undefined
+    const ticket = ff ?? merged
+    if (!ticket) {
+      pending.push(c)
+      continue
+    }
+    if (merged) flushDirect() // a merge landing is its own one commit: what precedes it landed without a ticket
+    else if (pending.length) {
+      // A fast-forward lands only the commits after <base>'s pre-landing value (merge-train-red-revert-ff-split.mts).
+      const logs = mustGit(d.repo, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        `logs/refs/heads/${d.base}`,
+      ])
+      const prior = out.map(s => ({ post: s.post, tip: 'ticket' in s ? s.ticket.landedSha : null }))
+      const split = splitFastForwardPending({
+        reflog: readFileTextOrNull(logs),
+        base: d.base,
+        tip: ticket.landedSha as string,
+        green,
+        pre,
+        pending,
+        prior,
+      })
+      if (split.kind === 'unmapped')
+        throw unmapped(`fast-forward landing ${ticket.branch}@${short(c)}: ${split.detail}`)
+      pending = [...split.direct]
+      flushDirect()
+      pending = [...split.own]
+    }
+    const segment = new Set([...(ff ? pending : []), c, ticket.sha]) // the ticket's own head is no foreign one
+    const side = mustGit(d.repo, ['rev-list', `${pre}..${c}`]).split('\n')
+    const foreign = side.find(x => x && !segment.has(x) && byHead.has(x))
+    if (foreign)
+      throw unmapped(
+        `${ff ? 'fast-forward' : 'merge'} landing ${ticket.branch}@${short(c)} merges in ${short(foreign)}, ` +
+          `the head of ${byHead.get(foreign)?.branch ?? 'two landed tickets'}`,
+      )
+    const tip = ticket.landedSha as string
+    if (!isAncestor(d, c, tip) || !isAncestor(d, tip, red))
+      throw unmapped(`${ticket.branch}@${short(c)} is outside its landing record ${short(tip)}`)
+    out.push({ kind: ff ? 'fast_forward' : 'merge', pre, post: c, ticket })
+    pre = c
+    pending = []
+  }
+  flushDirect()
+  return out
+}
+
+/** The ONE step in (green, red] whose post state flips the failing tests green -> red. */
+async function bisectCulprit(
+  d: RedRevertDeps,
+  green: string,
+  red: string,
+  files: readonly string[],
+): Promise<Step> {
+  const landings = mapLandings(d, green, red)
+  checkProbe(await probe(d, red, files), 'red', 'red_sha_not_red', red)
+  checkProbe(await probe(d, green, files), 'green', 'green_bound_not_green', green)
+  let lo = -1 // index of the newest known-green landing (-1: the bound itself)
+  let hi = landings.length - 1 // ... of the oldest known-red landing (the last one's post IS red)
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    const post = (landings[mid] as Step).post
+    const p = await probe(d, post, files)
+    if (p.kind === 'red') hi = mid
+    else if (p.kind === 'green') lo = mid
+    else checkProbe(p, 'red', 'ambiguous', post) // throws ambiguous / inconclusive
+  }
+  return landings[hi] as Step
+}
+
+/** Kernel-lane paths in `changed` under the manifest as of the culprit AND as of today's head (union). */
+function kernelFiles(d: RedRevertDeps, revs: readonly string[], changed: string[]): string[] {
+  const rel = kernelReview.KERNEL_MANIFEST_REL
+  const manifest = new Set<string>()
+  for (const rev of revs) {
+    if (!git(d.repo, ['cat-file', '-e', `${rev}:${rel}`]).ok) continue
+    for (const f of kernelReview.parseKernelManifest(mustGit(d.repo, ['show', `${rev}:${rel}`])))
+      manifest.add(f)
+  }
+  return kernelReview.kernelLaneFilesTouched(changed, manifest)
+}
+
+/** Commit the tree-level revert of `pre..post` onto `head` as `agents/revert-<post8>` (never forced). */
+function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: string) {
+  const { pre, post: culprit } = landing
+  const merged = git(d.repo, ['merge-tree', '--write-tree', `--merge-base=${culprit}`, head, pre])
+  if (!merged.ok) {
+    const what = merged.code === 1 ? 'conflict' : `merge-tree rc=${merged.code}`
+    throw new FailClosed(
+      'revert_conflict',
+      `${what}: ${merged.out.split('\n').slice(1).join(' ').slice(0, 300)}`,
+      culprit,
+    )
+  }
+  const branch = `agents/revert-${short(culprit)}`
+  if (resolveSha(d.repo, `refs/heads/${branch}`))
+    throw new FailClosed('revert_branch_exists', `${branch} already exists`, culprit)
+  const subject = mustGit(d.repo, ['log', '-1', '--format=%s', culprit])
+  const msg =
+    `Revert "${subject}"\n\nThis reverts ${landing.kind} landing ${landing.ticket.branch}, reversing\n` +
+    `changes made to ${pre} by ${pre}..${culprit}.\n\nRed-revert: ${why}\n` +
+    // The explicit revert the stale-revert guard (stale-revert-guard.mts) exempts in merge-batch's preflight.
+    `Revert-of: ${pre}..${culprit}\n`
+  const tree = merged.out.split('\n')[0] as string
+  const sha = mustGit(d.repo, ['commit-tree', tree, '-p', head, '-m', msg])
+  mustGit(d.repo, ['update-ref', `refs/heads/${branch}`, sha, ''])
+  return { branch, sha }
+}
+
+/** Re-open the culprit landing's ticket as failed / REVERTED_RED (null: it moved on since the bisect mapped it). */
+function reopenTicket(d: RedRevertDeps, landing: Landing, reason: string, mainSha: string) {
+  const { branch, sha } = landing.ticket
+  return withQueue(d.queueFile, q => {
+    const e = q.entries.find(x => x.branch === branch && x.sha === sha && x.state === 'landed')
+    if (!e) return null
+    const at = d.now()
+    const failure = {
+      branch: e.branch,
+      sha: e.sha,
+      failedMainSha: mainSha,
+      status: REVERTED_RED_STATUS,
+      logPath: null,
+      summary: reason,
+    }
+    Object.assign(e, {
+      state: 'failed',
+      status: REVERTED_RED_STATUS,
+      reason,
+      failedMainSha: mainSha,
+      logPath: null,
+    })
+    Object.assign(e, { failure, claimedBy: null, updatedAt: at })
+    return e.branch
+  })
+}
+
+/**
+ * The lock's red sha is history: a lock can outlive a CI heal. Re-probe the failing tests on the head the revert would
+ * be built on (the bisect already confirmed `red` itself in this attempt). Green -> RED_REVERT_SKIPPED + head_healed
+ * (fail closed: no revert onto a green main, the lock owner clears it); ambiguous / inconclusive -> fail closed.
+ */
+async function requireHeadStillRed(
+  d: RedRevertDeps,
+  head: string,
+  red: string,
+  files: readonly string[],
+  culprit: string,
+): Promise<void> {
+  if (head === red) return
+  const p = await probe(d, head, files)
+  if (p.kind === 'green') {
+    d.log(`RED_REVERT_SKIPPED reason=head_healed head=${head}`)
+    throw new FailClosed(
+      'head_healed',
+      `${d.base} head ${short(head)} passes ${files.join(',')} (red at ${short(red)}): no revert`,
+      culprit,
+    )
+  }
+  checkProbe(p, 'red', 'ambiguous', head) // ambiguous / inconclusive: fail closed
+}
+
+type Reverted = Extract<RedRevertRecord, { readonly outcome: 'REVERTED' }>
+
+async function revertCulprit(
+  d: RedRevertDeps,
+  base: RecordBase,
+  lockToken: string,
+): Promise<Reverted> {
+  if (!REVERTIBLE_SOURCES.includes(base.source))
+    throw new FailClosed(
+      'unsupported_source',
+      `source=${base.source || '(none)'} (revertible: ${REVERTIBLE_SOURCES.join('|')})`,
+    )
+  if (!base.tests.length)
+    throw new FailClosed('no_failing_tests', 'lock names no failing test files')
+  const red = SHA_RE.test(base.redSha) ? resolveSha(d.repo, base.redSha) : null
+  if (!red) throw new FailClosed('unknown_red_sha', `sha=${base.redSha || '(none)'}`)
+  const green = d.greenBound()
+  if (!green || !resolveSha(d.repo, green))
+    throw new FailClosed('no_green_bound', `last green=${green ?? '(none)'}`)
+  const landing = await bisectCulprit(d, green, red, base.tests)
+  const culprit = landing.post
+  if (landing.kind === 'direct') {
+    const subject = mustGit(d.repo, ['log', '-1', '--format=%s', culprit])
+    throw new FailClosed(
+      'direct_commit_culprit',
+      `first-parent commit ${short(culprit)} "${subject}" maps to no landed ticket; fix forward or revert it by hand`,
+      culprit,
+    )
+  }
+  d.log(
+    `RED_REVERT_CULPRIT sha=${short(culprit)} kind=${landing.kind} pre=${short(landing.pre)} ` +
+      `ticket=${landing.ticket.branch}`,
+  )
+  const head = mustGit(d.repo, ['rev-parse', '--verify', `refs/heads/${d.base}^{commit}`])
+  await requireHeadStillRed(d, head, red, base.tests, culprit)
+  const changed = mustGit(d.repo, ['diff', '--name-only', landing.pre, culprit])
+    .split('\n')
+    .filter(Boolean)
+  const kernel = kernelFiles(d, [culprit, head], changed)
+  if (kernel.length)
+    throw new FailClosed('kernel_culprit', `kernel-lane files: ${kernel.join(',')}`, culprit)
+  const why = `main-red.lock ${base.source}@${short(red)}; failing tests ${base.tests.join(',')}`
+  const rev = buildRevert(d, landing, head, why)
+  d.log(`RED_REVERT_LANDING branch=${rev.branch} sha=${short(rev.sha)} culprit=${short(culprit)}`)
+  const landed = await landRevertBranch({ ...d, lockToken, branch: rev.branch, sha: rev.sha })
+  if (landed.kind === 'failed') throw new FailClosed(landed.reason, landed.detail, culprit)
+  const { landedSha } = landed
+  const reason =
+    `${REVERTED_RED_STATUS}: landing ${short(culprit)} reverted by ${rev.sha} on ${d.base} (${why}); ` +
+    `re-land with new commits that re-apply it (git revert ${rev.sha}) plus the fix`
+  let ticket: string | null = null
+  try {
+    ticket = reopenTicket(d, landing, reason, landedSha)
+    d.log(`RED_REVERT_TICKET_REOPENED branch=${ticket ?? '-'} culprit=${short(culprit)}`)
+  } catch (err) {
+    // The revert already landed (main is green again): surface the queue failure, keep the REVERTED record.
+    d.log(
+      `RED_REVERT_TICKET_REOPEN_FAILED culprit=${short(culprit)} error=${(err as Error).message}`,
+    )
+  }
+  return {
+    ...base,
+    outcome: 'REVERTED',
+    culprit,
+    revertBranch: rev.branch,
+    revertSha: rev.sha,
+    landedSha,
+    ticket,
+  }
+}
+
+/**
+ * One red-revert attempt for the current `main-red.lock` (null: no lock, already attempted, or the consumer flock
+ * is busy). Holds the consumer flock for the whole bisect + landing so no train cycle races it.
+ */
+export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecord | null> {
+  const onDisk = readRedLock(d.lockFile)
+  if (!onDisk) return null
+  const lock = parseRedLock(onDisk.text)
+  const source = lock.source ?? ''
+  const redSha = lock.sha ?? ''
+  const tests = [
+    ...new Set(lock.failedTests.filter(t => TEST_FILE_RE.test(t) && !t.split('/').includes('..'))),
+  ].sort()
+  const lockKey = createHash('sha256')
+    .update(`${onDisk.token}\n${source}\n${redSha}\n${tests.join(',')}`)
+    .digest('hex')
+    .slice(0, 16)
+  const prev = readRedRevertRecord(d.stateDir)
+  if (prev?.lockKey === lockKey && recordState(prev).kind !== 'transient') return null
+  const flock = d.acquireLock()
+  if (!flock) {
+    d.log('RED_REVERT_DEFERRED consumer flock busy; retried on the next wake')
+    return null
+  }
+  const base: RecordBase = { schema: RECORD_SCHEMA, lockKey, source, redSha, tests, at: d.now() }
+  d.log(
+    `RED_REVERT_START lock=${source || '-'}@${short(redSha) || '-'} tests=${tests.join(',') || '-'}`,
+  )
+  let rec: RedRevertRecord
+  try {
+    rec = await revertCulprit(d, base, onDisk.token)
+    d.log(
+      `RED_REVERT_REVERTED culprit=${short(rec.culprit)} revert=${rec.revertBranch} landed=${short(rec.landedSha)}`,
+    )
+  } catch (err) {
+    const fc = err instanceof FailClosed ? err : new FailClosed('error', (err as Error).message)
+    // The stop signal killed a probe / the gate: whatever surfaced is no verdict on this lock (QA f25ef5ceb).
+    const outcome = d.landingWait.signal.aborted ? 'INTERRUPTED' : 'FAIL_CLOSED'
+    rec = { ...base, outcome, reason: fc.reason, detail: fc.detail, culprit: fc.culprit }
+    d.log(
+      `RED_REVERT_${outcome} reason=${fc.reason} detail=${fc.detail} ` +
+        (outcome === 'INTERRUPTED'
+          ? '(stop signal: retried on the next wake)'
+          : '(train stays idle on the lock)'),
+    )
+  } finally {
+    flock.release()
+  }
+  writeFileAtomic(join(d.stateDir, RECORD_FILE), `${JSON.stringify(rec, null, 2)}\n`, 0o644)
+  return rec
+}
+
+/**
+ * The bisect probes' base re-run, placed exactly like merge-batch.mjs's: pool node first (solo fan-out picker, next
+ * node on exit 75), then the local worktree re-run, which never spawns when the registry disables `local`.
+ * `--remote-gate local` picks no node. Re-run evidence is not recorded: gate-worker-health only flushes runs that include a gate.
+ */
+async function placedBaseRerun(
+  opts: { readonly remoteGate: string },
+  io: { readonly log: (line: string) => void },
+): Promise<RerunOnBase> {
+  // pool-scheduler.mjs ships no typings; merge-batch-default-gate probes the pool: both load only for production deps.
+  const { runRemoteJob } = (await import(sibling('../pool-scheduler.mjs'))) as {
+    runRemoteJob: RunRemoteJob
+  }
+  const { defaultSoloFanoutHosts } = await import('./merge-batch-default-gate.mts')
+  return makeRemoteRerunOnBase({
+    pickHosts: opts.remoteGate === 'local' ? async () => null : defaultSoloFanoutHosts,
+    runRemoteJob,
+    local: rerunTestsOnBase,
+    exists: (repo, sha, file) => git(repo, ['cat-file', '-e', `${sha}:${file}`]).ok,
+    say: io.log,
+    observe: () => {},
+  })
+}
+
+/**
+ * Production deps: ci-auto-heal `lastGreen`, the placed base re-run (`placedBaseRerun`), and a `merge-batch.mjs <revert> … --json` child run
+ * off-loop through the consumer's process-group spawner (`spawnGroup`): `io.abortSignal` (the daemon's second-signal
+ * abort) SIGTERMs the gate's whole group, exactly like a consume cycle.
+ */
+export async function defaultRedRevertDeps(
+  opts: {
+    readonly repo: string
+    readonly base: string
+    readonly remoteGate: string
+    readonly push: boolean
+  },
+  io: {
+    readonly lockFile: string
+    readonly stateDir: string
+    readonly queueFile: string
+    readonly env: Env
+    readonly acquireLock: () => { release(): void } | null
+    readonly log: (line: string) => void
+    readonly abortSignal: AbortSignal
+  },
+): Promise<RedRevertDeps> {
+  const { resolvePaths } = (await import(sibling('../ci-auto-heal.mjs'))) as {
+    resolvePaths(env: Env): { stateDir: string; stateFile: string }
+  }
+  const greenBound = () => {
+    const last = loadState(resolvePaths(io.env)).lastGreen as { sha?: unknown } | null
+    return typeof last?.sha === 'string' && SHA_RE.test(last.sha) ? last.sha : null
+  }
+  const runMergeBatch = async (branch: string, lockToken: string): Promise<LandingRow> => {
+    const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
+    const args = [
+      MERGE_BATCH_SCRIPT,
+      branch,
+      '--base',
+      opts.base,
+      '--remote-gate',
+      gate,
+      '--clear-red-lock-if',
+      lockToken,
+      '--json',
+    ]
+    if (opts.push) args.push('--push')
+    const r = await spawnGroup(process.execPath, args, {
+      cwd: opts.repo,
+      env: io.env,
+      abort: io.abortSignal,
+    })
+    if (r.exit.kind === 'spawn_error') throw new Error(`spawn merge-batch: ${r.exit.message}`)
+    const parsed = parseMergeBatchResultV1(r.output)
+    const row = parsed.ok ? parsed.value.results.find(x => x.branch === branch) : undefined
+    if (row) return { verdict: 'reported', status: row.status, sha: row.sha, note: row.note ?? '' }
+    const status = parsed.ok ? 'UNRESOLVED' : `INVALID_SUMMARY rc=${r.code} ${parsed.reason}`
+    return { verdict: 'unreported', status, sha: '', note: '' }
+  }
+  return {
+    repo: opts.repo,
+    base: opts.base,
+    // merge-batch's own --push resolution in the child's env (KOVO_MERGE_AUTO_PUSH opts in, KOVO_MERGE_NO_PUSH wins).
+    push: (opts.push || io.env.KOVO_MERGE_AUTO_PUSH === '1') && io.env.KOVO_MERGE_NO_PUSH !== '1',
+    lockFile: io.lockFile,
+    stateDir: io.stateDir,
+    queueFile: io.queueFile,
+    acquireLock: io.acquireLock,
+    log: io.log,
+    greenBound,
+    rerunOnBase: await placedBaseRerun(opts, io),
+    runMergeBatch,
+    landingWait: {
+      budgetMs: mergeLockWaitSec(io.env) * 1000,
+      pollMs: TRANSIENT_RECHECK_POLL_MS,
+      nowMs: Date.now,
+      sleep: ms => abortableSleep(ms, io.abortSignal),
+      signal: io.abortSignal,
+    },
+    now: () => new Date().toISOString(),
+  }
+}

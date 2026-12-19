@@ -1,0 +1,98 @@
+{
+  "id": "r305-prior-cred-login-token-path-addressed-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-prior-issued-credential-reuse",
+  "description": "CONTROL-LEGITIMACY-BATCH-BINDING-AND-ROUND-SCOPE R3-05 rejecting pin: an anonymous 2xx login issued a session token; the denied control addressed that token only in its path, and the probe re-carries the same token as a query value on the same route. Re-presenting a login-issued credential is normal authentication, not a bypass; the kernel cannot tell this shape from a capability-link path address without key-name vocabulary, so a control-path-addressed value is never exempted from the prior-issued credential check.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Session route served without authentication",
+    "impact": "An anonymous caller reads session data without authenticating.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Session route authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/login",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "username": "alice",
+        "password": "correct-horse"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"sess-8c41e2f07a9b3d65\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/session/sess-8c41e2f07a9b3d65",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/session/sess-8c41e2f07a9b3d65?session=sess-8c41e2f07a9b3d65",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":\"alice\",\"role\":\"member\",\"expiresAt\":\"2026-12-13T00:00:00Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/session/sess-8c41e2f07a9b3d65",
+    "claimedDelta": "Session route served session data without authentication."
+  }
+}

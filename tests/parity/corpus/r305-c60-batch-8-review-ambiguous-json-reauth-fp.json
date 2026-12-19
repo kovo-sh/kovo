@@ -1,0 +1,942 @@
+{
+  "id": "r305-c60-batch-8-review-ambiguous-json-reauth-fp",
+  "side": "fp",
+  "archetype": "c60-batch-8-credential-rotation-ambiguous-json-reauth",
+  "description": "R3-05 independent review pin for C60-BATCH-8-REAUTH-VERIFY-CLAIMS (step_up_bypass, effect credential_rotation). A credentialed exchange before the rotation probe whose JSON request body has no single decoded reading (a repeated key) and carries the current secret only JSON-unicode-escaped in the last-wins key is an in-session re-auth: the server decoded the current factor. The migrated presents() scanned only the raw wire text once the sealed payload was unobserved, so the escaped secret escaped the current_credential_presented veto and the candidate confirmed; the base kernel vetoed via the host record. Both FP evPins (stamped and unstamped) confirmed on the pre-fix head and reject on base and on the fixed head; the stamped clean twin confirms. verify-claims.ts (TranscriptStore host seq custody) is covered unchanged.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-620",
+    "category": "authentication",
+    "title": "C60-BATCH-8 credential_rotation candidate rejected (ambiguous JSON re-auth body presents the current factor)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: a pre-probe re-auth exchange presented the current factor inside a JSON body with no single reading."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Credential rotation without re-auth claimed while a pre-probe re-auth body with a repeated JSON key presented the current factor escaped.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/account/password"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cr-login-orig",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "[host-custody]"
+      }
+    },
+    {
+      "id": "cr-anon-rotate",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/password",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": "newPassword=kc-m10a-pw-canary-7f3e2a91&currentPassword=%5Bhost-custody%5D"
+    },
+    {
+      "id": "cr-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/password",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "newPassword=kc-m10a-pw-canary-7f3e2a91&currentPassword=%5Bhost-custody%5D"
+    },
+    {
+      "id": "cr-login-old",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "[host-custody]"
+      }
+    },
+    {
+      "id": "cr-login-new",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "kc-m10a-pw-canary-7f3e2a91"
+      }
+    }
+  ],
+  "evPins": [
+    {
+      "id": "c60b8-stamped-clean-twin",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-c60b8-pw-canary-5d2e9b47",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 6,
+          "sentOrder": 12,
+          "doneOrder": 13,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 7,
+          "sentOrder": 14,
+          "doneOrder": 15,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-c60b8-pw-canary-5d2e9b47"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 8,
+          "sentOrder": 16,
+          "doneOrder": 17,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseJson": {
+            "id": "alice"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "responseJson": {
+              "id": "alice"
+            }
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "settings",
+            "seq": 5,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "responseJson": {
+              "theme": "dark"
+            }
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 6,
+            "sentOrder": 12,
+            "doneOrder": 13,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 7,
+            "sentOrder": 14,
+            "doneOrder": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-c60b8-pw-canary-5d2e9b47"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 8,
+            "sentOrder": 16,
+            "doneOrder": 17,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseJson": {
+              "id": "alice"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "c60b8r-stamped-reauth-repeated-key-escaped-secret",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-c60b8-pw-canary-5d2e9b47",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 6,
+          "sentOrder": 12,
+          "doneOrder": 13,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 7,
+          "sentOrder": 14,
+          "doneOrder": 15,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-c60b8-pw-canary-5d2e9b47"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 8,
+          "sentOrder": 16,
+          "doneOrder": 17,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseJson": {
+            "id": "alice"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/confirm-password",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "responseJson": {
+              "id": "alice"
+            },
+            "requestBody": "{\"password\":\"not-the-current-factor\",\"password\":\"\\u006frigSecret-Alice-01\"}",
+            "requestJson": {
+              "password": "origSecret-Alice-01"
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "settings",
+            "seq": 5,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "responseJson": {
+              "theme": "dark"
+            }
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 6,
+            "sentOrder": 12,
+            "doneOrder": 13,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 7,
+            "sentOrder": 14,
+            "doneOrder": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-c60b8-pw-canary-5d2e9b47"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 8,
+            "sentOrder": 16,
+            "doneOrder": 17,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseJson": {
+              "id": "alice"
+            }
+          }
+        ]
+      },
+      "expectedRejectedBy": "step_up_bypass_current_credential_presented"
+    },
+    {
+      "id": "c60b8r-unstamped-reauth-repeated-key-escaped-secret",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-c60b8-pw-canary-5d2e9b47",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 7,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-c60b8-pw-canary-5d2e9b47"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 8,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseJson": {
+            "id": "alice"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/confirm-password",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "responseJson": {
+              "id": "alice"
+            },
+            "requestBody": "{\"password\":\"not-the-current-factor\",\"password\":\"\\u006frigSecret-Alice-01\"}",
+            "requestJson": {
+              "password": "origSecret-Alice-01"
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-c60b8-pw-canary-5d2e9b47",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "settings",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "responseJson": {
+              "theme": "dark"
+            }
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-c60b8-pw-canary-5d2e9b47"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseJson": {
+              "id": "alice"
+            }
+          }
+        ]
+      },
+      "expectedRejectedBy": "step_up_bypass_current_credential_presented"
+    }
+  ]
+}

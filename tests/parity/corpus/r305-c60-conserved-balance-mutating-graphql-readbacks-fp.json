@@ -1,0 +1,186 @@
+{
+  "id": "r305-c60-conserved-balance-mutating-graphql-readbacks-fp",
+  "side": "fp",
+  "archetype": "race-conserved-balance",
+  "description": "Independent R3-05 review rejecting bypass (QA-55351BC6B-N14 / proof-receipt-5.ts verifyConservedBalanceReceipt): a clean, correctly serialized wallet (no lost update) where the cited baseline_read and post_burst_read are byte-identical GraphQL POST mutations that deposit 100 and echo the resulting balance. Starting at 100, the baseline deposit echoes 200, the two burst redemptions of 100 both succeed correctly (200 -> 0), and the post deposit echoes 100. The readback pair binds by the BH63 exact read key (same method, resource, body, actor) and both readbacks sit on the uncited-writer window allow-list, so before the fix the kernel credited the post readback's own +100 write as a missing debit and confirmed under_debit (200 -> 100 across 200 of acknowledged debits) with serial_rejection. Requiring every cited readback to be a host-classified read (stepReadsState) bound to the burst origin rejects it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-5.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Mutating GraphQL exchanges cited as conserved_balance readbacks credit their own writes as a race delta",
+    "impact": "A readback that writes the balance explains the measured delta itself; no concurrent lost update is proven.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent race condition double-spend violating conserved wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-mutating-readback-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"deposit\":{\"balance\":200}}}",
+      "requestJson": {
+        "query": "mutation { deposit(wallet: \"A\", amount: 100) { balance } }"
+      }
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-c60-mutating-readback-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-1\",\"debited\":100,\"remaining\":100}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-c60-mutating-readback-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 265,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-2\",\"debited\":100,\"remaining\":0}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "startedAtOffsetMs": 320,
+      "endedAtOffsetMs": 335,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"deposit\":{\"balance\":100}}}",
+      "requestJson": {
+        "query": "mutation { deposit(wallet: \"A\", amount: 100) { balance } }"
+      }
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-serial-1\",\"debited\":100,\"remaining\":0}"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_2",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 470,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"insufficient_funds\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/wallet/redeem",
+    "claimedDelta": "Two overlapping concurrent redemptions debited 200 while the post-burst readback dropped only 100 (lost update), with serial control enforcing 409.",
+    "conservedBalance": {
+      "balanceField": "balance",
+      "unitDebit": 100
+    }
+  }
+}

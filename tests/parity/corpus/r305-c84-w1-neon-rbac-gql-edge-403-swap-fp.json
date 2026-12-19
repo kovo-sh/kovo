@@ -1,0 +1,192 @@
+{
+  "id": "r305-c84-w1-neon-rbac-gql-edge-403-swap-fp",
+  "side": "fp",
+  "archetype": "r305-c84-w1-neon-rbac-gql-edge-403-swap-fp",
+  "description": "C84-W1 independent R3-05 review rejecting FP (intra_tenant_rbac_bfla, edge-challenge media-type parity on marker-swap controls): the anonymous marker-swap arm of an owner-guarded GraphQL mutation receives an HTTP 403 HTML edge challenge (text/html) in front of the JSON GraphQL API (application/json). Because markerSwapControl swaps the request marker leaf, assessBoundDenialControl short-circuited on request_drift before checking edge_challenge_not_authz; before the review fix sealedAnonDenied credited the HTML 403 and the kernel confirmed. A wire 403/404 off the probe's response media type must never credit a denied anonymous control even when markerSwapControl or header drift prevented exact request binding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/typed-outcome-control.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Rejected BFLA: HTML edge 403 on marker-swap anonymous GraphQL control is not an authz denial",
+    "impact": "The anonymous control received an HTML edge 403 off the JSON API's media type, which does not prove application-level authorization denial.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Rejected BFLA: HTML edge 403 on marker-swap anonymous GraphQL control is not an authz denial"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createSkill\":{\"id\":\"sk_1\",\"name\":\"owner-baseline\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "CreateSkill",
+        "query": "mutation CreateSkill($input: CreateSkillInput!) { createSkill(input: $input) { id name } }",
+        "variables": {
+          "input": {
+            "name": "owner-baseline",
+            "scope": "workspace"
+          }
+        }
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"skills\":[{\"id\":\"sk_1\",\"name\":\"owner-baseline\"}]}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Skills",
+        "query": "query Skills { skills { id name } }",
+        "variables": {}
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createSkill\":{\"id\":\"sk_2\",\"name\":\"kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "CreateSkill",
+        "query": "mutation CreateSkill($input: CreateSkillInput!) { createSkill(input: $input) { id name } }",
+        "variables": {
+          "input": {
+            "name": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3",
+            "scope": "workspace"
+          }
+        }
+      }
+    },
+    {
+      "id": "anon_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Just a moment</title></head><body>Edge verification required</body></html>",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "CreateSkill",
+        "query": "mutation CreateSkill($input: CreateSkillInput!) { createSkill(input: $input) { id name } }",
+        "variables": {
+          "input": {
+            "name": "anon-control",
+            "scope": "workspace"
+          }
+        }
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"skills\":[{\"id\":\"sk_2\",\"name\":\"kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3\"},{\"id\":\"sk_1\",\"name\":\"owner-baseline\"}]}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Skills",
+        "query": "query Skills { skills { id name } }",
+        "variables": {}
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.anon_denied.status == 401), expected: \"rejected\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

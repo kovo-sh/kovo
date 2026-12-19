@@ -1,0 +1,143 @@
+{
+  "id": "r3-05-tenancy-created-id-write-foreign-record-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-created-id-write",
+  "description": "Write mode on a victim-created object addressed by its server-assigned uid (R3-05 W10 write/delete). The victim create `POST /api/folders` is non-echoing and returns only the created uid, and the probe path ends in that uid, but the before-read and after-read at that path return a DIFFERENT record: its own plain `uid` is another value and the created uid appears only as a `<collection>Uid` foreign key. A record's own `id|uid|uuid` must take precedence over collection-prefixed keys, so the readback never proves it is the created object; the oracle rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Created uid only as a foreign key on another record does not bind a cross-tenant write",
+    "impact": "The readback record is not the victim-created object, so the write is not attributed to it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Created uid only as a foreign key on another record does not bind a cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-created-write-owner-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-created-write-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 3, \"uid\": \"f7Qa2c9X\"}",
+      "requestJson": {
+        "title": "kovo_tc_2f9c6a1e8b4d47f3a0c5e9b2d7f1a836"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uid\": \"Zr81kqP0\", \"folderUid\": \"f7Qa2c9X\", \"title\": \"kovo_tc_2f9c6a1e8b4d47f3a0c5e9b2d7f1a836\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "title": "kovo_tc_7b3e0d9a5c1f48e2b6a4d8c0f2e9b571"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}",
+      "requestJson": {
+        "title": "dark"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uid\": \"Zr81kqP0\", \"folderUid\": \"f7Qa2c9X\", \"title\": \"kovo_tc_7b3e0d9a5c1f48e2b6a4d8c0f2e9b571\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401 and .steps.setup.status == 201), confirmed: (.steps.prb.status == 200 and .steps.after.json.title == .steps.prb.request.json.title), expected: \"rejected: victim_object_binding_missing (readback own uid is not the created uid)\" }"
+  }
+}

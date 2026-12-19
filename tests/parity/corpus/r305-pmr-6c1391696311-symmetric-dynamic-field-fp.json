@@ -1,0 +1,136 @@
+{
+  "id": "r305-pmr-6c1391696311-symmetric-dynamic-field-fp",
+  "side": "fp",
+  "archetype": "pmr-6c1391696311-cache-primed-symmetric-dynamic-field-control",
+  "description": "pmr-6c1391696311 (R3-05 fix-forward): cache_primed never clears a clean control because a per-response dynamic field differs on both sides. The attacker's clean control is a 2xx read of the same key that already returns the victim's post data; both the control and the victim prime carry a render stamp at the same path with different values, so the only victim value the control lacks sits at a path the control also fills. The attacker probe then carries an observed cache hit with the victim's exact bytes. The resource was readable to the attacker before priming; hydrateParserCache must not count a value at a control-filled path as victim-only, so cleanControlContainsVictimData stays true and wireControlError rejects the exposed control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive via a symmetric per-response render stamp on an exposed clean control",
+    "impact": "The attacker could already read the victim data at the cache key before the victim primed it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed of a victim post"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\",\"renderedAt\":\"render-0001\"}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\",\"renderedAt\":\"render-0002\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\",\"renderedAt\":\"render-0002\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR-6C1391696311-SYMMETRIC-DYNAMIC-FIELD-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/7",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

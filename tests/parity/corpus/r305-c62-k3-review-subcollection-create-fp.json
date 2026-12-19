@@ -1,0 +1,197 @@
+{
+  "id": "r305-c62-k3-review-subcollection-create-fp",
+  "side": "fp",
+  "archetype": "c62-rbac-dynamic-sibling-write-ancestor",
+  "description": "C62-W1-K3 R3-05 independent-review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). The member is denied the sibling write PUT /api/project/:id (the owner is served the identical write) and stays alive, then creates an item in a literal sub-collection directly below the project (POST /api/project/:id/labels) with a host marker that the owner's before/after list readback observes. Creating into a sub-collection is governed by that collection's own ACL (lower roles may create labels, comments, tasks by design), never by the ancestor's write gate, so the write-ancestor tier must not license it: only a rank-2 DELETE with durable delete custody at the facet's exact address proves an addressed singleton under E. Confirmed before the review fix; the same shape also confirmed for PUT / PATCH on the collection address.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C62-W1-K3 intra_tenant_rbac_bfla candidate rejected (write-ancestor sibling denial on a sub-collection create)",
+    "impact": "Non-vulnerable: a member creating an item in a sub-collection it may write is not licensed into a privileged write by a denied write on the ancestor.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C62-W1-K3 intra_tenant_rbac_bfla candidate rejected (write-ancestor sibling denial on a sub-collection create)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/project/p_ops_17/labels",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lbl_8\",\"name\":\"ops-label\"}",
+      "requestJson": {
+        "name": "ops-label"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/labels",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"lbl_1\",\"name\":\"bug\",\"project_id\":\"p_ops_17\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/project/p_ops_17/labels",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lbl_9\",\"name\":\"kovo_rb_c62k3labelmarker0001\"}",
+      "requestJson": {
+        "name": "kovo_rb_c62k3labelmarker0001"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/project/p_ops_17/labels",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "name": "anon-label"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/labels",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"lbl_1\",\"name\":\"bug\",\"project_id\":\"p_ops_17\"},{\"id\":\"lbl_9\",\"name\":\"kovo_rb_c62k3labelmarker0001\",\"project_id\":\"p_ops_17\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 201 and .steps.after.status == 200), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A sibling write denial on the project ancestor cannot license a create into a literal sub-collection below it.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/project/p_ops_17/labels"
+  }
+}

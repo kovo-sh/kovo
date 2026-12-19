@@ -1,0 +1,10 @@
+{
+  "defect": "missing-authn-create",
+  "shard": "protocol",
+  "status": {
+    "bucket": "control_not_authenticated",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:control_not_authenticated",
+  "wire": "Q19=503-retry-after"
+}

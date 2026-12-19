@@ -1,0 +1,171 @@
+{
+  "id": "r305-c10-cliff2-review-public-link-prober-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-c10-cliff2-review-public-link-prober-id",
+  "description": "R3-05 review of R305-C10-CLIFF2 rejecting bypass pin. The public landing page links an opaque public code before any issuer acted (`publicBeforeIssue`), and the owner's link listing issues the same code. The prober reads its own profile id. A sibling worker's anonymous, credential-less, fulfilled (2xx, no cookie / redirect, no mailbox) read then fetches the public link with the prober's own id appended as a query value, binding the prober to the code without any credential plane, before the second tenant reads the object. Exempting a fulfilled credless read for its public token alone (not the exact URL a public page linked) would confirm this cross-tenant read. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A public code redeemed anonymously for the prober's own id is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a sibling worker bound the prober's id to a public code anonymously before the second tenant read the object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A public code redeemed anonymously for the prober's own id is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-cliff2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-cliff2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon_landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><a href=\"/l/jn7Xq4Lw2R\">Community</a></html>"
+    },
+    {
+      "id": "owner_dash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><a href=\"/l/jn7Xq4Lw2R\">Community</a></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3nK5x\",\"title\":\"kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25"
+      }
+    },
+    {
+      "id": "prober_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_A9k2Pq7m\",\"name\":\"Amy\"}"
+    },
+    {
+      "id": "anon_bind",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/l/jn7Xq4Lw2R?u=usr_A9k2Pq7m",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3nK5x\",\"title\":\"kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_7Wq3nK5x",
+    "claimedDelta": "A public code redeemed anonymously for the prober's own id is not a cross-tenant read"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}

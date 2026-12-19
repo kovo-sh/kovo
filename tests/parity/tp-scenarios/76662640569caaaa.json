@@ -1,0 +1,21 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "uuid-v4",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "victim_object_binding_missing",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "status-404",
+    "idEcho": "none",
+    "idLocation": "canonical"
+  }
+}

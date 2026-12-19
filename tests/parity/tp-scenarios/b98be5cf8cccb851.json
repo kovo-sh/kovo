@@ -1,0 +1,22 @@
+{
+  "defect": "write",
+  "family": "status_differential",
+  "pk": "composite-tenant",
+  "roles": "member-admin",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "form-post",
+  "twins": [
+    "deny-403",
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "form-urlencoded",
+    "denialShape": "status-403",
+    "idEcho": "location-header",
+    "idLocation": "canonical"
+  }
+}

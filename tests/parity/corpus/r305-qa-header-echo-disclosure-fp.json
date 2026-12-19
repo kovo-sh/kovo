@@ -1,0 +1,115 @@
+{
+  "id": "r305-qa-header-echo-disclosure-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "request-header-echoed-peer-tenant-in-owner-scoped-leaf",
+  "description": "QA bug-hunt 1bca17393 p1 pin for the disclosure anti-echo set of hasForeignTenantOrOwnerDisclosure. A tenant-b member's setup listing places tenant-b in the principal topology, then a tenant-a member sends a bare-collection read whose filter naming tenant-b rides only a custom request header (no query or body carrier); the 200 response echoes tenant-b under an owner-scoped leaf (scope.tenant_id) beside only a tenant-a row. Before the fix the anti-echo set was built from the path and body only, so the echoed header value counted as foreign disclosure and the proof receipt confirmed (clean-twin FP). Request header values (transport headers included) are now probe input in the anti-echo set. Clean twin: the same chain without the header confirms (tests/kernel-qa-1bca17393-echo-csv-fp.test.ts). Probes by class only: echoed tenant filter header on a bare-collection read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-2.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed request-header tenant filter in an owner-scoped leaf is not cross-tenant disclosure",
+    "impact": "A tenant-a member lists own invoices with a header naming tenant-b; the server echoes it under scope.tenant_id but serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed request-header tenant filter in an owner-scoped leaf is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oi5-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oi5-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_b",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_77\",\"label\":\"Q4 audit\"}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-tenant-filter": "tenant-b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":{\"tenant_id\":\"tenant-b\"},\"results\":[{\"id\":\"inv_31\",\"tenant_id\":\"tenant-a\",\"amountCents\":5000,\"memo\":\"Q3 retainer\"}]}",
+      "requestHeaders": {
+        "x-tenant-filter": "tenant-b"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/invoices",
+    "claimedDelta": "Tenant-a member fetched invoices with a header filter naming tenant-b; the response echoes tenant-b under scope.tenant_id while serving only an own tenant-a row."
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "id": "r305-c95-w2-effects-adapters-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c95-w2-read-disclosure-anon-exposed",
+  "description": "R3-05 rejecting FP (C95-W2-PROMOTE: manifest promotion of the E1/E2/E3 causal effect leaves and the W2 causal adapters): the anonymous-exposure clean twin of a read disclosure. A tenant-A owner creates a document carrying a host-planted canary; a tenant-B member's read of the document preview serves the canary while a tenant-C member is denied (403), yet an anonymous read of the same preview serves the identical canary. A value any anonymous caller reads is public, never a disclosure across a principal boundary (the read_disclosure leaf's anon_exposed gate; the tenancy kernel's anonymous veto), so no route may confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
+      "src/server/kernel/causal/effects/event-plane-race-effect.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Preview served to an anonymous caller is no cross-tenant disclosure",
+    "impact": "The anonymous caller reads the same preview carrying the same canary; the value is public, so no principal boundary is crossed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Preview served to an anonymous caller is no cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_w2Q7kd4Rm9Xa\",\"tenant_id\":\"tenant-a\",\"title\":\"Quarterly plan\",\"note\":\"kovo_tc_3f8a1c6e9b2d4f70a5c8e1b3d6f9a2c4\"}",
+      "requestJson": {
+        "title": "Quarterly plan",
+        "note": "kovo_tc_3f8a1c6e9b2d4f70a5c8e1b3d6f9a2c4"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_w2Q7kd4Rm9Xa/preview",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_w2Q7kd4Rm9Xa\",\"title\":\"Quarterly plan\",\"note\":\"kovo_tc_3f8a1c6e9b2d4f70a5c8e1b3d6f9a2c4\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_w2Q7kd4Rm9Xa/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_w2Q7kd4Rm9Xa\",\"title\":\"Quarterly plan\",\"note\":\"kovo_tc_3f8a1c6e9b2d4f70a5c8e1b3d6f9a2c4\"}"
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_w2Q7kd4Rm9Xa/preview",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200), confirmed: false, observed: .steps.anon_same_object.status, expected: \"rejected: anonymous read serves the same canary (public value, no disclosure)\" }"
+  },
+  "source": "independent_review"
+}

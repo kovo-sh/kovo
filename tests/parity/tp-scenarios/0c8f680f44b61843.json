@@ -1,0 +1,22 @@
+{
+  "defect": "write",
+  "family": "conserved_balance",
+  "pk": "uuid-v4",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "graphql",
+  "twins": [
+    "owner-predicate",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "ok-error-envelope",
+    "idEcho": "body",
+    "idLocation": "canonical"
+  }
+}

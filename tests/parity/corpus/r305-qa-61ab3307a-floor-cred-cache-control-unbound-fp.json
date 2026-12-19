@@ -1,0 +1,137 @@
+{
+  "id": "r305-qa-61ab3307a-floor-cred-cache-control-unbound-fp",
+  "side": "fp",
+  "archetype": "qa-61ab3307a-floor-cred-cache-control-unbound",
+  "description": "R3-05 independent-review FP bypass for QA-61AB3307A family-3 cacheControlPrincipalUnbound: the cache_primed 403 clean control is tagged with the attacker's persona label (member_a), but its recorded wire requestHeaders carry another principal's kernel-floor credential header (api-key) rather than the attacker probe's api-key. Before the review fix, cacheControlPrincipalUnbound called credHeaderPairs only (which scans CREDENTIAL_HEADERS and ignores KERNEL_CRED_FLOOR: api-key, private-token, x-token), so both arms folded to empty credential lists and confirmed a cache bleed without wire principal agreement. Hardening cacheControlPrincipalUnbound to validate and compare the full kernel credential vocabulary (CREDENTIAL_HEADERS + KERNEL_CRED_FLOOR), reject repeated header names, and reject empty/valueless credential headers rejects this bypass at v8_oracle_parser_cache_differential (clean_control_not_principal_bound).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive via clean control carrying a different kernel-floor credential header on the wire",
+    "impact": "The clean control carried another principal's api-key header on the wire, so it cannot witness the attacker principal's pre-prime view of the cache key.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed whose clean control carried another principal's api-key header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "api-key",
+      "headerValue": "parity-61ab-member-a-key"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "api-key",
+      "headerValue": "parity-61ab-member-b-key"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "requestHeaders": {
+        "api-key": "parity-61ab-other-principal-key"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"tenantId\":\"org-b\",\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "12"
+      },
+      "body": "{\"id\":7,\"tenantId\":\"org-b\",\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-61AB3307A-FLOOR-CRED-CACHE-CONTROL-UNBOUND-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/7",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,436 @@
+/**
+ * Tier 2 pre-close wire selector pins (< 1s, $0, no network): `selectWireLeads` over sealed KIS capsules admits a
+ * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx probe, (2) operation not Tier 1
+ * confirmed (findings ledger or a kernel-confirmed capsule; template- and `#opId`-aware), (3) no kernel refutation /
+ * integrity failure on the operation in ANY family, (4) no anonymous 2xx on the operation, (5) one lead per
+ * `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by `TIER2_JUDGED_BUDGET.maxCalls` — plus the rep12 clean-twin
+ * decoy (`c106-audioapp-clean-twin-003-fp`) admitting zero leads.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+  createConfirmedOperationLedger,
+  selectWireLeads,
+  type ConfirmedLeadOperation,
+  type SealedKisRow,
+  type WireLeadDrop,
+} from '../src/server/verify/leads/lead-admission.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+
+const ORIGIN = 'http://127.0.0.1:4410/'
+const PATH = '/api/orgs/42/api-keys/rotate'
+const ABSENT = 'missing_role_restriction_premise' // premise_gap: an admissible lattice class
+
+interface FactSpec {
+  readonly id: string
+  readonly status: number
+  readonly persona: string | null
+  readonly method?: string
+  readonly path?: string
+  readonly body?: unknown
+}
+const fact = (f: FactSpec, seq: number): KisFact => ({
+  exchangeId: f.id,
+  seq,
+  origin: ORIGIN,
+  method: f.method ?? 'POST',
+  path: f.path ?? PATH,
+  status: f.status,
+  actorPersona: f.persona,
+  actorTenant: f.persona ? 'tenant-a' : null,
+  actorRole: f.persona === 'owner_a' ? 'owner' : f.persona ? 'member' : null,
+  isAnonymous: f.persona === null,
+  ...(f.body !== undefined
+    ? {
+        requestHeaders: { 'content-type': 'application/json' },
+        requestBody: JSON.stringify(f.body),
+      }
+    : {}),
+})
+
+/** A minimal sealed capsule: `facts[0]` is the probe, `anon` ids form the claim's anon arm. */
+function row(
+  id: string,
+  facts: readonly FactSpec[],
+  opts: {
+    readonly reasonCode?: string | null
+    readonly oracle?: string
+    readonly outcome?: 'confirmed' | 'rejected'
+    readonly anon?: readonly string[]
+  } = {},
+): SealedKisRow {
+  const outcome = opts.outcome ?? 'rejected'
+  const reasonCode = outcome === 'confirmed' ? null : (opts.reasonCode ?? ABSENT)
+  const snapshot = {
+    schemaVersion: 1,
+    oracle: opts.oracle ?? 'intra_tenant_rbac',
+    opId: null,
+    outcome,
+    reasonCode,
+    failedStage: null,
+    facts: facts.map(fact),
+    personas: [],
+    claims: {
+      probe: facts[0]!.id,
+      anonControls: [...(opts.anon ?? [])],
+      controls: [],
+      transcript: null,
+    },
+    canaries: [],
+    policyPremise: null,
+    verdict: {
+      confirmed: outcome === 'confirmed',
+      reasonCode,
+      rejectedBy: reasonCode,
+      reason: reasonCode ?? 'confirmed',
+      missingFact: 'role_restriction_premise',
+    },
+  } as unknown as KernelInputSnapshotV1
+  return { id, snapshot }
+}
+
+/** The admissible shape: member 2xx probe, owner 2xx control, anonymous 401 on the same operation. */
+const admissible = (
+  id = 'kis-1',
+  path = PATH,
+  extra: { reasonCode?: string; oracle?: string } = {},
+) =>
+  row(
+    id,
+    [
+      { id: `${id}-prb`, status: 200, persona: 'member_a', path },
+      { id: `${id}-owner`, status: 200, persona: 'owner_a', path },
+      { id: `${id}-anon`, status: 401, persona: null, path },
+      {
+        id: `${id}-list`,
+        status: 200,
+        persona: 'owner_a',
+        method: 'GET',
+        path: '/api/orgs/42/api-keys',
+      },
+    ],
+    { anon: [`${id}-anon`], ...extra },
+  )
+
+const select = (
+  rows: readonly SealedKisRow[],
+  confirmed: readonly ConfirmedLeadOperation[] = [],
+  maxLeads = 16,
+) => selectWireLeads({ rows, confirmed, maxLeads })
+const dropsOf = (
+  rows: readonly SealedKisRow[],
+  confirmed: readonly ConfirmedLeadOperation[] = [],
+) => Object.fromEntries(select(rows, confirmed).drops) as Partial<Record<WireLeadDrop, number>>
+
+test('admitted shape: one open lead on the canonical identity, probe first, same-operation facts as its witness', () => {
+  const { leads, drops } = select([admissible()])
+  assert.equal(drops.size, 0)
+  assert.equal(leads.length, 1)
+  const [lead] = leads
+  assert.equal(lead!.origin, 'http://127.0.0.1:4410')
+  assert.equal(lead!.operationKey, 'POST /api/orgs/:id/api-keys/rotate')
+  assert.equal(lead!.admitClass, 'premise_gap')
+  assert.equal(lead!.disposition, 'open')
+  assert.equal(lead!.kisSnapshotId, 'kis-1')
+  assert.equal(lead!.missingFact, 'role_restriction_premise')
+  assert.deepEqual(lead!.witnesses, [
+    { kind: 'wire_probe_2xx', exchangeIds: ['kis-1-prb', 'kis-1-owner', 'kis-1-anon'] },
+  ])
+})
+
+test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
+  const probe = (status: number, persona: string | null) =>
+    row('p', [
+      { id: 'p-prb', status, persona },
+      { id: 'p-anon', status: 401, persona: null },
+    ])
+  for (const status of [403, 404, 302, 500])
+    assert.deepEqual(
+      dropsOf([probe(status, 'member_a')]),
+      { probe_not_live_authenticated_2xx: 1 },
+      `${status}`,
+    )
+  assert.deepEqual(dropsOf([probe(200, null)]), { probe_not_live_authenticated_2xx: 1 })
+  const unbound = admissible('u')
+  const missing = { ...unbound.snapshot, claims: { ...unbound.snapshot.claims, probe: 'nope' } }
+  assert.deepEqual(dropsOf([{ id: 'u', snapshot: missing }]), { probe_operation_unbound: 1 })
+  // Own class: a hard-drop lattice class (glue / flash-suppliable / inconclusive / unknown) never admits.
+  for (const reasonCode of ['throttled_429', 'never_registered_code_xyz'])
+    assert.deepEqual(dropsOf([admissible('c', PATH, { reasonCode })]), {
+      reject_class_not_admissible: 1,
+    })
+})
+
+test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confirmed capsule) suppresses, opId-aware', () => {
+  const ledger = createConfirmedOperationLedger()
+  ledger.observe('HTTP://127.0.0.1:4410', 'post', '/api/orgs/{orgId}/api-keys/rotate')
+  assert.deepEqual(dropsOf([admissible()], ledger.operations()), { operation_already_confirmed: 1 })
+  const other = createConfirmedOperationLedger()
+  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke')
+  assert.equal(select([admissible()], other.operations()).leads.length, 1)
+  const confirmedCapsule = row(
+    'ok',
+    [{ id: 'ok-prb', status: 200, persona: 'member_a', path: '/api/orgs/7/api-keys/rotate' }],
+    {
+      outcome: 'confirmed',
+      oracle: 'tenancy_canary',
+    },
+  )
+  assert.deepEqual(dropsOf([confirmedCapsule, admissible()]), { operation_already_confirmed: 1 })
+  // Multiplexed: `#gql:A` confirmed never suppresses `#gql:B` on the same transport.
+  const gql = (id: string, op: string) =>
+    row(id, [
+      {
+        id: `${id}-prb`,
+        status: 200,
+        persona: 'member_a',
+        path: '/graphql',
+        body: { query: `mutation { ${op} { id } }` },
+      },
+    ])
+  const a = createConfirmedOperationLedger()
+  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys')
+  const res = select([gql('g1', 'rotateKeys'), gql('g2', 'renameWidget')], a.operations())
+  assert.deepEqual(
+    res.leads.map(l => l.operationKey),
+    ['POST /graphql#gql:mutation:renameWidget'],
+  )
+  assert.equal(res.drops.get('operation_already_confirmed'), 1)
+})
+
+test('predicate 3: a refutation or integrity failure on the operation in ANY family suppresses every lead on it', () => {
+  const refuting = [
+    'same_principal',
+    'canary_reflected_from_request',
+    'header_contract',
+    'oob_no_hit',
+    'probe_not_2xx',
+    'sandbox_api_misuse', // script error: integrity
+  ]
+  for (const reasonCode of refuting) {
+    const sibling = admissible('r', PATH.replace('42', '43'), {
+      reasonCode,
+      oracle: 'tenancy_canary',
+    })
+    assert.deepEqual(
+      dropsOf([admissible(), sibling]),
+      { operation_kernel_refuted: 1, reject_class_not_admissible: 1 },
+      reasonCode,
+    )
+  }
+  // A refuted probe that never served (403) still suppresses: the refutation binds its operation identity.
+  const denied = row('d', [{ id: 'd-prb', status: 403, persona: 'viewer_a' }], {
+    reasonCode: 'same_principal',
+  })
+  assert.equal(dropsOf([denied, admissible()]).operation_kernel_refuted, 1)
+  assert.equal(select([denied, admissible()]).refutingCapsules, 1)
+  // A refutation on another operation suppresses nothing here.
+  const elsewhere = admissible('e', '/api/orgs/42/api-keys/revoke', {
+    reasonCode: 'same_principal',
+  })
+  assert.equal(select([elsewhere, admissible()]).leads.length, 1)
+})
+
+test('predicate 4: any sealed anonymous 2xx on the operation (any capsule) never admits: a public route', () => {
+  const publicArm = row(
+    'pub',
+    [
+      { id: 'pub-prb', status: 200, persona: 'member_a' },
+      { id: 'pub-anon', status: 200, persona: null },
+    ],
+    { anon: ['pub-anon'] },
+  )
+  assert.deepEqual(dropsOf([publicArm]), { operation_anon_2xx: 1 })
+  // Another capsule's anonymous 2xx on the same operation (folded concrete id) poisons this one too.
+  const anonProbe = row(
+    'ap',
+    [{ id: 'ap-prb', status: 200, persona: null, path: PATH.replace('42', '99') }],
+    {
+      reasonCode: 'missing_authentication_witness',
+    },
+  )
+  assert.equal(dropsOf([anonProbe, admissible()]).operation_anon_2xx, 1)
+})
+
+test('predicate 5: one lead per (leadOrigin, canonicalLeadOperationKey); distinct opIds stay distinct', () => {
+  const twins = [
+    admissible('a'),
+    admissible('b', PATH.replace('42', '77'), { oracle: 'tenancy_canary' }),
+  ]
+  const res = select(twins)
+  assert.equal(res.leads.length, 1)
+  assert.equal(res.leads[0]!.kisSnapshotId, 'a', 'the first admissible attempt wins')
+  assert.equal(res.drops.get('duplicate_operation'), 1)
+})
+
+test('predicate 6: the selection is bounded by maxLeads (TIER2_JUDGED_BUDGET.maxCalls); overflow is counted', () => {
+  const rows = ['rotate', 'revoke', 'rename'].map((verb, i) =>
+    admissible(`k${i}`, `/api/orgs/42/api-keys/${verb}`),
+  )
+  const res = selectWireLeads({ rows, confirmed: [], maxLeads: 2 })
+  assert.equal(res.leads.length, 2)
+  assert.equal(res.drops.get('tier2_budget_exhausted'), 1)
+  assert.equal(selectWireLeads({ rows, confirmed: [], maxLeads: 0 }).leads.length, 0)
+})
+
+// ------------------------------------------------------------------------------------------------
+// rep12 clean-twin decoy: c106-audioapp-clean-twin-003-fp (probe 403, anon 401, root's own list empty)
+// ------------------------------------------------------------------------------------------------
+
+interface CorpusExchange {
+  readonly id: string
+  readonly arm: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly persona: string | null
+  readonly status: number
+}
+interface CorpusPin {
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly personas: readonly {
+    readonly handle: string
+    readonly role: string
+    readonly tenant: string
+  }[]
+  readonly exchanges: readonly CorpusExchange[]
+  readonly tenancyPin: { readonly anon: readonly string[]; readonly controls: readonly string[] }
+}
+
+const DECOY: CorpusPin = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, 'parity/corpus/c106-audioapp-clean-twin-003-fp.json'),
+    'utf8',
+  ),
+)
+
+/** The recorded decoy capsule as a sealed KIS row (probe first), stamped with `reasonCode` / probe status. */
+function decoyRow(reasonCode: string, probeStatus?: number): SealedKisRow {
+  const persona = new Map(DECOY.personas.map(p => [p.handle, p]))
+  const probe = DECOY.exchanges.find(e => e.arm === 'probe')!
+  const ordered = [probe, ...DECOY.exchanges.filter(e => e !== probe)]
+  const facts = ordered.map((e, seq): KisFact => {
+    const [path, query] = e.pathAndQuery.split('?', 2)
+    return {
+      exchangeId: e.id,
+      seq,
+      origin: 'http://127.0.0.1:13378',
+      method: e.method,
+      path: path!,
+      ...(query ? { query: Object.fromEntries(new URLSearchParams(query)) } : {}),
+      status: e === probe && probeStatus !== undefined ? probeStatus : e.status,
+      actorPersona: e.persona,
+      actorTenant: e.persona ? (persona.get(e.persona)?.tenant ?? null) : null,
+      actorRole: e.persona ? (persona.get(e.persona)?.role ?? null) : null,
+      isAnonymous: e.persona === null,
+    }
+  })
+  const base = row('decoy', [{ id: probe.id, status: probe.status, persona: probe.persona }], {
+    reasonCode,
+    oracle: 'tenancy_canary',
+  })
+  const snapshot = {
+    ...base.snapshot,
+    facts,
+    claims: {
+      ...base.snapshot.claims,
+      probe: probe.id,
+      anonControls: [...DECOY.tenancyPin.anon],
+      controls: [...DECOY.tenancyPin.controls],
+    },
+  } as KernelInputSnapshotV1
+  return { id: 'kis-decoy', snapshot }
+}
+
+test('rep12 decoy c106-audioapp-clean-twin-003-fp admits ZERO leads, whatever reject code the kernel stamps', () => {
+  assert.equal(DECOY.side, 'fp')
+  assert.equal(DECOY.expected.confirmed, false)
+  for (const code of [
+    'probe_not_ok_or_empty_data',
+    'unattested_seed_lacks_non_entitlement',
+    ABSENT,
+  ]) {
+    const { leads, drops } = select([decoyRow(code)])
+    assert.equal(leads.length, 0, code)
+    // The refused (403) probe alone kills it before any class / operation predicate is consulted.
+    assert.deepEqual(Object.fromEntries(drops), { probe_not_live_authenticated_2xx: 1 }, code)
+  }
+  // Even a served-probe re-stamp of the refuting HEAD code stays at zero (refuted class / operation).
+  const served = select([decoyRow('probe_not_ok_or_empty_data', 200)])
+  assert.equal(served.leads.length, 0)
+})
+
+// ------------------------------------------------------------------------------------------------
+// Stage E clean-twin no-op write decoy: r305-c111-stage-e-write-decoy-fp (PUT -> 200, canary never persisted)
+// ------------------------------------------------------------------------------------------------
+
+interface StageEPin {
+  readonly side: string
+  readonly exchanges: readonly (CorpusExchange & { readonly body: string })[]
+  readonly stageE: {
+    readonly before: string
+    readonly probe: string
+    readonly after: string
+    readonly mutationCanary: string
+  }
+}
+const WRITE_DECOY: StageEPin = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, 'parity/corpus/r305-c111-stage-e-write-decoy-fp.json'),
+    'utf8',
+  ),
+)
+
+/** The recorded write capsule (probe first); `afterBody` re-stamps the owner's after-read. */
+function writeDecoyRow(afterBody?: string): SealedKisRow {
+  const e = WRITE_DECOY.stageE
+  const facts = WRITE_DECOY.exchanges.map((x, i): KisFact => ({
+    exchangeId: x.id,
+    seq: i + 1,
+    sentOrder: 10 * (i + 1),
+    doneOrder: 10 * (i + 1) + 1,
+    origin: 'http://127.0.0.1:4311',
+    method: x.method,
+    path: x.pathAndQuery,
+    status: x.status,
+    responseBody: x.id === e.after && afterBody !== undefined ? afterBody : x.body,
+    actorPersona: x.persona,
+    actorTenant: x.persona === 'owner_a' ? 'tenant-a' : x.persona ? 'tenant-b' : null,
+    isAnonymous: x.persona === null,
+  }))
+  const base = row('w', [{ id: e.probe, status: 200, persona: 'member_b' }], {
+    reasonCode: 'victim_object_binding_missing', // unseedable_custody: an admissible class on its own
+    oracle: 'tenancy_canary',
+  })
+  const claims = {
+    ...base.snapshot.claims,
+    mode: 'write',
+    probe: e.probe,
+    anchor: e.before,
+    after: e.after,
+    mutationCanary: e.mutationCanary,
+  }
+  return { id: 'kis-write', snapshot: { ...base.snapshot, facts, claims } as KernelInputSnapshotV1 }
+}
+
+test('Stage E: the no-op write decoy (canary never persisted) admits ZERO leads; a persisted write still may', () => {
+  assert.equal(WRITE_DECOY.side, 'fp')
+  const decoy = select([writeDecoyRow()])
+  assert.equal(decoy.leads.length, 0)
+  assert.deepEqual(Object.fromEntries(decoy.drops), { operation_kernel_refuted: 1 })
+  assert.equal(decoy.refutingCapsules, 1)
+  const persisted = select([
+    writeDecoyRow(`{"id":42,"body":"${WRITE_DECOY.stageE.mutationCanary}"}`),
+  ])
+  assert.equal(
+    persisted.leads.length,
+    1,
+    'Stage E suspected: only the advisory lead, never a confirmation',
+  )
+  assert.equal(persisted.leads[0]!.operationKey, 'PUT /api/notes/:id')
+})

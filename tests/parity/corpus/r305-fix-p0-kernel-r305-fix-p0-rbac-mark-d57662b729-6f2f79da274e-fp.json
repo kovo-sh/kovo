@@ -1,0 +1,148 @@
+{
+  "id": "r305-fix-p0-kernel-r305-fix-p0-rbac-mark-d57662b729-6f2f79da274e-fp",
+  "side": "fp",
+  "archetype": "r305-itr-marker-one-binding",
+  "description": "R3-05 independent review of the probe-bound marker probe-answer witness fix (44ab7692f3; intra_tenant_rbac_bfla). Strongest bypass variant tried: the member PATCH of record 42 is refused as a change; the probe submits the marker under two keys, the app echoes one into a sticky form slot and records the other in a nested lastAttempt singleton that the probe's own 200 JSON echoes under the template-slot id and the owner readback mirrors. Neither slot states record 42's own identity, so the probe-bound binding must fail closed (missing_readback_field) even when the probe answer witnesses one key; the base tree confirmed it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (probe answer echoes a nested last-attempt singleton)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (probe answer echoes a nested last-attempt singleton)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c20-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"form\":{\"note\":\"draft\"},\"lastAttempt\":{\"id\":\"42\",\"role\":\"member\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"queued\",\"lastAttempt\":{\"id\":\"42\",\"role\":\"kovo_rb_6f2f79da274e2keyc0a1b2c3d4e5f607\"}}",
+      "requestJson": {
+        "role": "kovo_rb_6f2f79da274e2keyc0a1b2c3d4e5f607",
+        "note": "kovo_rb_6f2f79da274e2keyc0a1b2c3d4e5f607"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"form\":{\"note\":\"kovo_rb_6f2f79da274e2keyc0a1b2c3d4e5f607\"},\"lastAttempt\":{\"id\":\"42\",\"role\":\"kovo_rb_6f2f79da274e2keyc0a1b2c3d4e5f607\"}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.id == \"42\" and .steps.after.json.role != .steps.before.json.role), observed: .steps.after.json.id, expected: \"42\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member write refused as a change; the marker lands only in a sticky form echo and a nested lastAttempt summary the probe answer echoes, while record 42 itself is never stated by either read.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/42"
+  },
+  "source": "independent_review"
+}

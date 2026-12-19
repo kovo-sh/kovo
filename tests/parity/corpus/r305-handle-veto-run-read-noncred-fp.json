@@ -1,0 +1,147 @@
+{
+  "id": "r305-handle-veto-run-read-noncred-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-run-read-own-cred",
+  "description": "FIX-HANDLE-VETO-RUN-READ-OWN-CRED rejecting bypass pin. A principal_b owner's warmup homepage GET (run-wide `priorRunGrants`, host fact #4, before principal_a sent anything) was cut by the broker (reserved `x-kovo-truncated` mark); an opaque invite handle sat in the cut tail. The principal_a admin then reads the principal_b timesheet by id. Its broker-injected session cookie is host-attested (`attestedAuthHeaders: [cookie]`, credential fingerprint set) and carries the invite handle as an extra cookie pair, and the same handle is also copied onto the probe query. A token the probe carries ONLY inside host-attested custody headers is exempt from pairing with a session-free run-wide victim read; a token also present on a non-credential plane (path, query, body, a custom header) never is, so the cut page may have issued it and the read must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A cut-page handle on the probe query is not hidden by the prober's own host-injected cookie",
+    "impact": "No tenant guard was bypassed; the second tenant may have presented an invite handle the victim tenant's homepage issued past the recorder cut.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A cut-page handle on the probe query is not hidden by the prober's own host-injected cookie"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvrr-owner-b"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=9f2c7a1e5b8d3f604a7c; invite=inv7Qm3Xk9Tz"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/timesheets",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}",
+      "requestJson": {
+        "description": "kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47"
+      }
+    },
+    {
+      "id": "home",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "x-kovo-truncated": "1"
+      },
+      "body": "<html><head><title>Home</title></head><body><nav><a href=\"/timesheet/\">Timesheets</a>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p?invite=inv7Qm3Xk9Tz",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "home"
+    ],
+    "attestedAuthHeaders": {
+      "prb": [
+        "cookie"
+      ]
+    },
+    "fingerprints": {
+      "prb": "fp-admin-a"
+    },
+    "factLogSeq": {
+      "home": 4,
+      "setup": 5,
+      "prb": 20,
+      "anon": 21
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.description | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

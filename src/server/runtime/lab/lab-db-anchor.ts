@@ -1,0 +1,402 @@
+/**
+ * Lab DB anchor (`layer: runtime`, `lab-db-plant-startup.ts` sibling): which containers hold the lab's databases and
+ * how the host logs in to each, from engine-attested container metadata only (no app, table or path wordlists):
+ *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts` and network endpoints (each endpoint's
+ *     engine-attested DNS names: `Aliases` / `DNSNames`);
+ *   - `dsnAliasAnchors`: a DB container outside the compose project (a separate stack, an external network) that a
+ *     project container's env names by one of its DNS aliases on a network both are attached to. An env value counts as
+ *     naming a container when one of its hostname-grammar tokens (RFC 1123 letters / digits / `-` / `.` / `_`) equals
+ *     an alias that container answers on the shared network, so `HOST=db`, `postgres://u:p@db:5432/x`,
+ *     `jdbc:postgresql://db/x` and `Server=db;Port=5432` all anchor `db`. An alias some project container also answers
+ *     anchors nothing new (the project already owns it); one answered by two or more outside containers is the typed
+ *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed);
+ *   - `serverConnection`: the official-image `<KEY>` / `<KEY>_FILE` login contract, where a `_FILE` secret is read
+ *     only from a normalized path whose deepest covering mount is a read-only `.Mounts` entry under `/run/`
+ *     (`admitSecretFile`); anything else is the typed `secret_file_refused` gap and nothing is read;
+ *   - `labDbSkipReason` / `redactSecrets`: the typed skip of a lab that planted no database, and its value-free detail.
+ *
+ * No secret value (an env value, a `_FILE` body, a DSN) is ever rendered into a gap: details name env KEYS, container
+ * short ids and network ids only, and every detail leaving the plant is scrubbed of the resolved passwords.
+ */
+import { posix } from 'node:path'
+import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
+import { type ContainerMount, parseMounts } from './lab-db-discovery.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+
+/**
+ * Why a lab DB candidate never reached planting: a `_FILE` secret the host refused to read, a DSN alias answered by
+ * several outside containers, a candidate DB whose catalog / files could not be reached, a reached catalog with no
+ * table, or a container that names no DB engine at all (env contract, SQLite file).
+ */
+export type LabDbGapReason =
+  | 'secret_file_refused'
+  | 'alias_ambiguous'
+  | 'db_unreachable'
+  | 'no_tables'
+  | 'no_engine_env'
+
+/** One typed gap; `detail` is value-free (env keys, short ids, network ids, in-container paths). */
+export interface LabDbGap {
+  readonly reason: LabDbGapReason
+  readonly detail: string
+}
+
+/** One network endpoint of a container: the network's id and the DNS names the engine answers for it there. */
+export interface NetworkEndpoint {
+  readonly network: string
+  readonly names: readonly string[]
+}
+
+export interface ContainerMeta {
+  readonly id: string
+  readonly name: string
+  readonly env: ReadonlyMap<string, string>
+  readonly workdir: string
+  readonly mounts: readonly ContainerMount[]
+  readonly endpoints: readonly NetworkEndpoint[]
+}
+
+const run = (exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promise<string> => {
+  assertSandboxRuleArgv(argv, 'lab')
+  return exec.run(argv, signal)
+}
+
+export const shortId = (id: string): string => id.slice(0, 12)
+
+const stringList = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string' && s.length > 0) : []
+
+/** `inspect {{json .NetworkSettings.Networks}}` (null / absent: no networks). Throws on any other shape. */
+function parseEndpoints(raw: unknown): NetworkEndpoint[] {
+  if (raw === null || raw === undefined) return []
+  if (typeof raw !== 'object' || Array.isArray(raw))
+    throw new Error('container engine: .NetworkSettings.Networks is not an object')
+  return Object.values(raw as Record<string, unknown>).map(ep => {
+    const endpoint = ep as { NetworkID?: unknown; Aliases?: unknown; DNSNames?: unknown } | null
+    if (typeof endpoint?.NetworkID !== 'string' || endpoint.NetworkID.length === 0)
+      throw new Error('container engine: a network endpoint has no NetworkID')
+    const names = [...new Set([...stringList(endpoint.Aliases), ...stringList(endpoint.DNSNames)])]
+    return { network: endpoint.NetworkID, names: names.sort() }
+  })
+}
+
+/** One container's metadata through ONE admitted `inspect --format` argv. */
+export async function inspectContainerMeta(
+  exec: DbPlantExecutor,
+  id: string,
+  signal: AbortSignal,
+): Promise<ContainerMeta | null> {
+  const format =
+    '[{{json .Name}},{{json .Config.Env}},{{json .Config.WorkingDir}},{{json .Mounts}},' +
+    '{{json .NetworkSettings.Networks}}]'
+  const raw = JSON.parse(
+    (await run(exec, ['inspect', '--format', format, id], signal)).trim(),
+  ) as unknown
+  if (!Array.isArray(raw)) return null
+  const [name, envList, workdir, mounts, networks] = raw as unknown[]
+  const env = new Map<string, string>()
+  for (const kv of Array.isArray(envList) ? envList : []) {
+    if (typeof kv !== 'string' || !kv.includes('=')) continue
+    env.set(kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1))
+  }
+  return {
+    id,
+    name: typeof name === 'string' ? name.slice(name.startsWith('/') ? 1 : 0) : id,
+    env,
+    workdir: typeof workdir === 'string' && workdir.startsWith('/') ? workdir : '/',
+    mounts: parseMounts(mounts),
+    endpoints: parseEndpoints(networks),
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ DSN aliases
+
+const isHostnameChar = (ch: string): boolean =>
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= '0' && ch <= '9') ||
+  ch === '-' ||
+  ch === '.' ||
+  ch === '_'
+
+/** The maximal hostname-grammar runs of an env value (wire syntax: every DSN form delimits its host by other bytes). */
+function hostnameTokens(value: string): Set<string> {
+  const tokens = new Set<string>()
+  let current = ''
+  for (const ch of value) {
+    if (isHostnameChar(ch)) current += ch
+    else if (current.length > 0) {
+      tokens.add(current)
+      current = ''
+    }
+  }
+  if (current.length > 0) tokens.add(current)
+  return tokens
+}
+
+/**
+ * The DB containers outside the compose project that a project container's env names by a DNS alias on a shared
+ * network (module doc), each inspected in full, plus the typed `alias_ambiguous` gaps. Lists each project network's
+ * containers by ONE `ps --filter network=<id>` and reads the outside ones' endpoints by ONE batched `inspect`; an
+ * unreadable listing refuses every outside anchor (fail closed).
+ */
+export async function dsnAliasAnchors(
+  exec: DbPlantExecutor,
+  project: readonly ContainerMeta[],
+  signal: AbortSignal,
+): Promise<{ readonly anchored: ContainerMeta[]; readonly gaps: LabDbGap[] }> {
+  const projectIds = new Set(project.map(m => m.id))
+  const networks = [...new Set(project.flatMap(m => m.endpoints.map(e => e.network)))].sort()
+  const outside = new Set<string>()
+  for (const network of networks) {
+    const argv = ['ps', '-q', '--no-trunc', '--filter', `network=${network}`]
+    for (const id of (await run(exec, argv, signal)).split('\n'))
+      if (id.trim().length > 0 && !projectIds.has(id.trim())) outside.add(id.trim())
+  }
+  if (outside.size === 0) return { anchored: [], gaps: [] }
+  const ids = [...outside].sort()
+  const format = '[{{json .Id}},{{json .NetworkSettings.Networks}}]'
+  let neighbours: { readonly id: string; readonly endpoints: readonly NetworkEndpoint[] }[]
+  try {
+    const out = await run(exec, ['inspect', '--format', format, ...ids], signal)
+    neighbours = out
+      .split('\n')
+      .filter(line => line.trim().length > 0)
+      .map(line => {
+        const [id, nets] = JSON.parse(line) as [unknown, unknown]
+        if (typeof id !== 'string' || !outside.has(id))
+          throw new Error('container engine: an inspected network neighbour has no listed Id')
+        return { id, endpoints: parseEndpoints(nets) }
+      })
+  } catch (err) {
+    signal.throwIfAborted()
+    const detail = `shared-network endpoints of ${ids.length} outside container(s) unreadable: ${errText(err)}`
+    return { anchored: [], gaps: [{ reason: 'alias_ambiguous', detail }] }
+  }
+  const holdersOf = (meta: ContainerMeta, token: string): string[] => {
+    const holders = new Set<string>()
+    for (const { network } of meta.endpoints)
+      for (const c of [...project, ...neighbours])
+        if (
+          c.id !== meta.id &&
+          c.endpoints.some(e => e.network === network && e.names.includes(token))
+        )
+          holders.add(c.id)
+    return [...holders].sort()
+  }
+  const anchors = new Set<string>()
+  const gaps: LabDbGap[] = []
+  for (const meta of project)
+    for (const [key, value] of [...meta.env].sort(([a], [b]) => a.localeCompare(b))) {
+      for (const token of hostnameTokens(value)) {
+        const holders = holdersOf(meta, token)
+        // A project container answering the alias already anchors it through the compose labels.
+        if (holders.length === 0 || holders.some(h => projectIds.has(h))) continue
+        if (holders.length === 1) anchors.add(holders[0]!)
+        else
+          gaps.push({
+            reason: 'alias_ambiguous',
+            detail:
+              `${key} of ${shortId(meta.id)} names ${holders.length} outside containers on a shared network ` +
+              `(${holders.map(shortId).join(', ')})`,
+          })
+      }
+    }
+  const anchored: ContainerMeta[] = []
+  for (const id of [...anchors].sort()) {
+    const meta = await inspectContainerMeta(exec, id, signal)
+    if (meta !== null) anchored.push(meta)
+  }
+  return { anchored, gaps }
+}
+
+// ------------------------------------------------------------------------------------------------ login contract
+
+/** A `_FILE` secret path the host may read: its deepest covering `.Mounts` entry is read-only and under `/run/`. */
+export type SecretFileAdmission =
+  | { readonly kind: 'admitted' }
+  | { readonly kind: 'refused'; readonly detail: string }
+
+const RUNTIME_DIR = '/run/'
+
+/** Admit `path` (fail closed on a non-normalized / relative / `..` path, a writable or non-`/run/*` mount). */
+export function admitSecretFile(
+  path: string,
+  mounts: readonly ContainerMount[],
+): SecretFileAdmission {
+  if (!path.startsWith('/') || path.endsWith('/') || path !== posix.normalize(path))
+    return { kind: 'refused', detail: 'is not a normalized absolute file path' }
+  let deepest: ContainerMount | null = null
+  let deepestDest = ''
+  for (const mount of mounts) {
+    if (!mount.destination.startsWith('/')) continue
+    let dest = posix.normalize(mount.destination)
+    while (dest.endsWith('/')) dest = dest.slice(0, -1)
+    if ((path === dest || path.startsWith(`${dest}/`)) && dest.length >= deepestDest.length) {
+      deepest = mount
+      deepestDest = dest
+    }
+  }
+  if (
+    deepest === null ||
+    !deepestDest.startsWith(RUNTIME_DIR) ||
+    deepestDest.length <= RUNTIME_DIR.length
+  )
+    return { kind: 'refused', detail: `is not under a ${RUNTIME_DIR}* mount of the container` }
+  if (deepest.writable)
+    return { kind: 'refused', detail: `is under a writable mount (${deepestDest})` }
+  return { kind: 'admitted' }
+}
+
+/** One image config key resolved through the official-image `<KEY>` / `<KEY>_FILE` env contract. */
+type EnvValue =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'value'; readonly value: string }
+  | { readonly kind: 'refused'; readonly detail: string }
+
+/** `$(< file)` semantics of the image entrypoints: trailing newlines are not part of the value. */
+function withoutTrailingNewlines(raw: string): string {
+  let end = raw.length
+  while (end > 0 && (raw[end - 1] === '\n' || raw[end - 1] === '\r')) end -= 1
+  return raw.slice(0, end)
+}
+
+/**
+ * `key` from `meta`'s env, or the secret file its `<key>_FILE` names, read inside the container through one admitted
+ * `exec <ctr> cat -- <file>` argv (no shell; the value stays in host custody and is never logged). Both set, or a file
+ * `admitSecretFile` refuses, is refused without a read.
+ */
+async function envValue(
+  meta: ContainerMeta,
+  key: string,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<EnvValue> {
+  const plain = meta.env.get(key) || undefined
+  const file = meta.env.get(`${key}_FILE`) || undefined
+  if (file === undefined)
+    return plain === undefined ? { kind: 'absent' } : { kind: 'value', value: plain }
+  if (plain !== undefined)
+    return { kind: 'refused', detail: `${key} and ${key}_FILE are both set (exclusive)` }
+  const admission = admitSecretFile(file, meta.mounts)
+  if (admission.kind === 'refused')
+    return { kind: 'refused', detail: `${key}_FILE ${admission.detail}` }
+  const value = withoutTrailingNewlines(
+    await run(exec, ['exec', meta.id, 'cat', '--', file], signal),
+  )
+  return value.length === 0 ? { kind: 'absent' } : { kind: 'value', value }
+}
+
+/** The first of `keys` (an image's own key, then its documented alias) that resolves; a refusal stops the walk. */
+async function firstEnvValue(
+  meta: ContainerMeta,
+  keys: readonly string[],
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<EnvValue> {
+  for (const key of keys) {
+    const v = await envValue(meta, key, exec, signal)
+    if (v.kind !== 'absent') return v
+  }
+  return { kind: 'absent' }
+}
+
+export type ServerCandidate =
+  | { readonly kind: 'connection'; readonly conn: DbConnection }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'refused'; readonly detail: string }
+
+/**
+ * Server-engine client login per the official image env contract (`<ENGINE>_USER` / `_PASSWORD` / `_DB`, each also
+ * via `_FILE`; MariaDB images accept the `MYSQL_*` spelling as an alias). A `refused` is always a `_FILE` refusal.
+ */
+export async function serverConnection(
+  meta: ContainerMeta,
+  engine: 'postgres' | 'mysql' | 'mariadb',
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<ServerCandidate> {
+  const env = (suffix: string): Promise<EnvValue> =>
+    firstEnvValue(
+      meta,
+      engine === 'postgres'
+        ? [`POSTGRES_${suffix}`]
+        : engine === 'mariadb'
+          ? [`MARIADB_${suffix}`, `MYSQL_${suffix}`]
+          : [`MYSQL_${suffix}`],
+      exec,
+      signal,
+    )
+  const login = (user: string, database: string, auth: DbClientAuth): ServerCandidate => ({
+    kind: 'connection',
+    conn: { engine, container: meta.id, user, database, auth },
+  })
+  if (engine === 'postgres') {
+    const user = await env('USER')
+    if (user.kind === 'refused') return user
+    const name = user.kind === 'value' ? user.value : 'postgres'
+    const database = await env('DB')
+    if (database.kind === 'refused') return database
+    const password = await env('PASSWORD')
+    if (password.kind === 'refused') return password
+    return login(
+      name,
+      database.kind === 'value' ? database.value : name,
+      password.kind === 'value'
+        ? { kind: 'password_env', password: password.value }
+        : { kind: 'container_local' },
+    )
+  }
+  const database = await env('DATABASE')
+  if (database.kind !== 'value') return database.kind === 'refused' ? database : { kind: 'none' }
+  const appUser = await env('USER')
+  if (appUser.kind === 'refused') return appUser
+  if (appUser.kind === 'value') {
+    const appPassword = await env('PASSWORD')
+    if (appPassword.kind === 'refused') return appPassword
+    if (appPassword.kind === 'value')
+      return login(appUser.value, database.value, {
+        kind: 'password_env',
+        password: appPassword.value,
+      })
+  }
+  const rootPassword = await env('ROOT_PASSWORD')
+  if (rootPassword.kind !== 'value')
+    return rootPassword.kind === 'refused' ? rootPassword : { kind: 'none' }
+  return login('root', database.value, { kind: 'password_env', password: rootPassword.value })
+}
+
+// ------------------------------------------------------------------------------------------------ skip + detail
+
+/**
+ * The typed skip of a lab that planted no database: no container at all is `no_db_container`; otherwise the gap a
+ * host refusal or an unreachable candidate left outranks an observation (`no_tables`), and a lab whose containers name
+ * no DB engine at all is `no_engine_env`.
+ */
+export function labDbSkipReason(
+  containers: number,
+  gaps: readonly LabDbGap[],
+): 'no_db_container' | LabDbGapReason {
+  if (containers === 0) return 'no_db_container'
+  const has = (reason: LabDbGapReason): boolean => gaps.some(g => g.reason === reason)
+  if (has('alias_ambiguous')) return 'alias_ambiguous'
+  if (has('secret_file_refused')) return 'secret_file_refused'
+  if (has('db_unreachable')) return 'db_unreachable'
+  if (has('no_tables')) return 'no_tables'
+  return 'no_engine_env'
+}
+
+/** `text` with every resolved DB password of `conns` replaced (a client error may echo its login env). */
+export function redactSecrets(text: string, conns: readonly DbConnection[]): string {
+  let out = text
+  for (const conn of conns)
+    if (
+      conn.engine !== 'sqlite' &&
+      conn.auth.kind === 'password_env' &&
+      conn.auth.password.length > 0
+    )
+      out = out.replaceAll(conn.auth.password, '<redacted>')
+  return out
+}
+
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

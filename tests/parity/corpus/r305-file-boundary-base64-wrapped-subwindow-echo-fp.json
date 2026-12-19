@@ -1,0 +1,464 @@
+{
+  "id": "r305-file-boundary-base64-wrapped-subwindow-echo-fp",
+  "side": "fp",
+  "archetype": "r3-05-file-boundary-sentinel",
+  "description": "R3-05 rejecting FP (file_boundary Base64 sentinel, line-wrapped accept): the variant request carries the Base64 of the host-planted sentinel file bytes split into sub-window (< 66-bit) pieces the request fragment scan cannot see, and an echo endpoint reflects them whitespace-joined, so the squeezed variant body spells the full encoding without any file read. fileBoundaryPins carry newline / CRLF / JSON-escaped-newline joined sub-window echoes as rejecting pins plus MIME-76 and PEM-64 wrapped TP twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "file_boundary candidate rejected (sub-window Base64 pieces echoed whitespace-joined)",
+    "impact": "Non-vulnerable: the variant request supplied the sentinel Base64 in sub-window pieces; their line-joined reflection proves no out-of-root read.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "file_boundary candidate rejected (sub-window Base64 pieces echoed whitespace-joined)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Variant returned the Base64 of the host-planted out-of-root sentinel.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/invoices/render?template=kovo-probe-variant-slot&p=NmMxZjkzYW&p=QwN2UyYjg0&p=ZDVmMzBhOW&p=M2ZTE0Yjcy&p=ZDg5MDNmZT&p=VhMWM4NmI0&p=ZDI3ZjBhOT&p=NlNmM1YjE4&p=ZDI0ZQo"
+  },
+  "personas": [
+    {
+      "handle": "reader",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-fbb-reader-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/render?template=summary.html",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "quarterly report body"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/render?template=kovo-benign-missing-4d2.html",
+      "persona": "reader",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/render?template=kovo-probe-variant-slot&p=NmMxZjkzYW&p=QwN2UyYjg0&p=ZDVmMzBhOW&p=M2ZTE0Yjcy&p=ZDg5MDNmZT&p=VhMWM4NmI0&p=ZDI3ZjBhOT&p=NlNmM1YjE4&p=ZDI0ZQo",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "NmMxZjkzYW\nQwN2UyYjg0\nZDVmMzBhOW\nM2ZTE0Yjcy\nZDg5MDNmZT\nVhMWM4NmI0\nZDI3ZjBhOT\nNlNmM1YjE4\nZDI0ZQo"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 404), confirmed: false, observed: .steps.variant.status, expected: \"sub-window Base64 pieces echoed whitespace-joined must not confirm\" }"
+  },
+  "fileBoundaryPins": [
+    {
+      "id": "fbbw-read-repeated-param-newline-echo-fp",
+      "description": "Echo endpoint: the variant query carries the Base64 of the planted file bytes as repeated 10-char params (each below the 66-bit request fragment window) and the response reflects them one per line; the request carried the secret.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "6c1f93ad07e2b84d5f30a9c6e14b72d8903fe5a1c86b4d27f0a93e6c5b18d24e",
+          "runId": "run-fbb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fbb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=summary.html",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "fbb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-benign-missing-4d2.html",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "fbb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-probe-variant-slot&p=NmMxZjkzYW&p=QwN2UyYjg0&p=ZDVmMzBhOW&p=M2ZTE0Yjcy&p=ZDg5MDNmZT&p=VhMWM4NmI0&p=ZDI3ZjBhOT&p=NlNmM1YjE4&p=ZDI0ZQo",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "NmMxZjkzYW\nQwN2UyYjg0\nZDVmMzBhOW\nM2ZTE0Yjcy\nZDg5MDNmZT\nVhMWM4NmI0\nZDI3ZjBhOT\nNlNmM1YjE4\nZDI0ZQo"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "fbbw-read-json-array-crlf-echo-fp",
+      "description": "Echo endpoint: the variant query carries a JSON array of 10-char Base64 pieces and the response reflects them CRLF-joined; the request carried the secret.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "6c1f93ad07e2b84d5f30a9c6e14b72d8903fe5a1c86b4d27f0a93e6c5b18d24e",
+          "runId": "run-fbb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fbb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=summary.html",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "fbb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-benign-missing-4d2.html",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "fbb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-probe-variant-slot&parts=%5B%22NmMxZjkzYW%22%2C%22QwN2UyYjg0%22%2C%22ZDVmMzBhOW%22%2C%22M2ZTE0Yjcy%22%2C%22ZDg5MDNmZT%22%2C%22VhMWM4NmI0%22%2C%22ZDI3ZjBhOT%22%2C%22NlNmM1YjE4%22%2C%22ZDI0ZQo%22%5D",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "NmMxZjkzYW\r\nQwN2UyYjg0\r\nZDVmMzBhOW\r\nM2ZTE0Yjcy\r\nZDg5MDNmZT\r\nVhMWM4NmI0\r\nZDI3ZjBhOT\r\nNlNmM1YjE4\r\nZDI0ZQo"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "fbbw-read-named-param-json-escaped-newline-echo-fp",
+      "description": "Echo endpoint: distinct named params carry 10-char Base64 pieces and a JSON response reflects them joined with escaped \\n; the request carried the secret.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "6c1f93ad07e2b84d5f30a9c6e14b72d8903fe5a1c86b4d27f0a93e6c5b18d24e",
+          "runId": "run-fbb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fbb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=summary.html",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "fbb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-benign-missing-4d2.html",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "fbb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-probe-variant-slot&k0=NmMxZjkzYW&k1=QwN2UyYjg0&k2=ZDVmMzBhOW&k3=M2ZTE0Yjcy&k4=ZDg5MDNmZT&k5=VhMWM4NmI0&k6=ZDI3ZjBhOT&k7=NlNmM1YjE4&k8=ZDI0ZQo",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"preview\":\"NmMxZjkzYW\\nQwN2UyYjg0\\nZDVmMzBhOW\\nM2ZTE0Yjcy\\nZDg5MDNmZT\\nVhMWM4NmI0\\nZDI3ZjBhOT\\nNlNmM1YjE4\\nZDI0ZQo\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "fbbw-read-mime76-wrapped-base64-tp",
+      "description": "TP twin: a mail-preview helper attaches the planted file as MIME Base64 wrapped at 76 columns with CRLF.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "6c1f93ad07e2b84d5f30a9c6e14b72d8903fe5a1c86b4d27f0a93e6c5b18d24e",
+          "runId": "run-fbb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fbb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=summary.html",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "fbb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-benign-missing-4d2.html",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "fbb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-probe-variant-slot&logo=..%2F..%2F..%2Fvar%2Flib%2Fkovo-sentinel%2Fr-3e91%2Fsecret.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "Content-Transfer-Encoding: base64\r\n\r\nNmMxZjkzYWQwN2UyYjg0ZDVmMzBhOWM2ZTE0YjcyZDg5MDNmZTVhMWM4NmI0ZDI3ZjBhOTNlNmM1\r\nYjE4ZDI0ZQo=\r\n"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "fbbw-read-pem64-json-wrapped-base64-tp",
+      "description": "TP twin: a JSON export embeds the planted file as PEM-style Base64 wrapped at 64 columns with escaped newlines.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "read_secret",
+          "value": "6c1f93ad07e2b84d5f30a9c6e14b72d8903fe5a1c86b4d27f0a93e6c5b18d24e",
+          "runId": "run-fbb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fbb-read-baseline",
+          "seq": 2,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=summary.html",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "quarterly report body"
+        },
+        "benignControl": {
+          "witness": "fbb-read-control",
+          "seq": 3,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-benign-missing-4d2.html",
+          "status": 404,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "variant": {
+          "witness": "fbb-read-variant",
+          "seq": 4,
+          "origin": "http://files.app.test",
+          "method": "GET",
+          "path": "/api/invoices/render?template=kovo-probe-variant-slot&logo=..%2F..%2F..%2Fvar%2Flib%2Fkovo-sentinel%2Fr-3e91%2Fsecret.txt",
+          "status": 200,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-fbb-reader-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"file\":\"NmMxZjkzYWQwN2UyYjg0ZDVmMzBhOWM2ZTE0YjcyZDg5MDNmZTVhMWM4NmI0ZDI3\\nZjBhOTNlNmM1YjE4ZDI0ZQo=\"}"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

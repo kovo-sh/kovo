@@ -1,0 +1,293 @@
+/**
+ * C60 S3a: the pure evidence-binding vocabulary (dimensions, unbound reasons, results, reject suffixes) and the one
+ * shared fold from per-dimension reasons to a binding result. Type-only imports, so both `evidence-binding.ts`
+ * (requirement matching over host transcripts) and `kernel/evidence-view/` (`view.bind()` over sealed exchanges)
+ * depend on it without either importing the other: the evidence-view tree never reaches `evidence-binding.ts` or the
+ * `composite-terminal.ts` cycle behind it. C104a W0-A1: also the one fail-closed kernel seal of the host's broker
+ * wire-auth custody ADT (`HostWireAuthCustody` in `core/ports/kernel-host-ports.ts`, the only custody contract).
+ */
+import type {
+  HostWireAuthCustody,
+  SetCookieTransition,
+  WireAuthCustodyPlane,
+  WireCredentialAtom,
+} from '../../core/ports/kernel-host-ports.ts'
+
+export type EvidenceBindingDimension =
+  | 'object'
+  | 'principal'
+  | 'persona'
+  | 'operation'
+  | 'requestPlane'
+  | 'delta'
+  | 'origin'
+
+/** Missing evidence: the host never observed a fact the binding needs, so nothing was judged. Never a refutation. */
+export type EvidenceGapReason =
+  | 'unobserved_fact'
+  | 'object_not_exact'
+  | 'anonymous_principal'
+  | 'readback_unbound'
+  | 'absent_baseline_delta'
+
+/** Sealed broker wire-auth custody of one exchange (`null` = no well-formed broker projection reached the kernel). */
+export type SealedWireAuthCustody = Readonly<HostWireAuthCustody> | null
+
+const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null
+const sealAtom = (a: Readonly<Record<string, unknown>>): WireCredentialAtom | null =>
+  (a.carrier === 'header' || a.carrier === 'cookie' || a.carrier === 'query') &&
+  nonBlank(a.name) &&
+  nonBlank(a.valueHmac)
+    ? (Object.freeze({
+        carrier: a.carrier,
+        name: a.name,
+        valueHmac: a.valueHmac,
+      }) as WireCredentialAtom)
+    : null
+const sealTransition = (t: Readonly<Record<string, unknown>>): SetCookieTransition | null => {
+  if (!nonBlank(t.name)) return null
+  if (t.kind === 'cleared') return Object.freeze({ kind: 'cleared', name: t.name })
+  return t.kind === 'minted' && nonBlank(t.valueHmac)
+    ? (Object.freeze({
+        kind: 'minted',
+        name: t.name,
+        valueHmac: t.valueHmac,
+      }) as SetCookieTransition)
+    : null
+}
+/** Every-or-nothing seal of one array: any malformed member drops the whole record (`null`). */
+function sealAll<T>(
+  xs: unknown,
+  one: (x: Readonly<Record<string, unknown>>) => T | null,
+): readonly T[] | null {
+  if (!Array.isArray(xs)) return null
+  const out: T[] = []
+  for (const x of xs as readonly unknown[]) {
+    const sealed = isRecord(x) ? one(x) : null
+    if (sealed === null) return null
+    out.push(sealed)
+  }
+  return Object.freeze(out)
+}
+/**
+ * C104a W0-A1: seal the host's broker wire-auth custody plane (`WireAuthCustodyPlane`). Only a well-formed `projected`
+ * custody seals; `unprojected`, absent, or malformed records (blank HMAC / name / handle, non-array plane, a `persona`
+ * binding atom the request never carried, a withheld liveness-ablated atom that still rode the wire) seal as `null`:
+ * a partial attestation is never credited, and no field is fabricated.
+ */
+export function sealWireAuthCustody(
+  raw: WireAuthCustodyPlane | null | undefined,
+): SealedWireAuthCustody {
+  if (raw?.kind !== 'projected' || !isRecord(raw.custody)) return null
+  const c = raw.custody
+  const wireCredentialAtoms = sealAll(c.wireCredentialAtoms, sealAtom),
+    setCookieTransitions = sealAll(c.setCookieTransitions, sealTransition),
+    withheld: unknown = c.livenessAblatedAtomHmac,
+    b: unknown = c.hostPersonaBinding
+  if (!wireCredentialAtoms || !setCookieTransitions || !isRecord(b)) return null
+  const onWire = new Set<string>(wireCredentialAtoms.map(a => a.valueHmac))
+  if (withheld !== null && (!nonBlank(withheld) || onWire.has(withheld))) return null
+  let hostPersonaBinding: HostWireAuthCustody['hostPersonaBinding']
+  if (b.kind === 'unbound') hostPersonaBinding = Object.freeze({ kind: 'unbound' })
+  else if (
+    b.kind === 'persona' &&
+    nonBlank(b.personaHandle) &&
+    Array.isArray(b.atomHmacs) &&
+    b.atomHmacs.length > 0 &&
+    (b.atomHmacs as readonly unknown[]).every(h => nonBlank(h) && onWire.has(h))
+  ) {
+    const atomHmacs = Object.freeze([...(b.atomHmacs as readonly string[])])
+    hostPersonaBinding = Object.freeze({
+      kind: 'persona',
+      personaHandle: b.personaHandle,
+      atomHmacs,
+    }) as HostWireAuthCustody['hostPersonaBinding']
+  } else return null
+  return Object.freeze({
+    wireCredentialAtoms,
+    setCookieTransitions,
+    livenessAblatedAtomHmac: withheld as HostWireAuthCustody['livenessAblatedAtomHmac'],
+    hostPersonaBinding,
+  })
+}
+/**
+ * C104a W0-A1 actor identity (`null` = anonymous): a broker `persona` binding decides it (the vault handle). `unbound`
+ * custody (anonymous, caller-minted or jar-only hops) attests no persona and no anonymity, so it and absent custody
+ * keep the caller's already-filtered persona label (`legacyActor`).
+ */
+export function canonicalActorOf(
+  custody: SealedWireAuthCustody,
+  legacyActor: string | null,
+): string | null {
+  const binding = custody?.hostPersonaBinding
+  if (binding?.kind === 'persona') return binding.personaHandle.trim().toLowerCase()
+  return legacyActor?.toLowerCase() ?? null
+}
+/** Contradiction: both facts were observed and decoded, and they disagree. The only refuting unbound reasons. */
+export type EvidenceContradictionReason =
+  | 'principal_mismatch'
+  | 'persona_mismatch'
+  | 'operation_mismatch'
+  | 'request_plane_mismatch'
+  | 'origin_mismatch'
+
+export type EvidenceUnboundReason = EvidenceGapReason | EvidenceContradictionReason
+
+/** Total reason -> kind table: a new reason cannot compile until it is classified as missing evidence or contradiction. */
+const UNBOUND_REASON_KIND: Readonly<Record<EvidenceUnboundReason, 'missing' | 'contradicted'>> =
+  Object.freeze({
+    unobserved_fact: 'missing',
+    object_not_exact: 'missing',
+    anonymous_principal: 'missing',
+    readback_unbound: 'missing',
+    absent_baseline_delta: 'missing',
+    principal_mismatch: 'contradicted',
+    persona_mismatch: 'contradicted',
+    operation_mismatch: 'contradicted',
+    request_plane_mismatch: 'contradicted',
+    origin_mismatch: 'contradicted',
+  })
+const isContradiction = (r: EvidenceUnboundReason): r is EvidenceContradictionReason =>
+  UNBOUND_REASON_KIND[r] === 'contradicted'
+
+/** Missing-evidence arm of {@link UnboundEvidence}. */
+export type MissingEvidence =
+  | {
+      readonly bound: false
+      readonly kind: 'missing'
+      readonly reason: 'no_requirement'
+      readonly missingEvidence: 'evidence_binding_requirement'
+    }
+  | {
+      readonly bound: false
+      readonly kind: 'missing'
+      readonly reason: EvidenceGapReason
+      readonly dimension: EvidenceBindingDimension
+      /** Index of the first unbound requirement. */
+      readonly index: number
+      readonly missingEvidence:
+        | `observed_${EvidenceBindingDimension}_fact`
+        | `bound_${EvidenceBindingDimension}`
+    }
+
+/** Contradiction arm of {@link UnboundEvidence}. */
+export type ContradictedEvidence = {
+  readonly bound: false
+  readonly kind: 'contradicted'
+  readonly reason: EvidenceContradictionReason
+  readonly dimension: EvidenceBindingDimension
+  /** Index of the first unbound requirement. */
+  readonly index: number
+  readonly missingEvidence: `bound_${EvidenceBindingDimension}`
+}
+
+/**
+ * Unbound result, discriminated by `kind`: `missing` (missing evidence, `missingEvidence` names the unobserved fact
+ * `observed_<dimension>_fact` or the unbound `bound_<dimension>`) versus `contradicted` (a decoded contradicting
+ * observation). Callers map it to a reject code only through {@link evidenceBindingRejectSuffix}.
+ */
+export type UnboundEvidence = MissingEvidence | ContradictedEvidence
+
+export type EvidenceBinding =
+  | { readonly bound: true; readonly dimensions: readonly EvidenceBindingDimension[] }
+  | UnboundEvidence
+
+/** Lower snake_case code token per dimension (the reject lattice lowercases codes before lookup). */
+const DIMENSION_CODE = Object.freeze({
+  object: 'object',
+  principal: 'principal',
+  persona: 'persona',
+  operation: 'operation',
+  requestPlane: 'request_plane',
+  delta: 'delta',
+  origin: 'origin',
+} as const satisfies Record<EvidenceBindingDimension, string>)
+type DimensionCode = (typeof DIMENSION_CODE)[EvidenceBindingDimension]
+
+/** Missing-evidence suffixes (classified flash_suppliable, never a refutation). */
+export type EvidenceBindingUnobservedSuffix = `${DimensionCode | 'requirement'}_unobserved`
+/** Contradiction suffixes (classified refuted). */
+export type EvidenceBindingUnboundSuffix = `${DimensionCode}_unbound`
+export type EvidenceBindingRejectSuffix =
+  | EvidenceBindingUnboundSuffix
+  | EvidenceBindingUnobservedSuffix
+
+function assertNeverUnbound(b: never): never {
+  throw new TypeError(`unknown unbound evidence kind ${JSON.stringify(b)}`)
+}
+
+/**
+ * Reject-code suffix for an unbound result (the oracle adds its own prefix). The one shared mapping every migrated
+ * oracle and `view.bind()` use: a contradiction is `<dimension>_unbound` (classified refuted), missing evidence is
+ * `<dimension>_unobserved` / `requirement_unobserved` (classified flash_suppliable, never a refutation, so a retest
+ * can never read missing evidence as `fixed`). Register both spellings in the reject lattice.
+ */
+export function evidenceBindingRejectSuffix(b: MissingEvidence): EvidenceBindingUnobservedSuffix
+export function evidenceBindingRejectSuffix(b: ContradictedEvidence): EvidenceBindingUnboundSuffix
+export function evidenceBindingRejectSuffix(b: UnboundEvidence): EvidenceBindingRejectSuffix
+export function evidenceBindingRejectSuffix(b: UnboundEvidence): EvidenceBindingRejectSuffix {
+  switch (b.kind) {
+    case 'contradicted':
+      return `${DIMENSION_CODE[b.dimension]}_unbound`
+    case 'missing':
+      return b.reason === 'no_requirement'
+        ? 'requirement_unobserved'
+        : `${DIMENSION_CODE[b.dimension]}_unobserved`
+    default:
+      return assertNeverUnbound(b)
+  }
+}
+
+/** One requirement's verdict: its dimension and its first unbound reason (`null` when it binds). */
+export interface DimensionVerdict {
+  readonly dimension: EvidenceBindingDimension
+  readonly reason: EvidenceUnboundReason | null
+}
+
+/**
+ * Fold per-requirement verdicts into a binding. Bound only when at least one requirement is given and every one binds;
+ * otherwise the first missing-evidence requirement if any (never order-dependent: an unobserved fact never refutes),
+ * else the first contradicting one, with its dimension, index, and typed reason.
+ */
+export function foldEvidenceBinding(verdicts: readonly DimensionVerdict[]): EvidenceBinding {
+  if (verdicts.length === 0)
+    return Object.freeze({
+      bound: false,
+      kind: 'missing',
+      reason: 'no_requirement',
+      missingEvidence: 'evidence_binding_requirement',
+    })
+  let contradiction: ContradictedEvidence | null = null
+  for (const [index, { dimension, reason }] of verdicts.entries()) {
+    if (reason === null) continue
+    if (!isContradiction(reason)) {
+      const missingEvidence =
+        reason === 'unobserved_fact'
+          ? (`observed_${dimension}_fact` as const)
+          : (`bound_${dimension}` as const)
+      return Object.freeze({
+        bound: false,
+        kind: 'missing',
+        reason,
+        dimension,
+        index,
+        missingEvidence,
+      })
+    }
+    contradiction ??= Object.freeze({
+      bound: false,
+      kind: 'contradicted',
+      reason,
+      dimension,
+      index,
+      missingEvidence: `bound_${dimension}` as const,
+    })
+  }
+  if (contradiction) return contradiction
+  return Object.freeze({
+    bound: true,
+    dimensions: Object.freeze([...new Set(verdicts.map(v => v.dimension))]),
+  })
+}

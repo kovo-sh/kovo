@@ -1,0 +1,259 @@
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { preEnqueueCommand, runPreEnqueueSuites } from './gate-batch-dispatch.mts'
+import { preEnqueueTscSkip, runIncrementalTsc, TSC_BIN } from './incremental-tsc.mts'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
+import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
+import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
+import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
+import type {
+  PreEnqueueDeps,
+  PreEnqueueFailure,
+  PreEnqueueResult,
+  PreEnqueueStats,
+} from './pre-enqueue-check.mts'
+import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
+import type { CheckedTsc } from './pre-enqueue-tree-result.mts'
+import { needsBuild, selectPreEnqueueTests } from './preflight-test-select.ts'
+
+type Env = NodeJS.ProcessEnv
+export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
+const TSC_HEAP_MB = 8192
+const TAIL_LINES = 40
+const TSC_ERROR_RE = /error TS\d+:/
+/** `<file>(<line>,<col>): error TS…` (tsc `--pretty false`). */
+const TSC_FILE_RE = /^(.+?)\(\d+,\d+\): error TS\d+:/
+/** run-fast-tests.sh per-file FAIL rows: `  FAIL <file> (`, `  FAIL [<node>] <file> (`, `[affected-first] FAIL <file> at`. */
+const RUNNER_FAIL_RE =
+  /^\s*(?:\[affected-first\] )?FAIL (?:\[[^\]]+\] )?(\S.*?\.test\.[cm]?[jt]s) (?:\(|at \+)/
+/** run-fast-tests.sh failing-case row under a FAIL file row. */
+const RUNNER_CASE_RE = /^\s*- \[unlisted\] /
+/** worker-gate.sh: its `--print-plan` lane classifier is the ONE docs-only decision (FAST_LANE=docs-only). */
+const GATE = join('scripts', 'worker-gate.sh')
+const DOCS_LANE = 'docs-only'
+
+export const preEnqueueOutputTail = (text: string, n = TAIL_LINES): string =>
+  String(text ?? '')
+    .split('\n')
+    .map(l => l.replace(/\s+$/, ''))
+    .filter(l => l.trim())
+    .slice(-n)
+    .join('\n')
+
+const uniq = (xs: ReadonlyArray<string | undefined>): string[] => [
+  ...new Set(xs.filter((x): x is string => Boolean(x))),
+]
+
+/** Failing files + the first failing case (else the first FAIL row / the last output line) of a runner run. */
+function fastTestFailure(output: string): Pick<PreEnqueueFailure, 'failedFiles' | 'firstError'> {
+  const lines = String(output ?? '').split('\n')
+  const failedFiles = uniq(lines.map(l => RUNNER_FAIL_RE.exec(l)?.[1]))
+  const first =
+    lines.find(l => RUNNER_CASE_RE.test(l)) ??
+    lines.find(l => RUNNER_FAIL_RE.test(l)) ??
+    preEnqueueOutputTail(output, 1)
+  return { failedFiles, firstError: first.trim() }
+}
+
+export function checkMergedTree(
+  wt: string,
+  prep: { main: string; changedFiles: readonly string[] },
+  stats: (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats,
+  deps: PreEnqueueDeps & {
+    git: NonNullable<PreEnqueueDeps['git']>
+    warmBuildInfo?: string
+    tests?: readonly string[]
+    /**
+     * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
+     * (pre-enqueue-shard-run.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
+     */
+    shard?: 'tests' | { kind: 'tsc-and-tests'; checksPassed: (tsc: CheckedTsc) => void }
+  },
+): InfraVerdict<PreEnqueueResult> {
+  // A parent `node --test` context would make children report into it (exit 0) instead of failing.
+  // The gate runner selects the pinned node itself (scripts/lib/prefer-mise-node.sh), whatever node runs this check.
+  const { NODE_TEST_CONTEXT: _parentTestContext, ...childEnv } = ensureKovoTmpEnv(
+    deps.env ?? process.env,
+  )
+  // An FP parity corpus case without its pin signature fails the pin suites in every train batch: refuse it here.
+  const unpinned = pinSignatureFailure(wt, prep.changedFiles)
+  if (unpinned) return conclusive({ ok: false, ...unpinned, ...stats(0, 0, 'parity-pin') })
+  const spawn = deps.spawnSync ?? (spawnSync as NonNullable<PreEnqueueDeps['spawnSync']>)
+  const run = preEnqueueCommand(wt, childEnv, spawn)
+  const lane = deps.shard ? null : gateLane(prep.main, run)
+  if (lane?.mode === DOCS_LANE)
+    return conclusive({
+      ok: true,
+      tsc: `skipped:${DOCS_LANE}`,
+      ...stats(0, 0, `${DOCS_LANE}: ${lane.reason}`),
+    })
+  // A host without the installed dependencies fails typed here, before tsc can misreport it as a tree error.
+  const hostDeps = hostDepsFailure(wt)
+  if (hostDeps) return conclusive({ ok: false, ...hostDeps, ...stats(0, 0, 'host-deps') })
+  const tscSkip =
+    deps.shard === 'tests'
+      ? 'skipped:shard'
+      : preEnqueueTscSkip(wt, files =>
+          deps.git(wt, ['ls-tree', '--name-only', prep.main, '--', ...files]),
+        )
+  // The gate's static ratchets run beside the typecheck (the test-only shard leaves them to the tsc shard).
+  const statics =
+    deps.shard === 'tests'
+      ? conclusive(null)
+      : startPreEnqueueStaticRatchets(wt, prep.main, childEnv, run)
+  if (statics.kind === 'inconclusive') return statics
+  let typecheckFailed: InfraVerdict<PreEnqueueResult> | null
+  try {
+    typecheckFailed = tscSkip ? null : typecheck(wt, prep.main, childEnv, run, deps, stats)
+  } catch (err) {
+    statics.value?.cancel()
+    throw err
+  }
+  if (typecheckFailed) {
+    statics.value?.cancel()
+    return typecheckFailed
+  }
+  const staticResult = statics.value?.settle() ?? conclusive(null)
+  if (staticResult.kind === 'inconclusive') return staticResult
+  if (staticResult.value)
+    return conclusive({ ok: false, ...staticResult.value, ...stats(0, 0, 'static') })
+  if (typeof deps.shard === 'object' && tscSkip !== 'skipped:shard')
+    deps.shard.checksPassed(tscSkip ?? 'ok')
+  const { tests, selection } = deps.tests
+    ? { tests: [...deps.tests], selection: `pin-only: ${deps.tests.length} file(s)` }
+    : selectPreEnqueueTests(wt, prep.changedFiles, childEnv)
+  const tscState = tscSkip ?? 'ok'
+  if (tests.length === 0) return conclusive({ ok: true, tsc: tscState, ...stats(0, 0, selection) })
+  const done = { ...stats(tests.length, 0, selection), sharded: 0 }
+  // A selected build-artifact consumer runs, never defers: build the bundle once first (a consumer such as the bundle
+  // hash contract skips when it is missing, so it could not be attested otherwise). `needsBuild` decides only this.
+  const bundle = join(wt, 'build/server/server.js')
+  if (!existsSync(bundle) && tests.some(t => existsSync(join(wt, t)) && needsBuild(wt, t))) {
+    const build = run('npm', ['run', 'build'], {})
+    const verdict = syncGateVerdict(build, 'production bundle build', code => code)
+    if (verdict.kind === 'inconclusive') return verdict
+    if (verdict.value !== 0 || !existsSync(bundle)) {
+      const output = [build.stderr, build.stdout].filter(Boolean).join('\n')
+      const firstError = 'npm run build did not produce the production server bundle'
+      return conclusive({
+        ok: false,
+        reason: 'fast-test',
+        detail: preEnqueueOutputTail(output) || firstError,
+        failedFiles: [],
+        firstError,
+        ...done,
+      })
+    }
+  }
+  // The receipt parser normalizes status and may read partial output. Capture the original exit first.
+  let runnerFault: Extract<InfraVerdict<never>, { kind: 'inconclusive' }> | undefined
+  const t = runPreEnqueueSuites(
+    wt,
+    tests,
+    prep.main,
+    (...args) => {
+      const child = run(...args)
+      const verdict = syncGateVerdict(child, 'fast-test runner', code => code)
+      if (verdict.kind === 'conclusive') return child
+      runnerFault = verdict
+      return { ...child, stdout: '' }
+    },
+    !deps.spawnSync,
+  )
+  if (runnerFault) return runnerFault
+  if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...done })
+  const { output } = t
+  const offPin = output.split('\n').find(l => l.startsWith(NODE_RUNTIME_MISMATCH))
+  if (t.status === NODE_RUNTIME_MISMATCH_EXIT && offPin) {
+    return conclusive({
+      ok: false,
+      reason: 'node-runtime',
+      detail: offPin,
+      failedFiles: [],
+      firstError: offPin,
+      ...done,
+    })
+  }
+  return conclusive({
+    ok: false,
+    reason: 'fast-test',
+    detail: preEnqueueOutputTail(output),
+    ...fastTestFailure(output),
+    ...done,
+  })
+}
+
+/** The merged tree's incremental typecheck: null when it passed, else its failure or fault. */
+function typecheck(
+  wt: string,
+  main: string,
+  childEnv: Env,
+  run: ReturnType<typeof preEnqueueCommand>,
+  deps: { warmBuildInfo?: string },
+  stats: (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats,
+): InfraVerdict<PreEnqueueResult> | null {
+  const tsc = runIncrementalTsc({
+    root: wt,
+    env: childEnv,
+    base: main,
+    warmBuildInfo: deps.warmBuildInfo,
+    run: args =>
+      run(
+        process.execPath,
+        [`--max-old-space-size=${TSC_HEAP_MB}`, TSC_BIN, ...args],
+        {},
+        PRE_ENQUEUE_TSC_TIMEOUT_MS,
+      ),
+  })
+  const verdict = syncGateVerdict(tsc, 'typecheck', code => code)
+  if (verdict.kind === 'inconclusive') return verdict
+  if (verdict.value === 0) return null
+  const output = [tsc.stdout, tsc.stderr].filter(Boolean).join('\n')
+  const lines = output.split('\n').filter(line => TSC_ERROR_RE.test(line))
+  const detail =
+    preEnqueueOutputTail(lines.length ? lines.join('\n') : output) || `tsc exited ${verdict.value}`
+  return conclusive({
+    ok: false,
+    reason: 'tsc',
+    detail,
+    failedFiles: uniq(lines.map(l => TSC_FILE_RE.exec(l)?.[1])),
+    firstError: lines[0] ?? detail.split('\n')[0] ?? '',
+    ...stats(0, 0, 'typecheck'),
+  })
+}
+
+/**
+ * worker-gate.sh's lane for `main...HEAD` of the merged tree (`--print-plan` JSON), so a docs-only diff takes
+ * the gate's docs lane here too. Null when the plan is unavailable: the check then runs the full tsc + graph
+ * selection (fail closed to the heavier lane). `fastTestMode` feeds the enqueue's gate-lane hint
+ * (merge-train-lane-hint.mts `gateLaneHintOfPlan`).
+ */
+export function gateLane(
+  main: string,
+  run: (cmd: string, args: string[], env: Env) => SpawnSyncReturns<string>,
+): { mode: string; reason: string; fastTestMode: unknown } | null {
+  const r = run('bash', [GATE, '--print-plan'], { KOVO_GATE_BASE_REF: main })
+  if (r.status !== 0) return null
+  let plan: unknown
+  try {
+    plan = JSON.parse(String(r.stdout ?? '').trim())
+  } catch {
+    return null // off-contract plan output: no lane, the full check runs
+  }
+  if (!plan || typeof plan !== 'object') return null
+  const { mode, reason, fastTestMode } = plan as Record<string, unknown>
+  return typeof mode === 'string' && typeof reason === 'string'
+    ? { mode, reason, fastTestMode }
+    : null
+}
+
+/** Is `plan` (gateLane) the gate's docs-only lane? */
+export const isDocsPlan = (plan: { readonly mode: string } | null): boolean =>
+  plan?.mode === DOCS_LANE
+
+export function isDocsLane(main: string, run: Parameters<typeof gateLane>[1]): boolean {
+  return isDocsPlan(gateLane(main, run))
+}

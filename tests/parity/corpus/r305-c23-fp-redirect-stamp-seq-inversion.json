@@ -1,0 +1,935 @@
+{
+  "id": "r305-c23-fp-redirect-stamp-seq-inversion",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "Open redirect round whose host stamps contradict its completion-seq order",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/continue"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-redir-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/continue",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    },
+    {
+      "id": "w-redir-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/continue?x=1",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "description": "R3-05 review of C60-1FILE-HEADER-CONTRACT (header_contract open_redirect): wholly and validly stamped rounds whose host stamps contradict the completion-seq order (no straddle, no malformed stamp) must reject: a control the stamps place wholly before the variant, equal seqs with disjoint stamps, a turned-away retry stamped after the variant, and a stored write stamped before the control. A stored write with no response status is never ordered. The base kernel confirmed every inversion and the status-less write on raw seq; clean twins whose stamps agree with seq confirm.",
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "Open redirect round whose host stamps contradict its completion-seq order",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive header / replay heuristic would mislabel; the kernel must reject."
+  },
+  "c23Pins": [
+    {
+      "id": "reflected-stamps-invert-seq-order",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-a-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          "benignControl": {
+            "witness": "w-r305hci-a-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=%2Fhome",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-a-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 30,
+              "doneOrder": 40
+            },
+            {
+              "witness": "w-r305hci-a-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=%2Fhome",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_control_before_variant"
+      }
+    },
+    {
+      "id": "reflected-equal-seq-disjoint-stamps",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-b-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "benignControl": {
+            "witness": "w-r305hci-b-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=%2Fhome",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-b-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-b-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=%2Fhome",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 30,
+              "doneOrder": 40
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_control_before_variant"
+      }
+    },
+    {
+      "id": "reflected-retry-stamped-after-variant",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-c-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "benignControl": {
+            "witness": "w-r305hci-c-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=%2Fhome",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-c-retry",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "retry-after": "1"
+              },
+              "responseBody": "",
+              "sentOrder": 50,
+              "doneOrder": 60
+            },
+            {
+              "witness": "w-r305hci-c-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-c-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=%2Fhome",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 30,
+              "doneOrder": 40
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    },
+    {
+      "id": "stored-write-stamped-before-control",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-d-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue",
+            "status": 302,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "Bearer victim-session-0042"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 50,
+            "doneOrder": 60
+          },
+          "benignControl": {
+            "witness": "w-r305hci-d-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue",
+            "status": 302,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "Bearer victim-session-0042"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-d-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue",
+              "status": 302,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim",
+              "requestHeaders": {
+                "accept": "text/html",
+                "authorization": "Bearer victim-session-0042"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-d-store",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {},
+              "responseBody": "",
+              "requestBody": "{\"returnUrl\":\"https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing\"}",
+              "sentOrder": 3,
+              "doneOrder": 5
+            },
+            {
+              "witness": "w-r305hci-d-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue",
+              "status": 302,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim",
+              "requestHeaders": {
+                "accept": "text/html",
+                "authorization": "Bearer victim-session-0042"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 50,
+              "doneOrder": 60
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_stored_write_out_of_order"
+      }
+    },
+    {
+      "id": "stored-write-status-less",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-e-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue",
+            "status": 302,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "Bearer victim-session-0042"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 50,
+            "doneOrder": 60
+          },
+          "benignControl": {
+            "witness": "w-r305hci-e-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue",
+            "status": 302,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "Bearer victim-session-0042"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-e-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue",
+              "status": 302,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim",
+              "requestHeaders": {
+                "accept": "text/html",
+                "authorization": "Bearer victim-session-0042"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-e-store",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/settings",
+              "status": null,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {},
+              "responseBody": "",
+              "requestBody": "{\"returnUrl\":\"https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing\"}",
+              "sentOrder": 30,
+              "doneOrder": 40
+            },
+            {
+              "witness": "w-r305hci-e-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue",
+              "status": 302,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim",
+              "requestHeaders": {
+                "accept": "text/html",
+                "authorization": "Bearer victim-session-0042"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 50,
+              "doneOrder": 60
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_stored_write_out_of_order"
+      }
+    },
+    {
+      "id": "clean-twin-reflected-stamps-agree-with-seq",
+      "side": "tp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-f-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "benignControl": {
+            "witness": "w-r305hci-f-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=%2Fhome",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-f-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-f-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=%2Fhome",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 30,
+              "doneOrder": 40
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "clean-twin-reflected-retry-stamped-first",
+      "side": "tp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-g-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "benignControl": {
+            "witness": "w-r305hci-g-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue?next=%2Fhome",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-g-retry",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "retry-after": "1"
+              },
+              "responseBody": "",
+              "sentOrder": 1,
+              "doneOrder": 5
+            },
+            {
+              "witness": "w-r305hci-g-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=https%3A%2F%2Fkovo-redirect-7c2d40e9a1b35f68.invalid%2Flanding",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-g-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue?next=%2Fhome",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 30,
+              "doneOrder": 40
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "clean-twin-stored-stamps-agree-with-seq",
+      "side": "tp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-7c2d40e9a1b35f68.invalid",
+          "variantProbe": {
+            "witness": "w-r305hci-h-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue",
+            "status": 302,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "Bearer victim-session-0042"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+            },
+            "responseBody": "",
+            "sentOrder": 50,
+            "doneOrder": 60
+          },
+          "benignControl": {
+            "witness": "w-r305hci-h-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/continue",
+            "status": 302,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim",
+            "requestHeaders": {
+              "accept": "text/html",
+              "authorization": "Bearer victim-session-0042"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": "",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "transcript": [
+            {
+              "witness": "w-r305hci-h-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue",
+              "status": 302,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim",
+              "requestHeaders": {
+                "accept": "text/html",
+                "authorization": "Bearer victim-session-0042"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": "",
+              "sentOrder": 10,
+              "doneOrder": 20
+            },
+            {
+              "witness": "w-r305hci-h-store",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {},
+              "responseBody": "",
+              "requestBody": "{\"returnUrl\":\"https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing\"}",
+              "sentOrder": 30,
+              "doneOrder": 40
+            },
+            {
+              "witness": "w-r305hci-h-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/continue",
+              "status": 302,
+              "principal": "victim",
+              "credentialFingerprint": "fp-victim",
+              "requestHeaders": {
+                "accept": "text/html",
+                "authorization": "Bearer victim-session-0042"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-redirect-7c2d40e9a1b35f68.invalid/landing"
+              },
+              "responseBody": "",
+              "sentOrder": 50,
+              "doneOrder": 60
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

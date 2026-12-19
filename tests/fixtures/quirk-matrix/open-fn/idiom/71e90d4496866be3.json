@@ -1,0 +1,10 @@
+{
+  "defect": "write",
+  "shard": "idiom",
+  "status": {
+    "bucket": "probe_target_object_mismatch",
+    "kind": "tdd_target"
+  },
+  "ticket": "IDIOM-FRONTIER:Q23=header",
+  "wire": "Q23=header"
+}

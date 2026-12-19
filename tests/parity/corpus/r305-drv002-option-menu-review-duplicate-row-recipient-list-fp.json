@@ -1,0 +1,164 @@
+{
+  "id": "r305-drv002-option-menu-review-duplicate-row-recipient-list-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-drv002-option-menu-duplicate-row",
+  "description": "R3-05 independent-review rejecting FP pin (DRV002-OPTION-MENU-LIST-REFUTE). Cross-tenant read: the tenant-A owner creates a folder; the server reports `link_reach: \"restricted\"` with an option menu `abilities.link_select_options: { public: [\"bob\"], restricted: null }` (an inactive per-state row the outsider witness may credit) AND a top-level recipient list `public: [\"bob\"]` under the same key with the same exact list. Before the probe, an anonymous read gets 401 and a live third-tenant member replaying the probe's exact read gets 403. The tenant-B member then reads the folder. The C26 strip is path-free (key + exact list JSON), so crediting the inactive menu row also stripped the top-level recipient grant, which may name the prober and which no outsider denial refutes (I3). A list is credited only when every occurrence of the same (key, list) in the anchor is itself an inactive per-state row; this rejects with `victim_anchor_public_or_shared`. Clean twin: the menu alone under the same controls confirms (tests/kernel-visibility-wire-public-fp.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An inactive option-menu row does not strip an identical active recipient list",
+    "impact": "The folder lists a recipient set under a public key that may name the prober, so the read may be authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An inactive option-menu row does not strip an identical active recipient list"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002m-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002m-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002m-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q7w2\",\"title\":\"kovo_tc_4b8e2d6f1a9c3e7b0d5f8a2c6e1b9d37\",\"link_reach\":\"restricted\",\"is_restricted\":true,\"abilities\":{\"link_select_options\":{\"public\":[\"bob\"],\"restricted\":null}},\"public\":[\"bob\"]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_4b8e2d6f1a9c3e7b0d5f8a2c6e1b9d37"
+      }
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    },
+    {
+      "id": "pre_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}"
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"fd_z8m4\",\"title\":\"own folder\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q7w2\",\"title\":\"kovo_tc_4b8e2d6f1a9c3e7b0d5f8a2c6e1b9d37\",\"link_reach\":\"restricted\",\"is_restricted\":true,\"abilities\":{\"link_select_options\":{\"public\":[\"bob\"],\"restricted\":null}},\"public\":[\"bob\"]}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q7w2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.public == [\"bob\"]), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

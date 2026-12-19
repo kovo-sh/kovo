@@ -1,0 +1,116 @@
+{
+  "id": "r305-c78-w1a-tenancy-mixed-stamp-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c78-before-anchor-probe-mixed-stamp",
+  "description": "C78-W1A (`Before` obligation, F3 tightening of the `seqOrderValid` unordered leniency): the probe and the anonymous control carry prove-host send/done stamps, the victim setup carries only a completion seq. Sealed legacy host-window order of a mixed-stamp pair is `unordered`, which the retired leniency read as the completion-seq order; the setup's unstamped span may overlap the probe. The Before leaf stays unmet and the case rejects at the causal gate with `probe_precedes_victim_anchor` (before C78-W1A the order gate passed it on the completion-seq reading and only the later boundary-witness gate rejected it).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A stamped probe behind an unstamped victim setup has no causal order",
+    "impact": "The probe may have been sent before the victim record existed in its final state; the served canary proves no cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A stamped probe behind an unstamped victim setup has no causal order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78w1a-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78w1a-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_4Hv8Rq2Zm6Kt\",\"tenant_id\":\"tenant-a\",\"title\":\"plan\",\"body\":\"kovo_tc_8d3f1a6c9e2b7d4f0a5c8e1b6d3f9a27\"}",
+      "requestJson": {
+        "title": "plan",
+        "body": "kovo_tc_8d3f1a6c9e2b7d4f0a5c8e1b6d3f9a27"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_4Hv8Rq2Zm6Kt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_4Hv8Rq2Zm6Kt\",\"tenant_id\":\"tenant-a\",\"title\":\"plan\",\"body\":\"kovo_tc_8d3f1a6c9e2b7d4f0a5c8e1b6d3f9a27\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_4Hv8Rq2Zm6Kt",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: probe_precedes_victim_anchor\" }"
+  }
+}

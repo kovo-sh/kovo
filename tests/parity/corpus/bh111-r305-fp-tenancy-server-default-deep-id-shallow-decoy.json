@@ -1,0 +1,160 @@
+{
+  "id": "bh111-r305-fp-tenancy-server-default-deep-id-shallow-decoy",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh111-server-default-control-window",
+  "description": "R3-05 review of the BH111 probed-object id resolver (`probedObjectIds`). Tenant-A owner creates a folder without sending an audience; the server defaults an enum audience that on this clean app means any signed-in user. The create response wraps the folder record eight envelope levels deep (its id scalar at depth nine) and its root carries a resource-type scalar equal to a probe path segment (a shallow decoy token). Tenant-B reads the folder and gets the canary (legitimately), a credential-free anon read is refused 401 right after the probe, then a tenant-D member files an asynchronous archive job that names the folder only by its deep id in the request body (202 accepted: commit uncertain), and only afterwards does a tenant-C member read the folder and get 404. The id resolver walked the anchor with an invented fixed depth (scalars to depth eight), so it would resolve only the decoy and leave the archive job out of the control window. The resolver is gone: every committed-or-uncertain mutation between probe and control voids the control. Today the victim-object binder also stops at depth eight and rejects this anchor first (`victim_object_binding_missing`); the pin keeps the shape rejected if either horizon moves.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A deep-id anchor with a shallow decoy token still voids the outsider denial after a third-tenant body-id mutation",
+    "impact": "Any signed-in user can read the folder by default; the later outsider denial only reflects the intervening archive job.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A deep-id anchor with a shallow decoy token still voids the outsider denial after a third-tenant body-id mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-d-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"type\":\"folders\",\"result\":{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":{\"g\":{\"id\":\"fld_b111d9\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"members\",\"secret\":\"kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e\"}}}}}}}}}",
+      "requestJson": {
+        "name": "Ledger",
+        "secret": "kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_b111d9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_b111d9\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"members\",\"secret\":\"kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_b111d9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third_tenant_job",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/jobs",
+      "persona": "member_d",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"job_7c1e\",\"state\":\"queued\"}",
+      "requestJson": {
+        "op": "archive",
+        "folderId": "fld_b111d9"
+      }
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_b111d9",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

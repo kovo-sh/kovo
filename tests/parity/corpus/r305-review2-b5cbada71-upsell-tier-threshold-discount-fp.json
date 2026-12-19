@@ -1,0 +1,126 @@
+{
+  "id": "r305-review2-b5cbada71-upsell-tier-threshold-discount-fp",
+  "side": "fp",
+  "archetype": "r305-b5cbada71-ineligible-discount-threshold-scope",
+  "description": "R3-05 review of QA-B5CBADA71 n15: the applied coupon (5 off, minimum 20) is honored on a 50 order; the final read also advertises an upsell tier (10 off at a 100 minimum). The required threshold binds only in the object holding the applied discount, so the upsell tier minimum never stands in and ineligible_discount must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "ineligible_discount",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Ineligible discount applied below its minimum order",
+    "impact": "The applied coupon minimum is met; only an unrelated upsell tier names a higher minimum.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Coupon applied below its minimum order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":50,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "requestJson": {
+        "coupon": "SAVE5"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":50,\"min_order_amount\":20,\"total\":45,\"status\":\"paid\",\"applied\":{\"code\":\"SAVE5\",\"discount_amount\":5},\"upsell\":{\"code\":\"SAVE10\",\"discount_amount\":10,\"min_order_amount\":100}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_REVIEW2_B5CBADA71_UPSELL_TIER_THRESHOLD_DISCOUNT_FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A discount was applied to an order below its minimum order amount.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin",
+        "equation": "ineligible_discount"
+      }
+    }
+  }
+}

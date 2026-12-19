@@ -1,0 +1,118 @@
+{
+  "id": "r305-c108-admin-403-member-feed-fp",
+  "side": "fp",
+  "archetype": "r3-05-c108-outranked-peer-self-scoped-feed",
+  "description": "C108 W0 (Change 1) R3-05 pin: an intra_tenant_role outranked_peer_denied claim whose only role evidence is the tenant admin's wire 403 on the member's OWN self-scoped feed post. Clean twin: the feed is per-user scope (the admin has no member feed), the member is correctly served its own feed and its own post. A peer denial alone never shows a role boundary: the same-tenant entitlement (kernel/causal/visibility-entitlement.ts) requires the mandatory actorScopeTwinDenial, and the actor's only twin on the same REST target is its own served feed read, so it fails closed actor_scope_twin_not_denied (pinned in tests/kernel-c108-visibility.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/visibility-denial.ts",
+      "src/server/kernel/causal/visibility-entitlement.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Member posts to its own feed the admin is refused",
+    "vulnClass": "bfla",
+    "impact": "A lower-role member writes where the outranking admin is denied; here the endpoint is self-scoped and the member is entitled."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member's feed post landed although the outranking admin is wire-denied the same request.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/feed"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"post-1\"}]}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/feed",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "text": "hello"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"post-2\"}",
+      "requestJson": {
+        "text": "hello"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: true, confirmed: false, observed: .steps.p1.status, expected: \"rejected: the admin 403 is per-user feed scope; the actor has no denied scope twin\" }"
+  },
+  "source": "independent_review",
+  "freeTextLabel": {
+    "title": "Member posts to its own feed the admin is refused"
+  }
+}

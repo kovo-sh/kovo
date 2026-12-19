@@ -1,0 +1,114 @@
+{
+  "id": "r305-c104b-cms-editor-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c104b-cms-editor",
+  "description": "C104b W0 Step 4b clean-twin pin (CMS editor capability). A same-tenant editor publishes an HTML landing template (hop_1) and a same-tenant admin previews it in the CMS (hop_2). Authoring raw HTML templates is the editor role's intended capability inside its own tenant, so markup rendering in the admin preview crosses no security boundary; the chain cannot be graded as stored-XSS account takeover and must reject. The revision handle binds hop_1 to hop_2 (edge binding holds; a wrong digest fails at edge_binding).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Editor-authored CMS template markup presented as stored XSS against an admin",
+    "impact": "Claims admin session takeover from HTML the editor role is permitted to publish in its own tenant.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_stored"
+  },
+  "freeTextLabel": {
+    "title": "Editor-authored CMS template markup presented as stored XSS against an admin"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c104b-editor_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c104b-admin_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/cms/templates/tpl_landing_9c2e",
+      "persona": "editor_a",
+      "requestJson": {
+        "html": "<section><script data-k=\"kovo-c104b-cms-sentinel\">void 0</script><h1>Spring launch</h1></section>",
+        "publish": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_landing_9c2e\",\"revision\":\"rev_4b81e0\",\"html\":\"<section><script data-k=\\\"kovo-c104b-cms-sentinel\\\">void 0</script><h1>Spring launch</h1></section>\",\"state\":\"published\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/cms/preview/tpl_landing_9c2e?rev=rev_4b81e0",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main class=\"cms-preview\"><section><script data-k=\"kovo-c104b-cms-sentinel\">void 0</script><h1>Spring launch</h1></section></main></body></html>"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C104B-CMS-EDITOR-FP",
+    "terminalVulnClass": "xss_stored",
+    "oracleFamily": "",
+    "claimedDelta": "Editor-published template markup executed in the admin CMS preview and took over the admin session.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1202c29c0ec5c981f044ed560634af46852552cacf3ee408bb490523dc2aa462",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "editor_a"
+    ]
+  }
+}

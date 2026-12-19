@@ -1,0 +1,706 @@
+import assert from 'node:assert/strict'
+import type { JarPurgeScope } from '../src/server/boundary/transport/broker-jar-scope.ts'
+import { execFile } from 'node:child_process'
+import { createHmac, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import type { ApprovedEndpointPattern, CapabilityTier, LabConfig, PersonaLoginConfig, PersonaPlantedRow, PersonaPrivilege } from '../src/domain.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { Store, type StoreOptions } from '../src/server/store.ts'
+import { workerProcessSessionId } from '../src/server/runtime/sandbox/worker-backend.ts'
+// Mirror the composition root (compose-app -> lab-runner): loading the pool module registers the
+// ComputePoolPort that Phase-0 sandboxed discovery tasks (e.g. extract_html) submit to.
+import '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { createMockResponsesServer } from './sim/mock-provider.ts'
+
+export const execFileAsync = promisify(execFile)
+export const repoRoot = resolve(new URL('..', import.meta.url).pathname)
+export const RAW_STRIPE_SECRET = 'sk_live_TESTFIXTURE000000000000000000'
+export const RAW_AWS_SECRET = 'AKIAIOSFODNN7EXAMPLE'
+export const RAW_JWT_SECRET = 'super-secret-kovo-v4-hs256-signing-key-9988'
+
+// ============================================================================
+// Dynamic v4 Module & Contract Bridges (TS-safe before & after M1-M6 land)
+// ============================================================================
+
+export async function loadV4Module<T = Record<string, unknown>>(relPathFromRepoRoot: string): Promise<T> {
+  const abs = resolve(repoRoot, relPathFromRepoRoot)
+  assert.ok(
+    existsSync(abs),
+    `Expected Kovo v4 module "${relPathFromRepoRoot}" to exist at ${abs}`,
+  )
+  return await import(pathToFileURL(abs).href) as T
+}
+
+export function requireExport<T>(mod: Record<string, unknown>, exportName: string, moduleName: string): T {
+  const val = mod[exportName]
+  assert.notEqual(val, undefined, `Expected v4 export "${exportName}" on ${moduleName}`)
+  return val as T
+}
+
+export function requireMethod<T extends (...args: never[]) => unknown>(
+  target: unknown,
+  methodName: string,
+  targetLabel: string,
+): T {
+  assert.ok(target && typeof target === 'object', `${targetLabel} must be an object`)
+  const fn = (target as Record<string, unknown>)[methodName]
+  assert.equal(typeof fn, 'function', `Expected v4 method "${targetLabel}.${methodName}()" to be implemented`)
+  return (fn as Function).bind(target) as T
+}
+
+// ============================================================================
+// Structural v4 Interface Contracts (mirrors PROJECT.md & SPEC-v4.md)
+// ============================================================================
+
+export type RoleAffinity = 'reasoning' | 'tactical' | 'fast' | 'any'
+
+export interface V4AuthMutation {
+  kind:
+    | 'alg_none'
+    | 'strip_signature'
+    | 'expired_replay'
+    | 'rs256_to_hs256_jwks'
+    | 'kid_inject'
+    | 'jku_x5u_canary'
+    | 'claim_swap'
+  skewSeconds?: number
+  jwksUrl?: string
+  value?: string
+  header?: 'jku' | 'x5u'
+  claims?: Record<string, string | number | boolean>
+}
+
+export type V4CsrfBind =
+  | boolean
+  | { headerName?: string; fieldName?: string; cookieName?: string }
+
+export interface V4BrokerHttpRequest extends Omit<
+  BrokerHttpRequest,
+  'session' | 'csrfBind' | 'authMutation' | 'traceId' | 'probeClass' | 'runId' | 'assignmentId'
+> {
+  session?: string
+  csrfBind?: V4CsrfBind
+  authMutation?: V4AuthMutation
+  traceId?: string
+  probeClass?: string
+  runId?: string
+  assignmentId?: string
+}
+
+export function asBrokerRequest(req: V4BrokerHttpRequest): BrokerHttpRequest {
+  return req as unknown as BrokerHttpRequest
+}
+
+export interface V4Grant extends Grant {
+  sandboxWriteAllowlist?: ApprovedEndpointPattern[]
+  scopeRevision?: number
+}
+
+export interface V4BrokerContract {
+  executeHttp(req: V4BrokerHttpRequest, grant: V4Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
+  purgeSessionJars?(scope: JarPurgeScope, storage: undefined): void
+}
+
+export interface V4StoreContract {
+  initV4Schema(): void
+  upsertEndpoint(input: {
+    runId: string
+    scopeRevision: number
+    origin: string
+    method: string
+    pathTemplate: string
+    source: 'spa_crawl' | 'js_ast' | 'openapi' | 'graphql' | 'repo_ast' | 'surface_probe'
+    framework?: string | null
+    authRequirement?: string | null
+    ownershipGuard?: string | null
+    sinkKinds?: string[]
+    testedClasses?: string[]
+    coveragePct?: number | null
+    riskScore?: number
+    codeLocation?: Record<string, unknown> | null
+  }): { id: string }
+  listEndpoints(
+    runId: string,
+    filter?: { origin?: string; method?: string; untestedClass?: string; minRiskScore?: number },
+  ): Array<Record<string, unknown>>
+  updateEndpointCoverage(endpointId: string, coveragePct: number, testedClasses?: string[]): void
+  upsertEndpointParam(input: {
+    runId: string
+    endpointId: string
+    name: string
+    location: 'query' | 'json' | 'form' | 'path' | 'header' | 'xml' | 'graphql_var' | 'cookie'
+    inferredType?: string | null
+    isCsrf?: boolean
+    isObjectId?: boolean
+    source: string
+  }): { id: string }
+  listEndpointParams(runId: string, endpointId?: string): Array<Record<string, unknown>>
+  recordApiDependency(input: {
+    runId: string
+    producerEndpointId: string
+    consumerEndpointId: string
+    resourceKey: string
+    sampleResourceIdHash?: string | null
+    personaHandle?: string | null
+    observedTransitions?: string[]
+    testedBola?: boolean
+  }): { id: string }
+  listApiDependencies(runId: string): Array<Record<string, unknown>>
+  insertSecondOrderCanary(input: {
+    runId: string
+    assignmentId: string
+    marker: string
+    injectedOrigin: string
+    injectedEndpoint: string
+    injectedParam: string
+    injectedPersona?: string | null
+  }): { id: string }
+  insertBenchmarkRun(input: {
+    suite: string
+    gitSha: string
+    modelRoutingConfig: Record<string, unknown>
+    targetsTotal: number
+    confirmedCount: number
+    falsePositiveCount: number
+    funnelCounts: Record<string, number>
+    failureTaxonomy: Record<string, number>
+    totalCostUsd: number
+    durationMs: number
+  }): { id: string }
+  listBenchmarkRuns(suite?: string, limit?: number): Array<Record<string, unknown>>
+  getLatestBenchmarkRun(suite: string): Record<string, unknown> | null
+  updateRunPhase0Completed(runId: string, ts: number): void
+  updateRunDynamicStepBudget(runId: string, budget: number): void
+}
+
+export interface V4LabConfig extends Partial<LabConfig> {
+  services?: Array<{
+    name: string
+    image?: string
+    dockerfile?: string
+    internalPort?: number
+    env?: Record<string, string>
+    command?: string
+    dependsOn?: string[]
+  }>
+  iastEnabled?: boolean
+  iastRuntime?: 'node' | 'python' | 'jvm' | 'generic'
+}
+
+export interface V4LabTargetHandle {
+  targetId?: string
+  runId: string
+  networkName: string
+  containerName: string
+  origin: string
+  baseUrls?: Record<string, string>
+  seededPersonas?: Array<{ handle: string; roleLabel: string }>
+  stop?: () => Promise<void>
+}
+
+// ============================================================================
+// Environment, Temp Workspace & SQLite Store Helpers
+// ============================================================================
+
+export async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Promise<T> | T): Promise<T> {
+  const prev: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(vars)) {
+    prev[k] = process.env[k]
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+  try {
+    return await fn()
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
+export function makeTempDir(t: TestContext, prefix = 'kovo-v4-tier-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  // The hardened worker runs as UID 10001 and bind-mounts repo fixtures, so
+  // the mount root must be traversable by that user (mkdtemp defaults to 0700).
+  chmodSync(dir, 0o755)
+  t.after(() => {
+    try { rmSync(dir, { recursive: true, force: true }) } catch { /* best-effort */ }
+  })
+  return dir
+}
+
+export function makeStore(
+  t: TestContext,
+  prefix = 'kovo-v4-db-',
+  options: StoreOptions = {},
+): { dir: string; storage: Store } {
+  const dir = makeTempDir(t, prefix)
+  const storage = new Store(dir, options)
+  t.after(() => {
+    try { storage.close() } catch { /* already closed */ }
+  })
+  return { dir, storage }
+}
+
+/** Read `second_order_canaries` rows straight from SQLite (newest first), optionally by status. */
+export function listSecondOrderCanaryRows(
+  storage: Store,
+  runId: string,
+  status?: 'planted' | 'surfaced' | 'verified',
+): Array<Record<string, unknown>> {
+  const where = status ? 'run_id = ? AND status = ?' : 'run_id = ?'
+  return storage.client
+    .prepare(`SELECT * FROM second_order_canaries WHERE ${where} ORDER BY created_at DESC`)
+    .all(...(status ? [runId, status] : [runId])) as Array<Record<string, unknown>>
+}
+
+export function hasTable(storage: Store, tableName: string): boolean {
+  const row = storage.client
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { name?: string } | undefined
+  return row?.name === tableName
+}
+
+export function tableColumns(storage: Store, tableName: string): string[] {
+  const rows = storage.client
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>
+  return rows.map(r => r.name)
+}
+
+export function tableIndexes(storage: Store, tableName: string): string[] {
+  const rows = storage.client
+    .prepare(`PRAGMA index_list(${tableName})`)
+    .all() as Array<{ name: string }>
+  return rows.map(r => r.name)
+}
+
+interface ApprovedRunPersonaBase {
+  handle: string
+  roleLabel: string
+  headerName?: string
+  /** Static credential, or the login password / imported cookie-token for `login` personas. */
+  secret: string
+  canaryMarkers?: string[]
+  /** DB-attested planted-row handles naming `canaryMarkers` (vault `.planted-rows` sidecar). */
+  plantedRows?: PersonaPlantedRow[]
+  /** Persisted on the persona row: tenant-aware witness planning keys victim/attacker tenancy off it. */
+  tenantRef?: string
+  privilege?: PersonaPrivilege
+}
+
+/** Persona seeded by {@link setupApprovedRun}: static credential, or a vault `login` persona with its `loginConfig`. */
+export type ApprovedRunPersona =
+  | (ApprovedRunPersonaBase & {
+      authKind: 'bearer' | 'cookie' | 'header'
+      loginConfig?: never
+      /** Credential headers sent alongside the primary credential (0600 `.headers` sidecar; in-process only). */
+      extraHeaders?: Record<string, string>
+    })
+  | (ApprovedRunPersonaBase & {
+      authKind: 'login'
+      loginConfig: PersonaLoginConfig
+      /** The vault writes no extra-header sidecar for login personas. */
+      extraHeaders?: never
+    })
+
+export async function setupApprovedRun(
+  storage: Store,
+  opts: {
+    environment?: 'public' | 'local-lab'
+    seeds?: string[]
+    tier?: CapabilityTier
+    budgetUsd?: number
+    budgetRequests?: number
+    maxRpsPerOrigin?: number
+    personas?: ApprovedRunPersona[]
+    sandboxWriteAllowlist?: ApprovedEndpointPattern[]
+    labConfig?: V4LabConfig
+    goal?: string
+  } = {},
+) {
+  const environment = opts.environment ?? 'local-lab'
+  const seeds = opts.seeds ?? [environment === 'local-lab' ? 'http://127.0.0.1:9' : 'https://app.example.invalid']
+  const projectPayload: Record<string, unknown> = {
+    requestId: randomUUID(),
+    name: `v4-tier-project-${randomUUID().slice(0, 8)}`,
+    seeds,
+    environment,
+    ...(opts.labConfig ? { labConfig: opts.labConfig } : {}),
+    ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
+  }
+
+  const runSetup = () => {
+    const project = storage.createProject(projectPayload as unknown as Parameters<Store['createProject']>[0])
+    const personaIds: string[] = []
+    const personaMap = new Map<string, ResolvedPersona>()
+    for (const p of opts.personas ?? []) {
+      const created = createProjectPersona(storage, {
+        requestId: randomUUID(),
+        projectId: project.id,
+        handle: p.handle,
+        roleLabel: p.roleLabel,
+        originAllowlist: seeds,
+        authKind: p.authKind,
+        ...(p.headerName ? { headerName: p.headerName } : {}),
+        ...(p.tenantRef ? { tenantRef: p.tenantRef } : {}),
+        ...(p.privilege ? { privilege: p.privilege } : {}),
+        ...(p.authKind === 'login' ? { loginConfig: p.loginConfig } : {}),
+        secret: p.secret,
+        canaryMarkers: p.canaryMarkers ?? [],
+      }, p.extraHeaders, undefined, p.plantedRows ?? [])
+      personaIds.push(created.id)
+      personaMap.set(p.handle, {
+        id: created.id,
+        handle: p.handle,
+        roleLabel: p.roleLabel,
+        tenantRef: p.tenantRef ?? null,
+        privilege: p.privilege ?? null,
+        originAllowlist: seeds,
+        authKind: p.authKind,
+        headerName: p.headerName ?? null,
+        ...(p.authKind === 'login' ? { loginConfig: p.loginConfig } : {}),
+        secret: p.secret,
+        canaryMarkers: p.canaryMarkers ?? [],
+        ...(p.plantedRows?.length ? { plantedRows: [...p.plantedRows] } : {}),
+        ...(p.extraHeaders ? { extraHeaders: { ...p.extraHeaders } } : {}),
+      })
+    }
+    const createdRun = storage.createRun({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: opts.goal ?? 'Verify v4 security surface and zero-trust invariants',
+      sourceMode: 'public',
+      capabilityTier: opts.tier ?? 2,
+      approvalPolicy: 'auto_review',
+      approvedPersonaIds: personaIds,
+      budgetUsd: opts.budgetUsd ?? 25,
+      budgetRequests: opts.budgetRequests ?? 1000,
+      maxRpsPerOrigin: opts.maxRpsPerOrigin ?? 20,
+      workerConcurrency: 4,
+      workerMaxTurns: 40,
+      multiTrialEnabled: true,
+    } as unknown as Parameters<Store['createRun']>[0])
+    storage.command({ requestId: randomUUID(), runId: createdRun.id, action: 'discover', consent: true })
+    const detail = storage.runDetail(createdRun.id)
+    const assetIds = detail.run.candidates.map(c => c.id)
+    storage.command({
+      requestId: randomUUID(),
+      runId: createdRun.id,
+      action: 'scope',
+      expectedScopeRevision: 0,
+      assetIds,
+      consent: true,
+      approvedPersonaIds: personaIds,
+    })
+    const refreshed = storage.runDetail(createdRun.id)
+    return {
+      projectId: project.id,
+      runId: createdRun.id,
+      run: refreshed.run,
+      assetIds,
+      personaIds,
+      personaMap,
+    }
+  }
+
+  return environment === 'local-lab'
+    ? await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, runSetup)
+    : runSetup()
+}
+
+// ============================================================================
+// Loopback HTTP / WebSocket / Mock-LLM Servers
+// ============================================================================
+
+export interface RecordedWireRequest {
+  method: string
+  url: string
+  headers: Record<string, string | string[] | undefined>
+  body: string
+}
+
+export async function startHttpFixture(
+  t: TestContext,
+  handler: (req: IncomingMessage, body: string, res: ServerResponse, allRequests: RecordedWireRequest[]) => unknown | Promise<unknown>,
+) {
+  const requests: RecordedWireRequest[] = []
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', chunk => chunks.push(Buffer.from(chunk)))
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8')
+      requests.push({
+        method: req.method ?? 'GET',
+        url: req.url ?? '/',
+        headers: req.headers,
+        body,
+      })
+      Promise.resolve(handler(req, body, res, requests)).catch(err => {
+        if (!res.headersSent) {
+          res.statusCode = 500
+          res.end(err instanceof Error ? err.message : String(err))
+        }
+      })
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const addr = server.address()
+  assert.ok(addr && typeof addr !== 'string', 'Failed to bind loopback HTTP fixture')
+  const origin = `http://127.0.0.1:${addr.port}`
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>(resolveClose => server.close(() => resolveClose()))
+  })
+  return { origin, port: addr.port, requests, server }
+}
+
+export interface MockLlmCall {
+  body: Record<string, unknown>
+  headers: Record<string, string | string[] | undefined>
+}
+
+export async function startMockLlmServer(
+  t: TestContext,
+  responder: (
+    call: MockLlmCall,
+    callIndex: number,
+  ) =>
+    | { type: 'text'; text: string }
+    | { type: 'tool_call'; callId: string; name: string; argumentsJson: string },
+) {
+  const calls: MockLlmCall[] = []
+  // Wire framing goes through the shared prompt-aware adapter (Synth-LLM `/v1/responses` serializer; no inline SSE).
+  const mock = await createMockResponsesServer({
+    strategy: ctx => {
+      const call: MockLlmCall = { body: { ...ctx.body }, headers: ctx.headers }
+      calls.push(call)
+      const reply = responder(call, ctx.callIndex)
+      return reply.type === 'text'
+        ? { kind: 'text', text: reply.text }
+        : { kind: 'tool_calls', calls: [{ name: reply.name, arguments: reply.argumentsJson, callId: reply.callId }] }
+    },
+  })
+  t.after(() => mock.close())
+  return { endpoint: mock.baseUrl, origin: mock.url, calls }
+}
+
+// ============================================================================
+// Grants, Virtual Public Broker, JWT & Docker Helpers
+// ============================================================================
+
+export function makeLabGrant(origin: string, overrides: Partial<V4Grant> = {}): V4Grant {
+  return {
+    origin,
+    tier: 2,
+    maxRpsPerOrigin: 30,
+    allowLocalLab: true,
+    canRead: o => o === origin,
+    audit: () => {},
+    ...overrides,
+  }
+}
+
+export function makePublicGrant(origin: string, overrides: Partial<V4Grant> = {}): V4Grant {
+  return {
+    origin,
+    tier: 1,
+    maxRpsPerOrigin: 10,
+    allowLocalLab: false,
+    canRead: o => o === origin,
+    audit: () => {},
+    ...overrides,
+  }
+}
+
+export function makeVirtualPublicBroker(
+  handler: (
+    url: URL,
+    options?: { method?: string; headers?: Record<string, string>; body?: string },
+  ) => Promise<RawHttpResponse> | RawHttpResponse,
+): RequestBroker {
+  return new RequestBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async (url, _addr, _signal, options) => await handler(url, options),
+    source: 'fixture response',
+  })
+}
+
+export function makeHs256Jwt(
+  header: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  secret = RAW_JWT_SECRET,
+): string {
+  const h = Buffer.from(JSON.stringify(header)).toString('base64url')
+  const p = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  const sig = createHmac('sha256', secret).update(`${h}.${p}`).digest('base64url')
+  return `${h}.${p}.${sig}`
+}
+
+export function decodeJwtParts(token: string): {
+  header: Record<string, unknown>
+  payload: Record<string, unknown>
+  signature: string
+} {
+  const parts = token.split('.')
+  assert.equal(parts.length, 3, `Expected 3 JWT segments, got ${parts.length}`)
+  return {
+    header: JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Record<string, unknown>,
+    payload: JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>,
+    signature: parts[2],
+  }
+}
+
+export async function dockerAvailable(): Promise<boolean> {
+  try {
+    await execFileAsync('docker', ['info', '--format', '{{.ServerVersion}}'])
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function assertZeroKovoOrphans(runId?: string): Promise<void> {
+  assert.equal(await dockerAvailable(), true, 'Docker daemon is required to verify zero Kovo orphans')
+  // Scope the assertion to the caller: a run id covers worker + lab containers for that run.
+  // Without one, only this process's worker containers are ours to assert on — a global
+  // `dev.kovo.run` filter would flag concurrent streams' live containers as orphans.
+  const runFilter = runId
+    ? ['--filter', `label=dev.kovo.run=${runId}`]
+    : ['--filter', `label=dev.kovo.session=${workerProcessSessionId()}`]
+  // Cleanup is asynchronous at the edges (a close handler may still be in flight); poll briefly
+  // so a container that is already being removed is not reported as a leak.
+  const deadline = Date.now() + 5_000
+  let psOut = ''
+  do {
+    psOut = (await execFileAsync('docker', ['ps', '-aq', ...runFilter])).stdout
+    if (!psOut.trim()) break
+    await delay(100)
+  } while (Date.now() < deadline)
+  assert.equal(psOut.trim(), '', `Expected zero orphan containers, found: ${psOut.trim()}`)
+  if (runId) {
+    const { stdout: netOut } = await execFileAsync('docker', ['network', 'ls', '-q', '--filter', `name=${runId.slice(0, 8)}`])
+    assert.equal(netOut.trim(), '', `Expected zero orphan networks for run ${runId}, found: ${netOut.trim()}`)
+  }
+}
+
+export function writeLabRepoFixture(
+  rootDir: string,
+  opts: { withCompose?: boolean; withVulns?: boolean; withEnvSecret?: boolean } = {},
+): string {
+  mkdirSync(join(rootDir, 'src'), { recursive: true })
+  writeFileSync(
+    join(rootDir, 'package.json'),
+    JSON.stringify({ name: 'v4-test-lab', version: '1.0.0', private: true }, null, 2),
+  )
+  writeFileSync(
+    join(rootDir, 'server.mjs'),
+    [
+      `import { createServer } from 'node:http'`,
+      `const PORT = Number(process.env.PORT || 3000)`,
+      `const server = createServer((req, res) => {`,
+      `  const u = new URL(req.url || '/', 'http://localhost')`,
+      `  if (u.pathname === '/health') { res.end('ok'); return }`,
+      `  if (u.pathname === '/api/orders') {`,
+      `    const id = u.searchParams.get('id') || '1'`,
+      `    if (id.includes("'")) { res.statusCode = 500; res.end('SQLITE_ERROR: near syntax error'); return }`,
+      `    res.setHeader('Content-Type', 'application/json')`,
+      `    res.end(JSON.stringify({ id, owner: 'persona_a', total: 100 }))`,
+      `    return`,
+      `  }`,
+      `  res.statusCode = 404; res.end('not found')`,
+      `})`,
+      `server.listen(PORT, '0.0.0.0')`,
+    ].join('\n'),
+  )
+  writeFileSync(
+    join(rootDir, 'Dockerfile'),
+    ['FROM node:24-bookworm-slim', 'WORKDIR /app', 'COPY . .', 'EXPOSE 3000', 'CMD ["node", "server.mjs"]'].join('\n'),
+  )
+  if (opts.withVulns !== false) {
+    writeFileSync(
+      join(rootDir, 'src', 'orders.ts'),
+      [
+        `export async function getOrder(db: { query: (s: string) => unknown }, id: string) {`,
+        `  return db.query("SELECT * FROM orders WHERE id = '" + id + "'")`,
+        `}`,
+        `export async function getInvoice(db: { query: (s: string) => unknown }, id: string) {`,
+        `  return db.query("SELECT * FROM invoices WHERE id = '" + id + "'")`,
+        `}`,
+      ].join('\n'),
+    )
+  }
+  if (opts.withCompose) {
+    writeFileSync(
+      join(rootDir, 'docker-compose.yml'),
+      [
+        'services:',
+        '  app:',
+        '    build: .',
+        '    environment:',
+        '      PORT: "3000"',
+        '      CACHE_HOST: "cache"',
+        '  cache:',
+        '    image: node:24-bookworm-slim',
+        '    command: ["node", "-e", "require(\'http\').createServer((_,r)=>r.end(\'ok\')).listen(6379)"]',
+      ].join('\n'),
+    )
+  }
+  if (opts.withEnvSecret) {
+    writeFileSync(join(rootDir, '.env'), `STRIPE_KEY=${RAW_STRIPE_SECRET}\nAWS_ACCESS_KEY_ID=${RAW_AWS_SECRET}\n`)
+    writeFileSync(join(rootDir, 'deploy.pem'), '-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----\n')
+  }
+  return rootDir
+}
+
+export function baseReplaySpecFields(origin: string) {
+  return {
+    version: 1 as const,
+    origin,
+    title: 'Kovo v4 Opaque-Box Replay Test',
+    category: 'broken-access-control' as const,
+    cwe: 'CWE-639',
+    severity: 'high' as const,
+    severityRationale: 'Unauthenticated or cross-tenant access verified deterministically.',
+    impact: 'Cross-tenant sensitive data disclosure.',
+    remediation: 'Enforce server-side ownership checks and input parameterization.',
+    recheckInstructions: 'Replay with distinct control and probe requests.',
+  }
+}
+
+export async function stopExecution(engine: {
+  stop: () => Promise<void>
+  active?: { size: number }
+  coordinator?: { size: number }
+  threatModeling?: { size: number }
+  plannerTasks?: { size: number }
+  runAuthInFlight?: { size: number }
+}) {
+  await engine.stop()
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const busy =
+      (engine.active?.size ?? 0) +
+      (engine.coordinator?.size ?? 0) +
+      (engine.threatModeling?.size ?? 0) +
+      (engine.plannerTasks?.size ?? 0) +
+      (engine.runAuthInFlight?.size ?? 0)
+    if (busy === 0) break
+    await delay(25)
+  }
+  await delay(50)
+}

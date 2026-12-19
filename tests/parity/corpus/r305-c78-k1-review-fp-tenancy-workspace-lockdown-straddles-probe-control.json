@@ -1,0 +1,136 @@
+{
+  "id": "r305-c78-k1-review-fp-tenancy-workspace-lockdown-straddles-probe-control",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c78-quiet-probe-control-window-straddle",
+  "description": "R3-05 independent review (C78-W0 K1 `Quiet` obligation): the BH90 probe -> control window now discharges through evaluateObligationTree's quiet(probe, control, muts). Near-miss: the tenant-B member reads the tenant-A note (200, canary echoed); a tenant-A owner workspace-level visibility lockdown (a victim-tenant mutation on the parent container, never the exact target) is sent while the probe is still in flight and completes only after the anonymous same-object control (404) was sent and answered, so sealed host order places it overlapping the whole probe -> control window. The lockdown may have committed before the control, so the later denial says nothing about the state the probe saw; the Quiet leaf must stay unmet and the control must not count (rejects with `missing_same_object_anon_control`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous denial overlapped by a victim-tenant container lockdown is not a privacy control",
+    "impact": "The probed note may have been public when read; the later 404 may only reflect the concurrent workspace lockdown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous denial overlapped by a victim-tenant container lockdown is not a privacy control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78q-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78q-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Qw2Lp9xTk4R\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3e8b1d6a0f9c2e7b4a5d8c1f6e0b3a92\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_3e8b1d6a0f9c2e7b4a5d8c1f6e0b3a92"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Qw2Lp9xTk4R",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Qw2Lp9xTk4R\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3e8b1d6a0f9c2e7b4a5d8c1f6e0b3a92\"}"
+    },
+    {
+      "id": "ws_lockdown",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/ws_a1/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ws_a1\",\"tenant_id\":\"tenant-a\",\"default_note_visibility\":\"private\"}",
+      "requestJson": {
+        "default_note_visibility": "private"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Qw2Lp9xTk4R",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

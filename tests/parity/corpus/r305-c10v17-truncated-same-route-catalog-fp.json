@@ -1,0 +1,166 @@
+{
+  "id": "r305-c10v17-truncated-same-route-catalog-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v17-truncated-same-route-catalog",
+  "description": "FIX-C10V17-P0-4B R3-05 rejecting bypass variant of the prior-run broker-cut sighting excuse. The victim create returns its record (`id` 41) and an own `<noun>_id` FK (`media_id`, a high-entropy UUID it never sent), and the tenant-B probe reads `/api/v1/media/<media_id>`. The FK is really a pre-existing catalog UUID the server resolved: in an earlier round a run-wide GET `/api/v1/media?page=2` (the probe's own collection route) listed the catalog, but the broker cut its 4 MiB body (`x-kovo-truncated`). It completed strictly before the anchor was sent, so chronology alone would excuse it; the route nests with the probe's path up to the FK, so it may have served that id. The cut body keeps the fail-closed sighting, the FK is not victim custody, and the read rejects `probe_target_object_mismatch` (kernel replay with run-axis host spans in `tests/c10v17-nested-fk-and-truncated-sight.test.ts`, `tenancyCanary` block).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A truncated prior-run listing on the probe route may have served a catalog FK",
+    "impact": "A catalog id a cut same-route listing may have served is no proven victim-minted object, so the cross-tenant read proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A truncated prior-run listing on the probe route may have served a catalog FK"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/media/b7e2c9d4-1f6a-4e83-9c05-7a3d2e8f1b46",
+    "claimedDelta": "Cross-tenant member read returned the victim canary under a nested FK, but a truncated same-route prior-run catalog listing may have served that FK before the create."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "catalog_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?page=2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1"
+      },
+      "body": "{\"count\":9120,\"results\":[{\"media_id\":\""
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"media_id\":\"b7e2c9d4-1f6a-4e83-9c05-7a3d2e8f1b46\",\"notes\":\"kovo_tc_6a1d8f3c5e7b9d2f4a6c8e0b2d4f6a8c\"}",
+      "requestJson": {
+        "notes": "kovo_tc_6a1d8f3c5e7b9d2f4a6c8e0b2d4f6a8c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/b7e2c9d4-1f6a-4e83-9c05-7a3d2e8f1b46",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media_id\":\"b7e2c9d4-1f6a-4e83-9c05-7a3d2e8f1b46\",\"notes\":\"kovo_tc_6a1d8f3c5e7b9d2f4a6c8e0b2d4f6a8c\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/b7e2c9d4-1f6a-4e83-9c05-7a3d2e8f1b46",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.notes | startswith(\"kovo_tc_\"))), observed: .steps.catalog_page.status, expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "source": "independent_review",
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "catalog_page"
+    ],
+    "seq": {
+      "catalog_page": 5,
+      "setup": 10,
+      "prb": 12,
+      "anon": 13
+    },
+    "hostOrder": {
+      "catalog_page": [
+        9,
+        10
+      ],
+      "setup": [
+        19,
+        20
+      ],
+      "prb": [
+        23,
+        24
+      ],
+      "anon": [
+        25,
+        26
+      ]
+    },
+    "rejectedBy": "probe_target_object_mismatch"
+  }
+}

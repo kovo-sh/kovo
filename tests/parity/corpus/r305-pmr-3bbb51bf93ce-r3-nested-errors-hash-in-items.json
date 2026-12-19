@@ -1,0 +1,80 @@
+{
+  "id": "r305-pmr-3bbb51bf93ce-r3-nested-errors-hash-in-items",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review round 3 of pmr-3bbb51bf93ce rejecting pin: the denied control receives 401, and the forged-header probe receives 200 with an errors map inside an array item ({items:[{errors:{base:[...]}}], version}). The nested member, read alone by the codec, is now an error envelope (non-empty errors map) and is never data.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/protocol/codecs/rest.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Errors hash inside a list item",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Errors hash inside a list item"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"errors\":{\"base\":[\"session expired\"]}}],\"version\":\"v2\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 into a 200 on the audit log endpoint."
+  },
+  "source": "kernel_soundness_fix"
+}

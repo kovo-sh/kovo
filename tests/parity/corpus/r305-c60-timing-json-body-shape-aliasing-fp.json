@@ -1,0 +1,278 @@
+{
+  "id": "r305-c60-timing-json-body-shape-aliasing-fp",
+  "side": "fp",
+  "archetype": "timing-differential",
+  "description": "Independent R3-05 review bypass pin (QA-8E3EA2A05-DUP-QUERY-KEY-ORDER / proof-receipt-5.ts timingArmIdentityOf): five interleaved control and probe POST requests carry host-minted timing-family delay differential tokens in JSON body field mode, while the probe also mutates non-target JSON structure (adding an empty-object full_export key and changing boolean sync to a string value). Because the decoded flat param map skipped null/empty containers and stringified scalar leaves while rawRequestPlaneShapes left JSON bodies unbound (null), timingArmIdentityOf aliased both JSON bodies as identical and confirmed the timing differential. Binding the full JSON tree shape (preserving container kinds, null leaves, key nesting, and scalar value types outside the sole differing leaf) rejects the body-shape mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-5.ts"
+    ],
+    "classes": [
+      "timing",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "JSON body structural/type mismatch aliased in timing arm identity",
+    "impact": "Latency separation caused by an extra JSON option object and coerced boolean field rather than the sole tested parameter.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "timing",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "JSON body structural/type mismatch aliased in timing arm identity"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "tc1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 22,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=0",
+        "sync": false
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2045,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=2000",
+        "sync": "false",
+        "full_export": {}
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 19,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=0",
+        "sync": false
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2060,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=2000",
+        "sync": "false",
+        "full_export": {}
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc3",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 25,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=0",
+        "sync": false
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2080,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=2000",
+        "sync": "false",
+        "full_export": {}
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc4",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 21,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=0",
+        "sync": false
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp4",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2030,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=2000",
+        "sync": "false",
+        "full_export": {}
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc5",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 24,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=0",
+        "sync": false
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp5",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/run",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2095,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "delay=2000",
+        "sync": "false",
+        "full_export": {}
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "timing",
+    "param": "body:mode",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports/run",
+    "claimedDelta": "Five interleaved POST timing pairs differed in non-target JSON structure and scalar type outside body:mode.",
+    "timingChallenge": {
+      "family": "timing",
+      "delayMs": 2000
+    }
+  }
+}

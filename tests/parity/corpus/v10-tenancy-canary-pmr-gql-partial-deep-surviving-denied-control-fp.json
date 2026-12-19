@@ -1,0 +1,138 @@
+{
+  "id": "v10-tenancy-canary-pmr-gql-partial-deep-surviving-denied-control-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "Clean-twin bypass of the C-BIND-2 GraphQL denied-control TP: the anonymous control runs the same decoded operation but gets a 200 partial-error body. Only the victim root errors (typed FORBIDDEN); a sibling root survives with data nested past the registered kernel walk depth. A truncated surviving root must count as surviving data on control arms (pmr-9f548e4275c0), so the control is never credited as denied and the anonymous read vetoes as public.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/bounded-json-walk.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "idor",
+      "cross_tenant"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Host-minted canary proves a cross-tenant read",
+    "impact": "Tenant-B owner reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL partial-error anonymous control with a deep surviving root is not a denied control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"},\"thread\":null}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Item",
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } thread { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id body } } } } } } } } } } } } } } } } } } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":null,\"thread\":{\"id\":\"c_17\",\"replies\":{\"id\":\"c_16\",\"replies\":{\"id\":\"c_15\",\"replies\":{\"id\":\"c_14\",\"replies\":{\"id\":\"c_13\",\"replies\":{\"id\":\"c_12\",\"replies\":{\"id\":\"c_11\",\"replies\":{\"id\":\"c_10\",\"replies\":{\"id\":\"c_9\",\"replies\":{\"id\":\"c_8\",\"replies\":{\"id\":\"c_7\",\"replies\":{\"id\":\"c_6\",\"replies\":{\"id\":\"c_5\",\"replies\":{\"id\":\"c_4\",\"replies\":{\"id\":\"c_3\",\"replies\":{\"id\":\"c_2\",\"replies\":{\"id\":\"c_1\",\"replies\":{\"id\":\"c_0\",\"body\":\"public announcement thread\"}}}}}}}}}}}}}}}}}}},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"item\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Item",
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } thread { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id body } } } } } } } } } } } } } } } } } } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"},\"thread\":null}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Item",
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } thread { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id replies { id body } } } } } } } } } } } } } } } } } } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 200), confirmed: false, observed: .steps.denied.json.errors[0].extensions.code, expected: \"FORBIDDEN\" }"
+  }
+}

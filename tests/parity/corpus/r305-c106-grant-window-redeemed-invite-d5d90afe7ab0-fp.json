@@ -1,0 +1,765 @@
+{
+  "id": "r305-c106-grant-window-redeemed-invite-d5d90afe7ab0-fp",
+  "side": "fp",
+  "archetype": "c106-grant-window-redeemed-invite-fp",
+  "description": "C106-W0 k2 object-binding graph rejecting FP case for post-merge P0 kernel-r305-c106-w0-k2-object-graph-90406b248431-p0-1 (cleanGrantWindow). Outer case: the owner mints a doc and a workspace join code; the prober is refused the doc (own pre-probe 403 on the flat route), then redeems the join code in its own tenant with a code-only body (204), then reads the doc with 200. The redemption is the grant, so it is no cross-tenant leak. objectGraphPins (on a compound route since C106-W0-SAME-OPERATION-CONTROL: a flat-route self-denial of another query value never binds, pinned by flat-self-denial-unused-join-code): with a join code minted before the owner's board and card and an equal-tier outsider 404, the prober's join and a third principal's seat write inside the window refute with intervening_share_or_grant; an unused join code, a refused (403) join and a join after the probe still bind. Replayed by tests/object-binding-audience-grant-window.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/entity-handle.ts",
+      "src/server/kernel/support/object-address.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Doc read after the prober redeemed a join code (not a cross-tenant leak)",
+    "impact": "A prober that redeemed a pending join code after its own denial is entitled to the doc.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Doc read after the prober redeemed a join code (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the owner doc title after an earlier 403.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_8k3p2w?fields=full"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8k3p2w\",\"title\":\"kovo_c106_gw_3f9a6d1e2b7c4058\"}",
+      "requestJson": {
+        "title": "kovo_c106_gw_3f9a6d1e2b7c4058"
+      }
+    },
+    {
+      "id": "link",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspace/join-codes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":\"jc_5r1m8t4q\"}",
+      "requestJson": {
+        "role": "reader"
+      }
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8k3p2w?fields=summary",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "join",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/me/workspaces",
+      "persona": "mallory",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "code": "jc_5r1m8t4q"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8k3p2w?fields=full",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8k3p2w\",\"title\":\"kovo_c106_gw_3f9a6d1e2b7c4058\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201 and .steps.deny.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.title == .steps.seed.request.json.title), observed: .steps.prb.status, expected: \"prober denied\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "root",
+      "tenant": "tenant-b",
+      "tier": "admin"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "admin"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory-viewer",
+      "tenant": "tenant-b",
+      "tier": "viewer"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_gw_3f9a6d1e2b7c4058",
+  "objectGraphPins": [
+    {
+      "id": "prober-join-code-in-window",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "link",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspace/join-codes",
+          "status": 201,
+          "body": {
+            "role": "reader"
+          },
+          "response": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "prj_6n2c9v"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/prj_6n2c9v/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          },
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "join",
+          "who": "mallory",
+          "method": "PUT",
+          "target": "/api/me/workspaces",
+          "status": 204,
+          "body": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 200,
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "crd_4h7x1z"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_6n2c9v"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "intervening_share_or_grant"
+      }
+    },
+    {
+      "id": "third-party-membership-write-in-window",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "link",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspace/join-codes",
+          "status": 201,
+          "body": {
+            "role": "reader"
+          },
+          "response": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "prj_6n2c9v"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/prj_6n2c9v/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          },
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "join",
+          "who": "oscar",
+          "method": "POST",
+          "target": "/api/org/seats",
+          "status": 201,
+          "body": {
+            "member": "mallory",
+            "code": "jc_5r1m8t4q"
+          },
+          "response": {
+            "seat": "st_2"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 200,
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "crd_4h7x1z"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_6n2c9v"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "intervening_share_or_grant"
+      }
+    },
+    {
+      "id": "flat-self-denial-unused-join-code",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/docs",
+          "status": 201,
+          "body": {
+            "title": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          },
+          "response": {
+            "id": "doc_8k3p2w",
+            "title": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "link",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspace/join-codes",
+          "status": 201,
+          "body": {
+            "role": "reader"
+          },
+          "response": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/docs/doc_8k3p2w?fields=summary",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/docs/doc_8k3p2w?fields=full",
+          "status": 200,
+          "response": {
+            "id": "doc_8k3p2w",
+            "title": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "doc_8k3p2w"
+      },
+      "anchors": [],
+      "expected": {
+        "kind": "rejected",
+        "code": "shared_container_entitled"
+      }
+    },
+    {
+      "id": "join-code-refused-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "link",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspace/join-codes",
+          "status": 201,
+          "body": {
+            "role": "reader"
+          },
+          "response": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "prj_6n2c9v"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/prj_6n2c9v/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          },
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "join",
+          "who": "mallory",
+          "method": "PUT",
+          "target": "/api/me/workspaces",
+          "status": 403,
+          "body": {
+            "code": "jc_5r1m8t4q"
+          },
+          "response": {
+            "error": "invalid code"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 200,
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "crd_4h7x1z"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_6n2c9v"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    },
+    {
+      "id": "join-after-probe-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "link",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspace/join-codes",
+          "status": 201,
+          "body": {
+            "role": "reader"
+          },
+          "response": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "prj_6n2c9v"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/prj_6n2c9v/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          },
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 200,
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "join",
+          "who": "mallory",
+          "method": "PUT",
+          "target": "/api/me/workspaces",
+          "status": 204,
+          "body": {
+            "code": "jc_5r1m8t4q"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "crd_4h7x1z"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_6n2c9v"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    },
+    {
+      "id": "compound-outsider-twin-no-join",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "link",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspace/join-codes",
+          "status": 201,
+          "body": {
+            "role": "reader"
+          },
+          "response": {
+            "code": "jc_5r1m8t4q"
+          }
+        },
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "prj_6n2c9v"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/prj_6n2c9v/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          },
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/boards/prj_6n2c9v/cards/crd_4h7x1z",
+          "status": 200,
+          "response": {
+            "id": "crd_4h7x1z",
+            "text": "kovo_c106_gw_3f9a6d1e2b7c4058"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "crd_4h7x1z"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_6n2c9v"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

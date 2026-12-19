@@ -1,0 +1,129 @@
+{
+  "id": "r305-c60-publicness-ev-relabeled-witness-fp",
+  "side": "fp",
+  "archetype": "r305-c60-publicness-relabeled-witness-fp",
+  "description": "C60-1FILE-PUBLICNESS independent reviewer near-miss (R3-05): an anonymous GraphQL body-field auth bypass (extensions field) with two lossless 401 controls, plus a bare anonymous same-operation sibling that re-carries no probe-differential value and got the identical 2xx (the operation is permit-all). The sibling sends its JSON envelope under a GraphQL raw-document content type, so the codec reads its wire text as a different operation than its one JSON reading. A body whose codec operation depends on text vs record has no single reading, so the publicness witness keeps its veto (the migrated stage alone passed it; the auth_bypass ablation layer also rejects). Unit pins for the stage, plus a JSON witness past the codec parse bound: tests/kernel-c60-publicness-ev.test.ts. Clean twin: r305-c60-publicness-ev-relabeled-witness-twin-tp.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Body-field auth bypass whose anonymous 2xx sibling relabels its JSON body content type must keep the permit-all veto",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Relabeled anonymous sibling stays a public witness"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "GraphQL extensions field mode=elevated bypassed the 401 authentication gate without host credentials and returned the protected report export."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication required\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication required\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }",
+        "extensions": {
+          "mode": "elevated"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"reportExport\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}}"
+    },
+    {
+      "id": "sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/graphql"
+      },
+      "requestJson": {
+        "query": "{ reportExport { id owner total } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"reportExport\":[{\"id\":\"rpt-311\",\"owner\":\"ops@tenant-a.example\",\"total\":14}]}}"
+    }
+  ]
+}

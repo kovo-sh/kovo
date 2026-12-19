@@ -1,0 +1,475 @@
+{
+  "version": 1,
+  "fileSccs": [
+    [
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/evidence-provenance.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/evidence-view/custody-view.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/index.ts",
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/impact-step-custody.ts",
+      "src/server/kernel/invariants/index.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/oob-custody.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/sca-corroborated-cve.ts",
+      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/receipts/composite-clean-replay.ts",
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/compute-expr-wire.ts",
+      "src/server/kernel/support/conserved-balance-window.ts",
+      "src/server/kernel/support/conversion-guards.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/missing-authentication-prg.ts",
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/kernel/support/observed-operation.ts",
+      "src/server/kernel/support/protocol-operation-agree.ts",
+      "src/server/kernel/support/resource-identity.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/kernel/support/text-export-evidence.ts",
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/nonce-ledger.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/owner-binding.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-kernel/reflection.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/retry-governor.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/verify-claims.ts"
+    ],
+    [
+      "src/server/protocol/slot-codec-framings.ts",
+      "src/server/protocol/slot-codec-graphql.ts",
+      "src/server/protocol/slot-codec.ts"
+    ]
+  ],
+  "exceptions": {
+    "upward-sublayer-import": {
+      "src/server/evidence-provenance.ts": [
+        "typeOnly:src/server/proof-receipt.ts",
+        "value:src/server/kernel/fact-graph/predicates.ts",
+        "value:src/server/kernel/support/evidence-binding.ts",
+        "value:src/server/kernel/support/resource-identity.ts",
+        "value:src/server/kernel/support/signed-url-exchange.ts",
+        "value:src/server/oracle-invariants.ts"
+      ],
+      "src/server/host-fact-evidence-view.ts": [
+        "value:src/server/kernel/invariants/crypto-forgery.ts"
+      ],
+      "src/server/host-fact-log.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "typeOnly:src/server/proof-receipt.ts",
+        "typeOnly:src/server/verify-claims.ts",
+        "value:src/server/kernel/invariants/crypto-forgery.ts",
+        "value:src/server/kernel/support/json-leaves.ts",
+        "value:src/server/oracle-invariants.ts"
+      ],
+      "src/server/kernel/evidence-view/custody-view.ts": [
+        "typeOnly:src/server/kernel/fact-graph/types.ts",
+        "typeOnly:src/server/kernel/support/evidence-binding.ts",
+        "value:src/server/kernel/support/typed-outcome.ts"
+      ],
+      "src/server/kernel/evidence-view/seal.ts": [
+        "typeOnly:src/server/kernel/fact-graph/types.ts",
+        "typeOnly:src/server/v8-oracle-hydrate.ts",
+        "value:src/server/kernel/invariants/impact-step-binding.ts",
+        "value:src/server/kernel/support/evidence-binding-types.ts",
+        "value:src/server/kernel/support/host-exchange-witness.ts",
+        "value:src/server/kernel/support/host-window.ts",
+        "value:src/server/kernel/support/json-leaves.ts",
+        "value:src/server/kernel/support/observed-operation.ts",
+        "value:src/server/kernel/support/request-credentials.ts",
+        "value:src/server/kernel/support/resource-identity.ts",
+        "value:src/server/kernel/support/typed-outcome.ts",
+        "value:src/server/kernel/support/v8-family-evidence.ts"
+      ],
+      "src/server/kernel/evidence-view/types.ts": [
+        "typeOnly:src/server/kernel/fact-graph/types.ts",
+        "typeOnly:src/server/kernel/support/evidence-binding-types.ts"
+      ],
+      "src/server/kernel/evidence-view/wire-leaf-primitives.ts": [
+        "typeOnly:src/server/kernel/support/host-exchange-witness.ts"
+      ],
+      "src/server/kernel/invariants/baseline-disclosure.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/kernel/invariants/credential-provenance.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/kernel/invariants/crypto-forgery.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/kernel/invariants/state-witness.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/kernel/invariants/victim-setup-idor.ts": [
+        "typeOnly:src/server/composite-receipt.ts"
+      ],
+      "src/server/kernel/support/boolean-pair.ts": ["typeOnly:src/server/proof-receipt.ts"],
+      "src/server/kernel/support/conserved-balance-window.ts": [
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts"
+      ],
+      "src/server/kernel/support/conversion-guards.ts": ["value:src/server/v8-oracle-families.ts"],
+      "src/server/kernel/support/evidence-binding.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "value:src/server/composite-terminal.ts",
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/kernel/support/missing-authentication-prg.ts": [
+        "typeOnly:src/server/proof-receipt.ts"
+      ],
+      "src/server/kernel/support/missing-authentication.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "typeOnly:src/server/proof-receipt.ts"
+      ],
+      "src/server/kernel/support/protocol-operation-agree.ts": [
+        "typeOnly:src/server/composite-receipt.ts"
+      ],
+      "src/server/kernel/support/stale-privilege-guard.ts": [
+        "typeOnly:src/server/composite-receipt.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/kernel/support/text-export-evidence.ts": [
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/kernel/wire-leaves.ts": ["value:src/server/kernel/fact-graph/predicates.ts"],
+      "src/server/oracle-invariants.ts": ["value:src/server/v8-oracle-families.ts"],
+      "src/server/proof-kernel/boolean-differential.ts": ["typeOnly:src/server/proof-receipt.ts"],
+      "src/server/proof-kernel/control-legitimacy.ts": ["value:src/server/v8-oracle-families.ts"],
+      "src/server/v8-oracle-hydrate.ts": [
+        "typeOnly:src/server/proof-receipt.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ]
+    },
+    "peer-oracle-import": {
+      "src/server/kernel/oracles/anti-abuse-parity.ts": [
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/kernel/oracles/auth-state-machine.ts": [
+        "value:src/server/kernel/oracles/identity-binding.ts"
+      ],
+      "src/server/kernel/oracles/boundary-witness.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/browser-exec.ts": [
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/kernel/oracles/conservation.ts": [
+        "typeOnly:src/server/kernel/oracles/universal-impact.ts"
+      ],
+      "src/server/kernel/oracles/field-scope-rls.ts": [
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/file-boundary.ts": [
+        "value:src/server/kernel/oracles/file-boundary-async.ts",
+        "value:src/server/kernel/oracles/zip-boundary-parse.ts"
+      ],
+      "src/server/kernel/oracles/header-contract.ts": [
+        "typeOnly:src/server/kernel/oracles/universal-impact.ts",
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts": [
+        "typeOnly:src/server/kernel/oracles/intra-tenant-rbac.ts",
+        "value:src/server/kernel/oracles/effect-typing.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts": [
+        "typeOnly:src/server/kernel/oracles/intra-tenant-rbac.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts": [
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts": [
+        "typeOnly:src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+        "typeOnly:src/server/kernel/oracles/intra-tenant-rbac.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts": [
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": [
+        "typeOnly:src/server/kernel/oracles/intra-tenant-rbac.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/intra-tenant-rbac.ts": [
+        "typeOnly:src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/oob-custody.ts": [
+        "value:src/server/kernel/oracles/flow-canary.ts",
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/kernel/oracles/protocol-state-jwt.ts": [
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "value:src/server/kernel/oracles/protocol-state-readback.ts"
+      ],
+      "src/server/kernel/oracles/protocol-state-mass-premise.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts": [
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "value:src/server/kernel/oracles/protocol-state-readback.ts"
+      ],
+      "src/server/kernel/oracles/protocol-state-readback.ts": [
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "value:src/server/kernel/oracles/protocol-state-mass-premise.ts"
+      ],
+      "src/server/kernel/oracles/protocol-state-reauth.ts": [
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "value:src/server/kernel/oracles/protocol-state-readback.ts"
+      ],
+      "src/server/kernel/oracles/protocol-state.ts": [
+        "typeOnly:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "typeOnly:src/server/kernel/oracles/protocol-state-jwt.ts",
+        "typeOnly:src/server/kernel/oracles/protocol-state-mixed-race.ts",
+        "typeOnly:src/server/kernel/oracles/protocol-state-readback.ts",
+        "typeOnly:src/server/kernel/oracles/protocol-state-reauth.ts",
+        "value:src/server/kernel/oracles/protocol-state-helpers.ts",
+        "value:src/server/kernel/oracles/protocol-state-jwt.ts",
+        "value:src/server/kernel/oracles/protocol-state-mass-premise.ts",
+        "value:src/server/kernel/oracles/protocol-state-mixed-race.ts",
+        "value:src/server/kernel/oracles/protocol-state-readback.ts",
+        "value:src/server/kernel/oracles/protocol-state-reauth.ts"
+      ],
+      "src/server/kernel/oracles/signed-url-upload-policy.ts": [
+        "typeOnly:src/server/kernel/oracles/sca-corroborated-cve.ts",
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/kernel/oracles/temporal-revocation.ts": [
+        "typeOnly:src/server/kernel/oracles/universal-impact.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-canary.ts": [
+        "value:src/server/kernel/oracles/boundary-witness.ts",
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-control-audience.ts",
+        "value:src/server/kernel/oracles/tenancy-created-id.ts",
+        "value:src/server/kernel/oracles/tenancy-derived-copy.ts",
+        "value:src/server/kernel/oracles/tenancy-handle-veto.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-binding.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-unauth.ts",
+        "value:src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+        "value:src/server/kernel/oracles/tenancy-probe-window.ts",
+        "value:src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-context-swap.ts": [
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-control-audience.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts": [
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-created-id.ts": [
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-derived-copy.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-handle-veto.ts",
+        "value:src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+        "value:src/server/kernel/oracles/tenancy-probe-window.ts",
+        "value:src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-handle-squat.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-unauth.ts",
+        "value:src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-handle-veto.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-location-id.ts": [
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-peer-binding.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts": [
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-midtier.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts": [
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts": [
+        "value:src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-probe-window.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-peer-unauth.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-sanitized-subset.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-context-swap.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts": [
+        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
+        "value:src/server/kernel/oracles/tenancy-location-id.ts",
+        "value:src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": [
+        "value:src/server/kernel/oracles/tenancy-server-defaults.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts"
+      ],
+      "src/server/kernel/oracles/tenancy-visibility.ts": [
+        "value:src/server/kernel/oracles/tenancy-server-defaults.ts"
+      ],
+      "src/server/kernel/oracles/universal-impact.ts": [
+        "value:src/server/kernel/oracles/conservation.ts",
+        "value:src/server/kernel/oracles/header-contract.ts",
+        "value:src/server/kernel/oracles/temporal-revocation.ts"
+      ],
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts": [
+        "typeOnly:src/server/kernel/oracles/sca-corroborated-cve.ts",
+        "value:src/server/kernel/oracles/anti-abuse-parity.ts",
+        "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
+      ],
+      "src/server/proof-receipt.ts": [
+        "value:src/server/kernel/oracles/compute-expr.ts",
+        "value:src/server/kernel/oracles/oob-custody.ts",
+        "value:src/server/v8-oracle-families.ts"
+      ],
+      "src/server/v8-oracle-families.ts": [
+        "value:src/server/kernel/oracles/effect-typing.ts",
+        "value:src/server/kernel/oracles/tenancy-visibility.ts",
+        "value:src/server/kernel/oracles/universal-impact.ts"
+      ],
+      "src/server/verify-claims.ts": ["typeOnly:src/server/proof-receipt.ts"]
+    },
+    "declare-module": {}
+  }
+}

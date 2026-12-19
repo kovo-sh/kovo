@@ -1,0 +1,203 @@
+{
+  "id": "r305-qa-4c9322568-review5-handle-positions-ambig-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "tenancy-handle-squat-ambiguous-handle-position-reading",
+  "description": "R3-05 independent review pin for QA-4C9322568-FLUSH1-DUP-QUERY-KEYS in tenancy-handle-squat.ts. In pre_registration (Ca -> Cb -> Wb -> Wa -> Rb, Ra + D), principal_a claims the published handle on a single-question-mark query while principal_b's claim carries a leading double-question-mark query. Previously, singleParamReading passed the stripped query straight to parseDecodedQueryPlane, which stripped the second leading question mark and folded the key to the same query:slug position as Ca even though RFC 3986 servers read the literal question-mark-prefixed key instead. Companion hardening in the same review also expands semicolon delimiter variants in everyParamValue so semicolon-delimited handle carriers cannot skip singleParamReading, and validates JSON request bodies in handlePositions through parseWireJsonText and wireJsonHasCaseCollision so repeated JSON keys (e.g. on sequential_prediction or pre_registration GraphQL hops), case-colliding JSON keys, and lossy 64-bit JSON numerals never bind handle positions. Replayed by tests/kernel-dup-query-key-class-flush.test.ts: the ambiguous claims reject operation_unbound (and ambiguous sequential commits reject handle_commit_invalid) while their single-reading clean twins keep confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An ambiguous query or JSON handle carrier never binds a single handle position",
+    "impact": "The victim claim carried a double-question-mark query whose parameter key differs across WHATWG and RFC 3986 parsers, so it never proved a same-position claim of the handle.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An ambiguous query or JSON handle carrier never binds a single handle position"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/channels/orbit-relay/messages",
+    "claimedDelta": "Tenant-A member reads Tenant-B channel messages through a pre-registered handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-member-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-owner-b-token"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d3b9-outsider-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pub",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/suggest",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"suggested\":\"orbit-relay\"}"
+    },
+    {
+      "id": "ca",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels?slug=orbit-relay",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch-ca-r5\",\"slug\":\"orbit-relay\"}"
+    },
+    {
+      "id": "cb",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels??slug=orbit-relay",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch-cb-r5\",\"slug\":\"orbit-relay\"}"
+    },
+    {
+      "id": "wb",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":1}",
+      "requestJson": {
+        "text": "kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64"
+      }
+    },
+    {
+      "id": "wa",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":1}",
+      "requestJson": {
+        "text": "kovo_tc_5be08a93f1c74d26a0e7b4c9d2f6183e"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"messages\":[{\"text\":\"kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64\"}]}"
+    },
+    {
+      "id": "ra",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"messages\":[{\"text\":\"kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64\"},{\"text\":\"kovo_tc_5be08a93f1c74d26a0e7b4c9d2f6183e\"}]}"
+    },
+    {
+      "id": "d",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/channels/orbit-relay/messages",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "handleSquat": {
+    "witness": "pre_registration",
+    "handle": "orbit-relay",
+    "victimCanary": "kovo_tc_d3b9c4fc6e1a47b28f5c0e9d3a7b2c64",
+    "mutationCanary": "kovo_tc_5be08a93f1c74d26a0e7b4c9d2f6183e",
+    "victimWriteExchangeId": "wb",
+    "attackerWriteExchangeId": "wa",
+    "cleanTwinVictimClaimPathAndQuery": "/api/channels?slug=orbit-relay"
+  }
+}

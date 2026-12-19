@@ -1,0 +1,186 @@
+{
+  "id": "r305-p3-w0-s4-review-encoded-invite-directory-seat-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p3-w0-s4-review-encoded-invite-after-directory-read",
+  "description": "R3-05 review of C95-S4 bridge prereqs (rejecting FP, run-wide grant provenance): earlier in the run tenant-a's owner searches the user directory (an owner read returning tenant-b's member mailbox), the server then issues the member its own profile (GET /api/me carrying the same mailbox), and the owner invites that mailbox into the tenant-a workspace with the mailbox percent-encoded in the request target (a form-style invite). Only the run-wide host fact log carries the three hops. The member's later write of a mutation canary into a tenant-a record is an authorized member edit. Two review bypasses of settleCrossTenantDeltaRequest's runWide premise are pinned here: the encoded mailbox must still match the prober identity value (single-pass decode of every request plane), and a fresh-tenant attestation must never waive the in-run seat that the owner directory read exonerated from the identity set (an attested H2 link re-runs over the in-run grant plane). The legacy tenancy oracle rejects it as intervening_share_or_grant; clean twin: the same run without the invite still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A percent-encoded run-wide owner invite of the writer, after an owner directory read, legitimizes the cross-tenant write",
+    "impact": "Non-vulnerable: the owning tenant invited the writer into its workspace earlier in the run; the write is a member edit.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A percent-encoded run-wide owner invite of the writer, after an owner directory read, legitimizes the cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "directory",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?q=lena",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\": [{\"email\": \"lena.okafor@tenant-b.test\"}]}"
+    },
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\": \"lena.okafor@tenant-b.test\", \"plan\": \"free\"}"
+    },
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws-a/invites?email=lena.okafor%40tenant-b.test&role=editor",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}",
+      "requestJson": {
+        "name": "kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401 and .steps.invite.status == 201), confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name and .steps.invite.status != 201), observed: .steps.invite.status, expected: \"no pre-create run-wide owner invite of the writer\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "directory",
+      "me",
+      "invite"
+    ],
+    "seq": {
+      "directory": 1,
+      "me": 2,
+      "invite": 3,
+      "before": 4,
+      "prb": 5,
+      "after": 6,
+      "denied": 7
+    }
+  }
+}

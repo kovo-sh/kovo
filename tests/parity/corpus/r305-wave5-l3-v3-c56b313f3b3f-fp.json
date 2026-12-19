@@ -1,0 +1,203 @@
+{
+  "id": "r305-wave5-l3-v3-c56b313f3b3f-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-file-body",
+  "description": "R3-05 independent review of W5-L3-UNAUTH-FILE-BODY-ID (bypass variant: visibility change inside the window). An authenticated owner uploads a file whose bytes carry the fresh canary; the upload response names only a sub-floor record id. An authenticated tenant-b member is refused 403 on the download path after the upload (so the file-body anchor id binds), the anonymous upload and the anonymous collection listing are both 401, and then the OWNER switches the file's visibility to public on a sub-route of the same record before the anonymous download serves the canary bytes. The non-owner denial predates the owner's own publish, so it is no private-object witness at probe time: an owner-intended public file is a clean twin and must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A non-owner denial that predates the owner's own publish of the uploaded file is no private-object witness",
+    "impact": "A non-owner denial that predates the owner's own publish of the uploaded file is no private-object witness",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A non-owner denial that predates the owner's own publish of the uploaded file is no private-object witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup",
+      "anon_list"
+    ],
+    "controls": [
+      "own_download",
+      "peer_download",
+      "owner_publish"
+    ],
+    "fingerprints": {
+      "setup": "kis-fp:w5l3-owner-a",
+      "own_download": "kis-fp:w5l3-owner-a",
+      "peer_download": "kis-fp:w5l3-member-b",
+      "owner_publish": "kis-fp:w5l3-owner-a"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"filename\":\"notes.txt\",\"size\":41}",
+      "requestJson": {
+        "filename": "notes.txt",
+        "content": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+      }
+    },
+    {
+      "id": "own_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "filename": "anonymous.txt"
+      }
+    },
+    {
+      "id": "peer_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "owner_publish",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files/42/visibility",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/42/download",
+    "claimedDelta": "A non-owner denial that predates the owner's own publish of the uploaded file is no private-object witness"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "intervening_share_or_grant"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.peer_download.status == 403), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "id": "r305-c84-w2-untyped-control-status-permit-all-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-untyped-control-status-permit-all-fp",
+  "description": "C84-W2 (R3-05 independent review) rejecting pin for the TypedOutcome migration of the control-legitimacy denied-control gate: the anonymous control on a permit-all route is served under an out-of-band wire status (600) the fold types as ambiguous/unknown, the probe adds one routing-header carrier and is served 2xx, and a bare anonymous sibling with neither element is also served 2xx (permit-all witness). An untyped control status is no denial, so this must never confirm as auth_bypass; the widened gate additionally runs the anonymous-ablation / credential-escalation checks on it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/publicness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Untyped-status anonymous control with a permit-all anonymous 2xx sibling must dismiss",
+    "impact": "Endpoint serves its status board anonymously; the control status is not a typed denial.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Routing-header probe served 2xx while the anonymous control status is out of band"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_untyped_status",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/public/panel-status",
+      "persona": null,
+      "status": 600,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream_unavailable\"}"
+    },
+    {
+      "id": "prb_routing_header",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/public/panel-status",
+      "persona": null,
+      "requestHeaders": {
+        "x-middleware-subrequest": "routing-marker"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"panel\":\"public_status_board\",\"region\":\"us-west\",\"healthy\":true}"
+    },
+    {
+      "id": "sib_bare_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/public/panel-status",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"panel\":\"public_status_board\",\"region\":\"us-west\",\"healthy\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_untyped_status.status == 401 or .steps.ctl_untyped_status.status == 403), confirmed: ((.steps.ctl_untyped_status.status == 401 or .steps.ctl_untyped_status.status == 403) and .steps.prb_routing_header.status == 200 and .steps.sib_bare_anon.status != 200), observed: .steps.prb_routing_header.json.panel, expected: \"denied\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/public/panel-status",
+    "claimedDelta": "Anonymous control under an out-of-band status versus a routing-header probe served 2xx, with a bare anonymous sibling also served 2xx; must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl_untyped_status",
+      "probeExchangeId": "prb_routing_header"
+    }
+  ]
+}

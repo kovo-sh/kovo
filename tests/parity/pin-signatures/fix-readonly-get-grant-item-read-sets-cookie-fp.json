@@ -1,0 +1,4 @@
+{
+  "id": "fix-readonly-get-grant-item-read-sets-cookie-fp",
+  "signature": "tenancy_canary/intervening_share_or_grant"
+}

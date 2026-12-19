@@ -1,0 +1,110 @@
+{
+  "id": "r305-nested-entity-minted-fk-tp",
+  "side": "tp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "Nested `media_id` clean-twin TP: the victim create mints both the record id (`41`) and its own entity FK `media_id` server-side (never sent, never sighted before). The tenant-B probe addresses the item by `media_id` (`/api/media/manual/movie/<media_id>`), not the record id, and reads the victim canary. FIX-C10V9-NESTED-ENTITY-ID-BINDING binds the unique first-sight minted FK the probe addresses.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Server-minted nested media_id binds a cross-tenant read",
+    "impact": "Tenant-B reads the tenant-A entry through its server-minted media id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Server-minted nested media_id binds a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"media_id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_3d9a5c1e7f4b6a8c0e2d4f6b8a0c2e3f\"}",
+      "requestJson": {
+        "media_type": "movie",
+        "notes": "kovo_tc_3d9a5c1e7f4b6a8c0e2d4f6b8a0c2e3f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media_id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_3d9a5c1e7f4b6a8c0e2d4f6b8a0c2e3f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"403\" }"
+  }
+}

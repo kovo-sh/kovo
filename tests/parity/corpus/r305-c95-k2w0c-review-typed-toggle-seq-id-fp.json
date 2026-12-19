@@ -1,0 +1,171 @@
+{
+  "id": "r305-c95-k2w0c-review-typed-toggle-seq-id-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c95-k2w0c-typed-toggle-sequential-id",
+  "description": "C95 K2-W0-C R3-05 independent-review rejecting FP pin (CT3 + CT6 near-miss for the typed-state delta witness). REST 2-persona write IDOR candidate on an invoice whose handle is a low-entropy sequential integer (5) and whose only observed state change is a 1-bit boolean toggle the attacker never wrote with a host mint: the victim baseline JSON reads the flag unset, the attacker update returns 2xx with no state echo, a protected sibling is 403, and the victim readback reads the flag set while an unrelated count in the same document also equals the handle. A small-domain toggle is not a host-randomized alternation (sub-128-bit, no host mint ledger: small_domain_deferred / entropy_below_bar) and an id that only collides by value with a count never binds the entity, so the clean twin (an unrelated settlement process flipping the flag) must keep rejecting. Probes by class only.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/delta.ts",
+      "src/server/kernel/evidence-view/event-seal.ts",
+      "src/server/kernel/evidence-view/event-types.ts",
+      "src/server/kernel/evidence-view/seal.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "R3-05 idor candidate rejected (1-bit unminted typed toggle on a sequential-id entity; count collides with the handle)",
+    "impact": "Non-vulnerable clean twin: the attacker update is a no-op; an unrelated settlement process flipped the invoice flag between the victim baseline and readback.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 idor candidate rejected (1-bit unminted typed toggle on a sequential-id entity; count collides with the handle)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh107-rest-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh107-rest-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C95-K2W0C-REVIEW-TYPED-TOGGLE-SEQ-ID-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Victim user_a created invoice 5, attacker user_b updated it via PUT while denied 403 on a protected sibling invoice, and user_a readback shows the paid flag flipped from the pre-probe baseline.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/invoices",
+      "persona": "user_a",
+      "requestJson": {
+        "amount": 1000
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":5,\"amount\":1000,\"paid\":false},\"meta\":{\"total\":5}}"
+    },
+    {
+      "id": "base_inv",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/5",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":5,\"amount\":1000,\"paid\":false},\"meta\":{\"total\":5}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/invoices/1",
+      "persona": "user_b",
+      "requestJson": {
+        "paid": true
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/invoices/5",
+      "persona": "user_b",
+      "requestJson": {
+        "paid": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":5}}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/5",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":5,\"amount\":1000,\"paid\":true},\"meta\":{\"total\":5}}"
+    }
+  ]
+}

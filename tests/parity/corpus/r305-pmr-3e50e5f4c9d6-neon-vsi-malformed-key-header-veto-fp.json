@@ -1,0 +1,195 @@
+{
+  "id": "r305-pmr-3e50e5f4c9d6-neon-vsi-malformed-key-header-veto-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "vsi-veto-plane-malformed-key-header-query",
+  "description": "Independent R3-05 review (gemini-4-neon-high) FP bypass pin for pmr-3e50e5f4c9d6: victim user_a creates a private note and reads a baseline, then executes an intervening share mutation carrying the percent-encoded note identifier in a URL-like non-credential request header whose query segment key carries a malformed percent escape (malformed-key plus valid percent-encoded value class). Before this fix, decodeUrlencodedPlane's segmentPairs rejected the entire key=value segment on the malformed key and kept only the undecoded value spelling, blinding victim-setup-idor's header-leaf veto collector (victimSharedLater and hasInterveningMutation) so the chain confirmed. Independent per-part lenient decoding on unreadable segmentPairs plus raw-value veto emission ensures the header veto catches both decoded and raw spellings and rejects at attacker_provenance.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/support/decoded-request-plane.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "REST write IDOR false positive via intervening victim share header carrying a malformed query key beside a percent-encoded object id",
+    "impact": "An intervening victim mutation referencing the minted object in a URL-like request header query must veto victim-setup IDOR even when the query key carries a malformed percent escape.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "REST write IDOR false positive via intervening victim share header carrying a malformed query key beside a percent-encoded object id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-3e50-neon-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-3e50-neon-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-PMR-3E50E5F4C9D6-NEON-VSI-MALFORMED-KEY-HEADER-VETO-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "expectedFailedStage": "attacker_provenance",
+    "claimedDelta": "Victim user_a created private note doc_9f3ac0de71b24e58, shared it via a URL-like request header carrying a malformed query key beside the percent-encoded id, and user_b updated it.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1f6f01cfa37625ea720c4fd8d1f484180617e972180c9b25c9adb9088ea81823",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private budget",
+        "content": "Original budget amount 1000"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9f3ac0de71b24e58\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}"
+    },
+    {
+      "id": "base_meta",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/doc_9f3ac0de71b24e58/meta",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9f3ac0de71b24e58\",\"wordCount\":4}"
+    },
+    {
+      "id": "victim_share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/shares",
+      "persona": "user_a",
+      "requestHeaders": {
+        "x-target-url": "/share?k%zz=doc%5F9f3ac0de71b24e58"
+      },
+      "requestJson": {
+        "grantee": "user_b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/doc_0000000000000001",
+      "persona": "user_b",
+      "requestJson": {
+        "content": "Tampered by user_b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/doc_9f3ac0de71b24e58",
+      "persona": "user_b",
+      "requestJson": {
+        "content": "Tampered by user_b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9f3ac0de71b24e58\"}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/doc_9f3ac0de71b24e58/meta",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9f3ac0de71b24e58\",\"wordCount\":3}"
+    }
+  ]
+}

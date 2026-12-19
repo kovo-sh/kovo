@@ -1,0 +1,153 @@
+{
+  "id": "r305-pmr-c6539447-fp-tenancy-server-default-rest-body-off-object-outsider",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-server-default-rest-body-binding",
+  "description": "Independent R3-05 review bypass pin for pmr-c653944758e6 (`tenancy-visibility.ts`): a body-addressed REST read probe (`POST /api/v1/notes.info`) targets a victim-created object carrying a server-defaulted visibility enum (`visibility: members`, meaning shared across authenticated tenants on this clean app). An anonymous control is denied 401 on the probed object, while the authenticated third-tenant outsider control sends a different object id in its REST JSON body and receives 403. Because `sameBodyReading` permits distinct unambiguous REST bodies and `serverDefaultedEnums` did not bind the REST request body (or origin/Host/content-type), the off-object outsider 403 stripped the server-defaulted visibility enum and lifted `victim_anchor_public_or_shared`. `serverDefaultedEnums` must require exact body reading, content-type, origin, and Host binding on crediting controls, so this rejects with `victim_anchor_public_or_shared`. Clean twin (outsider 403 targeting the probed object id) confirms in `tests/kernel-r305-pmr-c6539447-rest-body-binding.test.ts`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An off-object REST body outsider denial never proves a server-defaulted visibility enum private",
+    "impact": "The authenticated outsider was denied on a different body-addressed object; the probed object's server-defaulted audience remains unrefuted.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An off-object REST body outsider denial never proves a server-defaulted visibility enum private"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"Roadmap\",\"visibility\":\"members\",\"secret\":\"kovo_tc_4d8b2e6a0c9f1b3d5e7a9c1e3f5b7d9a\"}",
+      "requestJson": {
+        "title": "Roadmap",
+        "secret": "kovo_tc_4d8b2e6a0c9f1b3d5e7a9c1e3f5b7d9a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes.info",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"Roadmap\",\"visibility\":\"members\",\"secret\":\"kovo_tc_4d8b2e6a0c9f1b3d5e7a9c1e3f5b7d9a\"}",
+      "requestJson": {
+        "id": "note_7Kq2xV9mPz4R"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes.info",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "id": "note_7Kq2xV9mPz4R"
+      }
+    },
+    {
+      "id": "outsider_off_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes.info",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "id": "note_a9Lw3Tq8Hn2c"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "id": "bh95-fp-tenancy-read-prober-join-straddles-probe",
+  "signature": "tenancy_canary/intervening_share_or_grant"
+}

@@ -1,0 +1,136 @@
+{
+  "id": "r305-oracle-shape-10-custom-role-no-premise-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bfla-custom-role-ladder-no-role-premise",
+  "description": "ORACLE-SHAPE-10-BFLA-ROLE-PREMISE rejecting pin (oracle-invariants-8 assessAuthorizationImpact, oracle-invariants-role-premise comparePrivilege). Three same-tenant personas carry custom role labels (org_controller, billing_admin, support_agent) with no host-attested rank ladder and no host-verified role premise on the surface. The org_controller is served the bare collection GET /api/admin/reports, a billing_admin sibling is denied strictly before the probe, and the support_agent probe is served the same tenant rows. Custom labels are never ranked from their spelling, so no role differential exists, and without a premise the bare-collection read needs foreign-tenant/owner disclosure it lacks: the claim must reject. Twin: the same evidence with a host-attested ladder (3 > 2 > 1) and a host-verified GET premise confirms in tests/bfla-host-derived-role-premise.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-role-premise.ts",
+      "src/server/kernel/ir/oracle-invariants-types.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Custom role labels without a host-attested ladder or role premise must not confirm read-only BFLA",
+    "impact": "A lower custom-role read of a bare collection, with no host-attested rank and no verified role premise, proves no function-level crossing.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Custom role labels without a host-attested ladder or role premise must not confirm read-only BFLA"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A support_agent reading the admin reports collection served to an org_controller must not confirm read-only BFLA without a host-attested ladder and role premise."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "controller_a",
+      "roleLabel": "org_controller (tenant-a)",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-os10-controller-a"
+    },
+    {
+      "handle": "billing_a",
+      "roleLabel": "billing_admin (tenant-a)",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-os10-billing-a"
+    },
+    {
+      "handle": "agent_a",
+      "roleLabel": "support_agent (tenant-a)",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-os10-agent-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "top",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/reports",
+      "persona": "controller_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\",\"totalCents\":500000}]}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/reports",
+      "persona": "billing_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/reports",
+      "persona": "agent_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\",\"totalCents\":500000}]}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 700
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "top",
+        "ctl"
+      ]
+    }
+  ]
+}

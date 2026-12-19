@@ -1,0 +1,185 @@
+/**
+ * v8 Seam 2 — SQLite WAL Store Concurrency Chaos (the prompt contract check is a static invariant).
+ *
+ * Runs in < 5 seconds with zero live LLM calls, zero Docker, and 100% generic fixtures:
+ *
+ * Part A — Executable Prompt & Skill TS Contract Check:
+ *   A.2 (every documented `sealCapability` `kind` exists in `DerivedSecretKind`) is
+ *       `scripts/static-invariants/v8-seam2-docs-mock-exec.mts` (`check-repo-invariants`).
+ *
+ * Part B — SQLite WAL Store Concurrency Chaos:
+ *   B.1 12 concurrent async worker tasks writing events, facts, artifacts, capabilities, and
+ *       confirmed findings to a real SQLite WAL `Store` (with concurrent second-handle reads) ->
+ *       0 `SQLITE_BUSY` errors and 0 confirmation-consistency conflicts.
+ */
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test, type TestContext } from 'node:test'
+import { eq } from 'drizzle-orm'
+
+import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
+import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
+import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
+import { events, findings } from '../src/server/storage/schema.ts'
+import { Store } from '../src/server/store.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+// ============================================================================
+// Part B Helpers — Temp Store & Confirming Fixtures
+// ============================================================================
+
+function makeTempStore(t: TestContext, prefix: string): { storage: Store; dir: string } {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const storage = new Store(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return { storage, dir }
+}
+
+function makeConfirmingSpec(origin: string, endpoint: string, title: string): DeclarativeReplaySpec {
+  return {
+    version: 1,
+    kind: 'http_chain',
+    origin,
+    title,
+    category: 'broken-access-control',
+    cwe: 'CWE-639',
+    severity: 'high',
+    severityRationale: 'Cross-tenant object readback boundary.',
+    impact: 'Unauthorized tenant record access.',
+    remediation: 'Enforce strict tenant ownership checks.',
+    recheckInstructions: 'Replay the control vs variant chain.',
+    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "cross-tenant", expected: "denied" }',
+    expectedImpactEvents: ['invariant_violation'],
+    steps: [
+      { id: 'c1', role: 'control', description: 'Control check', expectedStatus: 403, request: { origin, method: 'GET', pathAndQuery: endpoint, followRedirects: false } },
+      { id: 'p1', role: 'probe', description: 'Variant check', expectedStatus: 200, request: { origin, method: 'GET', pathAndQuery: endpoint, followRedirects: false } },
+    ],
+  } as unknown as DeclarativeReplaySpec
+}
+
+function makeConfirmingFeedback(): InlineVerifyFeedback {
+  return {
+    verdict: 'confirmed',
+    verificationTier: 'runtime_confirmed',
+    controlPassed: true,
+    assertionSummary: { observed: 'variant crossed control boundary', expected: '403 denied' },
+    stepStatuses: [
+      { id: 'c1', role: 'control', status: 403, bodyLen: 21 },
+      { id: 'p1', role: 'probe', status: 200, bodyLen: 64 },
+    ],
+    retriesRemaining: 0,
+  }
+}
+
+// ============================================================================
+// Part B — SQLite WAL Store Concurrency Chaos
+// ============================================================================
+
+test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capabilities, and findings to SQLite WAL Store produce 0 SQLITE_BUSY errors', async (t) => {
+  const origin = 'http://127.0.0.1:4190'
+  const { storage, dir } = makeTempStore(t, 'kovo-v8-seam2-chaos-')
+  const secondaryConn = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  secondaryConn.exec('PRAGMA busy_timeout = 5000;')
+  t.after(() => secondaryConn.close())
+
+  const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab', tier: 3 })
+  const run = storage.run(runId)
+  const asset = run.candidates[0]!
+
+  const workerCount = 12
+  const workers = Array.from({ length: workerCount }, (_, idx) =>
+    storage.makeWorker(run, 'investigation', asset, `Chaos Worker ${idx + 1}`, `Concurrent write stress slice #${idx + 1}`),
+  )
+
+  const busyErrors: string[] = []
+  const yieldTick = () => new Promise<void>(r => setImmediate(r))
+
+  await Promise.all(workers.map(async (worker, idx) => {
+    const label = `w${idx + 1}`
+    try {
+      for (let e = 0; e < 5; e += 1) {
+        storage.event(runId, 'chaos.worker.tick', `Worker ${label} tick ${e + 1}`, { worker: label, tick: e + 1 })
+        if (e % 2 === 0) await yieldTick()
+      }
+
+      for (let f = 0; f < 3; f += 1) {
+        storage.addFact(run, worker, {
+          kind: 'note',
+          origin,
+          summary: `Worker ${label} observed surface signal #${f + 1}`,
+          data: { worker: label, seq: f + 1, endpoint: `/api/v1/items/${label}/r${f + 1}` },
+          sourceOrigins: [origin],
+          secrets: [],
+        })
+        await yieldTick()
+      }
+
+      for (let a = 0; a < 2; a += 1) {
+        storage.addArtifact(
+          run,
+          worker,
+          'analysis',
+          `Chaos artifact ${label}-${a + 1}`,
+          JSON.stringify({ worker: label, artifact: a + 1 }),
+          `chaos:${label}:${a + 1}`,
+          [],
+        )
+        await yieldTick()
+      }
+
+      // Interleave concurrent reads via a second SQLite WAL connection handle on the same DB file.
+      const row = secondaryConn.prepare('SELECT COUNT(*) AS cnt FROM facts WHERE run_id = ?').get(runId) as { cnt: number }
+      assert.ok(row.cnt >= 1)
+
+      const endpoint = `/api/v1/items/${label}/export`
+      const findingId = randomUUID()
+      const title = `Concurrent confirmed boundary finding ${label}`
+      const specRow = storage.createReplaySpec(run, worker, findingId, makeConfirmingSpec(origin, endpoint, title), [origin], {
+        verifiedInline: true,
+        lastVerificationDiff: makeConfirmingFeedback(),
+      })
+      const fp = computeFindingFingerprint({ origin, cwe: 'CWE-639', category: 'broken-access-control', endpoint, method: 'GET' })
+      const findingPayload: Finding = {
+        id: findingId,
+        origin,
+        title,
+        status: 'confirmed',
+        severity: 'high',
+        reason: 'Differential control/variant verification confirmed.',
+        remediation: 'Enforce strict per-tenant ownership.',
+        evidenceIds: [],
+        scopeRevision: run.scopeRevision,
+        category: 'broken-access-control',
+        cwe: 'CWE-639',
+        confidence: 'high',
+        verification: 'Verified via concurrent chaos fixture.',
+        verificationTier: 'runtime_confirmed',
+        findingKind: 'multi_step_chain',
+        fingerprintHash: fp.hash,
+      }
+      storage.upsertChainFinding(run, asset.id, findingPayload, specRow.id, [origin])
+    } catch (err) {
+      busyErrors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }))
+
+  assert.deepEqual(busyErrors, [], `Expected 0 SQLITE_BUSY or write errors under 12-way concurrency, got: ${busyErrors.join('; ')}`)
+
+  const chaosEvents = storage.eventsAfter(runId, 0, 500).filter(e => e.kind === 'chaos.worker.tick')
+  const allFacts = storage.listFacts(runId, { includeTainted: false, limit: 200 })
+  const allFindings = storage.db.select().from(findings).where(eq(findings.runId, runId)).all()
+
+  assert.equal(chaosEvents.length, workerCount * 5, 'all 60 concurrent events must persist cleanly')
+  assert.equal(allFacts.length, workerCount * 3, 'all 36 concurrent facts must persist cleanly')
+  assert.equal(allFindings.length, workerCount, 'all 12 concurrent distinct confirmed findings must persist cleanly')
+  assert.equal(storage.confirmationConflictCount(runId), 0, 'zero confirmation-consistency conflicts allowed')
+})

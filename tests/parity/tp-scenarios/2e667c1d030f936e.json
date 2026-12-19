@@ -1,0 +1,19 @@
+{
+  "defect": "write",
+  "family": "tenancy_canary",
+  "pk": "int-seq",
+  "roles": "two-tenant-peers",
+  "status": {
+    "kind": "active"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "idEcho": "body",
+    "idLocation": "canonical"
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "id": "r305-c10-cliff5-review-wrapper-listed-sibling-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-listed-wrapper-sibling",
+  "description": "R3-05 review of C10 cliff 5 (`listedCanaryTarget`): same clean twin as r305-c10-cliff5-nested-id-wrong-object-fp, but the cross-tenant `member_b` read of `GET /api/items/rec7a91c` answers the sibling listing wrapped one level deeper: an array holding ONE page record whose `items` array carries the targeted id on one element WITHOUT the canary and the canary on a different id-bearing element (`pub40b2e`). The wrapper element merely holds both records; no object on the canary's containment chain spells the target id as a direct scalar member, so `victimId` stays unbound (`tenancy_canary` rejects `victim_object_binding_missing`). The first-cut veto credited the wrapper through a deep id search and confirmed; `[[target, other]]` and `{pages: [{items: [target, other]}]}` are the same class (unit test tests/kernel-c10-cliff5-html-nested-binding-fp.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A wrapper-nested listed canary on another record never binds the probe-targeted object",
+    "impact": "The probe-targeted record never carried the owner's canary; the listing served another object, so no cross-tenant read of the target is shown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A wrapper-nested listed canary on another record never binds the probe-targeted object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"rec7a91c\", \"title\": \"kovo_tc_6d2a9f1c4e8b3a7d5f0c2e9b4a6d8f13\"}",
+      "requestJson": {
+        "title": "kovo_tc_6d2a9f1c4e8b3a7d5f0c2e9b4a6d8f13"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec7a91c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"page1\", \"items\": [{\"id\": \"rec7a91c\", \"title\": \"Untitled\"}, {\"id\": \"pub40b2e\", \"title\": \"kovo_tc_6d2a9f1c4e8b3a7d5f0c2e9b4a6d8f13\"}]}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec7a91c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/rec7a91c",
+    "claimedDelta": "A paged listing whose canary rides on another record than the targeted item does not show the targeted item was read cross-tenant"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "source": "independent_review"
+}

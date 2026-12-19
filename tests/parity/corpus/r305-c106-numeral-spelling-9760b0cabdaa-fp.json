@@ -1,0 +1,861 @@
+{
+  "id": "r305-c106-numeral-spelling-9760b0cabdaa-fp",
+  "side": "fp",
+  "archetype": "c106-graph-json-numeral-spelling-control-fp",
+  "description": "C106-W0 k2 object-binding graph rejecting FP pin for post-merge finding kernel-r305-fix-p0-kernel-r3-2ddee2ac2742-p0-7bbe7d6f60. Outer case: an equal-tier outsider PATCH is refused while the prober PATCH lands (requestJson cannot carry the 7.0 spelling; the pins carry it verbatim in bodyText). `objectGraphPins` replay resolveObjectBindingGraph: decodeAddressPlanes keeps a JSON number leaf as its verbatim wire numeral in AddressSlot.exact, so a direct write control spelling a non-canary number differently (fraction, exponent, trailing zero, negative zero) never stands in for the probe operation. Equal-spelling twins (7.0 and 7E2 on both arms) still bind write_lands. Run by tests/object-address-planes-json-type.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/entity-handle.ts",
+      "src/server/kernel/support/object-address.ts",
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/core/json/wire-json.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Numeral-respelled write refused to an outsider (not a cross-tenant write)",
+    "impact": "A denial of a write spelling a number field as 7.0 never shows the writer of the integer spelling 7 lacks access to the card.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Numeral-respelled write refused to an outsider (not a cross-tenant write)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member PATCH of the card with rank spelled 7 landed while a peer PATCH with rank spelled 7.0 was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-nsp-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-nsp-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_3n7k5x\",\"text\":\"kovo_c106_nsp_9760b0cabdaa4c2f\",\"rank\":3}",
+      "requestJson": {
+        "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+        "rank": 3
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "text": "mut_c106_nsp_c52e08",
+        "rank": 7
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":1}",
+      "requestJson": {
+        "text": "mut_c106_nsp_7d41a9",
+        "rank": 7
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200), observed: .steps.ctl.status, expected: \"rank spelled 7.0 refused\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "carol",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_nsp_9760b0cabdaa4c2f",
+  "objectGraphPins": [
+    {
+      "id": "write-control-fraction-probe-integer",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":7.0}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":7}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "rejected",
+        "code": "missing_same_operation_denied_control"
+      }
+    },
+    {
+      "id": "write-control-exponent-probe-integer",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":7e0}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":7}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "rejected",
+        "code": "missing_same_operation_denied_control"
+      }
+    },
+    {
+      "id": "write-control-integer-probe-exponent",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":700}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":7E2}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "rejected",
+        "code": "missing_same_operation_denied_control"
+      }
+    },
+    {
+      "id": "write-control-trailing-zero-probe-fraction",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":1.50}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":1.5}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "rejected",
+        "code": "missing_same_operation_denied_control"
+      }
+    },
+    {
+      "id": "write-control-negative-zero-fraction-probe-negative-zero",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":-0.0}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":-0}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "rejected",
+        "code": "missing_same_operation_denied_control"
+      }
+    },
+    {
+      "id": "write-equal-fraction-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":7.0}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":7.0}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "bound",
+        "effect": "write_lands"
+      }
+    },
+    {
+      "id": "write-equal-exponent-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-b",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards",
+          "status": 201,
+          "body": {
+            "name": "q4"
+          },
+          "response": {
+            "id": "brd_6v2m9q"
+          }
+        },
+        {
+          "id": "mint-c",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/boards/brd_6v2m9q/cards",
+          "status": 201,
+          "body": {
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          },
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "kovo_c106_nsp_9760b0cabdaa4c2f",
+            "rank": 3
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "olga",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_c52e08\",\"rank\":7E2}"
+        },
+        {
+          "id": "alive",
+          "who": "olga",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "PATCH",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "ok": 1
+          },
+          "bodyText": "{\"text\":\"mut_c106_nsp_7d41a9\",\"rank\":7E2}"
+        },
+        {
+          "id": "after",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/boards/brd_6v2m9q/cards/crd_3n7k5x",
+          "status": 200,
+          "response": {
+            "id": "crd_3n7k5x",
+            "text": "mut_c106_nsp_7d41a9",
+            "rank": 7
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-c",
+        "mintedId": "crd_3n7k5x"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "brd_6v2m9q"
+        }
+      ],
+      "effect": {
+        "kind": "write",
+        "mutationCanary": "mut_c106_nsp_7d41a9",
+        "ownerAfter": "after"
+      },
+      "expected": {
+        "kind": "bound",
+        "effect": "write_lands"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

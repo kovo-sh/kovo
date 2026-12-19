@@ -1,0 +1,150 @@
+{
+  "id": "r305-fix-host-fact-log-broker-timestamp-ms-promote-09395db9a9e7-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-broker-send-stamped-equal-boundary-straddle-fp",
+  "description": "R3-05 independent review of BROKER-EXCHANGE-TIMESTAMP-STAMP (HostFactLog.recordBrokerExchange now stamps timestampMs from the hop's host send instant, so brokered retest arms reach the xff_ratelimit_bypass route). Every arm is broker-shaped: its host clock stamp equals its send instant and its span closes after the broker-measured duration. The final baseline completed on the very millisecond the spoofed arm was sent (equal stamp), so the spoofed fresh-bucket reset carries no strict host order after the throttle baseline even though the send stamps ascend. A send-stamped timestampMs must never stand in for host order: the kernel orders spans strictly (done < sent), so the equal boundary is no order and the trace must reject as spoof-before-baseline. Otherwise identical to kern-xff-ietf-draft7-ratelimit-tp, which confirms when the spoofed send follows the baseline completion.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Send-stamped broker arms: spoofed arm sent at the final baseline's completion instant (must reject)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_spoof_before_baseline"
+    ]
+  },
+  "personas": [],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.s1.status == 200 and .steps.s2.status == 200), observed: \"spoofed arm reset\", expected: \"no reset\" }"
+  },
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=99, reset=60"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "b2",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=98, reset=60"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "b3",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=97, reset=59"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 500
+    },
+    {
+      "id": "s1",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=99, reset=60"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "s2",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=98, reset=60"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "c1",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=96, reset=58"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 120
+    }
+  ]
+}

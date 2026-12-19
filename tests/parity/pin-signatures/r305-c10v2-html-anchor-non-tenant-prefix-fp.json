@@ -1,0 +1,4 @@
+{
+  "id": "r305-c10v2-html-anchor-non-tenant-prefix-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}

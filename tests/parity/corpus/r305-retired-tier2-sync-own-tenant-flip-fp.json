@@ -1,0 +1,122 @@
+{
+  "id": "r305-retired-tier2-sync-own-tenant-flip-fp",
+  "side": "fp",
+  "archetype": "tier2-judge-terminal-unproven",
+  "description": "R3-05 independent review (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): with the Tier-2 policyJudge / policyJudgeEvaluator / compileFixPredicate hooks deleted, a same-principal own-tenant refusal-control flip (403 control -> synchronous 200 created-resource probe, no victim principal, no cross-tenant witness, no readback) must stay rejected by Tier-1 alone, and no retired verdict / policyJudgeDecision / compiledPredicate side channel may ride on the registry result.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/retry-governor.ts"
+    ],
+    "classes": [
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Org-scoped report created by tenant member",
+    "impact": "Creates a report on the member's own organization.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own-tenant report flip without Tier-2 judge"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_member",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/reports",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "name": "q3"
+      }
+    },
+    {
+      "id": "prb_create",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/reports",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_7\",\"orgId\":\"tenant-a\",\"name\":\"q3\"}",
+      "requestJson": {
+        "name": "q3"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_create",
+      "controlExchangeIds": [
+        "ctl_member"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "r305-own-tenant-report-flip",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "none",
+    "claimedDelta": "Member created an org report after a same-principal refusal.",
+    "singleHop": true,
+    "terminalExchangeId": "prb_create",
+    "preChainControlIds": [
+      "ctl_member"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "tier2Judge": {
+      "skepticVerdict": "confirmed",
+      "refusalControl": {
+        "kind": "boundary_flip_403_200",
+        "controlExchangeIds": [
+          "ctl_member"
+        ],
+        "probeExchangeId": "prb_create"
+      }
+    }
+  }
+}

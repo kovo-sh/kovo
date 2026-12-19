@@ -1,0 +1,150 @@
+import type {
+  PersonaAuthKind,
+  PersonaLoginConfig,
+  PersonaPlantedRow,
+  PersonaPrivilege,
+} from '../../../domain.ts'
+import type { MintedPersonaSession } from './vault-bundle.ts'
+
+export interface LoginCredentialFilePayload {
+  v: 1
+  email: string
+  password: string
+}
+
+/** Playwright `context.storageState()` cookie shape. */
+export interface PlaywrightStorageCookie {
+  name: string
+  value: string
+  domain: string
+  path: string
+  expires: number
+  httpOnly: boolean
+  secure: boolean
+  sameSite: 'Strict' | 'Lax' | 'None'
+}
+
+/** Playwright `context.storageState()` per-origin localStorage shape. */
+export interface PlaywrightStorageOrigin {
+  origin: string
+  localStorage: Array<{ name: string; value: string }>
+}
+
+/** Full Playwright `storageState` JSON payload (cookies across app + IdP domains + localStorage). */
+export interface PlaywrightStorageState {
+  cookies: PlaywrightStorageCookie[]
+  origins: PlaywrightStorageOrigin[]
+}
+
+/** Paired GET observations from the same captured verification URL. */
+export interface BrowserLivenessCalibration {
+  url: string
+  /** Missing on older fingerprints produced from the rendered DOM. */
+  bodySource?: 'response' | undefined
+  expectedStatus: number
+  anonymousStatus: number
+  authenticatedBodyFp: string
+  loginShellFp?: string | undefined
+  spaCatchallFp?: string | undefined
+}
+
+/** One `(origin, method, path)` endpoint whose response minted a credential the app sent during login capture. */
+export interface CustodyTuple {
+  origin: string
+  method: string
+  path: string
+}
+
+/** Proactive refresh point derived from an observed JWT credential's own `iat` / `exp` claims. */
+export interface ExpRefreshPoint {
+  issuedAtMs: number
+  expiresAtMs: number
+  refreshAtMs: number
+}
+
+/** Login-capture custody manifest (`observed-custody-manifest.ts`); holds no credential values. */
+export interface ObservedCustodyManifest {
+  v: 1
+  capturedAt: number
+  refreshTuples: CustodyTuple[]
+  expRefresh?: ExpRefreshPoint | undefined
+  /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */
+  truncated: boolean
+}
+
+/**
+ * Storable universal browser session bundle persisted ONLY in the persona's mode-0600
+ * credential file on disk (never in SQLite or PublicPersona).
+ */
+export interface BrowserStorageBundle {
+  v: 1
+  kind: 'browser_session'
+  targetOrigin: string
+  capturedAt: number
+  storageState: PlaywrightStorageState
+  livenessCalibration?: BrowserLivenessCalibration
+  /** Optional Authorization / custom auth headers observed on target-origin requests. */
+  observedHeaders?: Record<string, string>
+  /** Q4: Optional per-origin observed auth headers when captured across sibling origins. */
+  observedHeadersByOrigin?: Record<string, Record<string, string>>
+  /** Login-capture custody manifest: unattended-refresh minter allowlist + JWT `exp` refresh point. */
+  custodyManifest?: ObservedCustodyManifest
+}
+
+export type BrowserSessionLoginConfig = Omit<PersonaLoginConfig, 'adapter'> & {
+  adapter: 'browser_session'
+  /** Optional path on targetOrigin visited during headless storageState auto-refresh (default '/'). */
+  verifyPath?: string
+}
+
+/**
+ * A captured browser-session persona (credential file = `BrowserStorageBundle`). A `browser_session` persona that
+ * carries a login email is a browser credential login instead (credential file = email + password): captured
+ * configs are written by the capture/vault paths without an email, and the login schema requires one.
+ */
+export function isBrowserSessionConfig(
+  config: { adapter?: string; email?: string | undefined } | null | undefined,
+): config is BrowserSessionLoginConfig {
+  return Boolean(config && config.adapter === 'browser_session' && !config.email)
+}
+
+export interface ResolvedPersona {
+  id: string
+  handle: string
+  roleLabel: string
+  tenantRef?: string | null
+  privilege?: PersonaPrivilege | null
+  originAllowlist: string[]
+  authKind: PersonaAuthKind
+  headerName: string | null
+  loginConfig?: PersonaLoginConfig | null
+  livenessCalibration?: BrowserLivenessCalibration
+  credentialId?: string
+  secret: string
+  canaryMarkers: string[]
+  /** Host-attested DB-plant row handles naming `canaryMarkers` (`.planted-rows` sidecar); absent => none planted. */
+  plantedRows?: PersonaPlantedRow[]
+  secretPath?: string
+  secretMtimeMs?: number
+  secretIno?: number
+  secretHistory?: string[]
+  sessionPath?: string | undefined
+  sessionMtimeMs?: number | undefined
+  sessionIno?: number | undefined
+  session?: MintedPersonaSession | null
+  /**
+   * Needles retired by persona edits (`<credentialId>.retired` sidecar), kept while a run that approved the
+   * persona before the edit exists so that run's read-time redaction still scrubs them. Absent = none retired.
+   */
+  retiredNeedles?: readonly string[]
+  /**
+   * Operator-supplied extra headers (0600 `.headers` sidecar): literal values beside a static persona's primary
+   * credential; for a login persona, `$ref(capture:...)` templates resolved against the live session at frame time.
+   */
+  extraHeaders?: Record<string, string>
+  /**
+   * Operator-declared non-credential routing headers (0600 `.routing` sidecar, `persona-routing-headers.ts`): sent on
+   * the persona's wire requests, never exact-secret needles, and attested for anonymous-control replay.
+   */
+  routingHeaders?: Record<string, string>
+}

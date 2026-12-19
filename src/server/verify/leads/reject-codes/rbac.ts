@@ -1,0 +1,157 @@
+import type { OracleRejectCodes } from './types.ts'
+
+/**
+ * `intra_tenant_rbac` oracle reject codes (`kernel/oracles/intra-tenant-rbac*.ts`) plus the C59-M2
+ * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`).
+ */
+export const RBAC_REJECT_CODES: OracleRejectCodes = {
+  registry: 'rbac',
+  kernel: {
+    missing_role_restriction_premise: 'premise_gap',
+    unverified_role_restriction_premise: 'premise_gap',
+    premise_operation_mismatch: 'premise_gap',
+    cross_tenant_denial_not_role_premise: 'premise_gap',
+    // A malformed role-premise CITATION (bad whitebox guard / schema annotation / effect field, unknown kind) says nothing
+    // about the security claim: it is the same gap as a missing premise and must never poison a pending premise_gap key.
+    invalid_whitebox_guard_premise: 'premise_gap',
+    invalid_schema_role_premise: 'premise_gap',
+    invalid_role_defining_mutation_premise: 'premise_gap',
+    invalid_dynamic_sibling_scope: 'premise_gap',
+    unknown_premise_kind: 'premise_gap',
+    missing_target_tenant_binding: 'flash_suppliable',
+    missing_privileged_control: 'flash_suppliable',
+    // A mis-ordered / malformed SCRIPT-authored privilegedControl is refused identically on every unchanged re-run (the
+    // host cannot reorder it): a malformed-input hard drop whose next move names the required role order (never a retry).
+    invalid_privileged_control: 'integrity',
+    privileged_control_not_before_readback: 'integrity',
+    // C26-W2: a malformed disposable-twin DELETE control is host-resuppliable (re-mint a distinct same-template twin).
+    disposable_twin_operation_mismatch: 'flash_suppliable',
+    disposable_twin_entity_collision: 'flash_suppliable',
+    disposable_twin_unattested: 'flash_suppliable',
+    missing_anon_denied_control: 'flash_suppliable',
+    missing_capability_unlock_pair: 'flash_suppliable',
+    // C21 R3-05: an unbound shared-resource readback / absent victim-context anon replay is suppliable evidence.
+    tenant_resource_readback_unbound: 'flash_suppliable',
+    // C32-W0-K1 dynamic RBAC premises: missing/mis-ordered denial or post-denial alive witness is host-resuppliable.
+    denial_witness_not_before_probe: 'flash_suppliable',
+    denial_witness_session_unproven: 'flash_suppliable',
+    sibling_witness_not_found: 'flash_suppliable',
+    // FIX-C10V16-P0-2A: an unproven owner sibling control (a body-less 204 with no durable readback delta, an owner not
+    // served the denied request) is missing positive-control evidence, never a refutation of the target.
+    sibling_owner_not_ok: 'flash_suppliable',
+    readback_marker_provenance_tainted: 'integrity',
+    // C62-W0 markup readback parity: an undecodable / over-ceiling page or a missing attested custody leaf is suppliable
+    // (re-read the same address, thread attestation); a different address is a malformed citation.
+    markup_readback_operation_unbound: 'integrity',
+    markup_readback_undecodable: 'flash_suppliable',
+    markup_readback_budget_exhausted: 'flash_suppliable',
+    markup_readback_no_custody_leaf: 'flash_suppliable',
+    // C62-W1-K3: a side the EvidenceView seal did not admit (lossy / truncated / absent envelope, bad id) is re-readable.
+    markup_readback_unsealed: 'flash_suppliable',
+    // pmr-59b3c9f2a1b5: a server-rendered / binary readback binds the marker to no record slot (a refused and a committed
+    // write render alike, in any session): ambiguity the kernel never judged, never a refutation that poisons the lead.
+    markup_readback_unbound: 'inconclusive',
+    // C62-W1-K4 (H2) same_handler_read_framing: a cross-route / mis-kinded citation is a premise gap; a missing
+    // specificity control, post-probe re-denial or custody residue is host-resuppliable (re-read, replay the denial).
+    read_framing_probe_not_read: 'premise_gap',
+    read_framing_target_mismatch: 'premise_gap',
+    read_framing_no_specificity_control: 'flash_suppliable',
+    read_framing_no_post_probe_denial: 'flash_suppliable',
+    read_framing_no_custody_residue: 'flash_suppliable',
+    // R3-05 review of C62-W1-K4: an added framing value the server minted (share link / invite / foreign credential).
+    read_framing_minted_extension: 'premise_gap',
+    // C68-W2-K2 (h2) parent_entity_read_gate: a denial off the probe's parent entity, or an `E` the member already held,
+    // is a premise gap; a missing anonymous denial, owner create-mint of `E` or minted custody leaf is host-resuppliable.
+    parent_read_gate_not_ancestor: 'premise_gap',
+    parent_read_gate_member_saw_entity: 'premise_gap',
+    parent_read_gate_anon_not_denied: 'flash_suppliable',
+    parent_read_gate_entity_not_owner_minted: 'flash_suppliable',
+    parent_read_gate_no_custody_leaf: 'flash_suppliable',
+    // R3-05 live clean-twin FP_P0: the retired gate's terminal reject. A parent-route 403 never proves a child-route role
+    // guard (a member-readable child is wire-identical to an unguarded one): a premise gap, never a refutation.
+    parent_read_gate_unproven_child_guard: 'premise_gap',
+    // C59-M2 resource_scoped_rbac: a missing / mis-ordered superior privileged control, anonymous denial, post-denial
+    // alive read or an unquiesced window is host-resuppliable evidence (mirrors self_role_grant).
+    priv_control_unbound: 'flash_suppliable',
+    anon_denial_unbound: 'flash_suppliable',
+    member_alive_unbound: 'flash_suppliable',
+    origin_not_quiesced: 'flash_suppliable',
+    // QA-365D135ED: an unrecorded / unknown host-attested privileged-control role is missing evidence, never a refutation.
+    missing_principal_role: 'inconclusive',
+    // C68-W1-K1: an opaque role token the observed lattice leaves unordered below the required role is an uncalibrated
+    // premise (retry with a lattice witness), never `actor_role_not_below_required`: escrowing it as refuted would poison
+    // the key for the run. A lattice past a registered physical ceiling never judged the order: a hard drop.
+    uncalibrated_opaque_capability: 'premise_gap',
+    capability_lattice_unobserved: 'inconclusive',
+    // C68-W2-K3 (h1) calibrated_capability: guard facts that do not apply one guard over byte-equal `T` (Route B on the
+    // probe) are a malformed citation; a missing Route A calibration pair, alive read, Route-B resource-bound denial or a
+    // write inside the calibration window is host-resuppliable (re-run the calibration on the probed resource).
+    invalid_calibrated_capability_premise: 'premise_gap',
+    calibration_pair_unbound: 'flash_suppliable',
+    calibration_session_unproven: 'flash_suppliable',
+    calibrated_witness_not_resource_bound: 'flash_suppliable',
+    calibration_window_mutated: 'flash_suppliable',
+    // C105 W0-K1 same_tenant_refused_then_done `write_only_405_scoped_read_route`: a missing / mis-addressed 405 read of
+    // the refused route is host-resuppliable; a read route dropping any scope spelling is a malformed citation; a
+    // post-refusal read already carrying the refused canary (an audit / activity feed, or the refused write itself
+    // committed) can never attribute the effect to the alternate route: inconclusive, never a refutation.
+    write_only_route_unproven: 'flash_suppliable',
+    read_route_scope_dropped: 'premise_gap',
+    refused_write_echoed: 'inconclusive',
+  },
+  host: {
+    // intra_tenant_rbac settlement (`prove-rbac-settlement.ts`): no member-role probe exchange; never judged.
+    missing_member_probe: 'inconclusive',
+  },
+  refuted: {
+    // C68-W1-K1: only positive evidence (same role, a dominated required-role holder, calibrated ranks) refutes.
+    actor_role_not_below_required: true,
+    after_read_patch_not_benign: true,
+    before_read_patch_not_benign: true,
+    capability_unlock_after_not_ok: true,
+    capability_unlock_before_not_denied: true,
+    capability_unlock_credential_mismatch: true,
+    capability_unlock_effect_unbound: true,
+    capability_unlock_persona_mismatch: true,
+    capability_unlock_target_mismatch: true,
+    enum_role_not_escalated: true,
+    enum_role_not_observed: true,
+    enum_role_not_submitted: true,
+    graphql_null_delete_unproven: true,
+    intervening_role_mutation: true,
+    markup_readback_leaf_mismatch: true,
+    markup_readback_shape_mismatch: true,
+    invalid_capability_unlock_premise: true,
+    missing_readback_field: true,
+    non_monotonic_sibling_effect_rank: true,
+    page_gate_member_not_denied: true,
+    page_gate_owner_not_ok: true,
+    page_gate_probe_is_read: true,
+    page_gate_self_mutation: true,
+    peer_privileged_control_requires_delete_effect: true,
+    probe_empty_data: true,
+    // C59-M2 resource_scoped_rbac: the probe names principal_a's own self token / entitlement id (legitimately entitled
+    // access), is not granted, or never binds the superior's resource R2: no resource-scoped boundary was crossed.
+    probe_names_entitlement: true,
+    probe_names_self: true,
+    probe_not_granted: true,
+    probe_resource_unbound: true,
+    public_operation_veto: true,
+    read_only_response_mismatch: true,
+    readback_field_not_premise_effect: true,
+    readback_marker_missing_or_weak: true,
+    readback_marker_not_observed: true,
+    readback_marker_not_submitted: true,
+    readback_no_state_delta: true,
+    readback_persona_mismatch: true,
+    readback_sequence_invalid: true,
+    readback_tenant_mismatch: true,
+    sibling_401_denial_unguarded: true,
+    sibling_entity_not_bound_by_probe: true,
+    sibling_not_collection_read_gate: true,
+    sibling_probe_is_read: true,
+    sibling_witness_not_authz_denied: true,
+    sibling_witness_target_mismatch: true,
+    target_tenant_mismatch: true,
+  },
+}

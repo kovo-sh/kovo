@@ -1,0 +1,4 @@
+{
+  "id": "r305-review-c60-unauth-method-override-tenant-denial-fp",
+  "signature": "tenancy_canary/missing_same_operation_denied_control"
+}

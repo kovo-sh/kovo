@@ -1,0 +1,184 @@
+{
+  "id": "r305-pgt-d-small-domain-delta-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pgt-d-small-domain-outsider-permitted-flip",
+  "description": "PGT-D R3-05 rejecting FP (small-domain typed state transition): a tenant-A owner creates an item; an anonymous PATCH of it is denied (401) but a tenant-C outsider's PATCH archived=true is SERVED (200); the owner's whole reads bracket a tenant-B actor's served PATCH archived=true and show archived false -> true. A 1-bit toggle carries no host entropy, and the third-tenant control proves the write is not tenant-gated at all (every authenticated principal may archive), so the actor's flip crosses no boundary. The small_domain_transition arm requires BOTH the anonymous AND the outsider write wire-denied; an outsider-permitted flip must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/entity-binding.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Outsider-permitted boolean flip is no cross-tenant write",
+    "impact": "Any authenticated principal may archive the item (the third-tenant control was served); the actor's 1-bit flip crosses no boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Outsider-permitted boolean flip is no cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "create",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_served"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-d-owner-a"
+    },
+    {
+      "handle": "actor_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-d-actor-b"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt-d-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":false}",
+      "requestJson": {
+        "title": "quarterly"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "outsider_served",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "persona": "actor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_7Qx3Vb9Ln2Rd",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Qx3Vb9Ln2Rd\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"quarterly\",\"archived\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: the third-tenant outsider was served the same flip\" }"
+  },
+  "source": "independent_review"
+}

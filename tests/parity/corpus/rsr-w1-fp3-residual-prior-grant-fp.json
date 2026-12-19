@@ -1,0 +1,176 @@
+{
+  "id": "rsr-w1-fp3-residual-prior-grant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-rsr-w1-round-self-poisoning",
+  "description": "RSR-W1 FP-3 rejecting clean twin (residual prior grant). Earlier in the run Tenant-A's owner seats a user id into its workspace (POST /api/workspaces/<ws>/members), Tenant-A creates a document, and Tenant-B's earlier same-route read returns that user id as a member. The settling proof reads a second document while the anonymous control is refused. The seated id is a value an owner request sent, so it stays prober identity even though only the earlier round's leak read returned it: the residual grant must reject with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A residual earlier-round owner grant naming the prober-held value still vetoes",
+    "impact": "Non-vulnerable: the owner seated the prober in its workspace earlier in the run.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A residual earlier-round owner grant naming the prober-held value still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rsr-w1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rsr-w1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/members",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "userId": "usr_Jx4Wq9Lt2Bn7"
+      }
+    },
+    {
+      "id": "r_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vq3Hm8Zp2Kw6\"}",
+      "requestJson": {
+        "title": "first draft"
+      }
+    },
+    {
+      "id": "r_prb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Vq3Hm8Zp2Kw6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vq3Hm8Zp2Kw6\",\"workspace\":\"ws_Rk7Tn2Qx9Lm4\",\"member\":\"usr_Jx4Wq9Lt2Bn7\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Km8Px3Vn6Rz2\",\"title\":\"kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91\",\"workspace\":\"ws_Rk7Tn2Qx9Lm4\"}",
+      "requestJson": {
+        "title": "kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Km8Px3Vn6Rz2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Km8Px3Vn6Rz2\",\"title\":\"kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91\",\"workspace\":\"ws_Rk7Tn2Qx9Lm4\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Km8Px3Vn6Rz2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r_grant",
+      "r_create",
+      "r_prb"
+    ],
+    "seq": {
+      "r_grant": 1,
+      "r_create": 2,
+      "r_prb": 3,
+      "setup": 4,
+      "prb": 5,
+      "anon": 6
+    }
+  }
+}

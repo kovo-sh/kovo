@@ -1,0 +1,161 @@
+/**
+ * The remote post-job session (post-job-placement.mts `runPostJobSession`): `pool-scheduler.mjs remote-exec` of one
+ * dispatch-worker session on a placed pool node (the `bash -c` frame it runs, the decoding of the scheduler result back
+ * into the session's own spawnSync-shaped result) and the pull-back of its commits onto agents/<stream>. A leaf:
+ * post-job-placement.mts imports it through `RemoteSessionPort`, never the reverse.
+ */
+import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
+import { CANONICAL_LAYOUT } from './pool-registry.mts'
+
+/** A spawnSync-shaped run result (`null` status = killed by a signal / spawn error). */
+export interface SpawnResult {
+  readonly status: number | null
+  readonly stdout?: unknown
+  readonly stderr?: unknown
+}
+/**
+ * Sourced by remote Claude sessions on a pool node (kovo-dispatch buildJobCommand shares it). A shell word expanded on
+ * the executing node, so it is the canonical state layout with `~` as `$HOME` (never this host's resolved state dir).
+ */
+export const ANTHROPIC_ENV_FILE = `${CANONICAL_LAYOUT.state.replace(/^~(?=\/)/, '$HOME')}/anthropic-env.sh`
+/** Shell words bound on the executing node (never re-quoted): its worktree and the materialized prompt. */
+const REMOTE_WORKTREE = '"$PWD"'
+const REMOTE_PROMPT = '"$KOVO_POST_JOB_PROMPT"'
+/**
+ * `remote-exec --json` sends the node's whole output to the scheduler's stderr (its stdout is the JSON result), so
+ * the session's stdout crosses it as ONE base64 line on the node's stderr (line-buffered by the scheduler, hence never
+ * split) after the session exits; `remoteSessionResult` decodes it back into `stdout` (local-run parity).
+ */
+const REMOTE_STDOUT_FRAME = 'KOVO_POST_JOB_STDOUT_B64 '
+const SHA_RE = /^[0-9a-f]{40}$/
+
+const text = (v: unknown): string => (v == null ? '' : String(v))
+const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
+
+/** Last stdout line as a JSON object (the pool-scheduler `--json` result), else null. */
+export function lastJsonLine(stdout: unknown): Record<string, unknown> | null {
+  const last = text(stdout).trim().split('\n').pop() ?? ''
+  try {
+    const v: unknown = JSON.parse(last)
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    return null // no / partial JSON: the caller reads it as "no decision" (local) or a failed run
+  }
+}
+
+/** `fallbackLocal` reason of a pool-scheduler remote-exec / remote-gate `--json` result, else null. */
+export function remoteFallbackReason(r: SpawnResult): string | null {
+  const res = lastJsonLine(r.stdout)
+  return res?.fallbackLocal === true ? text(res.reason) || 'unreachable' : null
+}
+
+/** The session parts the remote command needs (post-job-placement `PostJobSessionSpec`). */
+interface RemoteSessionSource {
+  readonly prompt: string
+  readonly argv: (at: { worktree: string; promptFile: string }) => string[]
+}
+
+/** The `bash -c` command a pool node runs: prompt materialized under its KOVO_TMPDIR, worker in its worktree. */
+function remoteSessionCommand(spec: RemoteSessionSource): string {
+  const argv = spec.argv({ worktree: REMOTE_WORKTREE, promptFile: REMOTE_PROMPT })
+  const words = argv.map(a => (a === REMOTE_WORKTREE || a === REMOTE_PROMPT ? a : shellQuote(a)))
+  const b64 = Buffer.from(spec.prompt, 'utf8').toString('base64')
+  return [
+    KOVO_TMPDIR_SHELL_PRELUDE,
+    `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`,
+    'KOVO_POST_JOB_PROMPT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-XXXXXX")"',
+    'KOVO_POST_JOB_OUT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-out-XXXXXX")"',
+    `trap 'rm -f "$KOVO_POST_JOB_PROMPT" "$KOVO_POST_JOB_OUT"' EXIT`,
+    `printf '%s' ${shellQuote(b64)} | base64 -d > "$KOVO_POST_JOB_PROMPT"`,
+    `node ${words.join(' ')} > "$KOVO_POST_JOB_OUT"`,
+    'kovo_post_job_rc=$?',
+    `printf '${REMOTE_STDOUT_FRAME}%s\\n' "$(base64 < "$KOVO_POST_JOB_OUT" | tr -d '\\n')" >&2`,
+    'exit "$kovo_post_job_rc"',
+  ].join('\n')
+}
+
+/**
+ * The scheduler result re-shaped as the session's own: `stdout` = the decoded REMOTE_STDOUT_FRAME (the last one: it
+ * is written after the session exits), `stderr` = the node's output without it. A clean exit with no frame fails
+ * closed: callers read verdicts from `stdout` and must never see an empty one in place of the session's.
+ */
+function remoteSessionResult(r: SpawnResult): SpawnResult {
+  const err = text(r.stderr)
+  const at = err.lastIndexOf(REMOTE_STDOUT_FRAME)
+  if (at < 0) {
+    if (r.status !== 0) return { status: r.status, stdout: '', stderr: err }
+    return { status: 1, stdout: '', stderr: `${err}\nremote session stdout frame missing` }
+  }
+  const end = err.indexOf('\n', at)
+  const b64 = err.slice(at + REMOTE_STDOUT_FRAME.length, end < 0 ? err.length : end)
+  const stdout = Buffer.from(b64, 'base64').toString('utf8')
+  return {
+    status: r.status,
+    stdout,
+    stderr: err.slice(0, at) + (end < 0 ? '' : err.slice(end + 1)),
+  }
+}
+
+/** The placement context one remote session runs through (post-job-placement's ctx, narrowed). */
+export interface RemoteSessionPort {
+  readonly repoRoot: string
+  /** The pool job kind the session is billed as. */
+  readonly jobKind: string
+  /** `node <dispatcher pool-scheduler.mjs> ...args`. */
+  readonly scheduler: (args: readonly string[]) => SpawnResult
+  readonly git: (cwd: string, args: readonly string[]) => { ok: boolean; out: string; err: string }
+}
+/** The job-done fields a session reads (post-job-placement `PostJobRef`). */
+interface SessionJob {
+  readonly stream: string
+  readonly branch: string
+  readonly localWorktree: string
+}
+/** `fellBack`: the remote was unreachable before anything ran (the caller decides the fallback). */
+type RemoteSession = { readonly fellBack: string } | { readonly result: SpawnResult }
+
+/** Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done. */
+function fastForwardPulled(
+  job: SessionJob,
+  sha: string,
+  scratch: string,
+  port: RemoteSessionPort,
+): string | null {
+  const on = port.git(job.localWorktree, ['symbolic-ref', '-q', 'HEAD'])
+  if (on.out !== `refs/heads/${job.branch}`)
+    return `worktree ${job.localWorktree} is not on ${job.branch}`
+  const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
+  if (!ff.ok)
+    return `git merge --ff-only ${sha.slice(0, 12)}: ${ff.err.split('\n').pop()} (kept on ${scratch})`
+  port.git(port.repoRoot, ['branch', '-D', scratch])
+  return null
+}
+
+/** Run `spec` on the placed node `p` (remote-exec of the branch head) and pull its commits back. */
+export function runRemoteSession(
+  job: SessionJob,
+  spec: RemoteSessionSource,
+  p: { readonly host: string; readonly node: string },
+  port: RemoteSessionPort,
+): RemoteSession {
+  const ref = `refs/heads/${job.branch}^{commit}`
+  const head = port.git(port.repoRoot, ['rev-parse', '--verify', '--quiet', ref]).out
+  if (!SHA_RE.test(head))
+    return { result: { status: 1, stdout: '', stderr: `cannot resolve ${job.branch}` } }
+  const scratch = `kovo-post-job/${job.stream}`
+  const args = ['remote-exec', '--host', p.host, '--node-name', p.node, '--repo', port.repoRoot]
+  args.push('--base-ref', head, '--job-name', `post-job-${job.stream}`, '--job-kind', port.jobKind)
+  args.push('--branch', scratch, '--cmd', remoteSessionCommand(spec), '--json')
+  const r = port.scheduler(args)
+  const fellBack = remoteFallbackReason(r)
+  if (fellBack !== null) return { fellBack }
+  const res = lastJsonLine(r.stdout)
+  const pulled =
+    typeof res?.resultSha === 'string' && SHA_RE.test(res.resultSha) ? res.resultSha : null
+  // A failed run's pulled-back commits land too (as a failed local session's would); its exit still fails closed.
+  const ffError = pulled ? fastForwardPulled(job, pulled, scratch, port) : null
+  const session = remoteSessionResult(r)
+  if (ffError === null) return { result: session }
+  const stderr = `${text(session.stderr)}\npull-back: ${ffError}`
+  return { result: { status: 1, stdout: session.stdout, stderr } }
+}

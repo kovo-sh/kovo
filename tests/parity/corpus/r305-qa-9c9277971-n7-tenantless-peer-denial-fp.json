@@ -1,0 +1,108 @@
+{
+  "id": "r305-qa-9c9277971-n7-tenantless-peer-denial-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "authorization-tenantless-peer-denial-own-tenant-read",
+  "description": "R3-05 review bypass pin (QA-9C9277971-N7; oracle-invariants-8 assessAuthorizationImpact peerDenial). A named, authenticated member control whose tenant membership is unknown (no tenant metadata) is denied (403) on an object-scoped project resource strictly before (host order) a tenant-a member is served that same record, which is tenant-scoped to tenant-a (its own tenant). Before the fix, a one-sided empty tenant set counted as a peer denial, so boundaryControlDenied skipped the same-tenant org-shared dismissal and the member reading its own tenant record confirmed. With tenant parity (same tenant, or both unknown), the tenantless control is no peer and the claim rejects. Clean twin: a same-tenant peer denial strictly preceding the probe still binds as a boundary control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Tenantless denied control is no peer of a tenant-scoped probe",
+    "impact": "A member reading its own tenant record next to a denied control of unknown tenant proves no boundary crossing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenantless denied control is no peer of a tenant-scoped probe"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A tenant-a member read of its own tenant record, paired with a prior denial of an actor with unknown tenant, must not confirm authorization impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_x",
+      "roleLabel": "member (tenant unknown)",
+      "role": "member",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-n7-member-x"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-n7-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_x",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"tenantId\":\"tenant-a\",\"title\":\"Q3 Roadmap\",\"budgetCents\":500000}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}

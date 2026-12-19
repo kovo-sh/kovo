@@ -1,0 +1,234 @@
+/**
+ * Declared-FK-parent and catalog-key identity disambiguation (`lab-db-plant-identity.ts` `disambiguate`). Rung 1,
+ * hermetic, `$0`, < 5s (real SQLite via node:sqlite behind the SANDBOX-RULE admission).
+ *
+ * A persona value naming one row in each of >= 2 tables settles to ONE row only from the catalog and the rows' cells:
+ *   - TP 1: the declared FK parent every other named row reaches through its own FK cell (`kunden` <- `adressen`);
+ *   - TP 2: the one named row matched on a single-column UNIQUE text column (`personen.mail` vs an `rechnungen` copy);
+ * and fails closed (`identity_ambiguous`, 0 FP) on two rows of one table, two UNIQUE matches, two non-key matches, an
+ * FK cell naming another parent row, and any row another persona's value also names. Seed adoption over the settled
+ * identity keeps `owner_fk_foreign` / `owner_fk_unproven` (unresolved outsider) intact and surfaces the identity
+ * refusal reason beside `owner_identity_unresolved`. Table names are deliberately non-English: no name is ever read.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
+import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
+import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
+import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const signal = new AbortController().signal
+const DOCKER_LABEL = 'label=com.docker.compose.project=lab'
+const CONTAINER_DB_FILE = '/srv/app/lab.db'
+const root = mkdtempSync(join(tmpdir(), 'kovo-db-identity-disambig-'))
+after(() => rmSync(root, { recursive: true, force: true }))
+
+function sqliteEngine(dbFile: string): DbPlantExecutor {
+  return {
+    async run(argv) {
+      assertSandboxRuleArgv(argv, 'lab')
+      if (argv[0] === 'ps') return argv.at(-1) === DOCKER_LABEL ? 'ctr-app\n' : ''
+      if (argv[0] === 'inspect')
+        return JSON.stringify([
+          '/lab-app-1',
+          [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`],
+          '/srv',
+        ])
+      if (argv[2] === 'find') return `${CONTAINER_DB_FILE}\n`
+      assert.equal(argv[2], 'sqlite3')
+      const db = new DatabaseSync(dbFile)
+      try {
+        const sql = argv.at(-1)!
+        if (!sql.startsWith('SELECT')) {
+          db.exec(sql)
+          return ''
+        }
+        return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+      } finally {
+        db.close()
+      }
+    },
+  }
+}
+
+function seeded(schema: string): string {
+  const file = join(mkdtempSync(join(root, 'db-')), 'lab.sqlite')
+  const db = new DatabaseSync(file)
+  db.exec(`PRAGMA foreign_keys = ON;\n${schema}`)
+  db.close()
+  return file
+}
+
+const persona = (name: string, ...extra: string[]): LabPlantPersona => ({
+  handle: name,
+  tenant: `tenant-${name}`,
+  identities: [`${name}@x.test`, ...extra],
+})
+const ANNA = persona('anna')
+const BERND = persona('bernd')
+
+/** Each persona's identity row (`table:pk`) or refusal reason. */
+async function identitiesOf(schema: string, personas: readonly LabPlantPersona[] = [ANNA, BERND]) {
+  const file = seeded(schema)
+  const conn = { engine: 'sqlite', container: 'ctr-app', file: CONTAINER_DB_FILE } as const
+  const plant = createDbPlant(conn, sqliteEngine(file))
+  const graph = await plant.introspect(signal)
+  const resolved = await resolveIdentities(plant, graph, personas, signal)
+  return resolved.map(o => (o.kind === 'row' ? `${o.row.table}:${o.row.pk}` : o.reason))
+}
+
+/**
+ * `kunden` <- `adressen.kunde_id` (both FK-referenced, so both are principal tables), each `adressen` row carrying a
+ * denormalized copy of its customer's mail; `extra` appends rows.
+ */
+const fkSchema = (extra = '') => `
+  CREATE TABLE kunden (id INTEGER PRIMARY KEY, mail TEXT NOT NULL, zweit TEXT);
+  CREATE TABLE adressen (
+    id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id), mail TEXT NOT NULL, notiz TEXT
+  );
+  CREATE TABLE auftraege (id INTEGER PRIMARY KEY, adresse_id INTEGER NOT NULL REFERENCES adressen(id), inhalt TEXT);
+  INSERT INTO kunden VALUES (11, 'anna@x.test', NULL), (12, 'bernd@x.test', NULL);
+  INSERT INTO adressen VALUES (21, 11, 'anna@x.test', NULL), (22, 12, 'bernd@x.test', NULL);
+  ${extra}
+`
+
+/** `personen.mail` is UNIQUE; `rechnungen.empfang` is a plain copy; no FK between the two (each has an FK child). */
+const uniqueSchema = (rechnungenMail: string, extra = '') => `
+  CREATE TABLE personen (id INTEGER PRIMARY KEY, mail TEXT NOT NULL UNIQUE);
+  CREATE TABLE rechnungen (id INTEGER PRIMARY KEY, empfang TEXT NOT NULL ${rechnungenMail});
+  CREATE TABLE beitraege (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES personen(id), text TEXT);
+  CREATE TABLE posten (id INTEGER PRIMARY KEY, rechnung_id INTEGER NOT NULL REFERENCES rechnungen(id), text TEXT);
+  INSERT INTO personen VALUES (31, 'anna@x.test'), (32, 'bernd@x.test');
+  INSERT INTO rechnungen VALUES (41, 'anna@x.test'), (42, 'bernd@x.test');
+  ${extra}
+`
+
+describe('identity disambiguation: true positives', () => {
+  test('TP 1: the declared FK parent dominates its FK child holding the same mail', async () => {
+    assert.deepEqual(await identitiesOf(fkSchema()), ['kunden:11', 'kunden:12'])
+  })
+
+  test('TP 1 (2 hops): a grandchild reaching the parent through a named child settles to the parent', async () => {
+    const schema = fkSchema(`INSERT INTO auftraege VALUES (51, 21, 'anna@x.test');`).replace(
+      'CREATE TABLE auftraege',
+      'CREATE TABLE posten (id INTEGER PRIMARY KEY, auftrag_id INTEGER REFERENCES auftraege(id));\nCREATE TABLE auftraege',
+    )
+    assert.deepEqual(await identitiesOf(schema), ['kunden:11', 'kunden:12'])
+  })
+
+  test('TP 2: the single-column UNIQUE match outranks a non-key copy (no FK between them)', async () => {
+    assert.deepEqual(await identitiesOf(uniqueSchema('')), ['personen:31', 'personen:32'])
+  })
+})
+
+describe('identity disambiguation: negative controls (identity_ambiguous)', () => {
+  test('(a) two rows of ONE table naming the value never settle', async () => {
+    const schema = fkSchema(`INSERT INTO kunden VALUES (13, 'anna@x.test', NULL);`)
+    assert.deepEqual(await identitiesOf(schema), ['identity_ambiguous', 'kunden:12'])
+  })
+
+  test('(b) two tables both matching on a single-column UNIQUE column never settle', async () => {
+    assert.deepEqual(await identitiesOf(uniqueSchema('UNIQUE')), [
+      'identity_ambiguous',
+      'identity_ambiguous',
+    ])
+  })
+
+  test('(c) two unrelated tables matching on non-key columns never settle', async () => {
+    const schema = uniqueSchema('').replace('mail TEXT NOT NULL UNIQUE', 'mail TEXT NOT NULL')
+    assert.deepEqual(await identitiesOf(schema), ['identity_ambiguous', 'identity_ambiguous'])
+  })
+
+  test('(c2) an FK cell naming ANOTHER parent row is no dominance edge (values, not the schema alone)', async () => {
+    const schema = fkSchema().replace("(21, 11, 'anna@x.test'", "(21, 12, 'anna@x.test'")
+    assert.deepEqual(await identitiesOf(schema), ['identity_ambiguous', 'kunden:12'])
+  })
+
+  test('(d) an outsider value naming the dominant parent or its FK child vetoes the settlement', async () => {
+    const onChild = fkSchema().replace(
+      "(21, 11, 'anna@x.test', NULL)",
+      "(21, 11, 'anna@x.test', 'b-2')",
+    )
+    const onParent = fkSchema().replace("(11, 'anna@x.test', NULL)", "(11, 'anna@x.test', 'b-2')")
+    const outsider = persona('bernd', 'b-2')
+    const [annaChild] = await identitiesOf(onChild, [ANNA, outsider])
+    const [annaParent] = await identitiesOf(onParent, [ANNA, outsider])
+    assert.equal(annaChild, 'identity_ambiguous')
+    assert.equal(annaParent, 'identity_ambiguous')
+  })
+})
+
+const MARK = {
+  own: 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+  foreign: 'kovo_tc_1b2c3d4e5f60718293a4b5c6d7e8f90a',
+  staff: 'kovo_tc_2c3d4e5f60718293a4b5c6d7e8f90a1b',
+} as const
+
+/** `fkSchema` plus customer notes: anna's own, bernd's, and an unattributed staff customer's (row 19). */
+const adoptSchema = fkSchema(`
+  INSERT INTO kunden VALUES (19, 'staff@x.test', NULL);
+  CREATE TABLE notizen (id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id), text TEXT);
+  INSERT INTO notizen VALUES (61, 11, '${MARK.own}'), (62, 12, '${MARK.foreign}'), (63, 19, '${MARK.staff}');
+`)
+
+async function adopt(schema: string, personas: readonly LabPlantPersona[]) {
+  const outcome = await runLabSeedAdoption({
+    exec: sqliteEngine(seeded(schema)),
+    scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
+    personas,
+    requests: Object.values(MARK).map(plaintext => ({ persona: 'anna', plaintext })),
+    signal,
+  })
+  assert.equal(outcome.kind, 'adopted')
+  if (outcome.kind !== 'adopted') throw new Error('unreachable')
+  assert.deepEqual(outcome.unreachable, [])
+  return outcome.rows.map(r => (r.status === 'adopted' ? `adopted:${r.table}:${r.pk}` : r))
+}
+
+describe('seed adoption over an FK-dominance identity', () => {
+  test('(e) own row adopts; a row under the other persona refuses owner_fk_foreign', async () => {
+    const rows = await adopt(adoptSchema, [ANNA, BERND])
+    assert.equal(rows[0], 'adopted:notizen:61')
+    assert.deepEqual(rows[1], {
+      persona: 'anna',
+      status: 'refused',
+      reason: 'owner_fk_foreign',
+      table: 'notizen',
+    })
+  })
+
+  test('(f) an unresolved outsider keeps the principal-parent row owner_fk_unproven', async () => {
+    const rows = await adopt(adoptSchema, [ANNA, BERND, persona('carla')])
+    assert.equal(rows[0], 'adopted:notizen:61')
+    assert.deepEqual(rows[2], {
+      persona: 'anna',
+      status: 'refused',
+      reason: 'owner_fk_unproven',
+      unprovenReason: 'U2',
+      blockedBy: { unresolvedOutsiders: ['carla'], tables: ['kunden'] },
+      table: 'notizen',
+    })
+  })
+
+  test('an ambiguous owner identity surfaces its reason beside owner_identity_unresolved', async () => {
+    const schema = adoptSchema.replace(
+      "(21, 11, 'anna@x.test', NULL)",
+      "(21, 11, 'anna@x.test', 'b-2')",
+    )
+    const rows = await adopt(schema, [ANNA, persona('bernd', 'b-2')])
+    assert.deepEqual(rows[0], {
+      persona: 'anna',
+      status: 'refused',
+      reason: 'owner_identity_unresolved',
+      identityReason: 'identity_ambiguous',
+      table: 'notizen',
+    })
+  })
+})

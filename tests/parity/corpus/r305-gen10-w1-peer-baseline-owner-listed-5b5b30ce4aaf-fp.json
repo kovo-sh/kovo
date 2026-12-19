@@ -1,0 +1,143 @@
+{
+  "id": "r305-gen10-w1-peer-baseline-owner-listed-5b5b30ce4aaf-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-gen10-w1",
+  "description": "Fix-forward for P0 kernel-r305-gen10-w1-anon-re-b0c82c50d3b7-p0-54d9b2ccb3. Benign team-shared notes app: every tenant-A member may read any team note by id, by design. The victim creates note 61457 with a fresh canary. /api/my-notes is a per-user list: the owner's read of it lists the note's canary and the peer's read of it omits the note only because the list is scoped per user, which says nothing about the note's ACL. The peer's by-id read returns the note and the anonymous replay is 401. A baseline off the probe's concrete parent collection (/api/notes) must not be stood in for by an owner-listed endpoint: reject missing_attacker_baseline_control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A per-user list the owner sees the object on is no peer-isolation baseline",
+    "impact": "A per-user list the owner sees the object on is no peer-isolation baseline",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A per-user list the owner sees the object on is no peer-isolation baseline"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10p-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10p-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":61457,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_9e4b7a1c5d3f8e2b6a0c4d7f1e9b3a58\"}",
+      "requestJson": {
+        "title": "rotate keys",
+        "notes": "kovo_tc_9e4b7a1c5d3f8e2b6a0c4d7f1e9b3a58"
+      }
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/my-notes",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":61457,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_9e4b7a1c5d3f8e2b6a0c4d7f1e9b3a58\"}]}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/my-notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":90127,\"tenant_id\":\"tenant-a\",\"title\":\"own\",\"notes\":\"member b note\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/61457",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":61457,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_9e4b7a1c5d3f8e2b6a0c4d7f1e9b3a58\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/61457",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: missing_attacker_baseline_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true
+  }
+}

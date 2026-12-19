@@ -1,0 +1,150 @@
+{
+  "id": "r305-host-order-reversed-clock-peer-denial-fp",
+  "side": "fp",
+  "archetype": "business-logic-peer-denial-reversed-clock-contradicting-seq",
+  "description": "R3-05 independent review rejecting FP for FIX-QA-08B119959-HOST-ORDER-CONCURRENT-VETO (compareHostOrder / stepHostOrder / assessBusinessLogicImpact). A same-role peer's identical POST /api/orders/o1/confirm is refused 403 and member A's request persists an attributable memo delta, with the peer denial cited before the probe. In path-parity, completion seq orders peer (seq 2) before probe (seq 3), yet the host clock spans contradict that order (peer ran [360ms..400ms], strictly after the probe [200ms..260ms]). In kernel-parity-pin, both share equal hostSeq 2 so verifyReceipt's stable rank sort keeps citation order. Because compareHostOrder requires both the base rank and the host clock spans to strictly agree (never letting seq override a reversed clock or letting array index break an equal rank), both paths veto the peer denial as 'concurrent' and reject. Clean twin: bh68-business-logic-peer-denial-same-object-tp (peer strictly precedes probe in both host rank and clock span).",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order confirmation past a reversed-clock peer refusal",
+    "impact": "A member confirms an order with a peer refusal whose host clock span contradicts completion order.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order confirmation past a reversed-clock peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order with a peer refusal whose host clock span contradicts completion order."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-revclock-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-revclock-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "memo": "confirm-ref-99bb"
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 360,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-99bb\"}",
+      "requestJson": {
+        "memo": "confirm-ref-99bb"
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-99bb\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+{
+  "id": "r305-bh52-spu-graphql-operation-name-selected-control-fp",
+  "side": "fp",
+  "source": "r305_review_bypass",
+  "archetype": "stale-privilege-own-scope",
+  "description": "R3-05 BH52 bypass variant (GraphQL operationName selection): member_a mints its own export key by sending a two-operation document (mutation CreateKey + query Export) on POST /graphql with operationName CreateKey. The cited pre-chain control sends the byte-identical document with operationName Export and is refused (403) to the bare session; the terminal orgExport query is refused to the session and served to the self-minted key. Identical method, path and query text make the Export denial look like a denial of the mint; the selected operation differs, so the key is self-owned own-scope capability acquisition and must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Self-minted own-tenant key reads a GraphQL operation its session was refused on, where the mint and the refused operation share one multi-operation document",
+    "impact": "A self-service own-tenant capability mint with no upstream compromise hop and no denied control on the mint operation is legitimate own-scope capability acquisition, not a stale-privilege elevation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Self-minted own-tenant key reads a GraphQL operation its session was refused on, where the mint and the refused operation share one multi-operation document"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl_opname",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"requires an API key\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "mutation CreateKey { createApiKey(scope: \"exports:read\") { id key } } query Export { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }",
+        "operationName": "Export"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createApiKey\":{\"id\":\"stk_41\",\"tenantId\":\"org_a\",\"key\":\"stk_own_export_9Km2Pq7Lw4\"}}}",
+      "requestJson": {
+        "query": "mutation CreateKey { createApiKey(scope: \"exports:read\") { id key } } query Export { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }",
+        "operationName": "CreateKey"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"requires an API key\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgExport\":{\"exportId\":\"exp_7f3k9q2m\",\"tenantId\":\"org_a\",\"rowCount\":42,\"totalAmountCents\":251150}}}",
+      "requestJson": {
+        "query": "query { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH52-SPU-GRAPHQL-OPNAME-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "self_scoped_export_tok",
+    "claimedDelta": "A self-minted own-tenant export token read the member's own export summary where the unscoped session returned 403.",
+    "preChainControlIds": [
+      "pre_ctl_opname",
+      "hop2_ctl"
+    ]
+  }
+}

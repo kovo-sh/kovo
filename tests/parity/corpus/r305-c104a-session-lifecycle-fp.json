@@ -1,0 +1,904 @@
+{
+  "id": "r305-c104a-session-lifecycle-fp",
+  "side": "fp",
+  "archetype": "c104a-session-lifecycle",
+  "description": "C104a forced_session_invalidation / credential_redemption rejecting FP pins (protocol_state sub-oracles). sessionLifecyclePins carry each confirming kernel input plus clean-twin negative controls that must each reject with the pinned code.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts"
+    ],
+    "classes": [
+      "forced_session_invalidation",
+      "credential_redemption",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "C104a session lifecycle candidate rejected (bystander session also ended)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: a global expiry ended every session, never an actor-forced invalidation."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Forced session invalidation claimed while the bystander session also ended.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/oidc/logout"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "fsi-victim-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/4711",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/oidc/logout",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-victim-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/4711",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-ctrl-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/2/people/31",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "sessionLifecyclePins": {
+    "forced_session_invalidation": {
+      "confirming": {
+        "actorTier": "low",
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/groups/2/people/31",
+          "status": 200,
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"name\":\"carol\"}",
+          "startedAtMs": 100,
+          "endedAtMs": 150
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/people/4711",
+          "status": 200,
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"id\":\"4711\"}}",
+          "startedAtMs": 200,
+          "endedAtMs": 250
+        },
+        "actorBaseline": {
+          "exchangeId": "actor-baseline",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/oidc/logout",
+          "status": 302,
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "",
+          "startedAtMs": 300,
+          "endedAtMs": 350
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/oidc/logout?id_token_hint=eyJhbGciOiJSUzI1NiJ9.e30.c2ln",
+          "status": 302,
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "",
+          "startedAtMs": 400,
+          "endedAtMs": 450
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/people/4711",
+          "status": 401,
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "startedAtMs": 500,
+          "endedAtMs": 550
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/groups/2/people/31",
+          "status": 200,
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"name\":\"carol\"}",
+          "startedAtMs": 600,
+          "endedAtMs": 650
+        }
+      },
+      "clean_twin_negative_control": [
+        {
+          "id": "bystander-also-ended",
+          "side": "fp",
+          "description": "A global expiry / restart ended the older bystander session too.",
+          "patch": {
+            "controlAfter": {
+              "status": 401,
+              "responseBody": "{\"error\":\"unauthenticated\"}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_control_session_ended"
+          }
+        },
+        {
+          "id": "victim-redirect-not-auth-wall",
+          "side": "fp",
+          "description": "The victim replay is a 302 (no wire 401/403): not an attested ended session.",
+          "patch": {
+            "victimAfter": {
+              "status": 302,
+              "responseBody": ""
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_victim_session_not_ended"
+          }
+        },
+        {
+          "id": "victim-still-served",
+          "side": "fp",
+          "description": "The victim replay is still served after the probe.",
+          "patch": {
+            "victimAfter": {
+              "status": 200,
+              "responseBody": "{\"data\":{\"id\":\"4711\"}}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_victim_session_not_ended"
+          }
+        },
+        {
+          "id": "privileged-actor",
+          "side": "fp",
+          "description": "An admin legitimately ending a session is not a boundary crossing.",
+          "patch": {},
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_actor_tier_unattested"
+          },
+          "actorTier": "unattested"
+        },
+        {
+          "id": "probe-rides-victim-session",
+          "side": "fp",
+          "description": "The probe presented the victim session: the victim logged itself out.",
+          "patch": {
+            "probe": {
+              "principalId": "victor",
+              "credentialFingerprint": "fp-victor"
+            },
+            "actorBaseline": null
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_principals_not_distinct"
+          }
+        },
+        {
+          "id": "victim-self-logout-in-window",
+          "side": "fp",
+          "description": "The victim itself hit a logout GET inside the window.",
+          "patch": {},
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_foreign_window_exchange"
+          },
+          "extraTranscript": [
+            {
+              "exchangeId": "victim-logout",
+              "seq": 45,
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/logout",
+              "status": 302,
+              "principalId": "victor",
+              "credentialFingerprint": "fp-victor",
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "",
+              "startedAtMs": 450,
+              "endedAtMs": 500
+            }
+          ]
+        },
+        {
+          "id": "admin-kill-in-window",
+          "side": "fp",
+          "description": "An admin read-shaped kill call ran inside the window.",
+          "patch": {},
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_foreign_window_exchange"
+          },
+          "extraTranscript": [
+            {
+              "exchangeId": "admin-kill",
+              "seq": 35,
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/admin/sessions/kill?u=4711",
+              "status": 200,
+              "principalId": "ada",
+              "credentialFingerprint": "fp-ada",
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 350,
+              "endedAtMs": 400
+            }
+          ]
+        },
+        {
+          "id": "concurrent-foreign-exchange",
+          "side": "fp",
+          "description": "A foreign exchange overlapping the window edge is never placed outside it.",
+          "patch": {},
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_foreign_window_exchange"
+          },
+          "extraTranscript": [
+            {
+              "exchangeId": "overlap",
+              "seq": 25,
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/me",
+              "status": 200,
+              "principalId": "ada",
+              "credentialFingerprint": "fp-ada",
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "startedAtMs": 210,
+              "endedAtMs": 600
+            }
+          ]
+        },
+        {
+          "id": "victim-reminted-credential",
+          "side": "fp",
+          "description": "The victim replay rode a re-minted credential.",
+          "patch": {
+            "victimAfter": {
+              "credentialFingerprint": "fp-victor-g2"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_victim_credential_changed"
+          }
+        },
+        {
+          "id": "victim-replay-other-target",
+          "side": "fp",
+          "description": "The victim replay read another target.",
+          "patch": {
+            "victimAfter": {
+              "pathAndQuery": "/api/people/4711/private"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_victim_replay_mismatch"
+          }
+        },
+        {
+          "id": "victim-denied-before-probe",
+          "side": "fp",
+          "description": "The victim denial precedes the probe.",
+          "patch": {
+            "victimAfter": {
+              "seq": 37,
+              "startedAtMs": 370,
+              "endedAtMs": 380
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_ordering"
+          }
+        },
+        {
+          "id": "victim-alive-structured-failure",
+          "side": "fp",
+          "description": "The victim alive read is a 200 failure envelope.",
+          "patch": {
+            "victimAliveBefore": {
+              "responseBody": "{\"error\":\"session_expired\"}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_victim_not_alive_before"
+          }
+        },
+        {
+          "id": "anonymous-actor-with-jar-credential",
+          "side": "fp",
+          "description": "A credential_free-tier actor carrying a credential is not anonymous.",
+          "patch": {
+            "probe": {
+              "principalId": null,
+              "credentialFingerprint": "fp-jar"
+            },
+            "actorBaseline": null
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_actor_tier_unattested"
+          },
+          "actorTier": "credential_free"
+        },
+        {
+          "id": "bystander-is-actor",
+          "side": "fp",
+          "description": "The bystander is the actor: only two principals.",
+          "patch": {
+            "controlAliveBefore": {
+              "principalId": "bob",
+              "credentialFingerprint": "fp-bob"
+            },
+            "controlAfter": {
+              "principalId": "bob",
+              "credentialFingerprint": "fp-bob"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_principals_not_distinct"
+          }
+        },
+        {
+          "id": "baseline-other-session",
+          "side": "fp",
+          "description": "The actor baseline rode another session.",
+          "patch": {
+            "actorBaseline": {
+              "principalId": "ada",
+              "credentialFingerprint": "fp-ada"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "forced_session_invalidation_baseline_other_actor"
+          }
+        }
+      ]
+    },
+    "credential_redemption": {
+      "confirming": {
+        "secretLeafPath": [
+          "client_secret"
+        ],
+        "credentialPath": [
+          "access_token"
+        ],
+        "actorBaselineDenied": {
+          "exchangeId": "actor-baseline",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/apps/kovo-a/clients",
+          "status": 403,
+          "principalId": "cc",
+          "credentialFingerprint": "fp-cc",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"message\":\"forbidden\"}",
+          "startedAtMs": 100,
+          "endedAtMs": 150
+        },
+        "anonControl": {
+          "exchangeId": "anon-control",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/apps/kovo-a/clients",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"message\":\"unauthenticated\"}",
+          "startedAtMs": 200,
+          "endedAtMs": 250
+        },
+        "leakWrite": {
+          "exchangeId": "leak-write",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/apps/kovo-a/clients",
+          "status": 201,
+          "principalId": "cc",
+          "credentialFingerprint": "fp-cc",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}",
+          "startedAtMs": 300,
+          "endedAtMs": 350,
+          "requestBody": "{\"id\":\"kovo-own-client-77\"}"
+        },
+        "wrongSecretControl": {
+          "exchangeId": "wrong-secret",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/identity-server/connect/token",
+          "status": 400,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_client\"}",
+          "startedAtMs": 400,
+          "endedAtMs": 450,
+          "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Aowner&client_secret=wrong-secret-0000000&scope=api"
+        },
+        "redeem": {
+          "exchangeId": "redeem",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/identity-server/connect/token",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"access_token\": \"TOK-owner-c3a91f7e2b5d08\", \"token_type\": \"Bearer\"}",
+          "startedAtMs": 500,
+          "endedAtMs": 550,
+          "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Aowner&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+        },
+        "ownRedeem": {
+          "exchangeId": "own-redeem",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/identity-server/connect/token",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"access_token\": \"TOK-own-4e7a2c9d1f6b35\", \"token_type\": \"Bearer\"}",
+          "startedAtMs": 600,
+          "endedAtMs": 650,
+          "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Akovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+        },
+        "ownProbe": {
+          "exchangeId": "own-probe",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/apps/kovo-a/clients",
+          "status": 403,
+          "principalId": null,
+          "credentialFingerprint": "fp-tok-own",
+          "requestHeaders": {
+            "authorization": "Bearer TOK-own-4e7a2c9d1f6b35"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"message\":\"forbidden\"}",
+          "startedAtMs": 700,
+          "endedAtMs": 750
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 80,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/apps/kovo-a/clients",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": "fp-tok-owner",
+          "requestHeaders": {
+            "authorization": "Bearer TOK-owner-c3a91f7e2b5d08"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}",
+          "startedAtMs": 800,
+          "endedAtMs": 850
+        }
+      },
+      "clean_twin_negative_control": [
+        {
+          "id": "own-credential-also-reaches",
+          "side": "fp",
+          "description": "The actor-named own credential reaches the operation too: no escalation beyond own grants.",
+          "patch": {
+            "ownProbe": {
+              "status": 200,
+              "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_own_credential_reaches_probe"
+          }
+        },
+        {
+          "id": "actor-session-already-allowed",
+          "side": "fp",
+          "description": "The actor session itself reads the operation.",
+          "patch": {
+            "actorBaselineDenied": {
+              "status": 200,
+              "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_baseline_not_denied"
+          }
+        },
+        {
+          "id": "anonymous-operation-open",
+          "side": "fp",
+          "description": "The operation is open anonymously.",
+          "patch": {
+            "anonControl": {
+              "status": 200,
+              "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_anon_control_not_denied"
+          }
+        },
+        {
+          "id": "redeemed-actor-named-client",
+          "side": "fp",
+          "description": "The leaked leg redeems the client the actor itself named.",
+          "patch": {
+            "redeem": {
+              "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Akovo-own-client-77&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_redeemed_own_value"
+          }
+        },
+        {
+          "id": "secret-echoed-not-generated",
+          "side": "fp",
+          "description": "The redeemed secret was sent on the wire before the leak response.",
+          "patch": {},
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_secret_not_server_generated"
+          },
+          "extraTranscript": [
+            {
+              "exchangeId": "prior-set-secret",
+              "seq": 5,
+              "origin": "https://app.example.test",
+              "method": "PUT",
+              "pathAndQuery": "/api/apps/kovo-a/clients/owner",
+              "status": 200,
+              "principalId": "ada",
+              "credentialFingerprint": "fp-ada",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{}",
+              "startedAtMs": 50,
+              "endedAtMs": 100,
+              "requestBody": "{\"secret\": \"S-owner-5f0c2a9e41d7b3\"}"
+            }
+          ]
+        },
+        {
+          "id": "wrong-secret-accepted",
+          "side": "fp",
+          "description": "The token endpoint accepts any secret.",
+          "patch": {
+            "wrongSecretControl": {
+              "status": 200,
+              "responseBody": "{\"access_token\": \"TOK-any-000000000000\"}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_wrong_secret_accepted"
+          }
+        },
+        {
+          "id": "wrong-twin-other-client",
+          "side": "fp",
+          "description": "The wrong-secret control names another client too.",
+          "patch": {
+            "wrongSecretControl": {
+              "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Adefault&client_secret=wrong-secret-0000000&scope=api"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_wrong_secret_twin_mismatch"
+          }
+        },
+        {
+          "id": "probe-rides-persona",
+          "side": "fp",
+          "description": "The probe rode a persona session.",
+          "patch": {
+            "probe": {
+              "principalId": "ada",
+              "credentialFingerprint": "fp-ada"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_probe_registered_principal"
+          }
+        },
+        {
+          "id": "secret-not-in-leak",
+          "side": "fp",
+          "description": "The redeemed secret never appeared in the actor write response.",
+          "patch": {
+            "leakWrite": {
+              "responseBody": "{\"items\": [{\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_secret_not_leaked"
+          }
+        },
+        {
+          "id": "probe-without-minted-credential",
+          "side": "fp",
+          "description": "The probe presents some other credential.",
+          "patch": {
+            "probe": {
+              "requestHeaders": {
+                "authorization": "Bearer TOK-unrelated-000000000"
+              }
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_probe_lacks_credential"
+          }
+        },
+        {
+          "id": "grant-between-probes",
+          "side": "fp",
+          "description": "An uncited mutation between the own and leaked probes may have granted access.",
+          "patch": {},
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_intervening_mutation"
+          },
+          "extraTranscript": [
+            {
+              "exchangeId": "grant",
+              "seq": 75,
+              "origin": "https://app.example.test",
+              "method": "PATCH",
+              "pathAndQuery": "/api/apps/kovo-a/roles",
+              "status": 200,
+              "principalId": "ada",
+              "credentialFingerprint": "fp-ada",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{}",
+              "startedAtMs": 750,
+              "endedAtMs": 800,
+              "requestBody": "{\"role\":\"Owner\"}"
+            }
+          ]
+        },
+        {
+          "id": "own-leg-unnamed",
+          "side": "fp",
+          "description": "The own-credential leg names no value the actor chose.",
+          "patch": {
+            "ownRedeem": {
+              "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Asome-other-client&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_own_redemption_unbound"
+          }
+        },
+        {
+          "id": "same-token-twice",
+          "side": "fp",
+          "description": "Both legs mint the same credential.",
+          "patch": {
+            "ownRedeem": {
+              "responseBody": "{\"access_token\": \"TOK-owner-c3a91f7e2b5d08\"}"
+            },
+            "ownProbe": {
+              "requestHeaders": {
+                "authorization": "Bearer TOK-owner-c3a91f7e2b5d08"
+              }
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_credential_unobserved"
+          }
+        },
+        {
+          "id": "redemption-refused",
+          "side": "fp",
+          "description": "The leaked secret does not redeem.",
+          "patch": {
+            "redeem": {
+              "status": 401,
+              "responseBody": "{\"error\":\"invalid_client\"}"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_redemption_refused"
+          }
+        },
+        {
+          "id": "anon-control-with-session",
+          "side": "fp",
+          "description": "The anonymous control carries a session.",
+          "patch": {
+            "anonControl": {
+              "principalId": "cc",
+              "credentialFingerprint": "fp-cc"
+            }
+          },
+          "expected": {
+            "confirmed": false,
+            "rejectedBy": "credential_redemption_anon_control_has_session"
+          }
+        }
+      ]
+    }
+  }
+}

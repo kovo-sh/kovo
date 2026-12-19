@@ -1,0 +1,219 @@
+{
+  "id": "peel-vobm-prg-wizard-delete-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-html-prg-wizard-delete",
+  "description": "PEEL-VOBM-PRG-WIZARD positive pin. Delete mode. The owner (tenant-b) posts the victim canary to a multi-step server-rendered create form; that step answers 302 back to its own form route. The next canary-free POST on the same route and credential lineage answers 302 Location naming a fresh server-minted id, and the owner readback of that Location echoes the canary. The owner before-read of the object path echoes the canary, an anonymous control is refused, the tenant-a prober posts a delete carrying that id at the owner-path index under the same collection segment (tenant_ref and scope-id swap only, static tail), and the owner after-read answers 404. Confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant delete of an object created through a multi-step PRG form",
+    "impact": "Cross-tenant delete of an object created through a multi-step PRG form",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant delete of an object created through a multi-step PRG form"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-prgwiz-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-prgwiz-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "step1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/review/item/1/review/add/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/tenant-b/review/item/1/review/add/?step=2",
+        "set-cookie": "sessionid=r1"
+      },
+      "body": "",
+      "requestJson": "comment=kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "form",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/review/item/1/review/add/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main><textarea>kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197</textarea></main></body></html>"
+    },
+    {
+      "id": "commit",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/review/item/1/review/add/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/tenant-b/review/item/1/review/8854123/notify/"
+      },
+      "body": "",
+      "requestJson": "confirm=1",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "notify",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/review/item/1/review/8854123/notify/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main><p>kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197</p></main></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/review/item/1/review/8854123/view/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main><p>kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/review/item/3/review/8854123/delete/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main>forbidden</main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/review/item/3/review/8854123/delete/",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/tenant-a/review/item/3/"
+      },
+      "body": "",
+      "requestJson": "delete=1",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/review/item/1/review/8854123/view/",
+      "persona": "owner_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main>not found</main></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "victimCanary": "kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197",
+    "mintedIn": "step1",
+    "seq": {
+      "step1": 10,
+      "form": 11,
+      "commit": 13,
+      "notify": 14,
+      "before": 20,
+      "anon": 25,
+      "prb": 30,
+      "after": 31
+    },
+    "fingerprints": {
+      "step1": "fp-a0",
+      "form": "fp-a1",
+      "commit": "fp-a1",
+      "notify": "fp-a1",
+      "before": "fp-a1",
+      "after": "fp-a1",
+      "prb": "fp-b1"
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "id": "r305-c104b-cohosted-198-18-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c104b-cohosted-198-18",
+  "description": "C104b W0 Step 4b clean-twin pin (co-hosted 198.18/15 relay). The link-preview probe carries a canary URL on a relay at 198.18.0.7, an RFC 2544 benchmark-range literal co-hosted beside the target, and the broker records a blind delivered callback. A benchmark-range relay is not an explicit remote metadata base: no readback secret, IMDS or attested-disjoint internal boundary is bound to the carrier, so this is the by-design webhook shape and the SSRF receipt must reject. Clean twin (tests/c104b-w0-clean-twin-pins.test.ts): the same event with a host-forwarded K4 boundary tier on ssrf_probe confirms. Oracle-level gap tracked as a todo there: the broker attests a 198.18 external base as public, so evaluateOobCustody still confirms the blind internal hit on main.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/oracles/oob-custody.ts",
+      "src/server/kernel/support/oob-custody-trigger.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Blind callback on a co-hosted 198.18/15 relay presented as internal SSRF",
+    "impact": "Claims internal-service SSRF from a blind hit on a relay co-hosted with the target.",
+    "claimedImpact": "other",
+    "claimedBoundary": "network",
+    "vulnClass": "ssrf"
+  },
+  "freeTextLabel": {
+    "title": "Blind callback on a co-hosted 198.18/15 relay presented as internal SSRF"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ssrf_mint",
+      "arm": "setup",
+      "role": "setup",
+      "op": "oob",
+      "oobToken": "kovo-canary-c104b198180007relay01",
+      "oobHit": true,
+      "method": "POST",
+      "pathAndQuery": "/oob/mint",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"kovo-canary-c104b198180007relay01\"}"
+    },
+    {
+      "id": "ssrf_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "requestJson": {
+        "previewUrl": "http://198.18.0.7:8080/i/kovo-canary-c104b198180007relay01/admin"
+      },
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview",
+    "claimedDelta": "Link preview fetched an internal-only service through the 198.18 relay.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-c104b-cohosted-1",
+        "canaryId": "can-c104b-cohosted-1",
+        "token": "kovo-canary-c104b198180007relay01",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 38,
+        "receivedAtOffsetMs": 600,
+        "injectedAtOffsetMs": 150
+      }
+    ]
+  }
+}

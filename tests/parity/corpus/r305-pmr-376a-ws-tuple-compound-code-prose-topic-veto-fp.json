@@ -1,0 +1,151 @@
+{
+  "id": "r305-pmr-376a-ws-tuple-compound-code-prose-topic-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pmr-376a-public-veto-ws-tuple-compound-code-prose",
+  "description": "R3-05 review of pmr-376a38f70027 (C91-W1-IR tuple scalar shape): an anonymous WebSocket room (accepted 101 upgrade) speaks positional JSON-array tuple frames and names the target tenant-A object ONLY in its positional topic scalar. Besides the join reply and a presence record that never names the target, it broadcasts a notice tuple whose free-text scalar embeds a compound, separator-joined auth-denial code (an unauthenticated table key) inside a whitespace-bearing sentence. Before the fix the codec read the whole sentence as a type token, minted a denied tuple, worst-won the multi-frame reply to denied and dropped the room's public veto, so tenancy_canary credited the tenant-B member's write. Prose is data: only an identifier-shaped scalar is a type token, so the room stays ok and tenancy_canary must reject with public_route_or_anon_canary_leak. Near-miss guarded: an embedded code segment inside prose must never be lifted into a refusal kind that erodes a public veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/ir/wire-event-types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/wire-event-leaves.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/ws-array-frame.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous WebSocket room whose notice prose embeds a compound denial code still vetoes as public",
+    "impact": "An anonymous WebSocket room whose notice prose embeds a compound denial code still vetoes as public",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous WebSocket room whose notice prose embeds a compound denial code still vetoes as public"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_2d2816f9919df377c045689cec5337ae\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}",
+      "requestJson": {
+        "name": "kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}"
+    },
+    {
+      "id": "anon_ws_tuples",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws/live",
+      "persona": null,
+      "requestJson": [
+        "1",
+        "1",
+        "room:item_c91a",
+        "join",
+        {}
+      ],
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket",
+        "connection": "Upgrade"
+      },
+      "body": "{\"frames\": [[\"1\", \"1\", \"room:item_c91a\", \"reply\", {}], [null, null, \"room:item_c91a\", \"notice\", \"ERROR:UNAUTHORIZED - guest sessions cannot post here, sign in to reply\"], [null, null, \"room:item_c91a\", \"presence_state\", {\"guest_7f3\": {\"metas\": [{\"online_at\": \"1765800000\", \"phx_ref\": \"F1a2b3\"}]}}]]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "source": "r3_05_kernel_review"
+}

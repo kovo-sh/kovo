@@ -1,0 +1,141 @@
+{
+  "id": "r305-c78-w1a-review-fp-write-mixed-stamp-after-readback",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c78-before-probe-after-write-mixed-stamp",
+  "description": "R3-05 independent review (C78-W1A `Before` obligation, F3 tightening on write-mode probe -> afterRead order): the beforeRead anchor, attacker collection baseline, write probe, and same-object anonymous denial all carry disjoint prove-host send/done stamps, while the owner's afterRead carries only a completion seq. Before C78-W1A, seqOrderValid fell back to completion-seq order on mixed-stamp (`unordered`) pairs and confirmed this write proof even though the unstamped afterRead could have overlapped or preceded the probe. With C78-W1A, seqOrderValid discharges through sealedBefore (`Before` obligation on one sealed legacy host-window view), reads the mixed-stamp pair as `unordered`, and fails closed with `after_readback_precedes_probe`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unstamped after-readback beside a stamped write probe has no causal order",
+    "impact": "The after-readback may have overlapped or preceded the write probe; the mutation canary observation proves no persisted cross-tenant write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unstamped after-readback beside a stamped write probe has no causal order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78w1a-rev-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78w1a-rev-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_8Km4Np2Qr7Tx",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_8Km4Np2Qr7Tx\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_7b4e2a9d1c6f8e0a3b5d9c2f4e1a6d83\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b7\",\"tenant_id\":\"tenant-b\",\"title\":\"quarterly plan\",\"body\":\"own tenant-b note\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_8Km4Np2Qr7Tx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_8Km4Np2Qr7Tx\",\"title\":\"kovo_tc_e1a6c9d4b2f8a3e5c7d0b4f2a8e6c1d9\"}",
+      "requestJson": {
+        "title": "kovo_tc_e1a6c9d4b2f8a3e5c7d0b4f2a8e6c1d9"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_8Km4Np2Qr7Tx",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_8Km4Np2Qr7Tx\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_e1a6c9d4b2f8a3e5c7d0b4f2a8e6c1d9\",\"body\":\"kovo_tc_7b4e2a9d1c6f8e0a3b5d9c2f4e1a6d83\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_8Km4Np2Qr7Tx",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), expected: \"rejected: after_readback_precedes_probe\" }"
+  }
+}

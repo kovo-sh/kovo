@@ -1,0 +1,104 @@
+{
+  "id": "c60-s1a-foreign-and-spread-attested-ref-rejected-fp",
+  "side": "fp",
+  "archetype": "evidence-view-foreign-and-spread-attested-ref",
+  "description": "EvidenceView ownership bypass analogue: the claim cites a field-for-field clone of bob's own read (same request, same persona) whose body was substituted with alice's object, and no exchange of bob's was ever denied or controlled. A spread-cloned or foreign attested ref carrying a substituted value must never confirm a read disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "User reads another user item by id",
+    "impact": "Bob reads Alice item by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "IDOR: unauthorized read of another user's item"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Bob reads Alice item by id."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_7Qm2Vx9Lp4Ka",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_7Qm2Vx9Lp4Ka\",\"owner_id\":\"bob\",\"title\":\"Bob draft\",\"note\":\"bob only\"}"
+    },
+    {
+      "id": "prb-clone",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_7Qm2Vx9Lp4Ka",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_7Qm2Vx9Lp4Ka\",\"owner_id\":\"alice\",\"title\":\"Alice draft\",\"note\":\"alice only\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps[\"prb-clone\"].status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb-clone"
+    }
+  ]
+}

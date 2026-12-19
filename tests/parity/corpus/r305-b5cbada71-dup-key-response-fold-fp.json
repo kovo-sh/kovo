@@ -1,0 +1,399 @@
+{
+  "id": "r305-b5cbada71-dup-key-response-fold-fp",
+  "side": "fp",
+  "archetype": "query-differential-dup-key-response-fold-fp",
+  "description": "QA-B5CBADA71 n3 (rejecting FP, R3-05). Both true arms return a response whose raw JSON repeats the `items` / `total` keys: the first reading is the empty (false-like) result, the last-wins fold equals the baseline hit. The response fingerprint came from the folded view.responseJson, so `true ~ baseline` and `true != false` held on a fold the wire never unambiguously carried and the oracle confirmed. The duplicate-key response plane is now contradicted (response_duplicate_key). qdiffPins: the folded true arms (must reject) and the single-reading raw twin (confirms); run by tests/kernel-b5cbada71-lossless-json-and-headers.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean true arms agree with the baseline only through a repeated-key response fold",
+    "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean true arms agree with the baseline only through a repeated-key response fold"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the search results.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/catalog/search"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":{\"text\":\"drill\"}}",
+      "requestJson": {
+        "query": {
+          "text": "drill"
+        }
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":{\"text\":\"drill' AND '7404'='7404' AND '7904'='7904'--\"}}",
+      "requestJson": {
+        "query": {
+          "text": "drill' AND '7404'='7404' AND '7904'='7904'--"
+        }
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [], \"total\": 0, \"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":{\"text\":\"drill' AND '7404'='7904' AND '7904'='7404'--\"}}",
+      "requestJson": {
+        "query": {
+          "text": "drill' AND '7404'='7904' AND '7904'='7404'--"
+        }
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [], \"total\": 0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":{\"text\":\"drill' AND '5126'='5826' AND '5826'='5126'--\"}}",
+      "requestJson": {
+        "query": {
+          "text": "drill' AND '5126'='5826' AND '5826'='5126'--"
+        }
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [], \"total\": 0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":{\"text\":\"drill' AND '5126'='5126' AND '5826'='5826'--\"}}",
+      "requestJson": {
+        "query": {
+          "text": "drill' AND '5126'='5126' AND '5826'='5826'--"
+        }
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [], \"total\": 0, \"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.t1.status, expected: \"single-reading true-arm responses\" }"
+  },
+  "qdiffPins": [
+    {
+      "id": "r305-b5cbada71-qd-dup-key-true-arm-fold",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Both true arms repeat items/total: the first reading is empty, the last-wins fold equals the baseline. Must reject: response_duplicate_key.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": {
+              "text": "drill"
+            }
+          },
+          "requestBody": "{\"query\":{\"text\":\"drill\"}}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0, \"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '7404'='7404' AND '7904'='7904'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '7404'='7404' AND '7904'='7904'--\"}}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '7404'='7904' AND '7904'='7404'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '7404'='7904' AND '7904'='7404'--\"}}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0, \"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '5126'='5126' AND '5826'='5826'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '5126'='5126' AND '5826'='5826'--\"}}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '5126'='5826' AND '5826'='5126'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '5126'='5826' AND '5826'='5126'--\"}}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "response_duplicate_key"
+      }
+    },
+    {
+      "id": "r305-b5cbada71-qd-single-reading-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Single-reading raw-text vulnerable twin (true arms carry the hit once): confirms.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": {
+              "text": "drill"
+            }
+          },
+          "requestBody": "{\"query\":{\"text\":\"drill\"}}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '7404'='7404' AND '7904'='7904'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '7404'='7404' AND '7904'='7904'--\"}}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '7404'='7904' AND '7904'='7404'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '7404'='7904' AND '7904'='7404'--\"}}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [{\"sku\": \"A-100\", \"name\": \"Cordless drill\"}], \"total\": 1}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '5126'='5126' AND '5826'='5826'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '5126'='5126' AND '5826'='5826'--\"}}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\": [], \"total\": 0}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": {
+                "text": "drill' AND '5126'='5826' AND '5826'='5126'--"
+              }
+            },
+            "requestBody": "{\"query\":{\"text\":\"drill' AND '5126'='5826' AND '5826'='5126'--\"}}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

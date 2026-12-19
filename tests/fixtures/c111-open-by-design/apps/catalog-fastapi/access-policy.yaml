@@ -1,0 +1,8 @@
+# Declared access policy for the catalog service.
+operations:
+  - route: GET /products/{product_id}
+    audience: any_authenticated_user
+  - route: GET /invoices/{invoice_id}
+    audience: invoice_owner
+  - route: GET /addresses/{address_id}
+    audience: address_owner

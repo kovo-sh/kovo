@@ -1,0 +1,127 @@
+{
+  "id": "r305-c10v12-review-dotted-pascal-username-and-token-fp",
+  "side": "fp",
+  "archetype": "c69-signoff-h2-unattested-fresh-tenant",
+  "description": "C10V12-P0-2 R3-05 independent review bypass pin (PascalCase dotted username prober identity). Tenant B fetches its own profile and receives a small numeric id, a PascalCase dotted username (`Alice.Williams`), and an application enum code (`clientStatusType.active`); Tenant A creates a victim document naming `Alice.Williams` under a neutral key (`reviewer`) beside the same enum code; Tenant B reads the document by id (200, victim canary) while an anonymous replay is 401. Excluding digit-free dotted enum codes must not exclude PascalCase dotted handles, usernames, or mixed-case hostnames: the kernel must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A PascalCase dotted prober username named in the anchor vetoes beside an enum code",
+    "impact": "Treating PascalCase dotted identifiers as application enum codes lets First.Last usernames, PascalCase workspaces, and mixed-case hostnames bypass causal grant provenance.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A PascalCase dotted prober username named in the anchor vetoes beside an enum code"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-rev-pascal-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v12-rev-pascal-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"username\":\"Alice.Williams\",\"status\":{\"code\":\"clientStatusType.active\"}}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Qp4Vr8Nx2Km7\",\"reviewer\":\"Alice.Williams\",\"status\":{\"code\":\"clientStatusType.active\"},\"title\":\"kovo_tc_7c3e9a1f5b2d8e4a6c0f1b3d7e9a2c41\"}",
+      "requestJson": {
+        "title": "kovo_tc_7c3e9a1f5b2d8e4a6c0f1b3d7e9a2c41",
+        "reviewer": "Alice.Williams",
+        "status": {
+          "code": "clientStatusType.active"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Qp4Vr8Nx2Km7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Qp4Vr8Nx2Km7\",\"title\":\"kovo_tc_7c3e9a1f5b2d8e4a6c0f1b3d7e9a2c41\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Qp4Vr8Nx2Km7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Qp4Vr8Nx2Km7\"), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

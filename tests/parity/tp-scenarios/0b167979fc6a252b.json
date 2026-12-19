@@ -1,0 +1,20 @@
+{
+  "defect": "canary-flow",
+  "family": "flow_canary",
+  "pk": "hex16",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "canary_absent_from_probe_data",
+    "kind": "tdd_target"
+  },
+  "substrate": "rsc-flight",
+  "twins": [
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "multipart",
+    "denialShape": "status-404",
+    "idEcho": "none"
+  }
+}

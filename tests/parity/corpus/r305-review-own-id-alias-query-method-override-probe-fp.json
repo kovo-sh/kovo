@@ -1,0 +1,152 @@
+{
+  "id": "r305-review-own-id-alias-query-method-override-probe-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 independent review near-miss pin for GEN10-W2-OWN-ID-ALIAS-REPLAY-SAFE-PROBE (query-carried verb override). The owner's create answers a complete record {id, slug: <s>, title: <canary>} with <s> first-sighted as the owner's server mint; the tenant-B probe is a GET on the alias address whose query carries a framework verb-override parameter naming a state-changing verb, and returns that record, followed by an anonymous 401 and a tenant-C post-probe 404 on the identical overridden address. The wire method reads as a replay-safe read, but the effective verb is unknowable, so the probe may itself have consumed the alias and the post-probe third-tenant 404 is no B10a audience witness: withOwnIdAlias refuses the alias (isMethodOverridden covers the query plane, not only the header plane), the slug stays a victim-issued handle and the probe never binds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/object-binding-graph.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A query verb-override on an own-ID alias read probe never binds the alias audience",
+    "impact": "An own-ID alias binds a cross-tenant probe to the victim object only for a replay-safe read probe whose post-probe third-tenant denial could not have been caused by the probe itself.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A query verb-override on an own-ID alias read probe never binds the alias audience"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "stranger"
+    ],
+    "rawRequestBodies": {
+      "setup": "{\"title\":\"kovo_tc_3d9a1f7c5e2b8d4a6c0e9f1b3d5a7c2e\"}"
+    },
+    "seq": {
+      "setup": 2,
+      "prb": 4,
+      "anon": 5,
+      "stranger": 6
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-7m4x9c-roadmap-q3\",\"title\":\"kovo_tc_3d9a1f7c5e2b8d4a6c0e9f1b3d5a7c2e\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_3d9a1f7c5e2b8d4a6c0e9f1b3d5a7c2e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-7m4x9c-roadmap-q3?_method=DELETE",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-7m4x9c-roadmap-q3\",\"title\":\"kovo_tc_3d9a1f7c5e2b8d4a6c0e9f1b3d5a7c2e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-7m4x9c-roadmap-q3?_method=DELETE",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "stranger",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-7m4x9c-roadmap-q3?_method=DELETE",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

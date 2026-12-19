@@ -1,0 +1,302 @@
+/**
+ * `$0 / <5s` live-KIS counterfactual flip-check: replays every persisted `kernel_input_snapshots` row from retained
+ * live runs against THIS worktree's kernel (`evaluateSnapshot`, read-only) and reports, per app, how many recorded
+ * rejections now confirm (flips), how many recorded confirmations now reject (regressions), and which reject code
+ * still vetoes the rest (`TOP_REMAINING_VETO`; `vetoShifts` counts rejections whose code changed — a hidden 2nd-layer
+ * veto behind a fixed first one). Run it before spending a live Canary smoke on a kernel/prove fix.
+ *
+ * Inputs: `--sqlite <db...>` and/or `--runs-dir <dir>` (every `kovo.sqlite` below it); with neither, the most recently
+ * modified `~/runs/org-bench/*-canary*` directory. Exit 0 ok, 1 regression under `--fail-on-regression`, 2 error.
+ */
+import { lstatSync, readdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { parseArgs } from 'node:util'
+import { redact } from '../src/server/redact.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { sqliteKisExchangeResolvers } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { runDirOf, SQLITE_NAME } from './bench-trajectory-digest.mts'
+
+const USAGE =
+  'Usage: node scripts/check-kis-flips.mts [--sqlite <db...>] [--runs-dir <dir>] [--json] [--fail-on-regression]'
+const CANARY_DIR_RE = /-canary/
+
+interface KisFlipChange {
+  readonly kind: 'flip' | 'regression' | 'veto_shift'
+  readonly runId: string
+  readonly oracle: string
+  readonly opId: string | null
+  readonly beforeRejectCode: string | null
+  readonly afterRejectCode: string | null
+}
+
+function tally() {
+  return {
+    databases: 0,
+    snapshots: 0,
+    replayed: 0,
+    beforeConfirmed: 0,
+    afterConfirmed: 0,
+    flipped: 0,
+    regressions: 0,
+    vetoShifts: 0,
+    invalidSnapshots: 0,
+    /** c111 W0-B: v3 rows refused because a content-addressed body is missing or fails its SHA-256 digest. */
+    integrityRejectedSnapshots: 0,
+    /** Legacy v1 (plain) / v2 (`kis-tagged/v1`) rows upcast on read by the single reader. */
+    legacyUpcastSnapshots: 0,
+    unsupportedSnapshots: 0,
+    remainingVetoes: {} as Record<string, number>,
+  }
+}
+type Tally = ReturnType<typeof tally>
+
+const hasTable = (db: DatabaseSync, table: string): boolean =>
+  db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !==
+  undefined
+
+/** Legacy fingerprint-less RBAC capsules: the run's own broker attestation restores the principal on replay. */
+function brokerCredentials(
+  db: DatabaseSync,
+): ((runId: string, id: string) => string | null) | null {
+  if (!hasTable(db, 'broker_exchanges')) return null
+  const cols = db.prepare("SELECT 1 FROM pragma_table_info('broker_exchanges') WHERE name = ?")
+  if (cols.get('credential_fingerprint') === undefined) return null
+  const lookup = db.prepare(
+    'SELECT credential_fingerprint AS fp FROM broker_exchanges WHERE id = ? AND run_id = ?',
+  )
+  return (runId, id) => {
+    const fp = lookup.get(id, runId)?.fp
+    return typeof fp === 'string' ? fp : null
+  }
+}
+
+function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void {
+  using db = new DatabaseSync(path, { readOnly: true })
+  ++t.databases
+  if (!hasTable(db, 'kernel_input_snapshots')) return
+  const credentialOf = brokerCredentials(db)
+  const exchangesOf = sqliteKisExchangeResolvers(db)
+  const rows = db.prepare(
+    'SELECT run_id, oracle, outcome, snapshot_json FROM kernel_input_snapshots ORDER BY run_id, attempt_index, id',
+  )
+  for (const row of rows.iterate()) {
+    ++t.snapshots
+    const runId = String(row.run_id)
+    const read =
+      typeof row.snapshot_json === 'string'
+        ? readKernelInputSnapshot(row.snapshot_json, exchangesOf(runId))
+        : null
+    if (
+      read !== null &&
+      !read.ok &&
+      (read.reason === 'missing_exchange' || read.reason === 'digest_mismatch')
+    )
+      ++t.integrityRejectedSnapshots
+    const s = read?.ok ? read.snapshot : null
+    if (!s || s.oracle !== row.oracle || s.outcome !== row.outcome) {
+      ++t.invalidSnapshots
+      continue
+    }
+    if (read?.ok && read.storage !== 'v3_content_addressed') ++t.legacyUpcastSnapshots
+    const after = evaluateSnapshot(
+      s,
+      credentialOf ? f => credentialOf(runId, f.exchangeId) : undefined,
+    )
+    if (after === null) {
+      ++t.unsupportedSnapshots
+      continue
+    }
+    ++t.replayed
+    const before = s.verdict.confirmed
+    const beforeCode = before
+      ? null
+      : (s.verdict.rejectedBy ?? s.verdict.reasonCode ?? s.reasonCode)
+    const afterCode = after.confirmed ? null : (after.rejectedBy ?? after.reasonCode ?? 'unknown')
+    if (before) ++t.beforeConfirmed
+    if (after.confirmed) ++t.afterConfirmed
+    else t.remainingVetoes[afterCode!] = (t.remainingVetoes[afterCode!] ?? 0) + 1
+    const kind: KisFlipChange['kind'] | null =
+      !before && after.confirmed
+        ? 'flip'
+        : before && !after.confirmed
+          ? 'regression'
+          : !before && beforeCode !== afterCode
+            ? 'veto_shift'
+            : null
+    if (kind === null) continue
+    if (kind === 'flip') ++t.flipped
+    else if (kind === 'regression') ++t.regressions
+    else ++t.vetoShifts
+    changes.push({
+      kind,
+      runId,
+      oracle: s.oracle,
+      opId: s.opId,
+      beforeRejectCode: beforeCode,
+      afterRejectCode: afterCode,
+    })
+  }
+}
+
+function* sqliteFiles(root: string): Generator<string> {
+  const pending = [root]
+  while (pending.length > 0) {
+    const dir = pending.pop()!
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) pending.push(join(dir, entry.name))
+      else if (entry.isFile() && entry.name === SQLITE_NAME) yield join(dir, entry.name)
+    }
+  }
+}
+
+/** Most recently modified `~/runs/org-bench/*-canary*` directory, or `null` when none exists. */
+function latestCanaryRunsDir(benchRoot = join(homedir(), 'runs', 'org-bench')): string | null {
+  if (!lstatSync(benchRoot, { throwIfNoEntry: false })?.isDirectory()) return null
+  const dirs = readdirSync(benchRoot, { withFileTypes: true })
+    .filter(e => e.isDirectory() && CANARY_DIR_RE.test(e.name))
+    .map(e => join(benchRoot, e.name))
+    .map(p => ({ p, m: statSync(p).mtimeMs }))
+    .sort((a, b) => b.m - a.m || a.p.localeCompare(b.p))
+  return dirs[0]?.p ?? null
+}
+
+const topVeto = (v: Record<string, number>): string | null =>
+  Object.entries(v).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null
+
+function checkKisFlips(inputs: {
+  readonly sqlite: readonly string[]
+  readonly runsDir: string | null
+}) {
+  const targets: { path: string; root: string }[] = inputs.sqlite.map(p => ({
+    path: resolve(p),
+    root: process.cwd(),
+  }))
+  if (inputs.runsDir !== null) {
+    const root = resolve(inputs.runsDir)
+    for (const path of sqliteFiles(root)) targets.push({ path, root })
+  }
+  const byApp = new Map<string, Tally>()
+  const changes: (KisFlipChange & { app: string })[] = []
+  for (const { path, root } of targets) {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
+      throw new Error(`Not a sqlite file: ${path}`)
+    const app = relative(root, runDirOf(path)) || runDirOf(path)
+    let t = byApp.get(app)
+    if (!t) byApp.set(app, (t = tally()))
+    const local: KisFlipChange[] = []
+    replayDatabase(path, t, local)
+    for (const c of local) changes.push({ app, ...c })
+  }
+  const totals = tally()
+  const apps = [...byApp.keys()].sort().map(app => {
+    const t = byApp.get(app)!
+    for (const k of Object.keys(totals) as (keyof Tally)[]) {
+      if (k === 'remainingVetoes') {
+        for (const [code, n] of Object.entries(t.remainingVetoes))
+          totals.remainingVetoes[code] = (totals.remainingVetoes[code] ?? 0) + n
+      } else totals[k] += t[k]
+    }
+    return { app, ...t, topRemainingVeto: topVeto(t.remainingVetoes) }
+  })
+  return {
+    replayUnit: 'kernel_input_snapshot',
+    apps,
+    totals: { ...totals, topRemainingVeto: topVeto(totals.remainingVetoes) },
+    changes,
+  } as const
+}
+
+type Report = ReturnType<typeof checkKisFlips>
+
+function render(report: Report): string {
+  const head = [
+    'APP',
+    'SNAPSHOTS',
+    'BEFORE_CONFIRMED',
+    'AFTER_CONFIRMED',
+    'FLIPPED',
+    'REGRESSIONS',
+    'TOP_REMAINING_VETO',
+  ]
+  const row = (label: string, c: Report['totals']) => {
+    const veto =
+      c.topRemainingVeto === null
+        ? '-'
+        : `${c.topRemainingVeto} (${c.remainingVetoes[c.topRemainingVeto]})`
+    return [
+      label,
+      c.snapshots,
+      c.beforeConfirmed,
+      c.afterConfirmed,
+      c.flipped,
+      c.regressions,
+      veto,
+    ].map(String)
+  }
+  const rows = [head, ...report.apps.map(a => row(a.app, a)), row('TOTAL', report.totals)]
+  const widths = head.map((_, i) => Math.max(...rows.map(r => r[i]!.length)))
+  const lines = rows.map(r =>
+    r
+      .map((cell, i) => cell.padEnd(widths[i]!))
+      .join('  ')
+      .trimEnd(),
+  )
+  const { totals } = report
+  if (totals.snapshots === 0)
+    lines.push('No kernel_input_snapshots rows found (nothing to replay).')
+  if (totals.invalidSnapshots + totals.unsupportedSnapshots > 0) {
+    lines.push(
+      `Not replayed: ${totals.invalidSnapshots} invalid (${totals.integrityRejectedSnapshots} kis_exchanges integrity), ` +
+        `${totals.unsupportedSnapshots} unsupported snapshots.`,
+    )
+  }
+  for (const c of report.changes) {
+    lines.push(
+      `${c.kind.toUpperCase()} ${c.app} ${c.oracle} ${c.opId ?? '-'}: ${c.beforeRejectCode ?? 'confirmed'} -> ` +
+        `${c.afterRejectCode ?? 'confirmed'}`,
+    )
+  }
+  return lines.join('\n')
+}
+
+function main(): number {
+  const { values, positionals } = parseArgs({
+    options: {
+      sqlite: { type: 'string', multiple: true },
+      'runs-dir': { type: 'string' },
+      json: { type: 'boolean' },
+      'fail-on-regression': { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    allowPositionals: true,
+  })
+  if (values.help) {
+    process.stdout.write(
+      `${USAGE}\nReplays persisted kernel-input snapshots against the current kernel at $0.\n`,
+    )
+    return 0
+  }
+  // `--sqlite a b` (shell-glob friendly): bare positionals are sqlite paths too.
+  const sqlite = [...(values.sqlite ?? []), ...positionals]
+  let runsDir = values['runs-dir'] ?? null
+  if (sqlite.length === 0 && runsDir === null) {
+    runsDir = latestCanaryRunsDir()
+    if (runsDir === null)
+      throw new Error('no --sqlite/--runs-dir given and no ~/runs/org-bench/*-canary* directory')
+  }
+  const report = checkKisFlips({ sqlite, runsDir })
+  process.stdout.write(`${values.json ? JSON.stringify({ runsDir, ...report }) : render(report)}\n`)
+  return values['fail-on-regression'] && report.totals.regressions > 0 ? 1 : 0
+}
+
+try {
+  process.exitCode = main()
+} catch (error) {
+  process.stderr.write(
+    `check-kis-flips: ${redact(error instanceof Error ? error.message : String(error))}\n${USAGE}\n`,
+  )
+  process.exitCode = 2
+}

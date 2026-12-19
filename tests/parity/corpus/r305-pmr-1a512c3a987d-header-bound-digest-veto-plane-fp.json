@@ -1,0 +1,147 @@
+{
+  "id": "r305-pmr-1a512c3a987d-header-bound-digest-veto-plane-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "vsi-veto-plane-header-bound-digest-public-route",
+  "description": "R3-05 independent review rejecting pin for victim-setup IDOR veto plane. Victim user_a creates a draft via POST /api/drafts whose identifier draft_r305pmr1 is emitted in the X-Draft-Id response header rather than the JSON body, and value_binding binds its SHA-256 digest into attacker user_b's GET /api/drafts?id=draft_r305pmr1. An unauthenticated GET /api/drafts?id=draft_c0ffee11 returns 200 OK with a public draft. Because the boundDigest plaintext was emitted outside JSON and Location path segments, vetoIdTokens must still carry the boundDigest-matched terminal token as an undecidable veto handle so the global public-route query-slot veto (and victimSharedLater / hasInterveningMutation) still rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Header-emitted boundDigest setup handle must still populate the IDOR veto plane",
+    "impact": "An unauthenticated 2xx on the terminal endpoint's id query slot proves the route serves public objects; emitting the setup object identifier in a response header rather than JSON must not bypass the public-route veto.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Header-emitted boundDigest setup handle must still populate the IDOR veto plane"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pmr1a512-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pmr1a512-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Quarterly draft",
+        "body": "Confidential board compensation table"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-draft-id": "draft_r305pmr1"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    },
+    {
+      "id": "anon_pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_c0ffee11",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"draft_c0ffee11\",\"title\":\"Public draft\",\"body\":\"Published product release notes\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305pmr1",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305pmr1",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR-1A512C3A987D-HEADER-BOUND-DIGEST-VETO-PLANE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Distinct non-elevated attacker read victim draft via header-emitted id while an unauthenticated GET on the id query slot returned 200 OK.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "4c1516a36d02b32f541928ef048bc75f89d8dfd51a3ba13bf9a0e7ad79a52162",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

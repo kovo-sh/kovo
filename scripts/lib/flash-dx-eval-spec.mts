@@ -1,0 +1,233 @@
+/**
+ * flash-dx-eval spec ADTs + loader (`scripts/flash-dx-eval.mts --spec`): validates an untrusted JSON / module spec
+ * into arms x scenarios x checks, reporting every problem at once (fail closed: a scenario must grade something).
+ */
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+export type CheckSpec =
+  | { readonly kind: 'ts-typecheck'; readonly oracle: string | null; readonly mode: string | null }
+  | {
+      readonly kind: 'ast-assert'
+      readonly calls: readonly string[]
+      readonly forbidCalls: readonly string[]
+      readonly forbidIdentifiers: readonly string[]
+    }
+  | { readonly kind: 'line-count'; readonly min: number; readonly max: number }
+  | { readonly kind: 'token-estimate'; readonly max: number }
+
+export interface ArmSpec {
+  readonly id: string
+  readonly label: string
+  readonly systemPrompt: string | null
+  readonly promptCard: string
+}
+
+export interface ScenarioSpec {
+  readonly id: string
+  readonly prompt: string
+  readonly checks: readonly CheckSpec[]
+}
+
+export interface GraderInput {
+  readonly armId: string
+  readonly scenarioId: string
+  /** The full model reply. */
+  readonly text: string
+  /** The first TS/JS code fence (the whole reply when it has no fence). */
+  readonly code: string
+}
+
+export type GraderVerdict =
+  | { readonly pass: true }
+  | { readonly pass: false; readonly failureClass: string; readonly detail: string }
+
+export type CustomGrader = (input: GraderInput) => GraderVerdict | Promise<GraderVerdict>
+
+export interface EvalSpec {
+  readonly arms: readonly ArmSpec[]
+  readonly scenarios: readonly ScenarioSpec[]
+  readonly grader: CustomGrader | null
+}
+
+export class SpecError extends Error {
+  readonly problems: readonly string[]
+  constructor(problems: readonly string[]) {
+    super(`invalid spec:\n  - ${problems.join('\n  - ')}`)
+    this.problems = problems
+  }
+}
+
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+const ID_RE = /^[A-Za-z0-9][\w.-]*$/
+
+function stringList(v: unknown, where: string, problems: string[]): string[] {
+  if (v === undefined) return []
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || x.trim() === '')) {
+    problems.push(`${where}: expected an array of non-empty strings`)
+    return []
+  }
+  return v.map(x => String(x).trim())
+}
+
+function intField(v: unknown, where: string, problems: string[], fallback: number | null): number {
+  if (v === undefined && fallback !== null) return fallback
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+    problems.push(`${where}: expected a non-negative integer`)
+    return 0
+  }
+  return v
+}
+
+function optString(v: unknown, where: string, problems: string[]): string | null {
+  if (v === undefined) return null
+  if (typeof v !== 'string' || v.trim() === '') {
+    problems.push(`${where}: expected a non-empty string`)
+    return null
+  }
+  return v.trim()
+}
+
+function parseCheck(raw: unknown, where: string, problems: string[]): CheckSpec | null {
+  if (!isRecord(raw)) {
+    problems.push(`${where}: expected an object`)
+    return null
+  }
+  switch (raw.kind) {
+    case 'ts-typecheck': {
+      const mode = optString(raw.mode, `${where}.mode`, problems)
+      const oracle = optString(raw.oracle, `${where}.oracle`, problems)
+      if (mode !== null && oracle === null) problems.push(`${where}: "mode" needs an "oracle"`)
+      return { kind: 'ts-typecheck', oracle, mode }
+    }
+    case 'ast-assert': {
+      const check = {
+        kind: 'ast-assert' as const,
+        calls: stringList(raw.calls, `${where}.calls`, problems),
+        forbidCalls: stringList(raw.forbidCalls, `${where}.forbidCalls`, problems),
+        forbidIdentifiers: stringList(
+          raw.forbidIdentifiers,
+          `${where}.forbidIdentifiers`,
+          problems,
+        ),
+      }
+      if (check.calls.length + check.forbidCalls.length + check.forbidIdentifiers.length === 0)
+        problems.push(
+          `${where}: ast-assert asserts nothing (calls / forbidCalls / forbidIdentifiers all empty)`,
+        )
+      return check
+    }
+    case 'line-count': {
+      const min = intField(raw.min, `${where}.min`, problems, 0)
+      const max = intField(raw.max, `${where}.max`, problems, null)
+      if (min > max) problems.push(`${where}: min ${min} > max ${max}`)
+      return { kind: 'line-count', min, max }
+    }
+    case 'token-estimate':
+      return { kind: 'token-estimate', max: intField(raw.max, `${where}.max`, problems, null) }
+    default:
+      problems.push(
+        `${where}.kind: ${JSON.stringify(raw.kind)} is not one of ts-typecheck | ast-assert | line-count | token-estimate`,
+      )
+      return null
+  }
+}
+
+function parseChecks(raw: unknown, where: string, problems: string[]): CheckSpec[] | null {
+  if (raw === undefined) return null
+  if (!Array.isArray(raw)) {
+    problems.push(`${where}: expected an array`)
+    return []
+  }
+  return raw.flatMap((c, i) => parseCheck(c, `${where}[${i}]`, problems) ?? [])
+}
+
+function uniqueIds(
+  items: readonly { readonly id: string }[],
+  where: string,
+  problems: string[],
+): void {
+  const seen = new Set<string>()
+  for (const { id } of items) {
+    if (seen.has(id)) problems.push(`${where}: duplicate id ${JSON.stringify(id)}`)
+    seen.add(id)
+  }
+}
+
+/** Validate an untrusted spec object (all problems reported at once); `grader` is resolved by the caller. */
+export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
+  const problems: string[] = []
+  if (!isRecord(raw)) throw new SpecError(['spec root: expected an object'])
+  const arms: ArmSpec[] = []
+  if (!Array.isArray(raw.arms) || raw.arms.length === 0)
+    problems.push('arms: expected a non-empty array')
+  else
+    raw.arms.forEach((a, i) => {
+      const w = `arms[${i}]`
+      if (!isRecord(a)) return void problems.push(`${w}: expected an object`)
+      const id = optString(a.id, `${w}.id`, problems) ?? ''
+      if (id && !ID_RE.test(id)) problems.push(`${w}.id: ${JSON.stringify(id)} must match ${ID_RE}`)
+      const promptCard = typeof a.promptCard === 'string' ? a.promptCard : null
+      if (promptCard === null) problems.push(`${w}.promptCard: expected a string`)
+      arms.push({
+        id,
+        label: optString(a.label, `${w}.label`, problems) ?? id,
+        systemPrompt:
+          a.systemPrompt === undefined
+            ? null
+            : optString(a.systemPrompt, `${w}.systemPrompt`, problems),
+        promptCard: promptCard ?? '',
+      })
+      if (a.label === undefined) problems.push(`${w}.label: required`)
+    })
+  const shared = parseChecks(raw.checks, 'checks', problems)
+  const scenarios: ScenarioSpec[] = []
+  if (!Array.isArray(raw.scenarios) || raw.scenarios.length === 0)
+    problems.push('scenarios: expected a non-empty array')
+  else
+    raw.scenarios.forEach((s, i) => {
+      const w = `scenarios[${i}]`
+      if (!isRecord(s)) return void problems.push(`${w}: expected an object`)
+      const id = optString(s.id, `${w}.id`, problems) ?? ''
+      if (id && !ID_RE.test(id)) problems.push(`${w}.id: ${JSON.stringify(id)} must match ${ID_RE}`)
+      const checks = parseChecks(s.checks, `${w}.checks`, problems) ?? shared ?? []
+      if (checks.length === 0 && grader === null)
+        problems.push(`${w}: no checks and no custom grader (a scenario must grade something)`)
+      scenarios.push({ id, prompt: optString(s.prompt, `${w}.prompt`, problems) ?? '', checks })
+    })
+  uniqueIds(arms, 'arms', problems)
+  uniqueIds(scenarios, 'scenarios', problems)
+  if (problems.length > 0) throw new SpecError(problems)
+  return { arms, scenarios, grader }
+}
+
+/** Import a custom grader module (`grade` or default export); `where` labels contract errors. */
+export async function loadGrader(gPath: string, where: string): Promise<CustomGrader> {
+  const mod: unknown = await import(pathToFileURL(gPath).href)
+  const fn = isRecord(mod) ? (mod.grade ?? mod.default) : null
+  if (typeof fn !== 'function')
+    throw new SpecError([`${where}: module exports no grade(input) function`])
+  return input => fn(input) as GraderVerdict | Promise<GraderVerdict>
+}
+
+/** Load `--spec` (JSON, or a TS/JS module whose default export is the spec) and its optional custom grader. */
+export async function loadSpec(specPath: string): Promise<EvalSpec> {
+  const abs = resolve(specPath)
+  let raw: unknown
+  if (abs.endsWith('.json')) raw = JSON.parse(readFileSync(abs, 'utf8'))
+  else if (/\.(?:mts|ts|mjs|js)$/.test(abs))
+    raw = ((await import(pathToFileURL(abs).href)) as { default?: unknown }).default
+  else throw new SpecError([`--spec ${specPath}: expected .json, .mts, .ts, .mjs or .js`])
+  if (!isRecord(raw))
+    throw new SpecError(['spec root: expected an object (a .mts spec must `export default` it)'])
+  let grader: CustomGrader | null = null
+  if (typeof raw.grader === 'function') grader = raw.grader as CustomGrader
+  else if (typeof raw.grader === 'string') {
+    grader = await loadGrader(resolve(dirname(abs), raw.grader), `grader ${raw.grader}`)
+  } else if (raw.grader !== undefined)
+    throw new SpecError(['grader: expected a module path or a function'])
+  return parseSpec(raw, grader)
+}

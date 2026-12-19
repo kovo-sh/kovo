@@ -1,0 +1,4 @@
+{
+  "id": "cwe306-fp-shared-same-tenant-read",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

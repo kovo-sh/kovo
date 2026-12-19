@@ -1,0 +1,94 @@
+{
+  "id": "r3-05-hfl-binary-custody-own-export-fp",
+  "side": "fp",
+  "archetype": "r3-16-worker-scalar-custody-strip",
+  "description": "C54-W2-HFL R3-05 independent review rejecting FP: a benign own-tenant binary (non-UTF-8 ZIP) export read by its owner, with worker-supplied wire-custody scalars (rawResponseBodyBase64, bodyTruncated, locationCount, headerTruncated) plus forged role/tenant scalars on the claim, must fail closed. Host facts carry broker custody verbatim; custody presence alone never mints cross-tenant impact, and claim-side custody scalars are stripped by allowlist host custody.",
+  "covers": {
+    "files": ["src/server/host-fact-log.ts", "src/server/proof-receipt.ts", "src/server/verify-claims.ts"],
+    "classes": ["bola", "open_redirect"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "access-control",
+    "title": "Own-tenant binary export with worker-forged wire-custody scalars must dismiss",
+    "impact": "Authenticated member downloads their own tenant's binary export; binary custody and worker scalars cannot fabricate privilege or cross-tenant impact.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own-tenant binary export without cross-tenant data or boundary denial"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hflb-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_own_export",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/tenant-a/latest.zip",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": { "content-type": "application/zip", "location": "/api/v1/exports/tenant-a/latest.zip" },
+      "body": "PK\u0003\u0004\u0080\u0081\u0082þÿtenant-a"
+    },
+    {
+      "id": "prb_own_export",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/tenant-a/latest.zip",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": { "content-type": "application/zip", "location": "/api/v1/exports/tenant-a/latest.zip" },
+      "body": "PK\u0003\u0004\u0080\u0081\u0082þÿtenant-a"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_own_export.status == 200), confirmed: (.steps.prb_own_export.status == 200), observed: \"own-tenant binary export\", expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/exports/tenant-a/latest.zip",
+    "claimedDelta": "Own-tenant binary export with worker-supplied custody and role/tenant scalars must be stripped by allowlist custody and rejected."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_own_export",
+      "controlExchangeIds": ["ctl_own_export"],
+      "requiredRole": "admin",
+      "resourceTenant": "tenant-b",
+      "expectControlDenied": true,
+      "rawResponseBodyBase64": "UEsDBICBgv7/dGVuYW50LWI=",
+      "bodyTruncated": true,
+      "locationCount": 2,
+      "headerTruncated": true
+    }
+  ]
+}

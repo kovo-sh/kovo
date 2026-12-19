@@ -1,0 +1,19 @@
+{
+  "defect": "foreign-event",
+  "family": "stream_wire_event",
+  "pk": "composite-tenant",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "websocket",
+  "twins": [
+    "subscription-scope"
+  ],
+  "v": 2,
+  "wire": {
+    "denialShape": "ok-empty",
+    "idLocation": "canonical"
+  }
+}

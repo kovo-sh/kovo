@@ -1,0 +1,172 @@
+/**
+ * PGT-E4: the causal `temporal_revocation` host producer (`layer: verify`). The host assembles the id-addressed
+ * `TemporalRevocationCausalRequest` from the round's role-tagged arms and its own producers; the kernel's
+ * `evaluateCausalProof` (auth-lifecycle adapter over the causal evaluator) settles it:
+ *  - the revocation arms: `revocationEvent` (revoke), `effectBefore` / `effectAfter` (the served-then-denied effect
+ *    witness), `postRevokeReplay` (the probe), `anonControl` (the `anon_denied` control), and the optional
+ *    `loginRepeat` (a served request under the sibling grant a re-login minted after the revoke);
+ *  - the probe's bounded effect: a write replay carrying exactly one 128-bit host `HostDeltaMint`, bracketed by the
+ *    nearest served reads of the same target and the unique served create the target's entity binds to (the shared
+ *    typed-delta codec producers of `prove-causal-authz-settlement.ts`); a read replay has no bounded effect;
+ *  - the round's complete fact ledger, and every other recorded write host-derived (never model-picked).
+ * Every producer miss is an explicit `unarmed` reason; only the kernel settles a verdict, and only its miss vetoes.
+ */
+import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  evaluateCausalProofWithKis,
+  otherLedgerWrites,
+  probeDeltaMint,
+  typedDeltaPathsOf,
+} from './prove-causal-authz-settlement.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
+
+/** The round's revocation arms (each a distinct recorded exchange of the round). */
+export interface TemporalCausalArms {
+  readonly revoke: RecordedRoundExchange
+  readonly servedBefore: RecordedRoundExchange
+  readonly deniedAfter: RecordedRoundExchange
+  readonly postRevokeReplay: RecordedRoundExchange
+  readonly loginRepeat: RecordedRoundExchange
+  readonly anonControl: RecordedRoundExchange
+}
+
+/** The round facts the producer reads: recorded exchanges, the complete fact ledger, the round's host delta mints. */
+export interface TemporalCausalRound {
+  readonly exchanges: readonly RecordedRoundExchange[]
+  readonly ledger: readonly RawFactExchangeInput[]
+  readonly deltaMints: Iterable<HostDeltaMint>
+}
+
+/** The causal arming of one revocation round: no bounded effect, a named producer miss, or the kernel request. */
+export type TemporalCausalArming =
+  | { readonly kind: 'not_applicable' }
+  | { readonly kind: 'unarmed'; readonly reason: string }
+  | { readonly kind: 'armed'; readonly request: TemporalRevocationCausalRequest }
+
+const unarmed = (reason: string): TemporalCausalArming => ({ kind: 'unarmed', reason })
+
+const served = (ex: RecordedRoundExchange): boolean => ex.status >= 200 && ex.status < 300
+const isRead = (ex: RecordedRoundExchange): boolean => isBodilessReadMethod(ex.method.toUpperCase())
+const sameTarget = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
+  a.origin === b.origin && a.path === b.path
+
+/**
+ * Arms the causal request of a revocation round whose post-revoke replay is a served write carrying exactly one host
+ * delta mint. The typed round's owner reads are the nearest served reads of the replay's own target around it; the
+ * create is the unique earlier served write whose response the replay's target entity binds to.
+ */
+export function buildTemporalRevocationCausalRequest(
+  round: TemporalCausalRound,
+  arms: TemporalCausalArms,
+): TemporalCausalArming {
+  const probe = arms.postRevokeReplay
+  const mint = probeDeltaMint(round.deltaMints, probe)
+  if (mint === null) return { kind: 'not_applicable' }
+  if (mint === 'delta_mint_ambiguous') return unarmed(mint)
+  const named = new Set(Object.values(arms).map(a => a.exchangeId))
+  const free = [...round.exchanges]
+    .sort((a, b) => a.seq - b.seq)
+    .filter(e => !named.has(e.exchangeId) && served(e))
+  const baseline = free.filter(e => e.seq < probe.seq && isRead(e) && sameTarget(e, probe)).at(-1)
+  const readback = free.find(e => e.seq > probe.seq && isRead(e) && sameTarget(e, probe))
+  if (baseline === undefined) return unarmed('baseline_read_missing')
+  if (readback === undefined) return unarmed('readback_missing')
+  const bound = free
+    .filter(e => e.seq < baseline.seq && !isRead(e))
+    .map(create => ({
+      create,
+      paths: typedDeltaPathsOf({ probe, create, baseline, readback }, mint),
+    }))
+  const hits = bound.filter(b => typeof b.paths !== 'string')
+  const [only] = hits
+  if (only === undefined || typeof only.paths === 'string')
+    return unarmed(
+      typeof bound.at(-1)?.paths === 'string' ? `${bound.at(-1)!.paths}` : 'create_missing',
+    )
+  if (hits.length > 1) return unarmed('create_ambiguous')
+  const effectNamed = new Set([
+    ...named,
+    only.create.exchangeId,
+    baseline.exchangeId,
+    readback.exchangeId,
+  ])
+  const request: TemporalRevocationCausalRequest = {
+    family: 'temporal_revocation',
+    ledger: round.ledger,
+    revoke: arms.revoke.exchangeId,
+    effectWitness: {
+      kind: 'served_then_denied',
+      servedBefore: arms.servedBefore.exchangeId,
+      deniedAfter: arms.deniedAfter.exchangeId,
+    },
+    postRevokeReplay: probe.exchangeId,
+    loginRepeat: arms.loginRepeat.exchangeId,
+    control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
+    effect: {
+      kind: 'typed_state_delta',
+      create: only.create.exchangeId,
+      entityPath: only.paths.entityPath,
+      fieldPath: only.paths.fieldPath,
+      hostMints: [mint],
+      rounds: [
+        {
+          mintId: mint.mintId,
+          baseline: baseline.exchangeId,
+          write: probe.exchangeId,
+          readback: readback.exchangeId,
+        },
+      ],
+      otherWrites: otherLedgerWrites(round.ledger, effectNamed),
+    },
+    premises: [],
+  }
+  return { kind: 'armed', request }
+}
+
+/**
+ * Settles a revocation round's causal request through `kernel.evaluateCausalProof` (KIS-tapped). A kernel miss is the
+ * veto (its typed UNSAT relayed as the round's rejection); a confirmation or an unarmed round keeps the legacy verdict.
+ */
+export function settleTemporalRevocationCausal(
+  core: ProveHostCore,
+  state: RoundState,
+  arms: TemporalCausalArms,
+  pathTemplate: string | undefined,
+): RoundExecutionResult | null {
+  const round = {
+    exchanges: state.exchanges,
+    ledger: roundFactExchanges(core, state),
+    deltaMints: state.deltaMints.values(),
+  }
+  const arming = buildTemporalRevocationCausalRequest(round, arms)
+  switch (arming.kind) {
+    case 'not_applicable':
+      return null
+    case 'unarmed':
+      core.onCounter?.(`coding_prove.causal_temporal.unarmed.${arming.reason}`)
+      return null
+    case 'armed':
+      break
+    default: {
+      const unreachable: never = arming
+      throw new TypeError(`unknown temporal causal arming ${JSON.stringify(unreachable)}`)
+    }
+  }
+  const verdict = evaluateCausalProofWithKis(core, arming.request)
+  if (verdict.ok) {
+    core.onCounter?.('coding_prove.causal_temporal.confirmed')
+    return null
+  }
+  core.onCounter?.(`coding_prove.causal_temporal.vetoed.${verdict.rejectCode}`)
+  const u = verdict.unsat
+  const miss = 'cause' in u ? `obligation:${u.cause.kind}` : `${u.kind}:${u.reason}`
+  const hint = `causal ${verdict.rejectCode} (${miss}); next move: ${u.nextMove}`
+  return rejectedSettlement(pathTemplate, verdict.rejectCode, hint)
+}

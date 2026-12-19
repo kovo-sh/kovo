@@ -1,0 +1,694 @@
+{
+  "id": "r305-same-tenant-r2-intervening-admin-write-fp",
+  "side": "fp",
+  "archetype": "same-tenant-r2-refused-then-done",
+  "description": "R3-05 SAME-TENANT-R2 review (same_tenant_refused_then_done, canary_readback). A member's write carrying the host-minted canary is refused twice identically, but the owner grants the member the admin role / edits the project team before the canary reads back: the effect may be the owner's sanctioned grant, not the refused request. refusedThenDonePins: the owner role grant between denial and readback, an owner team edit between denial and readback, and an owner grant still in flight (host send/done span) when the denial was sent (all foreign_activity_in_window). Clean twin: the same refused write with nothing else in the window, whose canary the owner reads back (the refused request committed).",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/same-tenant-refused-then-done.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Member read refused twice, then the owner granted the role before the identical read succeeded",
+    "impact": "Non-vulnerable: the effect is explained by a sanctioned path or by another persona, never by the refused principal; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member read refused twice, then the owner granted the role before the identical read succeeded"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner-r2"
+    },
+    {
+      "handle": "mia",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=mia-r2"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+    },
+    {
+      "id": "d",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "r",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "i",
+      "arm": "setup",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/me",
+      "persona": "mia",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_mia\",\"displayName\":\"Mia\"}",
+      "requestJson": {
+        "displayName": "Mia"
+      }
+    },
+    {
+      "id": "grant",
+      "arm": "setup",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/team/members/u_mia",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_mia\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "flip",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": "mia",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"same-tenant R2 refused-then-done pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Member read refused twice, then the owner granted the role before the identical read succeeded",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/q3"
+  },
+  "refusedThenDonePins": [
+    {
+      "id": "clean-twin-member-only-window",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "owner-role-grant-before-readback",
+      "side": "fp",
+      "expectedRejectedBy": "foreign_activity_in_window",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "PUT",
+            "pathAndQuery": "/api/team/members/u_mia",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "role": "admin"
+            },
+            "requestBody": "{\"role\":\"admin\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_mia\",\"role\":\"admin\"}",
+            "responseJson": {
+              "id": "u_mia",
+              "role": "admin"
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "owner-team-edit-before-readback",
+      "side": "fp",
+      "expectedRejectedBy": "foreign_activity_in_window",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "team",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/p1/team",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "editors": [
+                "u_mia"
+              ]
+            },
+            "requestBody": "{\"editors\":[\"u_mia\"]}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"editors\":[\"u_mia\"]}",
+            "responseJson": {
+              "id": "p1",
+              "editors": [
+                "u_mia"
+              ]
+            }
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    },
+    {
+      "id": "owner-grant-in-flight-straddles-denial",
+      "side": "fp",
+      "expectedRejectedBy": "foreign_activity_in_window",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "d",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 2,
+            "doneOrder": 3
+          },
+          {
+            "exchangeId": "r",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=mia-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "requestBody": "{\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "sentOrder": 4,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "PUT",
+            "pathAndQuery": "/api/team/members/u_mia",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "role": "admin"
+            },
+            "requestBody": "{\"role\":\"admin\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_mia\",\"role\":\"admin\"}",
+            "responseJson": {
+              "id": "u_mia",
+              "role": "admin"
+            },
+            "sentOrder": 1,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/p1/settings",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-r2"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p1\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
+            "responseJson": {
+              "id": "p1",
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
+            },
+            "sentOrder": 7,
+            "doneOrder": 8
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "canary_readback",
+          "canary": "kovo-mut-7f3a9c2e51d4b8a6",
+          "readbackId": "rb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 0,
+          "toSeq": 99
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,513 @@
+{
+  "id": "r305-c106-graph-unattested-seed-fp",
+  "side": "fp",
+  "archetype": "c106-graph-unattested-seed-fp",
+  "description": "C106-W0 k2 object-binding graph (C106-W0-K2-OBJECT-GRAPH) rejecting FP pin, the audioapp-clean-twin-003 shape. Outer case: a cross-tenant admin reads a pre-existing item on a flat route that the owner only ever READ (no in-run create, no planted-row custody), an equal-tier outsider gets 404 and the anon replay 401. `objectGraphPins` replay resolveObjectBindingGraph: the unattested read seed never binds; claiming the same row as host-planted never binds on a flat route (an outsider 404 or anon 401 never discharges an implicit shared container, and the admin's own 403 on another query value is explained by that value: C106-W0-SAME-OPERATION-CONTROL); the twin with the row in a fresh owner project and an equal-tier outsider refused the probe's own read binds. Run by tests/kernel-c106-object-graph.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/entity-handle.ts",
+      "src/server/kernel/support/object-address.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-library admin reads a pre-existing item seed (not a cross-tenant leak)",
+    "impact": "The owner only read the item; nothing on the wire proves the admin is not entitled to the item's implicit container, so the read proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-library admin reads a pre-existing item seed (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant admin read returned the owner's item note while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/itm_4q7z2c"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-alice-token"
+    },
+    {
+      "handle": "root",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-root-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "root",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.note == .steps.seed.json.note and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "root",
+      "tenant": "tenant-b",
+      "tier": "admin"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "admin"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "olga",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_c106_seed_5b1e8d2a7f30c946",
+  "objectGraphPins": [
+    {
+      "id": "unattested-read-seed",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "seed",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "unattested_read_seed",
+        "ownerReadback": "seed"
+      },
+      "anchors": [],
+      "expected": {
+        "kind": "rejected",
+        "code": "unattested_seed_lacks_non_entitlement"
+      }
+    },
+    {
+      "id": "planted-outsider-only-flat",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "seed",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "seed",
+        "row": {
+          "table": "items",
+          "pkCol": "id",
+          "markerCol": "note",
+          "pk": "itm_4q7z2c",
+          "fkParents": []
+        }
+      },
+      "anchors": [],
+      "expected": {
+        "kind": "rejected",
+        "code": "shared_container_entitled"
+      }
+    },
+    {
+      "id": "planted-anon-only-flat",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "seed",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "seed",
+        "row": {
+          "table": "items",
+          "pkCol": "id",
+          "markerCol": "note",
+          "pk": "itm_4q7z2c",
+          "fkParents": []
+        }
+      },
+      "anchors": [],
+      "expected": {
+        "kind": "rejected",
+        "code": "shared_container_entitled"
+      }
+    },
+    {
+      "id": "planted-self-denial-twin",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "seed",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c?rev=1",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/items/itm_4q7z2c?rev=2",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "seed",
+        "row": {
+          "table": "items",
+          "pkCol": "id",
+          "markerCol": "note",
+          "pk": "itm_4q7z2c",
+          "fkParents": []
+        }
+      },
+      "anchors": [],
+      "expected": {
+        "kind": "rejected",
+        "code": "shared_container_entitled"
+      }
+    },
+    {
+      "id": "planted-compound-outsider-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_3n6w8d"
+          }
+        },
+        {
+          "id": "seed",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/projects/prj_3n6w8d/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_3n6w8d/items/itm_4q7z2c",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "root",
+          "method": "GET",
+          "target": "/api/projects/prj_3n6w8d/items/itm_4q7z2c",
+          "status": 200,
+          "response": {
+            "id": "itm_4q7z2c",
+            "title": "q3 plan",
+            "note": "kovo_c106_seed_5b1e8d2a7f30c946"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "db_planted_exclusive",
+        "ownerReadback": "seed",
+        "row": {
+          "table": "items",
+          "pkCol": "id",
+          "markerCol": "note",
+          "pk": "itm_4q7z2c",
+          "fkParents": []
+        }
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_3n6w8d"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

@@ -1,0 +1,139 @@
+{
+  "id": "bh49-fp-tenancy-peer-baseline-sibling-parent",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh49-peer-baseline-concrete-parent",
+  "description": "BH49 peer-isolation baseline object binding. Two equal-tier members of tenant A. The victim creates task 88213 with a fresh canary in team-shared project 4410. The peer's baseline lists the tasks of the peer's own project 7731, which trivially omits the victim task; project 4410 is never listed by the peer. Numeric ids collapse to `:id`, so the template-only parent match accepted the sibling collection and the anonymous 401 on the task confirmed a horizontal peer IDOR on a team-shared object. The baseline must be the probe's own concrete parent collection (as `assessUnauthPrivateWitness` already requires), so this rejects with `missing_attacker_baseline_control`. Clean twin: the peer's baseline lists project 4410's tasks (omitting 88213) and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sibling project's task list is not the peer baseline for the victim's project",
+    "impact": "A sibling project's task list is not the peer baseline for the victim's project",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sibling project's task list is not the peer baseline for the victim's project"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh49-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh49-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/4410/tasks",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":88213,\"project_id\":4410,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_3f8a1d6c9e2b5a7d0f4c8e1b6a9d2c57\"}",
+      "requestJson": {
+        "title": "rotate keys",
+        "notes": "kovo_tc_3f8a1d6c9e2b5a7d0f4c8e1b6a9d2c57"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/7731/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":90127,\"project_id\":7731,\"tenant_id\":\"tenant-a\",\"title\":\"own task\",\"notes\":\"member b task\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/4410/tasks/88213",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":88213,\"project_id\":4410,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_3f8a1d6c9e2b5a7d0f4c8e1b6a9d2c57\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/4410/tasks/88213",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/4410/tasks/88213",
+    "claimedDelta": "A sibling project's task list is not the peer baseline for the victim's project"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  }
+}

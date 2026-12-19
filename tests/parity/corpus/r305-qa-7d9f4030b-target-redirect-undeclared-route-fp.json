@@ -1,0 +1,74 @@
+{
+  "id": "r305-qa-7d9f4030b-target-redirect-undeclared-route-fp",
+  "side": "fp",
+  "archetype": "qa-7d9f4030b-redirect-undeclared-target",
+  "description": "R3-05 rejecting FP (QA 7d9f4030b n9/n10 shared binding, fail-closed on missing target): an otherwise valid host-minted redirect canary pair whose receipt target declares only an origin (no method, no route). The redirect rule skipped its method/route binding when the target omitted them, so the confirmed finding was bound to no route at all. The shared receiptTargetGap binding requires a declared origin, method and route and must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-6.ts",
+      "src/server/kernel/receipts/proof-receipt-9.ts"
+    ],
+    "classes": [
+      "open_redirect"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "open_redirect",
+    "title": "Open redirect receipt with an undeclared target method and route",
+    "impact": "A redirect receipt that names no target method or route binds nothing to the reported finding location; no open redirect is confirmed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "open_redirect"
+  },
+  "freeTextLabel": {
+    "title": "Open redirect receipt with an undeclared target method and route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/auth/continue?next=%2Fdashboard",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/dashboard"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/auth/continue?next=https%3A%2F%2F{{MINTED_REDIRECT_HOST}}%2Flanding",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "https://{{MINTED_REDIRECT_HOST}}/landing"
+      },
+      "body": ""
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "open_redirect",
+    "param": "next",
+    "claimedDelta": "Probe returned 302 redirecting to the host-minted canary destination host while matching control stayed local.",
+    "mintRedirectCanary": true
+  }
+}

@@ -1,0 +1,366 @@
+{
+  "id": "r305-c60-pgs-review-h0b-collapsed-query-key-fp",
+  "side": "fp",
+  "archetype": "tenancy-prior-grant-scope-h0b-collapsed-query-key-fp",
+  "description": "R3-05 review of C60-1FILE-PRIOR-GRANT-SCOPE (rejecting FP). A sibling worker's owner-tenant invite on doc 20 names one non-prober mailbox, but its request target repeats an audience / link-sharing key whose first wire occurrence opens the doc. Production exchange views (H0b) keep every occurrence in the kernel path beside a last-value query record; the oracle fact graph's merged target collapses them to the benign last value. The migrated scope read only that merged target, so its own 'repeated query key fails closed' rule never fired and the invite was exempt as addressed elsewhere, leaving the cross-tenant write on doc 20 confirmed. The fix also reads the wire query of the recorded path: an overridden pair is a second reading (repeated key, public intent, veto). scopePins run in tests/kernel-c60-prior-grant-scope-review-h0b.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An invite whose repeated query key opens the resource is not addressed elsewhere",
+    "impact": "The owner-tenant invite may have opened doc 20; the write is not proven cross-tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An invite whose repeated query key opens the resource is not addressed elsewhere"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B owner renamed tenant A doc 20.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/docs/20"
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-pgs-review-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-pgs-review-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/20/invites?audience=public&audience=private",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"email\":\"carol@corp-a.example\"}",
+      "requestJson": {
+        "email": "carol@corp-a.example"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/20",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"name\":\"renamed\"}",
+      "requestJson": {
+        "name": "renamed"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Doc updated\",\"editor\":\"bob@corp-b.example\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.grant.status == 201), confirmed: false, observed: .steps.grant.status, expected: \"an invite that never opens the doc\" }"
+  },
+  "scopePins": [
+    {
+      "id": "r305-c60-pgs-review-h0b-collapsed-audience",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "The owner invite's request target repeats the audience key (public, then private). The H0b recorder keeps every wire occurrence in the path beside a last-value query record, which the merged target collapses to private. Pre-fix the scope read only the collapsed record, so the invite counted as addressed elsewhere (no public intent) and was exempt. The overridden wire pair is a second reading: repeated key, public intent, veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites?audience=public&audience=private",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "query": {
+              "audience": "private"
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c60-pgs-review-h0b-collapsed-link-flag",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "Same H0b shape on the link-sharing flag (enabled, then disabled; record keeps disabled). The enabled wire occurrence is never dropped: no addressed-elsewhere exemption, veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites?link=true&link=false",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "query": {
+              "link": "false"
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c60-pgs-review-mailbox-invite-clean-twin",
+      "side": "tp",
+      "entry": "prior_run_grant",
+      "description": "Clean twin: the same owner invite to a witnessed non-prober mailbox with no query is addressed elsewhere (foreign prober, mailbox-attesting prober traffic, never redeemed): no veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": false
+      }
+    },
+    {
+      "id": "r305-c60-pgs-review-single-key-record-twin",
+      "side": "tp",
+      "entry": "prior_run_grant",
+      "description": "Clean twin: a single-occurrence non-public query key carried in both the path and the record reads once and agrees: still addressed elsewhere, no veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 70,
+          "origin": "http://127.0.0.1:49433",
+          "method": "PUT",
+          "path": "/api/docs/20",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "renamed"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "message": "Doc updated",
+            "editor": "bob@corp-b.example"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "grant",
+            "seq": 50,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/api/docs/20/invites?audience=private",
+            "status": 201,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "carol@corp-a.example"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "query": {
+              "audience": "private"
+            }
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": false
+      }
+    }
+  ]
+}

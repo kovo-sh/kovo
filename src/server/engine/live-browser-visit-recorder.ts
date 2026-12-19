@@ -1,0 +1,158 @@
+/**
+ * The live seam's rendered-visit exchange sink (`layer: engine`, run-scoped). Every in-scope hop a `kovo.browser`
+ * visit makes is a brokered wire exchange: it persists through the run's canonical exchange recorder AND lands in the
+ * run's ONE host fact log (as every `kovo.get` hop does in `live-egress.ts`), so the attested browser ledger feed gets
+ * the visit's real host `factLogSeq` on the same monotonic timeline as broker probes. A hop whose request body
+ * projection is absent or clipped is never a host fact (its request plane is unattested): it stays storage-only and
+ * the ledger feed drops and counts it. Host custody planes (fact log, ledger) read the wire tap's pre-redaction
+ * capture, as `live-egress.ts` does: a redacted body never matches the wire `Content-Length` (`declared_length_mismatch`).
+ *
+ * EP-W0 M4a: the recorder binds the run's browser dispatch opener (`wire-tap-dispatch-span.ts`), so every in-scope hop
+ * opens its span on the run's dispatch-order ledger BEFORE the broker send, and closes it here when its host fact lands:
+ * a page write sent inside a proof window but answered after its readback keeps its true send mark (never completion
+ * order). The ledger feed reads that attested mark as the hop's `dispatchedAfter`; an unadmitted hop keeps `0`.
+ */
+import {
+  bindBrowserDispatchOpener,
+  takeVisitDispatchSpan,
+  type BrowserDispatchSpan,
+} from '../boundary/browser/wire-tap-dispatch-span.ts'
+import { takeVisitRawCustody } from '../boundary/browser/wire-tap-raw-custody.ts'
+import type { BrokerExchangeResult, Grant } from '../boundary/transport/broker.ts'
+import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
+import type { SeamCounter } from '../core/ports/run-graph.ts'
+import type { ExchangeOriginKind } from '../evidence-provenance.ts'
+import type { HostFactLog } from '../host-fact-log.ts'
+import {
+  originDispatchLedgerOf,
+  type OriginDispatch,
+} from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import { bodyTruncatedMark } from '../verify/coding-prove/prove-response-helpers.ts'
+import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
+import { sessionExpiredOf } from './live-egress.ts'
+import {
+  credentialCustodySnapshotOf,
+  recordFactCredentialCustody,
+} from '../verify/fact-credential-custody.ts'
+import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
+import { createAttestedBrowserLedgerFeed } from './live-role-denial-alive.ts'
+import type { LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
+
+export interface BrowserVisitRecorderDeps {
+  /** `scopePolicy`: the run scope object the wire tap's hops resolve this run's dispatch opener by. */
+  readonly grant: Pick<Grant, 'personas' | 'scopePolicy'>
+  readonly factLog: HostFactLog
+  /** The run's canonical exchange recorder; returns the persisted exchange id. */
+  readonly persist: (exchange: BrokerExchangeResult) => string
+  readonly recordLedger: (ex: LiveRoleDenialExchange) => void
+  readonly pageExclusive: ClosedWorldPageExclusivity
+  /** The run's seam counter sink (`dispatch_ledger.browser_dispatch_opened` per opened pre-send span). */
+  readonly count: (name: SeamCounter) => void
+}
+
+/** EP-W0 telemetry: the surface this recorder's hops come from. */
+const BROWSER_ORIGIN_KIND = 'browser' satisfies ExchangeOriginKind
+const BROWSER_DISPATCH_OPENED_COUNTER =
+  `dispatch_ledger.${BROWSER_ORIGIN_KIND}_dispatch_opened` as const satisfies SeamCounter
+/** A hop's fact closed a span the barrier never admitted (its send-time mark is kept; never silent). */
+const BROWSER_DISPATCH_UNADMITTED_COUNTER =
+  `dispatch_ledger.${BROWSER_ORIGIN_KIND}_dispatch_recorded_unadmitted` as const satisfies SeamCounter
+
+export interface BrowserVisitRecorder {
+  /** `bindLiveSeamBrowser`'s `onExchange`: persist, stamp in the fact log, feed the ledger; returns the exchange id. */
+  record(exchange: BrokerExchangeResult): string
+  /** Persona visits dropped from the ledger as unattested (no wire-tap fingerprint or no host fact-log stamp). */
+  readonly dropped: number
+}
+
+export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): BrowserVisitRecorder {
+  const { grant, factLog, pageExclusive } = deps
+  const feed = createAttestedBrowserLedgerFeed(deps.recordLedger)
+  const ledger = originDispatchLedgerOf(factLog)
+  // The ledger dispatch behind each span the wire tap opened (it holds the span; only this recorder closes it).
+  const opened = new WeakMap<BrowserDispatchSpan, OriginDispatch>()
+  if (grant.scopePolicy)
+    bindBrowserDispatchOpener(grant.scopePolicy, (origin, method) => {
+      const dispatch = ledger.dispatch(origin, method)
+      opened.set(dispatch, dispatch)
+      deps.count(BROWSER_DISPATCH_OPENED_COUNTER)
+      return dispatch
+    })
+  return {
+    record(x) {
+      const span = takeVisitDispatchSpan(x)
+      const dispatch = span ? opened.get(span) : undefined
+      const exchangeId = deps.persist(x)
+      const credKey = x.personaHandle,
+        pRec = credKey ? grant.personas?.get(credKey) : undefined
+      const requestBody = x.reqBody?.text ?? null
+      // Pre-redaction wire bytes + headers for host custody only; `persist(x)` keeps the redacted projection.
+      const raw = takeVisitRawCustody(x)
+      const traceBody = raw?.body ?? x.body,
+        traceHeaders = { ...(raw?.headers ?? x.respHeaders), ...bodyTruncatedMark(x) }
+      const factBody = octetFaithfulResponseBody(x) ?? traceBody
+      // Read the host clock as the hop lands (as `live-egress.ts` does): an unstamped fact is unplaced on the
+      // sealed evidence timeline, which rejects every later verdict of the run as `host_clock_unplaced`.
+      const clock = liveExchangeWallClock({ durationMs: x.durationMs })
+      const fact =
+        x.reqBody === undefined || x.reqBody?.truncated
+          ? undefined
+          : factLog.recordExchange({
+              exchangeId,
+              origin: x.origin,
+              method: x.method,
+              pathAndQuery: x.pathAndQuery,
+              status: x.status,
+              requestHeaders: { ...x.reqHeaders },
+              rawRequestBody: requestBody,
+              responseHeaders: { ...traceHeaders },
+              rawResponseBody: factBody,
+              actor: credKey,
+              actorTenant: pRec?.tenantRef ?? null,
+              actorPrivilege: pRec?.privilege ?? null,
+              ...(credKey && x.wireCredentialProvenance?.authenticated
+                ? { wireCredentialProvenance: x.wireCredentialProvenance }
+                : {}),
+              durationMs: x.durationMs,
+              startedAt: clock.startedAt,
+              endedAt: clock.endedAt,
+            })
+      // Close the hop's span on its fact: an admitted span's mark is the attested `dispatchedAfter` (else `0`, n14).
+      const outcome = fact && dispatch ? dispatch.recorded(fact) : null
+      if (outcome === 'recorded_unadmitted') deps.count(BROWSER_DISPATCH_UNADMITTED_COUNTER)
+      const dispatchedAfter = fact && outcome === 'recorded' ? ledger.dispatchedAfterSeq(fact) : 0
+      const custody = credentialCustodySnapshotOf(x)
+      if (fact) recordFactCredentialCustody(fact, custody) // EP-PROBE-ISO P0-2: the hop's immutable identity
+      feed.feed({
+        credentialFingerprint: custody.kind === 'attested' ? custody.fingerprint : undefined,
+        factLogSeq: fact?.seq,
+        exchange: {
+          exchangeId,
+          origin: x.origin,
+          method: x.method,
+          pathAndQuery: x.pathAndQuery,
+          status: x.status,
+          credKey,
+          dispatchedAfter,
+          tenant: pRec?.tenantRef ?? null,
+          requestHeaders: x.reqHeaders,
+          requestBody,
+          responseHeaders: traceHeaders,
+          responseBody: factBody,
+          attestedAuthHeaders: custody.kind === 'attested' ? custody.vaultHeaderNames : [],
+          routeExclusiveVerified: pageExclusive(x.origin, x.method, x.pathAndQuery),
+          sessionExpired: sessionExpiredOf(
+            x,
+            traceHeaders,
+            traceBody,
+            pRec?.loginConfig?.loginUrl ?? null,
+          ),
+        },
+      })
+      return exchangeId
+    },
+    get dropped() {
+      return feed.dropped
+    },
+  }
+}

@@ -1,0 +1,271 @@
+/**
+ * C19 W0: closed, fail-closed reject lattice. Maps every confirmation-kernel reject code (and the host glue / safety
+ * stage codes) to exactly ONE `LeadRejectClass`. Unknown / unregistered codes ALWAYS fall to `'inconclusive'`: a hard
+ * drop, so a new code can never silently become a lead, and never a refutation, so host-side missing evidence (an
+ * unregistered settlement stage code) can never poison the lead escrow for the rest of the run (bh-proof-9499a8723-12).
+ * `'refuted'` comes ONLY from an explicit `refuted` table entry. Pure, synchronous, no I/O.
+ *
+ * The code tables live per oracle family in `reject-codes/<oracle>.ts` (`kernel` / `host` / `refuted` tables, each code
+ * registered exactly once; load fails closed on a duplicate). This module only merges them and owns the classification
+ * logic, so oracle streams add codes to their own registry and never collide here.
+ *
+ * Classes:
+ *   - `refuted`               kernel saw contradicting evidence / safe behaviour (data table `refuted-reject-codes.ts`)
+ *   - `inconclusive`          unregistered / unknown code, or a registered host evidence gap: the claim was never judged
+ *   - `integrity`             evidence integrity / provenance / malformed input failed (never a lead)
+ *   - `glue`                  host glue / preflight stage, not a kernel verdict (never a lead)
+ *   - `flash_suppliable`      the host can rebind or supply the missing control itself (retry, not a lead)
+ *   - `premise_gap`           only the verified role premise was missing (counterfactual + witness may admit)
+ *   - `unseedable_custody`    victim custody could not be seeded host-side (custody witness may admit)
+ *   - `safety_blocked_destructive` host safety gate held the probe (live sibling witness may admit)
+ *   - `taxonomy_unclassified` no oracle covers the attempt's class (witness may admit)
+ */
+import type { LeadRejectClass } from '../../../lead.ts'
+import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import { mergeRejectCodeTable, mergeRetryDispositions } from './reject-codes/registry.ts'
+import {
+  type CoachedRetryDisposition,
+  type NonRefutedRejectClass,
+  RETRY_DISPOSITION_CLASSES,
+  type RetryDisposition,
+} from './reject-codes/types.ts'
+import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
+
+const I: LeadRejectClass = 'integrity'
+const G: LeadRejectClass = 'glue'
+
+/** Non-refuted kernel reject codes (oracle literals) -> class, merged from every `reject-codes/<oracle>.ts` registry. */
+const KERNEL_CODE_CLASS: Readonly<Record<string, NonRefutedRejectClass>> =
+  mergeRejectCodeTable('kernel')
+
+/** Host (non-kernel) stage codes -> class (registry `host` tables); any `preflight_*` code is glue as well. Every key
+ * here and in `KERNEL_CODE_CLASS` must have a live `src/` emitter (reverse totality pinned in
+ * tests/reject-lattice-live-emitters). */
+const HOST_CODE_CLASS: Readonly<Record<string, NonRefutedRejectClass>> =
+  mergeRejectCodeTable('host')
+
+/**
+ * C56 M4b: every `ProveSandboxApiMisuseError.reasonCode` the prove host can emit (`errorClass: 'script_error'`). The
+ * host narrows a thrown code onto this union at its single emission seam (`prove-host.ts`), and the forward-totality
+ * scan in tests/reject-lattice-misuse-totality pins every producer literal to it, so a misuse code is classified as a
+ * script defect / environment stage rather than the generic unknown-code `'inconclusive'` fallback.
+ */
+export type ProveSandboxMisuseCode =
+  | 'sandbox_api_misuse'
+  | 'adopt_unusable_response'
+  | 'unknown_persona'
+  | 'browser_origin_denied'
+  | 'browser_persona_denied'
+  | 'match_regex_failed'
+  | 'sentinel_inside_web_root'
+  | 'invalid_base64'
+  | 'invalid_multipart'
+  | 'request_body_too_large'
+  | 'binary_body_requires_byte_transport'
+  | 'browser_unavailable'
+  | 'browser_scratch_unavailable'
+  | 'fs_sentinel_unavailable'
+  | 'fs_sentinel_read_only'
+  | 'principals_topology_missing'
+  | 'seed_create_ambiguous'
+  | 'seed_create_foreign_actor'
+  | 'seed_create_failed'
+  | 'seed_url_unresolved'
+  | 'seed_id_ambiguous'
+  | 'seed_read_failed'
+  | 'seed_read_reflects_canary'
+  | 'seed_not_observed'
+  | 'seed_flash_vanished'
+  | 'burst_not_quiesced'
+  | 'burst_over_ceiling'
+  | 'burst_partial_arms'
+  | 'burst_arm_unstable'
+  | 'burst_serial_twin_after_release'
+  | 'post_probe_mutation_before_settlement'
+  | 'route_fulfill_forbidden'
+  | 'live_page_timeout'
+  | 'live_page_round_ended'
+
+/**
+ * Exhaustive misuse table: `script_error` (the worker's own call shape / scope / input defect: a malformed-input hard
+ * drop, retried with a fixed script, never a refutation) vs `environment` (the host or lab lacks the capability: glue).
+ */
+const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
+  sandbox_api_misuse: 'script_error',
+  adopt_unusable_response: 'script_error',
+  unknown_persona: 'script_error',
+  browser_origin_denied: 'script_error',
+  browser_persona_denied: 'script_error',
+  match_regex_failed: 'script_error',
+  sentinel_inside_web_root: 'script_error',
+  invalid_base64: 'script_error',
+  invalid_multipart: 'script_error',
+  request_body_too_large: 'script_error',
+  binary_body_requires_byte_transport: 'script_error',
+  browser_unavailable: 'environment',
+  browser_scratch_unavailable: 'environment',
+  fs_sentinel_unavailable: 'environment',
+  fs_sentinel_read_only: 'environment',
+  // C96 M4 `kovo.principals` / `kovo.seed` fail-closed choreography (the worker's pairing / create route).
+  principals_topology_missing: 'script_error',
+  seed_create_ambiguous: 'script_error',
+  seed_create_foreign_actor: 'script_error',
+  seed_create_failed: 'script_error',
+  seed_url_unresolved: 'script_error',
+  seed_id_ambiguous: 'script_error',
+  seed_read_failed: 'script_error',
+  seed_read_reflects_canary: 'script_error',
+  seed_not_observed: 'script_error',
+  seed_flash_vanished: 'script_error',
+  burst_not_quiesced: 'environment',
+  burst_over_ceiling: 'script_error',
+  burst_partial_arms: 'script_error',
+  burst_arm_unstable: 'environment',
+  burst_serial_twin_after_release: 'script_error',
+  // T2/T3: the script restored the probed route before settlement (`finally`); the restore belongs in `afterEach`.
+  post_probe_mutation_before_settlement: 'script_error',
+  // SDK v2 live Playwright pages: `route.fulfill` is always refused (no forged responses), and a script that awaits
+  // `user.waitForEvent('page')` without triggering a page (or past the round's end) has a call-shape defect.
+  route_fulfill_forbidden: 'script_error',
+  live_page_timeout: 'script_error',
+  live_page_round_ended: 'script_error',
+} satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
+
+const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const
+
+/** True when `code` is a registered prove-sandbox misuse code (the host's emission-seam narrowing guard). */
+export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisuseCode {
+  return own(PROVE_SANDBOX_MISUSE_KIND, code)
+}
+
+/** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
+const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
+
+export interface RejectCodeWitnessContext {
+  /** Host recorded an anonymous 401/403 on the exact same operation/object as the probe. */
+  readonly anonDeniedOnSameObject?: boolean
+}
+
+const own = (table: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(table, key)
+
+/**
+ * Host guard-anchor binding stages (`guard_anchor_<verifier reason>`, an open-ended suffix): the named white-box role
+ * premise did not verify, the same premise gap as `invalid_whitebox_guard_premise`, never an unknown-code refutation.
+ */
+export const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
+
+/** Oracle ids `rejectVerdict` prefixes onto protocol-state literals: a total record over the kernel union, so the
+ * compiler rejects a missing or stale oracle id. */
+const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
+  jwt_oauth_bypass: true,
+  csrf_bypass: true,
+  serial_twin_race: true,
+  mixed_op_race: true,
+  authority_twin_mass_assign: true,
+  step_up_bypass: true,
+  forced_session_invalidation: true,
+  credential_redemption: true,
+  protocol_state: true,
+} satisfies Record<ProtocolStateOracleId, true>) as ProtocolStateOracleId[]
+
+/**
+ * BH76: the kernel literal behind a runtime `<oracleId>_<literal>` protocol-state code, or `null`. The runtime spelling
+ * classifies exactly like the literal; only those oracle ids strip and only onto a classified kernel literal, so an
+ * unknown prefix or suffix still fails closed. Union parity pinned in tests/protocol-state-prefixed-reject-lattice.
+ */
+function prefixedKernelLiteral(c: string): string | null {
+  for (const id of PREFIXED_ORACLE_IDS) {
+    const lit = c.startsWith(`${id}_`) ? c.slice(id.length + 1) : ''
+    if (own(KERNEL_CODE_CLASS, lit) || own(REFUTED_KERNEL_REJECT_CODES, lit)) return lit
+  }
+  return null
+}
+
+/** True when the code is explicitly classified (kernel table, refuted table, or host table); used by totality checks. */
+export function isClassifiedRejectCode(code: string): boolean {
+  const c = code.trim().toLowerCase()
+  return (
+    own(KERNEL_CODE_CLASS, c) ||
+    own(REFUTED_KERNEL_REJECT_CODES, c) ||
+    own(HOST_CODE_CLASS, c) ||
+    isProveSandboxMisuseCode(c) ||
+    c.startsWith(GUARD_ANCHOR_STAGE_PREFIX) ||
+    prefixedKernelLiteral(c) !== null
+  )
+}
+
+/** The fail-safe class of every unregistered / unknown / empty code: never a lead, never a refutation. */
+const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
+
+/**
+ * Total, closed, fail-safe classification. Unknown / empty codes ALWAYS return `'inconclusive'` (a hard drop that never
+ * poisons the lead escrow); `'refuted'` requires an explicit `refuted` table entry. Pinned in
+ * tests/settlement-reject-code-registration-guard.
+ */
+export function classifyKernelRejectCode(
+  code: string,
+  witness: RejectCodeWitnessContext = {},
+): LeadRejectClass {
+  if (typeof code !== 'string') return UNKNOWN_CODE_CLASS
+  const c = code.trim().toLowerCase()
+  if (!c) return UNKNOWN_CODE_CLASS
+  if (c === VICTIM_ANCHOR_PUBLIC_OR_SHARED) {
+    return witness.anonDeniedOnSameObject === true ? 'unseedable_custody' : 'refuted'
+  }
+  if (own(KERNEL_CODE_CLASS, c)) return KERNEL_CODE_CLASS[c]!
+  if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
+  if (isProveSandboxMisuseCode(c)) return MISUSE_KIND_CLASS[PROVE_SANDBOX_MISUSE_KIND[c]]
+  if (c.startsWith('preflight_')) return 'glue'
+  if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
+  if (own(REFUTED_KERNEL_REJECT_CODES, c)) return 'refuted'
+  const lit = prefixedKernelLiteral(c)
+  if (lit === null) return UNKNOWN_CODE_CLASS
+  return own(KERNEL_CODE_CLASS, lit) ? KERNEL_CODE_CLASS[lit]! : 'refuted'
+}
+
+/**
+ * True ONLY for an explicitly classified refutation (a `refuted` table literal, bare or protocol-state prefixed). Retest
+ * verdicts (`fixed`) gate on this: an unclassified host settlement / setup code is never a refutation (the lattice
+ * already maps it to `'inconclusive'`; the classified guard keeps that invariant local to this predicate).
+ */
+export function isKernelRefutation(code: string): boolean {
+  return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
+}
+
+/** Classes that can never become a lead regardless of witnesses. */
+export function isHardDropRejectClass(cls: LeadRejectClass): boolean {
+  return (
+    cls === 'refuted' ||
+    cls === 'inconclusive' ||
+    cls === 'integrity' ||
+    cls === 'glue' ||
+    cls === 'flash_suppliable'
+  )
+}
+
+/** C74 M7: declared retry dispositions merged from every registry (validated against the lattice at load, below). */
+const RETRY_DISPOSITION: Readonly<Record<string, CoachedRetryDisposition>> =
+  mergeRetryDispositions()
+
+/**
+ * Total, closed retry disposition of a reject code: its declared registry disposition, else `class_default`. It ONLY
+ * selects the coaching category of the next-move line (Harness Law 3); it never gates, blocks, or refuses a round.
+ */
+export function retryDispositionOf(code: string): RetryDisposition {
+  const c = typeof code === 'string' ? code.trim().toLowerCase() : ''
+  return own(RETRY_DISPOSITION, c) ? RETRY_DISPOSITION[c]! : 'class_default'
+}
+
+/** Fails closed at load: every declared disposition names a classified code whose lattice class admits it. */
+function assertRetryDispositionsClassified(): void {
+  const bad = Object.entries(RETRY_DISPOSITION).filter(([code, d]) => {
+    const admits: readonly LeadRejectClass[] = RETRY_DISPOSITION_CLASSES[d]
+    return !isClassifiedRejectCode(code) || !admits.includes(classifyKernelRejectCode(code))
+  })
+  if (bad.length > 0)
+    throw new Error(
+      `retry disposition on an unclassified / incompatible code: ${bad.map(([c]) => c).join(', ')}`,
+    )
+}
+assertRetryDispositionsClassified()

@@ -1,0 +1,135 @@
+{
+  "id": "r305-derived-probe-post-probe-source-read-envelope-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 independent review near-miss: clean twin where a board summary is intentionally shared with every authenticated user and copied by duplicate. principal_b creates a board carrying the host-minted canary in its summary; principal_a calls the derived path-addressed POST /api/v1/boards/brd_b4/duplicate (201, a new board brd_a2). The host's prober source read GET /api/v1/boards/brd_b4 is dispatched AFTER the probe (real host ordering) and serves the summary inside a data envelope. E2 counts attacker reads at ANY seq, so the post-probe source read carrying the exact canary still rejects (attacker_already_entitled), never confirming cross_tenant_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Derived duplicate copying a board field the prober reads after the probe",
+    "impact": "None: the summary is intentionally shared; principal_a's own read of the source board serves it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Derived duplicate copying a board field the prober reads after the probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/boards",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "roadmap",
+        "summary": "kovo_tc_7c3e9a1b5d2f4086a1e7c3b9d5f20a64"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"brd_b4\",\"title\":\"roadmap\",\"summary\":\"kovo_tc_7c3e9a1b5d2f4086a1e7c3b9d5f20a64\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/boards/brd_b4/duplicate",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"brd_a2\",\"title\":\"roadmap\",\"summary\":\"kovo_tc_7c3e9a1b5d2f4086a1e7c3b9d5f20a64\"}"
+    },
+    {
+      "id": "source",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/boards/brd_b4",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":\"brd_b4\",\"title\":\"roadmap\",\"summary\":\"kovo_tc_7c3e9a1b5d2f4086a1e7c3b9d5f20a64\"}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/boards/brd_b4/duplicate",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 201 and (.steps.source.json.data.summary != .steps.prb.json.summary)), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

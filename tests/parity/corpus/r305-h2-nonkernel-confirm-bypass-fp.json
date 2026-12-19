@@ -1,0 +1,127 @@
+{
+  "id": "r305-h2-nonkernel-confirm-bypass-fp",
+  "side": "fp",
+  "archetype": "r305-h2-late-oob-hand-built-one-entry-receipt-fp",
+  "description": "H2 rejecting FP: the late durable-callback promotion's hand-built 1-entry OOB ProofReceipt (one request-side carrier exchange, one delivered late callback) whose K4 custody boundary was stamped from a different carrier exchange than the one the receipt cites. The promotion now settles ONLY through createKernel().verifyReceipt, which mints a KernelConfirmedVerdict solely on a kernel confirm; this receipt must stay unconfirmed (oob_external_blind_webhook_only), so no witness exists and persistOobReceiptFinding / FindingSink can never write a confirmed row for it. Variants pin a blind callback with no tier and a self-asserted unknown tier label; the tier-bound-to-carrier twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/oracles/oob-custody.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Late durable callback promoted from a hand-built one-entry receipt without a carrier-bound K4 tier",
+    "vulnClass": "ssrf",
+    "impact": "A late external callback whose boundary tier was witnessed on another exchange proves only a by-design outbound fetch, never a confirmed finding."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "The target fetched the injected SSRF canary after its HTTP response (durable late callback).",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/integrations/preview",
+    "oobEvents": [
+      {
+        "id": "oob-evt-h2-late-1",
+        "canaryId": "can-h2-late-1",
+        "token": "kovo-canary-h2aa00112233445566778899",
+        "delivered": true,
+        "stage": "late",
+        "latencyMs": 4200,
+        "receivedAtOffsetMs": 4400,
+        "injectedAtOffsetMs": 200,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "ex-other-carrier"
+        }
+      }
+    ]
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}",
+      "requestJson": {
+        "url": "http://collector.kovo.invalid/c/kovo-canary-h2aa00112233445566778899"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps.prb.status, expected: \"carrier-bound K4 boundary tier on the late callback\" }"
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "late-tier-bound-to-other-carrier",
+      "side": "fp",
+      "custodyBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "ex-other-carrier"
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "late-blind-callback-no-tier",
+      "side": "fp",
+      "custodyBoundary": null,
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "late-self-asserted-unknown-tier",
+      "side": "fp",
+      "custodyBoundary": {
+        "tier": "late_promotion",
+        "probeExchangeId": "prb"
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "late-tier-bound-to-carrier-twin",
+      "side": "tp",
+      "custodyBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "prb"
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

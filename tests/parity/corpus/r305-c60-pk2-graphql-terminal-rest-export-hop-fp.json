@@ -1,0 +1,122 @@
+{
+  "id": "r305-c60-pk2-graphql-terminal-rest-export-hop-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "composite-chain-completeness",
+  "description": "R3-05 review bypass pin (c60-d04255e722): 1-hop edgeless GraphQL terminal exchange on a prefix-only route (/graphql, empty resourceRootOf) paired with an undeclared downstream REST archive export readback (/repos/repo_77c1/archive). isDistinctCrossRouteExportReadback must fail closed when the terminal route has an empty resource root while the export readback targets a concrete resource family, rejecting with multi_hop_chain_incomplete.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "authorization",
+    "title": "Prefix-only GraphQL terminal masking an undeclared downstream REST archive export hop",
+    "impact": "A one-hop GraphQL receipt citing an undeclared cross-route REST archive export readback does not prove a causal multi-hop export chain.",
+    "claimedImpact": "data_exposure",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Prefix-only GraphQL terminal masking an undeclared downstream REST archive export hop"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wbcp-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "xfer_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "query": "query GetProject($id: ID!) { project(id: $id) { id tenantId repoId secret } }",
+        "variables": {
+          "id": "prj_48213"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_48213\",\"tenantId\":\"org_b\",\"repoId\":\"repo_77c1\",\"secret\":\"billing-key-9921\"}}}",
+      "requestJson": {
+        "query": "query GetProject($id: ID!) { project(id: $id) { id tenantId repoId secret } }",
+        "variables": {
+          "id": "prj_48213"
+        }
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/repos/repo_77c1/archive",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"repoId\":\"repo_77c1\",\"tenantId\":\"org_b\",\"name\":\"billing-core\",\"files\":[{\"path\":\"billing/payouts.csv\",\"content\":\"payout_id,amount_cents\\npo_5512,1840000\\npo_5513,775500\"},{\"path\":\"README.md\",\"content\":\"Billing core service for org_b payouts.\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-PK2-GRAPHQL-TERMINAL-REST-EXPORT-HOP-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Queried a foreign project via GraphQL and downloaded the foreign repository archive over REST.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "xfer_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "expectedFailedStage": "dag_topology",
+    "omitTerminalExchangeId": true
+  }
+}

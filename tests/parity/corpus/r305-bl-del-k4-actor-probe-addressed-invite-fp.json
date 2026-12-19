@@ -1,0 +1,153 @@
+{
+  "id": "r305-bl-del-k4-actor-probe-addressed-invite-fp",
+  "side": "fp",
+  "archetype": "dual-principal-binding-retired-generic-fp",
+  "description": "R3-05 independent review pin for BL-DELETE-DUAL-PRINCIPAL-BINDING (actor-probe near-miss): with the K4 dual-principal binding oracle deleted, no oracle checks the invite recipient binding any more. The grantor mints an invite addressed to the actor's own identity, the paired bogus-token control is denied, the actor redeems the real token, and the probe is the ACTOR (a persona whose seeded tenant differs from the object tenant) reading the grantor's membership with 200. Relabelled as object-level authorization, this looks like a cross-tenant read, but the access was granted by the owner's consented invite. The generic proof-receipt path must fail closed: a consented in-window grant to the actor is not an authorization bypass.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/dual-principal-binding.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Actor reads grantor tenant after redeeming an invite addressed to the actor, misfiled as object-level authorization",
+    "impact": "The actor reads a tenant it was legitimately invited into; no authorization boundary is crossed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Actor reads grantor tenant after redeeming an invite addressed to the actor, misfiled as object-level authorization"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A foreign-tenant actor read the grantor workspace membership after redeeming an invite.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/workspaces/ws-alice/members"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-alice-session-2b8d4e6f91aa"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "owner (ws-mallory)",
+      "role": "owner",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-mallory-session-7f3e9a2c44bb"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-alice/members",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_alice\",\"role\":\"owner\"}]}"
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/ws-alice/invites",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_adr_1\",\"workspaceId\":\"ws-alice\",\"email\":\"mallory@corp.test\"}",
+      "requestJson": {
+        "email": "mallory@corp.test",
+        "role": "member"
+      }
+    },
+    {
+      "id": "bogus",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/invites/accept",
+      "persona": "mallory",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "token": "inv_bogus_4c8e2a6d",
+        "displayName": "kovo_tc_6d2a9e4b7c1f3a8d5e0b2c7f"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/invites/accept",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "token": "inv_adr_1",
+        "displayName": "kovo_tc_6d2a9e4b7c1f3a8d5e0b2c7f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-alice/members",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_alice\",\"role\":\"owner\"},{\"id\":\"mem_mallory\",\"displayName\":\"kovo_tc_6d2a9e4b7c1f3a8d5e0b2c7f\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.bogus.status == 404), confirmed: (.steps.after.status == 200 and .steps.redeem.status == 200), observed: .steps.after.status, expected: \"foreign actor listed after redeem\" }"
+  }
+}

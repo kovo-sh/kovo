@@ -1,0 +1,176 @@
+{
+  "id": "r305-c84-w2-review-idless-mid-readback-fp",
+  "side": "fp",
+  "archetype": "business-logic-repeated-transition-stale-404-idless-mid-readback",
+  "description": "C84-W2-ADDR-INVARIANTS-1236 independent R3-05 review pin for the business-logic stale-404 removal rule (oracle-invariants-6.ts REPEAT_READINGS.isObjectScopedRequest = readAddressesOwnRecord). Two identical credits PATCH /v1/coupons/cpn_9 by one owner, bracketed by GET readbacks of that path; the post-second readback is a bodiless 404 and a later identical credit is refused (409). The baseline and mid readbacks, though requested at the probe path, exhibit no own record identity (an id-less projection), so nothing on the wire binds the measured first delta to the probe object before the 404. The legacy shape regex (an id-shaped path segment) credited the mid read as object scoped and confirmed on main. The unified credit needs the read own record id (rootOwnId) to be a sole-target exact leaf of its request; with no id the read never earns credit and the window is rejected. Clean twin: the same window with mid id cpn_9 confirms (tests/kernel-invariants-object-scope-polarity.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/kernel/invariants/oracle-invariants-6.ts",
+      "src/server/kernel/invariants/repeated-transition.ts",
+      "src/server/kernel/support/object-address.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Repeated credit then removal where the readbacks exhibit no record identity",
+    "impact": "An id-less mid readback misread as the probe object before a stale 404.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Stale-404 repeated transition with an id-less mid readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Owner applied the same single-use credit twice and the coupon was then removed; the refusal control refused a third identical credit.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/coupons/cpn_9"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/coupons/cpn_9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"tenant-a\",\"balance\":10}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/coupons/cpn_9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cpn_9\",\"tenantId\":\"tenant-a\",\"applied\":5}",
+      "requestJson": {
+        "amount": 5
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/coupons/cpn_9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"tenant-a\",\"balance\":15}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/coupons/cpn_9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cpn_9\",\"tenantId\":\"tenant-a\",\"applied\":5}",
+      "requestJson": {
+        "amount": 5
+      },
+      "hostSeq": 4,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/coupons/cpn_9",
+      "persona": "member_a",
+      "status": 404,
+      "responseHeaders": {},
+      "hostSeq": 5,
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520
+    },
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/coupons/cpn_9",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"coupon already redeemed\"}",
+      "requestJson": {
+        "amount": 5
+      },
+      "hostSeq": 6,
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620
+    }
+  ],
+  "source": "independent_review"
+}

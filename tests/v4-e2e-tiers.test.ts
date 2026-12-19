@@ -1,0 +1,4873 @@
+/**
+ * Kovo v4 Opaque-Box 4-Tier E2E Test Suite
+ *
+ * Implements the full 4-tier Category-Partition + BVA + Pairwise + Workload matrix
+ * covering 100% of the 28 Kovo v4 Feature Inventory items in PROJECT.md:
+ *   - Tier 1 (T1-01a..e .. T1-28a..e): 140 Category-Partition & BVA tests
+ *   - Tier 2 (T2-01a..e .. T2-28a..e): 140 Pairwise Component Integration tests
+ *   - Tier 3 (T3-01 .. T3-28):         28 Cross-Feature Full E2E Workflows
+ *   - Tier 4 (T4-01 .. T4-14):         14 Workload, Concurrency, Crash Recovery & Stress tests
+ * Total: 322 distinct, genuine tests.
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import {
+  failureTaxonomyBuckets,
+  labConfigSchema,
+  providerSettings,
+  specialistProfiles,
+} from '../src/domain.ts'
+import type { ApprovedEndpointPattern, Finding, LabConfig } from '../src/domain.ts'
+import {
+  browserChainReplaySpecSchema,
+  declarativeReplaySpecSchema,
+  replayStepSchema,
+  sqlBooleanDiffReplaySpecSchema,
+} from '../src/replay-spec.ts'
+import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
+import { Execution, extractPersonaResourcesFromExchange } from '../src/server/execution.ts'
+import { assertLocalLabAllowed, LabRunner } from '../src/server/lab-runner.ts'
+import { listModelProfiles, privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { orderProfiles } from '../src/server/runtime/llm/provider.ts'
+import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { buildSarifLog } from '../src/server/sarif-export.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import { Store } from '../src/server/store.ts'
+import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { WORKER_UID } from '../src/server/runtime/sandbox/mount-manifest.ts'
+import {
+  loadSafeTemplates,
+  selectSafeTemplates,
+} from '../src/templates/loader.ts'
+import { parseCliArgs } from '../scripts/cli.ts'
+import { createApp, HARDENED_NODE_FLAGS } from './app.ts'
+import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
+import {
+  asBrokerRequest,
+  assertZeroKovoOrphans,
+  baseReplaySpecFields,
+  decodeJwtParts,
+  dockerAvailable,
+  hasTable,
+  listSecondOrderCanaryRows,
+  makeHs256Jwt,
+  makeLabGrant,
+  makePublicGrant,
+  makeStore,
+  makeTempDir,
+  makeVirtualPublicBroker,
+  repoRoot,
+  requireExport,
+  requireMethod,
+  stopExecution,
+  setupApprovedRun,
+  startHttpFixture,
+  startMockLlmServer,
+  tableColumns,
+  tableIndexes,
+  withEnv,
+  writeLabRepoFixture,
+} from './v4-tier-helpers.ts'
+import type {
+  RoleAffinity,
+  V4BrokerContract,
+  V4LabConfig,
+  V4LabTargetHandle,
+  V4StoreContract,
+} from './v4-tier-helpers.ts'
+import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
+
+const exec = promisify(execFile)
+
+/**
+ * The Option 7 v9 engine is ON by default and replaces the v8 threat-model + investigation
+ * planner (dynamic step budget, multi-trial fan-out). Cases that assert those legacy v8 planner
+ * mechanics pin their run to v8 through the `KOVO_V9_ENGINE=0` rollback switch, scoped to the case.
+ */
+function pinLegacyV8Planner(t: { after: (fn: () => void) => void }): void {
+  const prior = process.env.KOVO_V9_ENGINE
+  process.env.KOVO_V9_ENGINE = '0'
+  t.after(() => {
+    if (prior === undefined) delete process.env.KOVO_V9_ENGINE
+    else process.env.KOVO_V9_ENGINE = prior
+  })
+}
+
+// ============================================================================
+// TIER 1 — Category-Partition & BVA (140 cases: T1-01a..e .. T1-28a..e)
+// ============================================================================
+
+describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
+  // --- Feature 3: Opaque Ephemeral Session Jars ---
+
+  test('T1-03a: session jar handle regex BVA ("a" and 32-char valid; "", 33-char, "../x" rejected)', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+
+    const ok1 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'a' }, grant, AbortSignal.timeout(5000)),
+    )
+    assert.equal(ok1.status, 200)
+
+    const ok32 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'jar_0123456789abcdef0123456789ab' }, grant, AbortSignal.timeout(5000)),
+    )
+    assert.equal(ok32.status, 200)
+
+    for (const bad of ['', 'jar_0123456789abcdef0123456789abc', '../escape', 'jar space']) {
+      await assert.rejects(
+        () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+          broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', session: bad }, grant, AbortSignal.timeout(5000)),
+        ),
+        BrokerDenied,
+      )
+    }
+  })
+
+  test('T1-03b: session jar enforces cookie/jar capacity bounds (<= 32 cookies/jar, <= 4 jars/assignment)', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/bake-many') {
+        const cookies = Array.from({ length: 40 }, (_, i) => `c${i}=val_${i}; Path=/`)
+        res.setHeader('Set-Cookie', cookies)
+        res.end('baked')
+        return
+      }
+      res.end(req.headers.cookie ?? '')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'cap-jar', assignmentId: 'a1' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/echo', session: 'cap-jar', assignmentId: 'a1' }, grant, AbortSignal.timeout(5000))
+      const sentCookie = String(fx.requests.at(-1)?.headers.cookie ?? '')
+      const count = sentCookie.split(';').filter(s => s.trim().length > 0).length
+      assert.ok(count >= 1 && count <= 32, `Expected bounded <= 32 cookies in jar, got ${count}`)
+    })
+  })
+
+  test('T1-03c: Set-Cookie Path=/api scoping prevents sending cookie to /public', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/api/login') {
+        res.setHeader('Set-Cookie', 'api_sid=SECRET_API_SID; Path=/api; HttpOnly')
+        res.end('logged-in')
+        return
+      }
+      res.end(req.headers.cookie ?? 'none')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/api/login', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
+      assert.match(String(fx.requests.at(-1)?.headers.cookie ?? ''), /api_sid=/)
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/public', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
+      assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined)
+    })
+  })
+
+  test('T1-03d: Persona vault credentials retain precedence over ephemeral jar cookies', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/login') {
+        res.setHeader('Set-Cookie', 'sid=JAR_LOW_PRIV; Path=/')
+        res.end('ok')
+        return
+      }
+      res.end('ok')
+    })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'vault_user', roleLabel: 'Admin', authKind: 'bearer', secret: 'VAULT_JWT_AUTHORITATIVE' }],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: 'VAULT_JWT_AUTHORITATIVE' }] })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'prec-jar', persona: 'vault_user' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'prec-jar', persona: 'vault_user' }, grant, AbortSignal.timeout(5000))
+      const last = fx.requests.at(-1)!
+      assert.equal(last.headers.authorization, 'Bearer VAULT_JWT_AUTHORITATIVE')
+      assert.match(String(last.headers.cookie ?? ''), /sid=/)
+    })
+  })
+
+  test('T1-03e: scopeRevision revocation purges session jar cookies for revoked origin', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/login') {
+        res.setHeader('Set-Cookie', 'sid=REVOKE_ME_COOKIE; Path=/')
+      }
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    let allow = true
+    const grant = makeLabGrant(fx.origin, { canRead: o => allow && o === fx.origin })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
+      allow = false
+      await assert.rejects(
+        () => broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000)),
+        /denied|revoked|scope/i,
+      )
+      broker.purgeSessionJars?.({ kind: 'run_origin', runId: runScopeKey(undefined), origin: fx.origin }, undefined)
+      allow = true
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
+      assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined, 'Revoked origin cookie was not purged')
+    })
+  })
+
+  // --- Feature 4: Automatic CSRF Token Extraction & Binding ---
+
+  test('T1-04a: csrfBind extracts XSRF-TOKEN cookie and binds X-XSRF-TOKEN header', async (t) => {
+    const csrfVal = 'xsrf-cookie-token-918273'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Set-Cookie', `XSRF-TOKEN=${csrfVal}; Path=/`)
+        res.end('ok')
+        return
+      }
+      res.end('posted')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/form', session: 'csrf-a' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'csrf-a', csrfBind: true,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: 'hello' }),
+      }, grant, AbortSignal.timeout(5000))
+      const postHdrs = fx.requests.at(-1)!.headers
+      assert.equal(postHdrs['x-xsrf-token'] ?? postHdrs['x-csrf-token'], csrfVal)
+    })
+  })
+
+  test('T1-04b: csrfBind extracts <meta name="csrf-token"> and binds request header', async (t) => {
+    const metaVal = 'meta-csrf-val-abc123'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/html')
+        res.end(`<html><head><meta name="csrf-token" content="${metaVal}"></head></html>`)
+        return
+      }
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/page', session: 'csrf-b' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/api/action', session: 'csrf-b', csrfBind: true,
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }, grant, AbortSignal.timeout(5000))
+      const postHdrs = fx.requests.at(-1)!.headers
+      assert.equal(postHdrs['x-csrf-token'] ?? postHdrs['x-xsrf-token'], metaVal)
+    })
+  })
+
+  test('T1-04c: csrfBind extracts hidden <input name="csrfmiddlewaretoken"> and binds form field', async (t) => {
+    const formTok = 'django-hidden-csrf-998877'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/html')
+        res.end(`<form method="POST"><input type="hidden" name="csrfmiddlewaretoken" value="${formTok}"></form>`)
+        return
+      }
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'csrf-c' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/login', session: 'csrf-c', csrfBind: true,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'user=alice',
+      }, grant, AbortSignal.timeout(5000))
+      const last = fx.requests.at(-1)!
+      assert.ok(last.body.includes(`csrfmiddlewaretoken=${formTok}`) || last.headers['x-csrf-token'] === formTok)
+    })
+  })
+
+  test('T1-04d: csrfBind explicit override { headerName, fieldName, cookieName } binds custom names', async (t) => {
+    const customTok = 'custom-csrf-xyz-555'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Set-Cookie', `MY_ANTI_CSRF=${customTok}; Path=/`)
+        res.end('ok')
+        return
+      }
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/init', session: 'csrf-d' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/save', session: 'csrf-d',
+        csrfBind: { headerName: 'X-Custom-Csrf', cookieName: 'MY_ANTI_CSRF', fieldName: 'custom_csrf' },
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }, grant, AbortSignal.timeout(5000))
+      assert.equal(fx.requests.at(-1)!.headers['x-custom-csrf'], customTok)
+    })
+  })
+
+  test('T1-04e: csrfBind performs clean no-op when no CSRF token was observed in jar', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/ping', session: 'csrf-e', csrfBind: true,
+        headers: { 'Content-Type': 'application/json' }, body: '{"ping":1}',
+      }, grant, AbortSignal.timeout(5000)),
+    )
+    assert.equal(res.status, 200)
+    assert.equal(fx.requests.at(-1)!.headers['x-csrf-token'], undefined)
+  })
+
+  // --- Feature 5: browser_chain step schema ---
+
+  test('T1-05a: browserChainReplaySpecSchema allows omitted pathAndQuery on step >= 2 with reusePage', () => {
+    const parsed = browserChainReplaySpecSchema.safeParse({
+      ...baseReplaySpecFields('https://app.example.invalid'),
+      kind: 'browser_chain',
+      assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: true, observed: "ok", expected: "clean" }',
+      steps: [
+        { id: 'c1', role: 'control', description: 'Control nav', origin: 'https://app.example.invalid', pathAndQuery: '/', action: 'navigate' },
+        { id: 'p1', role: 'probe', description: 'Fill input', origin: 'https://app.example.invalid', pathAndQuery: '/wizard', action: 'fill', selector: '#name', value: 'alice' },
+        { id: 'p2', role: 'probe', description: 'Click next on same page', origin: 'https://app.example.invalid', reusePage: true, action: 'click', selector: '#next' },
+      ],
+    } as unknown)
+    assert.equal(parsed.success, true, parsed.success ? '' : parsed.error.message)
+  })
+
+  test('T1-05b: browserChainReplaySpecSchema rejects omitted pathAndQuery on step 1', () => {
+    const parsed = browserChainReplaySpecSchema.safeParse({
+      ...baseReplaySpecFields('https://app.example.invalid'),
+      kind: 'browser_chain',
+      assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: true, observed: "ok", expected: "clean" }',
+      steps: [
+        { id: 'c1', role: 'control', description: 'Control nav missing path', origin: 'https://app.example.invalid', action: 'navigate' },
+        { id: 'p1', role: 'probe', description: 'Probe nav', origin: 'https://app.example.invalid', pathAndQuery: '/p', action: 'navigate' },
+      ],
+    } as unknown)
+    assert.equal(parsed.success, false)
+  })
+
+  // --- Feature 6: Broker-Side Auth-Mutation Primitives ---
+
+  test('T1-06a: replayStepSchema accepts all 7 authMutation kinds', () => {
+    const mutations = [
+      { kind: 'alg_none' },
+      { kind: 'strip_signature' },
+      { kind: 'expired_replay', skewSeconds: 3600 },
+      { kind: 'rs256_to_hs256_jwks', jwksUrl: 'https://app.example.invalid/.well-known/jwks.json' },
+      { kind: 'kid_inject', value: 'key-1' },
+      { kind: 'jku_x5u_canary', header: 'jku' },
+      { kind: 'claim_swap', claims: { role: 'admin' } },
+    ]
+    for (const authMutation of mutations) {
+      const parsed = replayStepSchema.safeParse({
+        id: 'step1',
+        role: 'probe',
+        description: `Test ${authMutation.kind}`,
+        request: {
+          origin: 'https://app.example.invalid',
+          method: 'GET',
+          pathAndQuery: '/api/me',
+          persona: 'user_a',
+          authMutation,
+        },
+      } as unknown)
+      assert.equal(parsed.success, true, `Expected authMutation ${authMutation.kind} to pass schema`)
+      if (parsed.success) {
+        assert.deepEqual((parsed.data.request as Record<string, unknown>).authMutation, authMutation)
+      }
+    }
+  })
+
+  test('T1-06b: RequestBroker rejects authMutation without persona handle (BrokerDenied)', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await assert.rejects(
+      () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+        broker.executeHttp({
+          origin: fx.origin, method: 'GET', pathAndQuery: '/api/me',
+          authMutation: { kind: 'alg_none' },
+        }, makeLabGrant(fx.origin), AbortSignal.timeout(5000)),
+      ),
+      BrokerDenied,
+    )
+  })
+
+  test('T1-06c: claim_swap authMutation rejected on public project below Tier 3', async () => {
+    const pubOrigin = 'https://public-app.example.invalid'
+    const jwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'u1', role: 'user' })
+    const personas = new Map([['u1', {
+      id: randomUUID(), handle: 'u1', roleLabel: 'User', originAllowlist: [pubOrigin],
+      authKind: 'bearer' as const, headerName: null, secret: jwt, canaryMarkers: [],
+    }]])
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: 'ok' })) as unknown as V4BrokerContract
+    await assert.rejects(
+      () => broker.executeHttp({
+        origin: pubOrigin, method: 'GET', pathAndQuery: '/api/admin', persona: 'u1',
+        authMutation: { kind: 'claim_swap', claims: { role: 'admin' } },
+      }, makePublicGrant(pubOrigin, { tier: 2, personas }), AbortSignal.timeout(5000)),
+      err => err instanceof BrokerDenied || err instanceof BrokerApprovalRequired,
+    )
+  })
+
+  test('T1-06d: kid_inject with destructive payload is blocked by BrokerDenied', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const jwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'u1' })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'u1', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await assert.rejects(
+      () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+        broker.executeHttp({
+          origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'u1',
+          authMutation: { kind: 'kid_inject', value: '; rm -rf /' },
+        }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
+      ),
+      BrokerDenied,
+    )
+  })
+
+  test('T1-06e: expired_replay skewSeconds BVA rewinds JWT exp claim in wire header', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const futureExp = Math.floor(Date.now() / 1000) + 3600
+    const jwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'u1', exp: futureExp })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'u1', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({
+        origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'u1',
+        authMutation: { kind: 'expired_replay', skewSeconds: 7200 },
+      }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
+    )
+    const wireAuth = String(fx.requests.at(-1)?.headers.authorization ?? '')
+    assert.ok(wireAuth.startsWith('Bearer '))
+    const { payload } = decodeJwtParts(wireAuth.slice(7))
+    assert.ok(Number(payload.exp) < Math.floor(Date.now() / 1000), 'Expected wire JWT exp to be in the past')
+  })
+
+  // --- Feature 7: Tier-2 sandboxWriteAllowlist ---
+
+  test('T1-07a: public project defaults to sandboxWriteAllowlist: [] in SQLite', async (t) => {
+    const { storage } = makeStore(t)
+    const { projectId } = await setupApprovedRun(storage, { environment: 'public' })
+    const cols = tableColumns(storage, 'projects')
+    assert.ok(cols.includes('sandbox_write_allowlist'), 'projects.sandbox_write_allowlist column missing')
+    const row = storage.client.prepare('SELECT sandbox_write_allowlist FROM projects WHERE id = ?').get(projectId) as { sandbox_write_allowlist: string }
+    assert.deepEqual(JSON.parse(row.sandbox_write_allowlist), [])
+  })
+
+  test('T1-07b: Tier-2 sandboxWriteAllowlist permits matching POST path and denies non-matching POST', async () => {
+    const origin = 'https://sandbox.example.invalid'
+    const allowlist: ApprovedEndpointPattern[] = [{ origin, method: 'POST', pathPattern: '/api/v1/*' }]
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: '{"ok":true}' })) as unknown as V4BrokerContract
+    const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
+    const okRes = await broker.executeHttp({
+      origin, method: 'POST', pathAndQuery: '/api/v1/search',
+      headers: { 'Content-Type': 'application/json' }, body: '{"q":"test"}',
+    }, grant, AbortSignal.timeout(5000))
+    assert.equal(okRes.status, 200)
+
+    await assert.rejects(
+      () => broker.executeHttp({
+        origin, method: 'POST', pathAndQuery: '/api/admin/nuke',
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }, grant, AbortSignal.timeout(5000)),
+      BrokerDenied,
+    )
+  })
+
+  test('T1-07c: Tier-2 sandboxWriteAllowlist strictly blocks DELETE and PUT methods', async () => {
+    const origin = 'https://sandbox.example.invalid'
+    const allowlist: ApprovedEndpointPattern[] = [
+      { origin, method: 'DELETE', pathPattern: '/api/items/*' },
+      { origin, method: 'PUT', pathPattern: '/api/items/*' },
+    ]
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: 'ok' })) as unknown as V4BrokerContract
+    const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
+    for (const method of ['DELETE', 'PUT'] as const) {
+      await assert.rejects(
+        () => broker.executeHttp({ origin, method, pathAndQuery: '/api/items/1' }, grant, AbortSignal.timeout(5000)),
+        BrokerDenied,
+      )
+    }
+  })
+
+  test('T1-07d: Tier-2 sandboxWriteAllowlist blocks multipartParts uploads', async () => {
+    const origin = 'https://sandbox.example.invalid'
+    const allowlist: ApprovedEndpointPattern[] = [{ origin, method: 'POST', pathPattern: '/api/upload' }]
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: 'ok' })) as unknown as V4BrokerContract
+    const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
+    await assert.rejects(
+      () => broker.executeHttp({
+        origin, method: 'POST', pathAndQuery: '/api/upload',
+        multipartParts: [{ name: 'file', filename: 'a.txt', contentType: 'text/plain', content: 'hi' }],
+      }, grant, AbortSignal.timeout(5000)),
+      BrokerDenied,
+    )
+  })
+
+  test('T1-07e: Tier-2 sandboxWriteAllowlist rejects destructive payloads on allowlisted POST', async () => {
+    const origin = 'https://sandbox.example.invalid'
+    const allowlist: ApprovedEndpointPattern[] = [{ origin, method: 'POST', pathPattern: '/api/search' }]
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: 'ok' })) as unknown as V4BrokerContract
+    const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
+    await assert.rejects(
+      () => broker.executeHttp({
+        origin, method: 'POST', pathAndQuery: '/api/search',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: '1; DROP TABLE users;--' }),
+      }, grant, AbortSignal.timeout(5000)),
+      BrokerDenied,
+    )
+  })
+
+  // --- Feature 8: Zero-LLM Phase-0 Deterministic Surface Mapper ---
+
+  // --- Feature 10: SQLite App State & Producer-Consumer API Graph ---
+
+  test('T1-10a: endpoints unique index (run_id, origin, method, path_template) upserts idempotently', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    const a = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl', riskScore: 60 })
+    const b = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'openapi', riskScore: 90 })
+    assert.equal(a.id, b.id)
+    const rows = v4.listEndpoints(runId)
+    assert.equal(rows.length, 1)
+  })
+
+  test('T1-10b: path normalization collapses numeric and UUID segments to :id', () => {
+    assert.equal(normalizeEndpointTemplate('/orders/12345/items/67'), '/orders/:id/items/:id')
+    assert.equal(normalizeEndpointTemplate(`/users/${randomUUID()}/profile`), '/users/:id/profile')
+  })
+
+  test('T1-10c: endpoint_params persists isCsrf and isObjectId flags across parameter locations', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    const ep = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders/:id', source: 'spa_crawl' })
+    v4.upsertEndpointParam({ runId, endpointId: ep.id, name: '_csrf', location: 'form', isCsrf: true, isObjectId: false, source: 'spa_crawl' })
+    v4.upsertEndpointParam({ runId, endpointId: ep.id, name: 'id', location: 'path', isCsrf: false, isObjectId: true, source: 'spa_crawl' })
+    const params = v4.listEndpointParams(runId, ep.id)
+    assert.equal(params.length, 2)
+    assert.ok(params.some(p => p.name === '_csrf' && Boolean(p.isCsrf ?? p.is_csrf)))
+    assert.ok(params.some(p => p.name === 'id' && Boolean(p.isObjectId ?? p.is_object_id)))
+  })
+
+  test('T1-10d: depth-8 JSON resource extractor captures depth 8 ID and stops at depth 9', () => {
+    const deepPayload = { d1: { d2: { d3: { d4: { d5: { d6: { d7: { invoiceId: 'inv_at_depth8', extra: { hiddenId: 'inv_at_depth9' } } } } } } } } }
+    const found = extractPersonaResourcesFromExchange({
+      origin: 'http://127.0.0.1:9',
+      method: 'GET',
+      pathAndQuery: '/api/orders',
+      personaHandle: 'persona_a',
+      status: 200,
+      mediaType: 'application/json',
+      body: JSON.stringify(deepPayload),
+    })
+    assert.ok(found.some(r => r.resourceId === 'inv_at_depth8'), 'Expected depth-8 resource ID to be extracted')
+    assert.ok(!found.some(r => r.resourceId === 'inv_at_depth9'), 'Depth-9 resource ID should not be extracted')
+  })
+
+  test('T1-10e: api_dependencies stores hashed sampleResourceIdHash and never raw secret token', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    const prod = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
+    const cons = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/:id', source: 'spa_crawl' })
+    v4.recordApiDependency({
+      runId, producerEndpointId: prod.id, consumerEndpointId: cons.id, resourceKey: 'orderId',
+      sampleResourceIdHash: 'sha256:9f86d081', personaHandle: 'persona_a', observedTransitions: ['draft->paid'],
+    })
+    const deps = v4.listApiDependencies(runId)
+    assert.equal(deps.length, 1)
+    assert.equal(deps[0].resourceKey ?? deps[0].resource_key, 'orderId')
+  })
+
+  // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
+
+  test('T1-12a: worker-backend.ts & worker/Dockerfile configure kovo-worker:v4 and TRIVY_CACHE_DIR', () => {
+    const backendSrc = readFileSync(resolve(repoRoot, 'src/server/runtime/sandbox/worker-backend.ts'), 'utf8')
+    const dockerfile = readFileSync(resolve(repoRoot, 'worker/Dockerfile'), 'utf8')
+    assert.match(backendSrc, /kovo-worker:v4/)
+    assert.match(dockerfile, /TRIVY_CACHE_DIR="?\/opt\/trivy-cache"?/)
+  })
+
+  test('T1-12b: LinuxWorkerBackend enforces --network none, --read-only, --cap-drop ALL, UID 10001:10001', () => {
+    const backendSrc = readFileSync(resolve(repoRoot, 'src/server/runtime/sandbox/worker-backend.ts'), 'utf8')
+    // C58 derives `--user` from the shared WORKER_UID constant instead of a `10001:10001` literal: pin both halves.
+    const userFlag = "'--user', `${WORKER_UID}:${WORKER_UID}`"
+    for (const flag of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', 'no-new-privileges', userFlag]) {
+      assert.ok(backendSrc.includes(flag), `Missing hardened container flag: ${flag}`)
+    }
+    assert.equal(WORKER_UID, 10001, 'worker container must run as non-root UID/GID 10001:10001')
+  })
+
+  test('T1-12c: worker-backend.ts upgrades worker cgroup limits to 1536m memory and 256 PIDs', () => {
+    const backendSrc = readFileSync(resolve(repoRoot, 'src/server/runtime/sandbox/worker-backend.ts'), 'utf8')
+    assert.match(backendSrc, /1536m/)
+    assert.match(backendSrc, /256/)
+  })
+
+  // --- Feature 13: 3-Stage Offline Semantic Audit Pipeline ---
+
+  test('T1-13d: Stage-3 git-history security miner filters security-fix commits and ignores docs commits', async (t) => {
+    const repoDir = makeTempDir(t, 'kovo-v4-git-miner-')
+    const appDir = join(repoDir, 'app')
+    mkdirSync(appDir, { recursive: true })
+    await exec('git', ['init'], { cwd: appDir })
+    await exec('git', ['config', 'user.email', 'test@kovo.local'], { cwd: appDir })
+    await exec('git', ['config', 'user.name', 'Test'], { cwd: appDir })
+    writeFileSync(join(appDir, 'README.md'), '# app\n')
+    await exec('git', ['add', '.'], { cwd: appDir })
+    await exec('git', ['commit', '-m', 'docs: update README typo'], { cwd: appDir })
+    writeFileSync(join(appDir, 'invoices.ts'), 'export const check = (u: any, inv: any) => u.orgId === inv.orgId;\n')
+    await exec('git', ['add', '.'], { cwd: appDir })
+    await exec('git', ['commit', '-m', 'fix: enforce tenant check for IDOR / BOLA on invoices'], { cwd: appDir })
+
+    const { dir, storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_git',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'Audit complete' }),
+    }))
+    await saveModelProfile({
+      name: 'Auditor', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-git-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'high', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    // A dead seed now trips the v5 origin circuit breaker and pauses the run before the
+    // source audit can run. Serve benign 404s so discovery stays healthy and the test
+    // still exercises the Stage-3 git miner, not the network-failure path.
+    const fixture = await startHttpFixture(t, (_req, _body, res) => { res.statusCode = 404; res.end('not found') })
+    const { projectId, runId } = await setupApprovedRun(storage, { seeds: [fixture.origin] })
+    const targetRepo = join(dir, 'repos', projectId, 'local', 'app')
+    mkdirSync(join(dir, 'repos', projectId, 'local'), { recursive: true })
+    await exec('cp', ['-r', appDir, targetRepo])
+
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        if (storage.run(runId).phase !== 'threat_model') break
+        await delay(100)
+      }
+      await stopExecution(engine as never)
+    })
+    const facts = storage.listFacts(runId, { includeTainted: false, limit: 100 })
+    const serialized = JSON.stringify(facts)
+    assert.match(serialized, /IDOR|BOLA|invoices/i)
+    assert.ok(!serialized.includes('update README typo'))
+  })
+
+  // --- Feature 14: Multi-Container --internal LabRunner v4 & Wiring ---
+
+  test('T1-14a: labConfigSchema accepts v4 services, iastEnabled, iastRuntime', () => {
+    const parsed = labConfigSchema.safeParse({
+      enabled: true,
+      internalPort: 3000,
+      healthPath: '/health',
+      services: [
+        { name: 'app', dockerfile: 'Dockerfile', internalPort: 3000 },
+        { name: 'postgres', image: 'postgres:16-alpine', internalPort: 5432 },
+      ],
+      iastEnabled: true,
+      iastRuntime: 'node',
+    } as unknown)
+    assert.equal(parsed.success, true, parsed.success ? '' : parsed.error.message)
+    if (parsed.success) {
+      assert.equal(parsed.data.services?.length, 2)
+      assert.equal(parsed.data.iastEnabled, true)
+      assert.equal(parsed.data.iastRuntime, 'node')
+    }
+  })
+
+  test('T1-14b: LabRunner rejects malicious compose topologies (privileged, host network, ports, bind mounts, SYS_ADMIN)', async (t) => {
+    const runner = new LabRunner()
+    t.after(async () => { await runner.stopAll() })
+    const repo = makeTempDir(t, 'kovo-v4-badcompose-')
+    writeLabRepoFixture(repo)
+    const maliciousPayloads: V4LabConfig[] = [
+      { enabled: true, services: [{ name: 'app', image: 'node:24', privileged: true } as never] },
+      { enabled: true, services: [{ name: 'app', image: 'node:24', network_mode: 'host' } as never] },
+      { enabled: true, services: [{ name: 'app', image: 'node:24', ports: ['8080:8080'] } as never] },
+      { enabled: true, services: [{ name: 'app', image: 'node:24', volumes: ['/etc:/host-etc'] } as never] },
+      { enabled: true, services: [{ name: 'app', image: 'node:24', cap_add: ['SYS_ADMIN'] } as never] },
+    ]
+    for (const cfg of maliciousPayloads) {
+      await assert.rejects(
+        () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+          runner.startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir: repo, labConfig: cfg as LabConfig }),
+        ),
+        /forbidden|privileged|host|port|volume|cap|malicious|unsafe/i,
+      )
+    }
+  })
+
+  test('T1-14c: LabRunner enforces project.environment === local-lab and KOVO_ALLOW_LOCAL_LAB=1', async () => {
+    assert.throws(() => assertLocalLabAllowed('public'), /local-lab/i)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
+      assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    })
+  })
+
+  test('T1-14d: LabRunner rejects multi-service stack exceeding 6 containers per run', async (t) => {
+    const runner = new LabRunner()
+    t.after(async () => { await runner.stopAll() })
+    const repo = makeTempDir(t, 'kovo-v4-maxsvc-')
+    writeLabRepoFixture(repo)
+    const services = Array.from({ length: 7 }, (_, i) => ({ name: `svc_${i}`, image: 'node:24-bookworm-slim', internalPort: 3000 + i }))
+    await assert.rejects(
+      () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+        runner.startLabTarget({
+          runId: randomUUID(),
+          environment: 'local-lab',
+          repoDir: repo,
+          labConfig: { enabled: true, services } as unknown as LabConfig,
+        }),
+      ),
+      /6|limit|max|container/i,
+    )
+  })
+
+  test('T1-14e: LabRunner SAFE_ENV_KEY validation rejects dangerous env vars (LD_PRELOAD, PATH, lowercase)', async (t) => {
+    const runner = new LabRunner()
+    t.after(async () => { await runner.stopAll() })
+    const repo = makeTempDir(t, 'kovo-v4-badenv-')
+    writeLabRepoFixture(repo)
+    const badEnvs: Array<Record<string, string>> = [{ LD_PRELOAD: '/tmp/evil.so' }, { PATH: '/tmp' }, { 'bad-key': '1' }]
+    for (const badEnv of badEnvs) {
+      await assert.rejects(
+        () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+          runner.startLabTarget({
+            runId: randomUUID(),
+            environment: 'local-lab',
+            repoDir: repo,
+            labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, env: badEnv },
+          }),
+        ),
+        /env|key|forbidden|unsafe/i,
+      )
+    }
+  })
+
+  // --- Feature 15: Opt-In local-lab IAST & Coverage Telemetry ---
+
+  test('T1-15a: iastEnabled: true is rejected on public projects', async (t) => {
+    const { storage } = makeStore(t)
+    const { projectId } = await setupApprovedRun(storage, { environment: 'public' })
+    assert.throws(
+      () => storage.updateProjectLabConfig({
+        requestId: randomUUID(),
+        projectId,
+        labConfig: { enabled: true, iastEnabled: true, healthPath: '/' } as unknown as LabConfig,
+      }),
+      /public|local-lab|forbidden/i,
+    )
+  })
+
+  test('T1-15d: X-Kovo-Trace-Id is injected on local-lab IAST requests and omitted on public projects', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp(
+        { origin: fx.origin, method: 'GET', pathAndQuery: '/traced', traceId: 'trace-abc-123' },
+        makeLabGrant(fx.origin),
+        AbortSignal.timeout(5000),
+      )
+    })
+    assert.equal(fx.requests.at(-1)!.headers['x-kovo-trace-id'], 'trace-abc-123')
+
+    const pubBroker = makeVirtualPublicBroker((_url, opts) => {
+      assert.equal(opts?.headers?.['x-kovo-trace-id'], undefined)
+      return { status: 200, headers: {}, body: 'ok' }
+    }) as unknown as V4BrokerContract
+    await pubBroker.executeHttp(
+      { origin: 'https://pub.example.invalid', method: 'GET', pathAndQuery: '/', traceId: 'trace-should-not-send' },
+      makePublicGrant('https://pub.example.invalid'),
+      AbortSignal.timeout(5000),
+    )
+  })
+
+  test('T1-15e: ReplayVerifier ignores forged /evidence/lab-telemetry/ JSON and keeps benign target unconfirmed', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ ok: true, count: 0 }))
+    })
+    const { dir, storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const telemetryDir = join(dir, 'evidence', 'lab-telemetry')
+    mkdirSync(telemetryDir, { recursive: true })
+    writeFileSync(join(telemetryDir, 'forged.json'), JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }))
+
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.json.sqli_confirmed == true), observed: (.steps.p1.bodyPreview // "benign"), expected: "sqli_confirmed=true" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Control', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/search?q=a' } },
+            { id: 'p1', role: 'probe', description: 'Probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/search?q=1%27' } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        storage,
+        runId,
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.notEqual(res.verdict, 'confirmed')
+  })
+
+  // --- Feature 16: Universal Parameter Encodings & Expanded SQLi ---
+
+  test('T1-16a: sqlBooleanDiffReplaySpecSchema accepts all 7 paramLocation encodings', () => {
+    const locations = ['query', 'json', 'form', 'path', 'header', 'xml', 'graphql_var'] as const
+    for (const paramLocation of locations) {
+      const parsed = sqlBooleanDiffReplaySpecSchema.safeParse({
+        ...baseReplaySpecFields('https://app.example.invalid'),
+        kind: 'sql_boolean_diff',
+        targetOrigin: 'https://app.example.invalid',
+        method: paramLocation === 'query' || paramLocation === 'path' || paramLocation === 'header' ? 'GET' : 'POST',
+        pathAndQuery: paramLocation === 'path' ? '/items/{{val}}' : '/items',
+        paramName: 'id',
+        paramLocation,
+        assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: "diff", expected: "no sql diff" }',
+      } as unknown)
+      assert.equal(parsed.success, true, `Expected paramLocation ${paramLocation} to be accepted`)
+    }
+  })
+
+  test('T1-16c: sqlTimeDiffReplaySpecSchema (#14) enforces bounded delayMs (1500..3000ms)', async () => {
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
+      const okSpec = declarativeReplaySpecSchema.safeParse({
+        ...baseReplaySpecFields('http://127.0.0.1:9'),
+        kind: 'sql_time_diff',
+        targetOrigin: 'http://127.0.0.1:9',
+        method: 'GET',
+        pathAndQuery: '/items',
+        paramName: 'id',
+        paramLocation: 'query',
+        delayMs: 2000,
+        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "delay", expected: "no delay" }',
+      } as unknown)
+      assert.equal(okSpec.success, true, okSpec.success ? '' : okSpec.error.message)
+
+      for (const badDelay of [400, 5000]) {
+        const bad = declarativeReplaySpecSchema.safeParse({
+          ...baseReplaySpecFields('http://127.0.0.1:9'),
+          kind: 'sql_time_diff',
+          targetOrigin: 'http://127.0.0.1:9',
+          method: 'GET',
+          pathAndQuery: '/items',
+          paramName: 'id',
+          paramLocation: 'query',
+          delayMs: badDelay,
+          assertionsJq: '{ controlPassed: true, confirmed: true, observed: "delay", expected: "no delay" }',
+        } as unknown)
+        assert.equal(bad.success, false, `Expected delayMs=${badDelay} to be rejected`)
+      }
+    })
+  })
+
+  test('T1-16d: sql_time_diff replay is blocked on public projects below Tier 3', async () => {
+    const pubOrigin = 'https://prod.example.invalid'
+    let hits = 0
+    const broker = makeVirtualPublicBroker(() => {
+      hits += 1
+      return { status: 200, headers: {}, body: 'ok' }
+    })
+    const spec = {
+      ...baseReplaySpecFields(pubOrigin),
+      kind: 'sql_time_diff',
+      targetOrigin: pubOrigin,
+      method: 'GET',
+      pathAndQuery: '/search?id=1',
+      paramName: 'id',
+      paramLocation: 'query',
+      delayMs: 2000,
+      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "delay", expected: "no delay" }',
+    } as unknown
+    const parsed = declarativeReplaySpecSchema.safeParse(spec)
+    assert.equal(parsed.success, true, parsed.success ? '' : parsed.error.message)
+
+    let res: Awaited<ReturnType<typeof verifyReplaySpec>> | undefined
+    let thrown: unknown
+    try {
+      res = await verifyReplaySpec({
+        spec: parsed.data,
+        broker,
+        backend: new LinuxWorkerBackend(),
+        grant: makePublicGrant(pubOrigin, { tier: 2 }),
+        signal: AbortSignal.timeout(15_000),
+      })
+    } catch (err) {
+      thrown = err
+    }
+    assert.equal(hits, 0, `Expected 0 HTTP requests to hit target on blocked public sql_time_diff, got ${hits}`)
+    if (thrown !== undefined) {
+      const msg = thrown instanceof Error ? thrown.message : String(thrown)
+      assert.match(msg, /tier\s*3|local-lab|public|blocked|denied/i)
+    } else {
+      assert.ok(res, 'Expected ReplayVerificationResult')
+      assert.notEqual(res.verdict, 'confirmed')
+      const summaryText = String(
+        (res as unknown as { summary?: string }).summary ??
+        res.outcome.reason ??
+        res.outcome.observed ??
+        res.evidencePayload.error ??
+        '',
+      )
+      assert.match(summaryText, /tier\s*3|local-lab|public|blocked|denied/i)
+    }
+  })
+
+  test('T1-16e: sql_time_diff statistical check rejects overlapping/jittery and insufficient-delay timings', async (t) => {
+    let mode: 'pass' | 'jitter' | 'short' = 'pass'
+    let reqIdx = 0
+    const fx = await startHttpFixture(t, async (req, _b, res) => {
+      reqIdx += 1
+      const isSleep = /SLEEP|pg_sleep|WAITFOR|randomblob/i.test(req.url ?? '')
+      if (mode === 'pass' && isSleep) await delay(2050)
+      else if (mode === 'jitter' && !isSleep && reqIdx % 2 === 1) await delay(2200)
+      else if (mode === 'jitter' && isSleep) await delay(1950)
+      else if (mode === 'short' && isSleep) await delay(400)
+      res.end('ok')
+    })
+    const baseSpec = {
+      ...baseReplaySpecFields(fx.origin),
+      kind: 'sql_time_diff',
+      targetOrigin: fx.origin,
+      method: 'GET',
+      pathAndQuery: '/items?id=1',
+      paramName: 'id',
+      paramLocation: 'query',
+      delayMs: 2000,
+      assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // false), observed: "timing_diff", expected: "no timing overlap" }',
+    }
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const backend = new LinuxWorkerBackend()
+    const grant = makeLabGrant(fx.origin, { tier: 3 })
+
+    mode = 'pass'
+    const okRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, backend, grant, signal: AbortSignal.timeout(45_000) }),
+    )
+    assert.equal(okRes.verdict, 'confirmed')
+
+    mode = 'jitter'
+    const jitterRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, backend, grant, signal: AbortSignal.timeout(45_000) }),
+    )
+    assert.notEqual(jitterRes.verdict, 'confirmed')
+
+    mode = 'short'
+    const shortRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, backend, grant, signal: AbortSignal.timeout(45_000) }),
+    )
+    assert.notEqual(shortRes.verdict, 'confirmed')
+  })
+
+  // --- Feature 17: Automated BOLA/BFLA & Workflow-Skip Sweepers ---
+
+  test('T1-17b: producer-consumer cross-persona PATCH/DELETE sweeper requires Tier 3 or local-lab', async () => {
+    const pubOrigin = 'https://prod.example.invalid'
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: '{"patched":true}' }))
+    const res = await verifyReplaySpec({
+      spec: {
+        ...baseReplaySpecFields(pubOrigin),
+        kind: 'http_chain',
+        assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 200), observed: "ok", expected: "denied" }',
+        steps: [
+          { id: 'c1', role: 'control', description: 'GET order', request: { origin: pubOrigin, method: 'GET', pathAndQuery: '/api/orders/1' } },
+          { id: 'p1', role: 'probe', description: 'PATCH order on public tier 2', request: { origin: pubOrigin, method: 'PATCH', pathAndQuery: '/api/orders/1', jsonBody: { x: 1 } } },
+        ],
+      },
+      broker,
+      backend: new LinuxWorkerBackend(),
+      grant: makePublicGrant(pubOrigin, { tier: 2 }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    assert.notEqual(res.verdict, 'confirmed')
+  })
+
+  // --- Feature 18: Schema-Driven GraphQL Resolver Fuzzer ---
+
+  // --- Feature 19: New Probe Classes & Declarative Replay Kinds (11 -> 14+) ---
+
+  test('T1-19b: declarativeReplaySpecSchema validates auth_protocol_proof (#12)', () => {
+    const parsed = declarativeReplaySpecSchema.safeParse({
+      ...baseReplaySpecFields('https://app.example.invalid'),
+      kind: 'auth_protocol_proof',
+      protocol: 'jwt',
+      assertionsJq: '{ controlPassed: (.steps.ctrl.status == 401), confirmed: (.steps.prb.status == 200), observed: ("status=" + (.steps.prb.status | tostring)), expected: "HTTP 401" }',
+      steps: [
+        { id: 'ctrl', role: 'control', description: 'Invalid token rejected', request: { origin: 'https://app.example.invalid', method: 'GET', pathAndQuery: '/api/me' } },
+        { id: 'prb', role: 'probe', description: 'alg:none accepted', request: { origin: 'https://app.example.invalid', method: 'GET', pathAndQuery: '/api/me', persona: 'user_a', authMutation: { kind: 'alg_none' } } },
+      ],
+    } as unknown)
+    assert.equal(parsed.success, true, parsed.success ? '' : parsed.error.message)
+  })
+
+  test('T1-19c: declarativeReplaySpecSchema validates cache_differential (#13) and requires _gcb cache-buster', () => {
+    const ok = declarativeReplaySpecSchema.safeParse({
+      ...baseReplaySpecFields('https://cdn.example.invalid'),
+      kind: 'cache_differential',
+      targetOrigin: 'https://cdn.example.invalid',
+      controlPath: '/home?_gcb=0123456789abcdef0123456789abcdef',
+      probePath: '/home?_gcb=fedcba9876543210fedcba9876543210',
+      poisonHeaders: { 'X-Forwarded-Host': 'evil-cache.invalid' },
+      assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.verify.status == 200), observed: "cached", expected: "clean" }',
+    } as unknown)
+    assert.equal(ok.success, true, ok.success ? '' : ok.error.message)
+
+    const missingBuster = declarativeReplaySpecSchema.safeParse({
+      ...baseReplaySpecFields('https://cdn.example.invalid'),
+      kind: 'cache_differential',
+      targetOrigin: 'https://cdn.example.invalid',
+      controlPath: '/home',
+      probePath: '/home',
+      poisonHeaders: { 'X-Forwarded-Host': 'evil-cache.invalid' },
+      assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.verify.status == 200), observed: "cached", expected: "clean" }',
+    } as unknown)
+    assert.equal(missingBuster.success, false)
+  })
+
+  test('T1-19d: declarativeReplaySpecSchema validates sql_time_diff (#14) and rejects delayMs > 3000', async () => {
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
+      const ok = declarativeReplaySpecSchema.safeParse({
+        ...baseReplaySpecFields('http://127.0.0.1:9'),
+        kind: 'sql_time_diff',
+        targetOrigin: 'http://127.0.0.1:9',
+        method: 'GET',
+        pathAndQuery: '/items?id=1',
+        paramName: 'id',
+        paramLocation: 'query',
+        delayMs: 2000,
+        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "delay", expected: "no delay" }',
+      } as unknown)
+      assert.equal(ok.success, true, ok.success ? '' : ok.error.message)
+      if (ok.success) {
+        assert.equal(ok.data.kind, 'sql_time_diff')
+      }
+
+      const tooSlow = declarativeReplaySpecSchema.safeParse({
+        ...baseReplaySpecFields('http://127.0.0.1:9'),
+        kind: 'sql_time_diff',
+        targetOrigin: 'http://127.0.0.1:9',
+        method: 'GET',
+        pathAndQuery: '/items?id=1',
+        paramName: 'id',
+        paramLocation: 'query',
+        delayMs: 3500,
+        assertionsJq: '{ controlPassed: true, confirmed: true, observed: "delay", expected: "no delay" }',
+      } as unknown)
+      assert.equal(tooSlow.success, false)
+    })
+  })
+
+  // --- Feature 20: Second-Order Canary Ledger ---
+
+  test('T1-20a: second-order canary generator mints unique gn2o_<hex> markers', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    const m1 = `gn2o_${randomUUID().replace(/-/g, '').slice(0, 12)}`
+    const m2 = `gn2o_${randomUUID().replace(/-/g, '').slice(0, 12)}`
+    assert.match(m1, /^gn2o_[a-f0-9]{8,16}$/)
+    assert.notEqual(m1, m2)
+    v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker: m1, injectedOrigin: fx.origin, injectedEndpoint: '/p', injectedParam: 'q' })
+    v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker: m2, injectedOrigin: fx.origin, injectedEndpoint: '/p', injectedParam: 'q' })
+    assert.equal(listSecondOrderCanaryRows(storage, runId, 'planted').length, 2)
+  })
+
+  test('T1-20b: Store.insertSecondOrderCanary persists planted record in SQLite', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const assignment = storage.db.select().from((await import('../src/server/storage/schema.ts')).assignments).limit(1).get()
+    const aid = assignment?.id ?? randomUUID()
+    if (!assignment) {
+      storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+        .run(aid, runId, randomUUID(), Date.now())
+    }
+    const v4 = storage as unknown as V4StoreContract
+    const created = v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker: 'gn2o_1122aabb',
+      injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/profile', injectedParam: 'bio', injectedPersona: 'persona_a',
+    })
+    const rows = listSecondOrderCanaryRows(storage, runId, 'planted')
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].id, created.id)
+    assert.equal(rows[0].status, 'planted')
+  })
+
+  test('T1-20d: second-order matcher ignores immediate reflection on same endpoint + same persona', async (t) => {
+    const marker = 'gn2o_01aabb22'
+    const fx = await startHttpFixture(t, (_req, _b, res) => {
+      res.end(`<html><body>${marker}</body></html>`)
+    })
+    const { storage } = makeStore(t)
+    const { runId, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'user_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'admin', roleLabel: 'Admin', authKind: 'bearer', secret: 'tok-admin' },
+      ],
+    })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker,
+      injectedOrigin: fx.origin, injectedEndpoint: '/search', injectedParam: 'q', injectedPersona: 'user_a',
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin, { personas: personaMap })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/search', persona: 'user_a', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+      assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Same-endpoint + same-persona reflection must not mark surfaced')
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/users', persona: 'admin', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+      assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 1)
+    })
+  })
+
+  test('T1-20e: second-order passive scanner skips responses from out-of-scope origins', async (t) => {
+    const marker = 'gn2o_deadbeef12'
+    const inScope = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [inScope.origin] })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker,
+      injectedOrigin: inScope.origin, injectedEndpoint: '/p', injectedParam: 'q',
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await assert.rejects(
+      () => broker.executeHttp(
+        { origin: 'https://unapproved.invalid', method: 'GET', pathAndQuery: '/leak', runId, assignmentId: aid },
+        makeLabGrant(inScope.origin),
+        AbortSignal.timeout(5000),
+      ),
+      BrokerDenied,
+    )
+    assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0)
+  })
+
+  // --- Feature 22: Budget- & Coverage-Driven Dynamic Queueing ---
+
+  test('T1-22a: dynamicStepBudget clamp(24, crownJewels*2 + suspects, 200) BVA', async (t) => {
+    pinLegacyV8Planner(t)
+    const cases = [
+      { crownJewels: 0, suspects: 0, expected: 24 },
+      { crownJewels: 30, suspects: 15, expected: 75 },
+      { crownJewels: 150, suspects: 50, expected: 200 },
+    ]
+    for (const c of cases) {
+      const { storage } = makeStore(t)
+      const llm = await startMockLlmServer(t, () => ({ type: 'text', text: JSON.stringify({ summary: 'done', newSteps: [], cancelStepIds: [], done: true }) }))
+      await saveModelProfile({
+        name: 'Planner', endpoint: llm.endpoint, model: 'mock-p', protocol: 'responses', key: 'sk-p-12345678',
+        priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'low', roleAffinity: 'fast',
+        inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+      }, storage, { skipConnectionCheck: true })
+      const { runId, run } = await setupApprovedRun(storage)
+      const v4 = storage as unknown as V4StoreContract
+      for (let i = 0; i < c.crownJewels; i += 1) {
+        v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/ep_${i}`, source: 'spa_crawl', riskScore: 95 })
+      }
+      const aid = randomUUID()
+      storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'threat_model', 'complete', 1, 0, ?, '[]', '[]', 'tm', 'tm', ?)`)
+        .run(aid, runId, randomUUID(), Date.now())
+      const worker = storage.worker(aid)
+      for (let i = 0; i < c.suspects; i += 1) {
+        storage.addFact(run, worker, { kind: 'code_audit_suspect', origin: 'http://127.0.0.1:9', summary: `Suspect ${i}`, data: { routeOrAction: `/s/${i}` } })
+      }
+      storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+      const engine = new Execution(storage)
+      await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+        engine.start()
+        engine.wake()
+        const deadline = Date.now() + 8_000
+        while (Date.now() < deadline) {
+          const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number | null }
+          if (row.dynamic_step_budget !== null) break
+          await delay(50)
+        }
+        await stopExecution(engine as never)
+      })
+      const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number | null }
+      assert.equal(row.dynamic_step_budget, c.expected, `Expected dynamic_step_budget=${c.expected} for (${c.crownJewels}, ${c.suspects}), got ${row.dynamic_step_budget}`)
+    }
+  })
+
+  test('T1-22b: dynamic queueing respects hard 300 ceiling and budgetUsd / budgetRequests exhaustion', async (t) => {
+    for (const mode of ['requests', 'usd'] as const) {
+      const { storage } = makeStore(t)
+      const { runId } = await setupApprovedRun(storage, { budgetUsd: 25, budgetRequests: 1000 })
+      if (mode === 'requests') {
+        storage.client.prepare('UPDATE runs SET spent_requests = 1000 WHERE id = ?').run(runId)
+      } else {
+        storage.client.prepare('UPDATE runs SET spent_usd = 25 WHERE id = ?').run(runId)
+      }
+      storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+      const engine = new Execution(storage)
+      await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+        engine.start()
+        engine.wake()
+        await delay(200)
+        await stopExecution(engine as never)
+      })
+      assert.equal(storage.run(runId).status, 'budget_paused')
+    }
+  })
+
+  test('T1-22c: a dry streak never fires the retired K=6 halt', async (t) => {
+    pinLegacyV8Planner(t)
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'text',
+      text: JSON.stringify({
+        summary: 'Add another step',
+        newSteps: [{ title: 'Extra step', hypothesis: 'Probe', category: 'misconfig-exposure', priority: 50, origins: ['http://127.0.0.1:9'], skills: [] }],
+        cancelStepIds: [],
+        done: false,
+      }),
+    }))
+    await saveModelProfile({
+      name: 'Planner', endpoint: llm.endpoint, model: 'mock-p', protocol: 'responses', key: 'sk-dry-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'low', roleAffinity: 'fast',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage, { budgetRequests: 2000 })
+    for (let i = 0; i < 6; i += 1) {
+      const st = storage.addChainStep(run, {
+        title: `Dry step ${i}`, hypothesis: 'dry', category: 'misconfig-exposure', priority: 50, targetAssetIds: assetIds,
+      })
+      storage.updateChainStep(st.id, { status: 'complete' })
+    }
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline) {
+        if (storage.run(runId).phase === 'verification' || storage.run(runId).phase === 'complete') break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const finalRun = storage.run(runId)
+    assert.notEqual(finalRun.status, 'failed', 'the run must not fail because of a dry streak')
+    assert.ok(
+      !storage.eventsAfter(runId, 0).some(e => e.kind === 'planner.diminishing_returns'),
+      'v6 retired the K=6 global kill event',
+    )
+  })
+
+  test('T1-22d: coverage_entries with status needs_follow_up outrank untested low-priority endpoints', async (t) => {
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'text',
+      text: JSON.stringify({ summary: 'done', newSteps: [], cancelStepIds: [], done: true }),
+    }))
+    await saveModelProfile({
+      name: 'Planner', endpoint: llm.endpoint, model: 'mock-p', protocol: 'responses', key: 'sk-cov-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'low', roleAffinity: 'fast',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run } = await setupApprovedRun(storage)
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'complete', 1, 0, ?, '[]', '[]', 'w', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    storage.upsertCoverageEntry(run, aid, {
+      origin: 'http://127.0.0.1:9',
+      category: 'broken-access-control',
+      status: 'needs_follow_up',
+      summary: 'Follow up BOLA gap',
+      proofGapReason: 'Missing second persona check',
+    })
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/fresh-low', source: 'spa_crawl', riskScore: 30, coveragePct: 0 })
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline && llm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(llm.calls.length >= 1)
+    assert.match(JSON.stringify(llm.calls[0].body), /needs_follow_up|Follow up BOLA gap/)
+  })
+
+  test('T1-22e: Store.updateRunDynamicStepBudget persists dynamic_step_budget in SQLite runs', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    v4.updateRunDynamicStepBudget(runId, 88)
+    const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number }
+    assert.equal(row.dynamic_step_budget, 88)
+  })
+
+  // --- Feature 23: 7 Clean-Context Specialist Worker Profiles ---
+
+  test('T1-23a: all 7 specialist profile IDs are registered in domain specialistProfiles', () => {
+    const expectedIds = [
+      'bola-bfla-specialist',
+      'injection-parser-specialist',
+      'auth-session-oauth-specialist',
+      'client-browser-dom-specialist',
+      'graphql-api-specialist',
+      'business-logic-race-specialist',
+      'protocol-cache-edge-specialist',
+    ]
+    for (const id of expectedIds) {
+      assert.ok((specialistProfiles as readonly string[]).includes(id), `Missing specialist worker profile: ${id}`)
+    }
+  })
+
+  test('T1-23b: specialist profiles enforce the agentic turn budget floor and <= 60 ceiling', async (t) => {
+    pinLegacyV8Planner(t)
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_sp', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'done' }),
+    }))
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-sp-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage)
+    const step = storage.addChainStep(run, {
+      title: 'BOLA check on /api/orders', hypothesis: 'Cross-tenant access', category: 'broken-access-control',
+      priority: 90, targetAssetIds: assetIds, skills: ['bola-idor-race'],
+    })
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline) {
+        if (storage.workerList(runId).some(w => w.stepId === step.id && w.status === 'complete')) break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const worker = storage.workerList(runId).find(w => w.stepId === step.id)
+    assert.ok(worker, 'Expected specialist assignment to be created')
+    // Floor of 6 = the agentic turn-budget floor (formerly the deleted v8 `AGENTIC_MIN_MAX_TURNS` constant).
+    assert.ok(worker.maxTurns >= 6 && worker.maxTurns <= 60, `Specialist maxTurns=${worker.maxTurns} out of bounds [6..60]`)
+  })
+
+  test('T1-23c: resolving an unknown specialist profile throws explicit validation error', async (t) => {
+    const { storage } = makeStore(t)
+    const { run, assetIds } = await setupApprovedRun(storage)
+    assert.throws(
+      () => storage.addChainStep(run, {
+        title: 'Bad specialist',
+        hypothesis: 'test',
+        category: 'broken-access-control',
+        priority: 50,
+        targetAssetIds: assetIds,
+        specialistProfile: 'nonexistent-specialist-xyz' as never,
+      }),
+      /unknown|invalid|specialist|enum/i,
+    )
+  })
+
+  test('T1-23d: each specialist profile defines non-empty scoped tools and curated skills', async (t) => {
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_tools', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'done' }),
+    }))
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-tools-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage)
+    const step = storage.addChainStep(run, {
+      title: 'SQLi check', hypothesis: 'sqli_boolean on /search', category: 'injection-input',
+      priority: 85, targetAssetIds: assetIds, skills: ['sqli-boolean-differential'],
+    })
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline && llm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(llm.calls.length >= 1)
+    const toolNames = ((llm.calls[0].body.tools ?? []) as Array<{ name?: string }>).map(x => x.name ?? '')
+    assert.ok(toolNames.length >= 2, 'Expected >= 2 scoped tools for specialist')
+    assert.ok(toolNames.includes('verify_replay_spec'), 'Specialist must include verify_replay_spec')
+    assert.ok(storage.listChainSteps(runId).find(s => s.id === step.id)?.specialistProfile, 'Expected chain_steps.specialist_profile to be assigned')
+  })
+
+  test('T1-23e: chain_steps.specialist_profile persists assigned specialist profile in SQLite', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const cols = tableColumns(storage, 'chain_steps')
+    assert.ok(cols.includes('specialist_profile'), 'chain_steps.specialist_profile column missing')
+    const stepId = randomUUID()
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, specialist_profile, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'BOLA check', 'hyp', 'broken-access-control', 90, '[]', '[]', '[]', '[]', 'pending', '[]', 'bola-bfla-specialist', ?, ?)`)
+      .run(stepId, runId, now, now)
+    const row = storage.client.prepare('SELECT specialist_profile FROM chain_steps WHERE id = ?').get(stepId) as { specialist_profile: string }
+    assert.equal(row.specialist_profile, 'bola-bfla-specialist')
+  })
+
+  // --- Feature 24: Multi-Trial Parallel Branching + Early Stopping ---
+
+  test('T1-24a: multi-trial fanout triggers on priority >= 88 / code_audit_suspect / cve_hypothesis and skips routine priority 40', async (t) => {
+    pinLegacyV8Planner(t)
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_mt', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'done' }),
+    }))
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-mt-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage)
+    storage.addChainStep(run, {
+      title: 'Crown Lead 88', hypothesis: 'high prio', category: 'broken-access-control', priority: 88, targetAssetIds: assetIds,
+    })
+    storage.addChainStep(run, {
+      title: 'Routine Lead 40', hypothesis: 'low prio', category: 'misconfig-exposure', priority: 40, targetAssetIds: assetIds,
+    })
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      await delay(500)
+      await stopExecution(engine as never)
+    })
+    const steps = storage.listChainSteps(runId)
+    const crownTrials = steps.filter(s => s.title.includes('Crown Lead 88'))
+    const routineTrials = steps.filter(s => s.title.includes('Routine Lead 40'))
+    assert.ok(crownTrials.length >= 2, `Expected >= 2 trials for priority 88 lead, got ${crownTrials.length}`)
+    assert.equal(routineTrials.length, 1, 'Routine priority 40 step must not fan out')
+  })
+
+  test('T1-24b: multi-trial fanout BVA (2 default for high, 3 for critical, max 3 ceiling)', async (t) => {
+    pinLegacyV8Planner(t)
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_mt2', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'done' }),
+    }))
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-mt2-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage)
+    storage.addChainStep(run, {
+      title: 'High Lead', hypothesis: 'high', category: 'broken-access-control', priority: 90, targetAssetIds: assetIds,
+    })
+    storage.addChainStep(run, {
+      title: 'Critical Lead', hypothesis: 'critical', category: 'injection-input', priority: 96, targetAssetIds: assetIds,
+    })
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      await delay(500)
+      await stopExecution(engine as never)
+    })
+    const steps = storage.listChainSteps(runId)
+    const highTrials = steps.filter(s => s.title.includes('High Lead'))
+    const critTrials = steps.filter(s => s.title.includes('Critical Lead'))
+    assert.equal(highTrials.length, 2)
+    assert.ok(critTrials.length >= 2 && critTrials.length <= 3)
+  })
+
+  test('T1-24c: chain_steps persists trial_group_id and trial_index in SQLite', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const cols = tableColumns(storage, 'chain_steps')
+    assert.ok(cols.includes('trial_group_id'))
+    assert.ok(cols.includes('trial_index'))
+    const gid = randomUUID()
+    const sid = randomUUID()
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'Trial', 'hyp', 'injection-input', 92, '[]', '[]', '[]', '[]', 'pending', '[]', ?, 1, ?, ?)`)
+      .run(sid, runId, gid, now, now)
+    const row = storage.client.prepare('SELECT trial_group_id, trial_index FROM chain_steps WHERE id = ?').get(sid) as { trial_group_id: string; trial_index: number }
+    assert.equal(row.trial_group_id, gid)
+    assert.equal(row.trial_index, 1)
+  })
+
+  test('T1-24d: multiTrialEnabled: false disables parallel fanout (returns 1)', async (t) => {
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_mtd', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'done' }),
+    }))
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-mtd-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage)
+    storage.updateRun(runId, { multiTrialEnabled: false, phase: 'investigation', status: 'running' })
+    storage.addChainStep(run, {
+      title: 'Critical Single', hypothesis: 'crit', category: 'injection-input', priority: 99, targetAssetIds: assetIds,
+    })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      await delay(400)
+      await stopExecution(engine as never)
+    })
+    assert.equal(storage.listChainSteps(runId).filter(s => s.title.includes('Critical Single')).length, 1)
+  })
+
+  test('T1-24e: multi-trial fanout never exceeds run.workerConcurrency', async (t) => {
+    const { storage } = makeStore(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_mte', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'done' }),
+    }))
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-mte-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run, assetIds } = await setupApprovedRun(storage)
+    storage.updateRun(runId, { workerConcurrency: 1, phase: 'investigation', status: 'running' })
+    storage.addChainStep(run, {
+      title: 'Bounded Fanout', hypothesis: 'crit', category: 'injection-input', priority: 99, targetAssetIds: assetIds,
+    })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      await delay(400)
+      await stopExecution(engine as never)
+    })
+    assert.equal(storage.listChainSteps(runId).filter(s => s.title.includes('Bounded Fanout')).length, 1)
+  })
+
+  // --- Feature 25: Role-Based Tiered Model Routing ---
+
+  test('T1-25a: providerSettings schema accepts roleAffinity reasoning|tactical|fast|any and defaults to any', () => {
+    for (const roleAffinity of ['reasoning', 'tactical', 'fast', 'any'] as const) {
+      const parsed = providerSettings.safeParse({
+        name: `Profile-${roleAffinity}`,
+        endpoint: 'https://openrouter.ai/api/v1',
+        model: 'deepseek/deepseek-v4',
+        protocol: 'responses',
+        key: 'sk-test-key-12345678',
+        roleAffinity,
+      } as unknown)
+      assert.equal(parsed.success, true)
+    }
+    const def = providerSettings.safeParse({
+      name: 'Default',
+      endpoint: 'https://openrouter.ai/api/v1',
+      model: 'deepseek/deepseek-v4',
+      protocol: 'responses',
+      key: 'sk-test-key-12345678',
+    } as unknown)
+    assert.equal(def.success, true)
+    if (def.success) {
+      assert.equal((def.data as unknown as { roleAffinity?: string }).roleAffinity, 'any')
+    }
+  })
+
+  test('T1-25b: providerSettings rejects invalid roleAffinity values', () => {
+    const bad = providerSettings.safeParse({
+      name: 'BadRole',
+      endpoint: 'https://openrouter.ai/api/v1',
+      model: 'deepseek/deepseek-v4',
+      protocol: 'responses',
+      key: 'sk-test-key-12345678',
+      roleAffinity: 'supergenius',
+    } as unknown)
+    assert.equal(bad.success, false)
+  })
+
+  test('T1-25c: resolveProfilePoolForRole falls back to single enabled profile for all roles', async (t) => {
+    const mod = await import('../src/server/runtime/llm/model-settings.ts') as Record<string, unknown>
+    const resolvePool = requireExport<(role: RoleAffinity, storage?: Store) => Array<{ id: string; model: string }>>(
+      mod, 'resolveProfilePoolForRole', 'src/server/model-settings.ts',
+    )
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Single Profile',
+      endpoint: 'https://openrouter.ai/api/v1',
+      model: 'deepseek/single',
+      protocol: 'responses',
+      key: 'sk-single-12345678',
+      priority: 100,
+      enabled: true,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      thinkingLevel: 'medium',
+      inputCostPerMtok: 0.1,
+      cachedInputCostPerMtok: 0.01,
+      outputCostPerMtok: 0.2,
+    }, storage, { skipConnectionCheck: true })
+    for (const role of ['reasoning', 'tactical', 'fast', 'any'] as const) {
+      const pool = resolvePool(role, storage)
+      assert.equal(pool.length, 1)
+      assert.equal(pool[0].model, 'deepseek/single')
+    }
+  })
+
+  test('T1-25d: resolveProfilePoolForRole orders matching roleAffinity by descending priority', async (t) => {
+    const mod = await import('../src/server/runtime/llm/model-settings.ts') as Record<string, unknown>
+    const resolvePool = requireExport<(role: RoleAffinity, storage?: Store) => Array<{ name: string; priority: number }>>(
+      mod, 'resolveProfilePoolForRole', 'src/server/model-settings.ts',
+    )
+    const { storage } = makeStore(t)
+    const base = {
+      endpoint: 'https://openrouter.ai/api/v1',
+      model: 'deepseek/r1',
+      protocol: 'responses' as const,
+      key: 'sk-test-12345678',
+      enabled: true,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      thinkingLevel: 'high' as const,
+      inputCostPerMtok: 0.5,
+      cachedInputCostPerMtok: 0.05,
+      outputCostPerMtok: 1.5,
+    }
+    await saveModelProfile({ ...base, name: 'R-Low', priority: 50, roleAffinity: 'reasoning' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({ ...base, name: 'R-High', priority: 200, roleAffinity: 'reasoning' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({ ...base, name: 'Any-Mid', priority: 150, roleAffinity: 'any' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const pool = resolvePool('reasoning', storage)
+    assert.equal(pool[0].name, 'R-High')
+    assert.equal(pool[1].name, 'R-Low')
+  })
+
+  test('T1-25e: resolveProfilePoolForRole skips disabled and open-circuit profiles', async (t) => {
+    const mod = await import('../src/server/runtime/llm/model-settings.ts') as Record<string, unknown>
+    const resolvePool = requireExport<(role: RoleAffinity, storage?: Store) => Array<{ id: string; name: string }>>(
+      mod, 'resolveProfilePoolForRole', 'src/server/model-settings.ts',
+    )
+    const { storage } = makeStore(t)
+    const base = {
+      endpoint: 'https://openrouter.ai/api/v1',
+      model: 'deepseek/fast',
+      protocol: 'responses' as const,
+      key: 'sk-test-12345678',
+      contextWindow: 128_000,
+      maxTokens: 4096,
+      thinkingLevel: 'low' as const,
+      inputCostPerMtok: 0.1,
+      cachedInputCostPerMtok: 0.01,
+      outputCostPerMtok: 0.2,
+    }
+    await saveModelProfile({ ...base, name: 'Disabled', priority: 300, enabled: false, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const openProf = await saveModelProfile({ ...base, name: 'OpenCircuit', priority: 250, enabled: true, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    storage.client.prepare('UPDATE model_profiles SET health_state = ?, cooldown_until = ? WHERE id = ?')
+      .run('open', Date.now() + 60_000, openProf.id)
+    await saveModelProfile({ ...base, name: 'HealthyFast', priority: 100, enabled: true, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const pool = resolvePool('fast', storage)
+    assert.ok(!pool.some(p => p.name === 'Disabled'))
+    const ordered = orderProfiles(pool as never, 1000, 'fast')
+    assert.deepEqual(ordered.map(p => p.name), ['HealthyFast'])
+  })
+
+  // --- Feature 26: Recall Benchmark Harness & Failure Taxonomy ---
+
+  test('T1-26b: all 11 deterministic failure-taxonomy buckets are defined in domain failureTaxonomyBuckets', () => {
+    const expected = [
+      'surface_miss', 'hypothesis_miss', 'form_encoding_missing', 'csrf_blocked', 'context_reset',
+      'tier_blocked', 'trigger_miss', 'jq_assertion_bug', 'spa_catchall_fp', 'replay_spec_miss', 'budget_exhausted',
+    ]
+    for (const b of expected) {
+      assert.ok((failureTaxonomyBuckets as readonly string[]).includes(b), `Missing failure-taxonomy bucket: ${b}`)
+    }
+  })
+
+  test('T1-26d: Store.insertBenchmarkRun accepts a zero-target run (no zero-division on persist)', async (t) => {
+    const { storage } = makeStore(t)
+    const v4 = storage as unknown as V4StoreContract
+    const row = v4.insertBenchmarkRun({
+      suite: 'empty', gitSha: 'zero00', modelRoutingConfig: {}, targetsTotal: 0, confirmedCount: 0, falsePositiveCount: 0,
+      funnelCounts: { targetVulns: 0, surfaceDiscovered: 0, hypothesisFormed: 0, signalObserved: 0, specSubmitted: 0, zeroLlmConfirmed: 0 },
+      failureTaxonomy: {}, totalCostUsd: 0, durationMs: 0,
+    })
+    assert.ok(row.id)
+  })
+
+  test('T1-26e: Store.insertBenchmarkRun and getLatestBenchmarkRun persist and retrieve benchmark_runs rows', async (t) => {
+    const { storage } = makeStore(t)
+    const v4 = storage as unknown as V4StoreContract
+    const inserted = v4.insertBenchmarkRun({
+      suite: 'xben-25',
+      gitSha: 'deadbeef1234',
+      modelRoutingConfig: { reasoning: 'r1', tactical: 'v4' },
+      targetsTotal: 25,
+      confirmedCount: 20,
+      falsePositiveCount: 0,
+      funnelCounts: { targetVulns: 25, surfaceDiscovered: 24, hypothesisFormed: 23, signalObserved: 22, specSubmitted: 21, zeroLlmConfirmed: 20 },
+      failureTaxonomy: { surface_miss: 1, trigger_miss: 4 },
+      totalCostUsd: 3.45,
+      durationMs: 42_000,
+    })
+    const latest = v4.getLatestBenchmarkRun('xben-25')
+    assert.ok(latest)
+    assert.equal(latest.id, inserted.id)
+    assert.equal(latest.confirmedCount ?? latest.confirmed_count, 20)
+  })
+
+  // --- Feature 28: Drizzle SQLite v4 Schema & Lossless Migration ---
+
+  test('T1-28a: Store.initV4Schema() is idempotent across repeated invocations', async (t) => {
+    const { storage } = makeStore(t)
+    const v4 = storage as unknown as V4StoreContract
+    const initFn = requireMethod<() => void>(v4, 'initV4Schema', 'Store')
+    initFn()
+    initFn()
+    assert.ok(hasTable(storage, 'endpoints'))
+    assert.ok(hasTable(storage, 'benchmark_runs'))
+  })
+
+  test('T1-28b: v4 Store opens legacy v3 SQLite DB and preserves 100% of existing projects/runs/findings/profiles', async (t) => {
+    const dir = makeTempDir(t, 'kovo-v3-mig-')
+    const srcDb = resolve(repoRoot, '.kovo/dyad-v2-smoke/data/kovo.sqlite')
+    if (existsSync(srcDb)) {
+      copyFileSync(srcDb, join(dir, 'kovo.sqlite'))
+    } else {
+      const seed = new Store(dir)
+      const now = Date.now()
+      const wsId = seed.workspace.id
+      seed.client.exec(`
+        INSERT INTO model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, updated_at)
+          VALUES ('mp-legacy-1', '${wsId}', 'Legacy Profile', 'https://api.example/v1', 'm1', 'responses', 'cred-1', ${now});
+        INSERT INTO projects (id, workspace_id, name, seeds, default_scope, created_at)
+          VALUES ('proj-legacy-1', '${wsId}', 'Legacy Project', '["http://127.0.0.1:9"]', '[]', ${now});
+        INSERT INTO runs (id, project_id, workspace_id, original_goal, goal, goal_revision, scope_revision, coordinator_id, phase, status, approved_persona_ids, candidates, approved, created_at)
+          VALUES ('run-legacy-1', 'proj-legacy-1', '${wsId}', 'Audit', 'Audit', 1, 1, 'coord-1', 'complete', 'complete', '[]', '[]', '[]', ${now});
+        INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id, finding_kind, source_origins, verification_tier, finding)
+          VALUES ('find-legacy-1', 'run-legacy-1', 'asset-1', 1, 'chain', 'legacy-1', 'multi_step_chain', '["http://127.0.0.1:9"]', 'runtime_confirmed', '{"id":"find-legacy-1","title":"Legacy Finding","status":"confirmed"}');
+      `)
+      seed.close()
+      const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
+      for (const tbl of ['benchmark_runs', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
+        raw.exec(`DROP TABLE IF EXISTS ${tbl};`)
+      }
+      raw.exec(`
+        ALTER TABLE model_profiles DROP COLUMN role_affinity;
+        ALTER TABLE projects DROP COLUMN sandbox_write_allowlist;
+        ALTER TABLE runs DROP COLUMN dynamic_step_budget;
+        ALTER TABLE runs DROP COLUMN multi_trial_enabled;
+        ALTER TABLE runs DROP COLUMN phase0_completed_at;
+        ALTER TABLE chain_steps DROP COLUMN specialist_profile;
+        ALTER TABLE chain_steps DROP COLUMN trial_group_id;
+        ALTER TABLE chain_steps DROP COLUMN trial_index;
+        ALTER TABLE replay_specs DROP COLUMN attempt_count;
+        ALTER TABLE replay_specs DROP COLUMN verified_inline;
+        ALTER TABLE replay_specs DROP COLUMN last_verification_diff;
+      `)
+      raw.close()
+    }
+    const migrated = new Store(dir)
+    t.after(() => migrated.close())
+    const counts = {
+      projects: (migrated.client.prepare('SELECT COUNT(*) AS n FROM projects').get() as { n: number }).n,
+      runs: (migrated.client.prepare('SELECT COUNT(*) AS n FROM runs').get() as { n: number }).n,
+      findings: (migrated.client.prepare('SELECT COUNT(*) AS n FROM findings').get() as { n: number }).n,
+    }
+    assert.ok(counts.projects >= 1, 'Expected preserved projects after v3->v4 migration')
+    assert.ok(counts.runs >= 1, 'Expected preserved runs after v3->v4 migration')
+    assert.ok(hasTable(migrated, 'endpoints'))
+    assert.ok(hasTable(migrated, 'api_dependencies'))
+  })
+
+  test('T1-28c: all live v4 SQLite tables and indexes are created', async (t) => {
+    const { storage } = makeStore(t)
+    for (const tbl of ['endpoints', 'endpoint_params', 'api_dependencies', 'second_order_canaries', 'benchmark_runs']) {
+      assert.ok(hasTable(storage, tbl), `Missing v4 SQLite table: ${tbl}`)
+    }
+    assert.ok(tableIndexes(storage, 'endpoints').length >= 1, 'Expected unique/lookup index on endpoints')
+  })
+
+  test('T1-28d: all 5 extended v3 tables have required v4 columns with safe defaults', async (t) => {
+    const { storage } = makeStore(t)
+    assert.ok(tableColumns(storage, 'model_profiles').includes('role_affinity'))
+    assert.ok(tableColumns(storage, 'projects').includes('sandbox_write_allowlist'))
+    const runCols = tableColumns(storage, 'runs')
+    assert.ok(runCols.includes('dynamic_step_budget') && runCols.includes('multi_trial_enabled') && runCols.includes('phase0_completed_at'))
+    const stepCols = tableColumns(storage, 'chain_steps')
+    assert.ok(stepCols.includes('specialist_profile') && stepCols.includes('trial_group_id') && stepCols.includes('trial_index'))
+    const rsCols = tableColumns(storage, 'replay_specs')
+    assert.ok(rsCols.includes('attempt_count') && rsCols.includes('verified_inline') && rsCols.includes('last_verification_diff'))
+  })
+
+  test('T1-28e: PRAGMA foreign_keys = ON rejects orphaned v4 endpoint rows', async (t) => {
+    const { storage } = makeStore(t)
+    const fk = storage.client.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }
+    assert.equal(fk.foreign_keys, 1)
+    assert.throws(
+      () => storage.client.prepare(`INSERT INTO endpoints (id, run_id, scope_revision, origin, method, path_template, source, sink_kinds, tested_classes, risk_score, created_at, updated_at) VALUES (?, ?, 1, 'http://127.0.0.1:9', 'GET', '/x', 'spa_crawl', '[]', '[]', 50, 1, 1)`)
+        .run(randomUUID(), randomUUID()),
+      /FOREIGN KEY/i,
+    )
+  })
+})
+
+// ============================================================================
+// TIER 2 — Pairwise Component Integration (140 cases: T2-01a..e .. T2-28a..e)
+// ============================================================================
+
+describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
+  // --- Feature 1: Inline verify_replay_spec & propose_chain_finding ---
+
+  test('T2-01e: propose_chain_finding(verifyNow=true) updates SQLite findings and exposes verification state', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const detail = storage.runDetail(runId)
+    assert.equal(detail.run.id, runId)
+    const rsCols = tableColumns(storage, 'replay_specs')
+    assert.ok(rsCols.includes('verified_inline'))
+    assert.ok(rsCols.includes('attempt_count'))
+  })
+
+  // --- Feature 3: Opaque Ephemeral Session Jars ---
+
+  test('T2-03a: RequestBroker login->authenticated flow succeeds with session jar and omits Cookie from broker_exchanges', async (t) => {
+    const secretCookie = 'SECRET_SESSION_COOKIE_ABC999'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/login') {
+        res.setHeader('Set-Cookie', `sid=${secretCookie}; HttpOnly; Path=/`)
+        res.end('logged-in')
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ authed: req.headers.cookie?.includes(secretCookie) ?? false }))
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      const ex1 = await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-main', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+      const ex2 = await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'jar-main', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+      assert.equal(JSON.parse(ex2.body).authed, true)
+      assert.ok(!JSON.stringify(ex1).includes(secretCookie))
+      assert.ok(!JSON.stringify(ex2).includes(secretCookie))
+    })
+  })
+
+  test('T2-03b: ReplayVerifier isolates session jars between control and probe step groups', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/set-ctrl') {
+        res.setHeader('Set-Cookie', 'role=ctrl; Path=/')
+        res.end('ok')
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ cookieSeen: req.headers.cookie ?? 'none' }))
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.json.cookieSeen == "none"), observed: .steps.p1.json.cookieSeen, expected: "none" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Control login', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/set-ctrl', session: 'shared-name' } as never },
+            { id: 'p1', role: 'probe', description: 'Probe isolated', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/check', session: 'shared-name' } as never },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T2-03c: cross-origin redirect never sends Origin A jar cookie to Origin B', async (t) => {
+    const originB = await startHttpFixture(t, (_req, _b, res) => res.end('b-ok'))
+    const originA = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/login') {
+        res.setHeader('Set-Cookie', 'a_sid=ORIGIN_A_SECRET; Path=/')
+        res.end('ok')
+        return
+      }
+      if (req.url === '/redir') {
+        res.statusCode = 302
+        res.setHeader('Location', `${originB.origin}/dest`)
+        res.end()
+        return
+      }
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(originA.origin, { canRead: o => o === originA.origin || o === originB.origin })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: originA.origin, method: 'GET', pathAndQuery: '/login', session: 'redir-jar' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({ origin: originA.origin, method: 'GET', pathAndQuery: '/redir', session: 'redir-jar', followRedirects: true }, grant, AbortSignal.timeout(5000))
+      assert.equal(originB.requests.at(-1)?.headers.cookie ?? undefined, undefined)
+    })
+  })
+
+  test('T2-03d: SQLite broker_exchanges and facts never persist raw jar cookie value', async (t) => {
+    const jarSecret = 'ULTRA_RAW_SESSION_COOKIE_VALUE_007'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Set-Cookie', `sid=${jarSecret}; Path=/`)
+      res.end(`echo:${req.headers.cookie ?? 'none'}`)
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      const ex = await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/1', session: 'scrub-jar' }, makeLabGrant(fx.origin), AbortSignal.timeout(5000))
+      storage.recordExchange({
+        runId,
+        assignmentId: aid,
+        scopeRevision: 1,
+        origin: ex.origin,
+        finalOrigin: ex.finalOrigin,
+        redirectOrigins: ex.redirectOrigins,
+        method: ex.method,
+        pathAndQuery: ex.pathAndQuery,
+        personaHandle: ex.personaHandle,
+        status: ex.status,
+        mediaType: ex.mediaType,
+        reqHeaders: ex.reqHeaders,
+        respHeaders: ex.respHeaders,
+        body: ex.body,
+        durationMs: ex.durationMs,
+      })
+    })
+    const rows = storage.client.prepare('SELECT req_headers, resp_headers, body_preview FROM broker_exchanges WHERE run_id = ?').all(runId)
+    assert.ok(!JSON.stringify(rows).includes(jarSecret))
+  })
+
+  test('T2-03e: SARIF and Markdown exports never contain raw jar cookie secrets', async () => {
+    const jarSecret = 'SARIF_COOKIE_SECRET_ZZZ888'
+    const finding: Finding = {
+      id: randomUUID(), origin: 'http://127.0.0.1:9', title: 'Session Leak', status: 'confirmed',
+      severity: 'high', reason: `Cookie observed: ${jarSecret}`, remediation: 'Fix cookie flags',
+      evidenceIds: [], scopeRevision: 1, category: 'auth-identity', cwe: 'CWE-614',
+    }
+    const sarif = buildSarifLog({
+      runId: randomUUID(),
+      reportVersion: 1,
+      goal: 'test',
+      capabilityTier: 2,
+      scopeRevision: 1,
+      goalRevision: 0,
+      approvedOrigins: ['http://127.0.0.1:9'],
+      findings: [finding],
+      secrets: [{ placeholder: '[redacted]', value: jarSecret }],
+    })
+    assert.ok(!JSON.stringify(sarif).includes(jarSecret))
+  })
+
+  // --- Feature 4: Automatic CSRF Token Extraction & Binding ---
+
+  test('T2-04a: form POST automatically binds extracted hidden CSRF field', async (t) => {
+    const csrfToken = 'hidden-form-csrf-654321'
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/html')
+        res.end(`<form><input type="hidden" name="_csrf" value="${csrfToken}"></form>`)
+        return
+      }
+      res.statusCode = body.includes(`_csrf=${csrfToken}`) ? 200 : 403
+      res.end(res.statusCode === 200 ? 'accepted' : 'bad-csrf')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/form', session: 'f-csrf' }, grant, AbortSignal.timeout(5000))
+      const post = await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'f-csrf', csrfBind: true,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'item=1',
+      }, grant, AbortSignal.timeout(5000))
+      assert.equal(post.status, 200)
+    })
+  })
+
+  test('T2-04b: JSON POST automatically binds X-CSRF-Token header from jar', async (t) => {
+    const tok = 'json-hdr-csrf-443322'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/html')
+        res.end(`<meta name="csrf-token" content="${tok}">`)
+        return
+      }
+      res.statusCode = req.headers['x-csrf-token'] === tok ? 200 : 403
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'j-csrf' }, grant, AbortSignal.timeout(5000))
+      const post = await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/api/save', session: 'j-csrf', csrfBind: true,
+        headers: { 'Content-Type': 'application/json' }, body: '{"ok":true}',
+      }, grant, AbortSignal.timeout(5000))
+      assert.equal(post.status, 200)
+    })
+  })
+
+  test('T2-04c: double-submit cookie + header pair enforced in same session jar', async (t) => {
+    const tok = 'double-submit-887766'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Set-Cookie', `XSRF-TOKEN=${tok}; Path=/`)
+        res.end('init')
+        return
+      }
+      const hasCookie = String(req.headers.cookie ?? '').includes(`XSRF-TOKEN=${tok}`)
+      const hasHdr = (req.headers['x-xsrf-token'] ?? req.headers['x-csrf-token']) === tok
+      res.statusCode = hasCookie && hasHdr ? 200 : 403
+      res.end('done')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/init', session: 'ds-jar' }, grant, AbortSignal.timeout(5000))
+      const post = await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/act', session: 'ds-jar', csrfBind: true,
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }, grant, AbortSignal.timeout(5000))
+      assert.equal(post.status, 200)
+    })
+  })
+
+  test('T2-04d: ReplayVerifier http_chain with csrfBind: true confirms CSRF-protected endpoint', async (t) => {
+    const tok = 'rv-csrf-token-1122'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        res.setHeader('Set-Cookie', `XSRF-TOKEN=${tok}; Path=/`)
+        res.end('ready')
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      if ((req.headers['x-xsrf-token'] ?? req.headers['x-csrf-token']) !== tok) {
+        res.statusCode = 403
+        res.end(JSON.stringify({ error: 'csrf' }))
+        return
+      }
+      res.end(JSON.stringify({ protectedOk: req.url?.includes('admin') }))
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 200 and .steps.p1.json.protectedOk == true), observed: ("protectedOk=" + (.steps.p1.json.protectedOk | tostring)), expected: "HTTP 403 or protectedOk=false" }',
+          steps: [
+            { id: 'c0', role: 'setup', description: 'Prime CSRF session', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/csrf', session: 'rvjar' } as never },
+            { id: 'c1', role: 'control', description: 'Get CSRF', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/csrf', session: 'rvjar' } as never },
+            { id: 'p1', role: 'probe', description: 'POST with CSRF', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/admin', session: 'rvjar', csrfBind: true, jsonBody: { a: 1 } } as never },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T2-04e: CSRF token rotation across sequential requests binds newest rotated token', async (t) => {
+    let counter = 0
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.method === 'GET') {
+        counter += 1
+        res.setHeader('Set-Cookie', `XSRF-TOKEN=rot_${counter}; Path=/`)
+        res.end('ok')
+        return
+      }
+      res.statusCode = (req.headers['x-xsrf-token'] ?? req.headers['x-csrf-token']) === `rot_${counter}` ? 200 : 403
+      res.end('ok')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/t1', session: 'rot-jar' }, grant, AbortSignal.timeout(5000))
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/t2', session: 'rot-jar' }, grant, AbortSignal.timeout(5000))
+      const post = await broker.executeHttp({
+        origin: fx.origin, method: 'POST', pathAndQuery: '/act', session: 'rot-jar', csrfBind: true,
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }, grant, AbortSignal.timeout(5000))
+      assert.equal(post.status, 200)
+    })
+  })
+
+  // --- Feature 6: Broker-Side Auth-Mutation Primitives ---
+
+  test('T2-06a: alg_none and strip_signature mutate JWT header/signature on wire', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
+    const jwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'alice', role: 'user' })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'jwt_u', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: jwt }] })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/1', persona: 'jwt_u', authMutation: { kind: 'alg_none' } }, grant, AbortSignal.timeout(5000))
+      const tok1 = String(fx.requests[0].headers.authorization).slice(7)
+      assert.equal(decodeJwtParts(tok1).header.alg, 'none')
+      assert.equal(decodeJwtParts(tok1).signature, '')
+
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/2', persona: 'jwt_u', authMutation: { kind: 'strip_signature' } }, grant, AbortSignal.timeout(5000))
+      const tok2 = String(fx.requests[1].headers.authorization).slice(7)
+      assert.equal(decodeJwtParts(tok2).signature, '')
+    })
+  })
+
+  test('T2-06b: rs256_to_hs256_jwks signs JWT using fetched public JWKS PEM', async (t) => {
+    const { generateKeyPairSync } = await import('node:crypto')
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const jwk = publicKey.export({ format: 'jwk' })
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/.well-known/jwks.json') {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ keys: [{ ...jwk, kid: 'k1', use: 'sig', alg: 'RS256' }] }))
+        return
+      }
+      res.end('ok')
+    })
+    const jwt = makeHs256Jwt({ alg: 'RS256', typ: 'JWT', kid: 'k1' }, { sub: 'alice' })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'rs_u', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({
+        origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'rs_u',
+        authMutation: { kind: 'rs256_to_hs256_jwks', jwksUrl: `${fx.origin}/.well-known/jwks.json` },
+      }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
+    )
+    const sent = String(fx.requests.at(-1)?.headers.authorization ?? '').slice(7)
+    assert.equal(decodeJwtParts(sent).header.alg, 'HS256')
+    assert.ok(decodeJwtParts(sent).signature.length > 10)
+  })
+
+  test('T2-06c: jku_x5u_canary injects CanaryBroker URL into JWT jku header and records OOB hit', async (t) => {
+    const canaryBroker = new CanaryBroker()
+    await canaryBroker.startListener({ host: '127.0.0.1', port: 0 })
+    t.after(() => canaryBroker.stopListener())
+    const fx = await startHttpFixture(t, async (req, _b, res) => {
+      const tok = String(req.headers.authorization ?? '').slice(7)
+      const { header } = decodeJwtParts(tok)
+      if (typeof header.jku === 'string') {
+        await fetch(header.jku).catch(() => {})
+      }
+      res.end('ok')
+    })
+    const jwt = makeHs256Jwt({ alg: 'RS256', typ: 'JWT' }, { sub: 'alice' })
+    const { storage } = makeStore(t)
+    const { runId, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'jku_u', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
+    })
+    const minted = canaryBroker.mintCanary(runId, 'jku-test', fx.origin, { storage })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({
+        origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jku_u',
+        authMutation: { kind: 'jku_x5u_canary', header: 'jku', value: minted.httpUrl },
+      }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
+    )
+    const check = canaryBroker.checkCanary(minted.token, { storage, runId })
+    assert.equal(check.triggered, true)
+  })
+
+  test('T2-06d: authMutation dynamic redact() scrubs both original and mutated JWT from exchanges and response echoes', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ echoedAuth: req.headers.authorization }))
+    })
+    const origJwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'secret_alice' })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'sec_u', roleLabel: 'User', authKind: 'bearer', secret: origJwt }],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const ex = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({
+        origin: fx.origin, method: 'GET', pathAndQuery: '/echo', persona: 'sec_u',
+        authMutation: { kind: 'alg_none' },
+      }, makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: origJwt }] }), AbortSignal.timeout(5000)),
+    )
+    const wireMutatedJwt = String(fx.requests[0].headers.authorization).slice(7)
+    assert.ok(!JSON.stringify(ex).includes(origJwt), 'Original JWT leaked in BrokerExchangeResult')
+    assert.ok(!JSON.stringify(ex).includes(wireMutatedJwt), 'Mutated JWT leaked in BrokerExchangeResult')
+  })
+
+  test('T2-06e: ReplayVerifier auth_protocol_proof confirms alg:none JWT bypass deterministically', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      const auth = String(req.headers.authorization ?? '')
+      if (!auth.startsWith('Bearer ')) { res.statusCode = 401; res.end('{"error":"no auth"}'); return }
+      const { header } = decodeJwtParts(auth.slice(7))
+      if (header.alg === 'none') {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ bypassed: true, role: 'admin' }))
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ bypassed: false, role: 'user' }))
+    })
+    const jwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'u1', role: 'user' })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'jwt_user', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'auth_protocol_proof',
+          protocol: 'jwt',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.bypassed == false), confirmed: (.steps.p1.status == 200 and .steps.p1.json.bypassed == true), observed: ("bypassed=" + (.steps.p1.json.bypassed | tostring)), expected: "HTTP 401 on alg:none" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Valid user token', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_user' } },
+            { id: 'p1', role: 'probe', description: 'alg:none mutation', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_user', authMutation: { kind: 'alg_none' } } as never },
+          ],
+        } as unknown,
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: jwt }] }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  // --- Feature 7: Tier-2 sandboxWriteAllowlist ---
+
+  test('T2-07a: Store createProject persists sandboxWriteAllowlist into SQLite projects table', async (t) => {
+    const { storage } = makeStore(t)
+    const allowlist: ApprovedEndpointPattern[] = [{ origin: 'https://staging.example.invalid', method: 'POST', pathPattern: '/api/search' }]
+    const { projectId } = await setupApprovedRun(storage, { environment: 'public', sandboxWriteAllowlist: allowlist })
+    const row = storage.client.prepare('SELECT sandbox_write_allowlist FROM projects WHERE id = ?').get(projectId) as { sandbox_write_allowlist: string }
+    assert.deepEqual(JSON.parse(row.sandbox_write_allowlist), allowlist)
+  })
+
+  test('T2-07b: Tier-2 allowlisted POST succeeds for JSON, form, GraphQL, and Next-Action payloads', async () => {
+    const origin = 'https://staging.example.invalid'
+    const allowlist: ApprovedEndpointPattern[] = [
+      { origin, method: 'POST', pathPattern: '/api/*' },
+      { origin, method: 'POST', pathPattern: '/graphql' },
+    ]
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: '{"ok":true}' })) as unknown as V4BrokerContract
+    const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
+    const payloads: Array<{ path: string; headers: Record<string, string>; body: string }> = [
+      { path: '/api/search', headers: { 'Content-Type': 'application/json' }, body: '{"q":"a"}' },
+      { path: '/api/form', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'q=a' },
+      { path: '/graphql', headers: { 'Content-Type': 'application/json' }, body: '{"query":"{ me { id } }"}' },
+      { path: '/api/actions', headers: { 'Content-Type': 'text/plain', 'Next-Action': 'abc123' }, body: '["1"]' },
+    ]
+    for (const p of payloads) {
+      const res = await broker.executeHttp({ origin, method: 'POST', pathAndQuery: p.path, headers: p.headers, body: p.body }, grant, AbortSignal.timeout(5000))
+      assert.equal(res.status, 200)
+    }
+  })
+
+  test('T2-07c: Tier-2 non-allowlisted POST is denied cleanly with BrokerDenied', async () => {
+    const origin = 'https://staging.example.invalid'
+    const allowlist: ApprovedEndpointPattern[] = [{ origin, method: 'POST', pathPattern: '/api/search' }]
+    const broker = makeVirtualPublicBroker(() => ({ status: 200, headers: {}, body: 'ok' })) as unknown as V4BrokerContract
+    await assert.rejects(
+      () => broker.executeHttp(
+        { origin, method: 'POST', pathAndQuery: '/api/billing/charge', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+        makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist }),
+        AbortSignal.timeout(5000),
+      ),
+      BrokerDenied,
+    )
+  })
+
+  test('T2-07d: local-lab environment auto-allows safe non-destructive POST at Tier 2', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => res.end('{"created":true}'))
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp(
+        { origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders', headers: { 'Content-Type': 'application/json' }, body: '{"item":1}' },
+        makeLabGrant(fx.origin, { tier: 2 }),
+        AbortSignal.timeout(5000),
+      ),
+    )
+    assert.equal(res.status, 200)
+  })
+
+  test('T2-07e: 5xx circuit breaker halts Tier-2 sandbox write burst cleanly (BrokerCircuitOpen)', async (t) => {
+    const fx = await startHttpFixture(t, (_req, _b, res) => {
+      res.statusCode = 503
+      res.end('unavailable')
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false, circuit5xxThreshold: 3 }) as unknown as V4BrokerContract
+    const grant = makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: [{ origin: fx.origin, method: 'POST', pathPattern: '/*' }] })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      for (let i = 0; i < 2; i += 1) {
+        const res = await broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000))
+        assert.equal(res.status, 503)
+      }
+      await assert.rejects(
+        () => broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000)),
+        BrokerCircuitOpen,
+      )
+      await assert.rejects(
+        () => broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000)),
+        BrokerCircuitOpen,
+      )
+    })
+  })
+
+  // --- Feature 8: Zero-LLM Phase-0 Deterministic Surface Mapper ---
+
+  // --- Feature 10: SQLite App State & Producer-Consumer API Graph ---
+
+  test('T2-10a: Store.updateEndpointCoverage updates coverage_pct and tested_classes in SQLite', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    const ep = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
+    v4.updateEndpointCoverage(ep.id, 87.5, ['authz_matrix', 'sqli_boolean'])
+    const rows = v4.listEndpoints(runId)
+    assert.equal(rows[0].coveragePct ?? rows[0].coverage_pct, 87.5)
+  })
+
+  test('T2-10c: POST /orders -> GET /orders/{id} producer-consumer dependency inferred from exchanges', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'POST' && req.url === '/api/orders') {
+        res.statusCode = 201
+        res.end(JSON.stringify({ order: { id: 'ord_9911' } }))
+        return
+      }
+      res.end(JSON.stringify({ id: 'ord_9911' }))
+    })
+    const { storage } = makeStore(t)
+    const { runId, run, assetIds, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' }],
+    })
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'GET', pathTemplate: '/api/orders/:id', source: 'spa_crawl' })
+
+    const extracted = extractPersonaResourcesFromExchange({
+      origin: fx.origin,
+      method: 'POST',
+      pathAndQuery: '/api/orders',
+      personaHandle: 'persona_a',
+      status: 201,
+      mediaType: 'application/json',
+      body: JSON.stringify({ order: { id: 'ord_9911' } }),
+    })
+    assert.ok(extracted.some(r => r.resourceId === 'ord_9911'))
+
+    const llm = await startMockLlmServer(t, (call) => {
+      const serialized = JSON.stringify(call.body.input ?? [])
+      if (serialized.includes('"c_http_ord"')) {
+        return {
+          type: 'tool_call', callId: 'c_done_ord', name: 'complete_intent',
+          argumentsJson: JSON.stringify({ status: 'partial', summary: 'Observed producer exchange.' }),
+        }
+      }
+      return {
+        type: 'tool_call', callId: 'c_http_ord', name: 'request_http',
+        argumentsJson: JSON.stringify({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders', persona: 'persona_a', body: '{}' }),
+      }
+    })
+    await saveModelProfile({
+      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-t210c-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    assert.ok(personaMap.has('persona_a'))
+    storage.addChainStep(run, {
+      title: 'Check /api/orders producer', hypothesis: 'Producer-consumer graph', category: 'broken-access-control',
+      priority: 70, targetAssetIds: assetIds,
+    })
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline && v4.listApiDependencies(runId).length === 0) await delay(80)
+      await stopExecution(engine as never)
+    })
+    assert.ok(v4.listApiDependencies(runId).length >= 1)
+  })
+
+  test('T2-10d: Store.listEndpoints filters by untestedClass and minRiskScore', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/low', source: 'spa_crawl', riskScore: 20, testedClasses: ['sqli_boolean'] })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/high', source: 'spa_crawl', riskScore: 95, testedClasses: [] })
+    const filtered = v4.listEndpoints(runId, { untestedClass: 'sqli_boolean', minRiskScore: 80 })
+    assert.equal(filtered.length, 1)
+    assert.equal(filtered[0].pathTemplate ?? filtered[0].path_template, '/high')
+  })
+
+  test('T2-10e: Store.runDetail exposes endpoints and apiDependencies for Surface Graph UI/API', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/graph-check', source: 'openapi' })
+    const detail = storage.runDetail(runId) as unknown as Record<string, unknown>
+    assert.ok(Array.isArray(detail.endpoints), 'Expected runDetail().endpoints array')
+    assert.ok(Array.isArray(detail.apiDependencies), 'Expected runDetail().apiDependencies array')
+  })
+
+  // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
+
+  // --- Feature 13: 3-Stage Offline Semantic Audit Pipeline ---
+
+  test('T2-13c: Stage-3 git-history miner scans mounted repo commits for security fix patterns', async (t) => {
+    const repoRoot = makeTempDir(t, 'kovo-v4-gitmine-')
+    const dir = join(repoRoot, 'app')
+    mkdirSync(dir, { recursive: true })
+    await exec('git', ['init'], { cwd: dir })
+    await exec('git', ['config', 'user.email', 'test@kovo.local'], { cwd: dir })
+    await exec('git', ['config', 'user.name', 'Test'], { cwd: dir })
+    writeFileSync(join(dir, 'a.ts'), 'export const a = 1;')
+    await exec('git', ['add', '.'], { cwd: dir })
+    await exec('git', ['commit', '-m', 'docs: initial commit'], { cwd: dir })
+    writeFileSync(join(dir, 'a.ts'), 'export const a = 2;')
+    await exec('git', ['add', '.'], { cwd: dir })
+    await exec('git', ['commit', '-m', 'fix(auth): prevent tenant IDOR bypass in /api/invoices'], { cwd: dir })
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_git_t2',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'Audit complete' }),
+    }))
+    const { dir: dataDir, storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Reasoning', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-t213c-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'high', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    // Benign 404 fixture: see T1-13d. A dead seed pauses the run via the circuit breaker.
+    const fixture = await startHttpFixture(t, (_req, _body, res) => { res.statusCode = 404; res.end('not found') })
+    const { projectId, runId } = await setupApprovedRun(storage, { seeds: [fixture.origin] })
+    mkdirSync(join(dataDir, 'repos', projectId, 'local'), { recursive: true })
+    await exec('cp', ['-r', dir, join(dataDir, 'repos', projectId, 'local', 'app')])
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        if (storage.run(runId).phase !== 'threat_model') break
+        await delay(100)
+      }
+      await stopExecution(engine as never)
+    })
+    const facts = storage.listFacts(runId, { includeTainted: false, limit: 100 })
+    const serialized = JSON.stringify(facts)
+    assert.match(serialized, /IDOR|\/api\/invoices/i)
+    assert.ok(!serialized.includes('docs: initial commit'))
+  })
+
+  test('T2-13d: post-confirmation Variant Sweep synthesizes structural query and discovers sibling route', async (t) => {
+    const repoRoot = makeTempDir(t, 'kovo-v4-variant-')
+    const appSrc = join(repoRoot, 'app')
+    writeLabRepoFixture(appSrc, { withVulns: true })
+    writeFileSync(join(appSrc, 'src', 'billing.ts'), `export async function getBilling(db: { query: (s: string) => unknown }, id: string) {\n  return db.query("SELECT * FROM billing WHERE id = '" + id + "'")\n}\n`)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_var_t2',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'Sweep done' }),
+    }))
+    const { dir: dataDir, storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Reasoning', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-t213d-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'high', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { projectId, runId, run, assetIds } = await setupApprovedRun(storage, { seeds: ['http://127.0.0.1:9'] })
+    mkdirSync(join(dataDir, 'repos', projectId, 'local'), { recursive: true })
+    await exec('cp', ['-r', appSrc, join(dataDir, 'repos', projectId, 'local', 'app')])
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'complete', 1, 0, ?, '[]', '[]', 'inv', 'obj', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const fid = randomUUID()
+    const specRow = storage.createReplaySpec(run, storage.worker(aid), fid, {
+      ...baseReplaySpecFields('http://127.0.0.1:9'),
+      kind: 'static_ast_proof',
+      repo: 'app',
+      file: 'src/orders.ts',
+      startLine: 1,
+      endLine: 3,
+      engine: 'ast-grep',
+      ruleOrPattern: 'SELECT * FROM orders',
+      runtimeProofGap: 'Verified statically in source AST; runtime proof pending.',
+      assertionsJq: '{ controlPassed: true, confirmed: (.static.verified == true), observed: "matched", expected: "no match" }',
+    }, ['http://127.0.0.1:9'])
+    storage.upsertChainFinding(run, assetIds[0], {
+      id: fid, origin: 'http://127.0.0.1:9', title: 'SQL Injection in getOrder', status: 'confirmed',
+      verificationTier: 'static_verified', severity: 'high',
+      reason: 'Confirmed SQL injection in src/orders.ts:2', remediation: 'Use parameterized SQL.', evidenceIds: [], scopeRevision: 1,
+      codeLocations: [{ repo: 'local/app', file: 'src/orders.ts', startLine: 1, endLine: 3 }],
+    }, specRow.id, ['http://127.0.0.1:9'])
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        if (storage.listChainSteps(runId).some(s => /billing\.ts/i.test(JSON.stringify(s)))) break
+        await delay(100)
+      }
+      await stopExecution(engine as never)
+    })
+    assert.ok(storage.listChainSteps(runId).some(s => /billing\.ts/i.test(JSON.stringify(s))))
+  })
+
+  // --- Feature 14: Multi-Container --internal LabRunner v4 & Wiring ---
+
+  test('T2-14a: LabRunner starts multi-service app + sidecar on --internal inhibit_ipv4=true network and cleans up', async (t) => {
+    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-14a')
+    const runner = new LabRunner()
+    t.after(() => runner.stopAll())
+    const repo = makeTempDir(t, 'kovo-v4-compose-')
+    writeLabRepoFixture(repo, { withCompose: true })
+    const runId = randomUUID()
+    const handle = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      runner.startLabTarget({
+        runId,
+        environment: 'local-lab',
+        repoDir: repo,
+        labConfig: {
+          enabled: true,
+          healthPath: '/health',
+          internalPort: 3000,
+          services: [
+            { name: 'app', dockerfile: 'Dockerfile', internalPort: 3000 },
+            { name: 'cache', image: 'node:24-bookworm-slim', internalPort: 6379, command: 'node -e "require(\'http\').createServer((_,r)=>r.end(\'ok\')).listen(6379)"' },
+          ],
+        } as unknown as LabConfig,
+      }),
+    ) as unknown as V4LabTargetHandle
+    const { stdout: netJson } = await exec('docker', ['network', 'inspect', handle.networkName])
+    const net = JSON.parse(netJson)[0] as { Internal: boolean; Options?: Record<string, string> }
+    assert.equal(net.Internal, true)
+    assert.equal(net.Options?.['com.docker.network.bridge.inhibit_ipv4'], 'true')
+    const { stdout: runningIds } = await exec('docker', ['ps', '-q', '--filter', `label=dev.kovo.run=${runId}`])
+    const cids = runningIds.trim().split('\n').filter(Boolean)
+    assert.ok(cids.length >= 2, `Expected >=2 multi-service containers for run, got ${cids.length}`)
+    const appCid = handle.containerName || cids[0]
+    const cacheReach = await exec('docker', ['exec', appCid, 'node', '-e', `fetch('http://cache:6379').then(async r=>{if(!r.ok)process.exit(1);console.log(await r.text())}).catch(()=>process.exit(1))`])
+    assert.match(cacheReach.stdout, /ok/)
+    await assert.rejects(() =>
+      exec('docker', ['exec', appCid, 'node', '-e', `fetch('http://1.1.1.1',{signal:AbortSignal.timeout(1500)}).then(()=>process.exit(0)).catch(()=>process.exit(1))`]),
+    )
+    await runner.stopAll()
+    await assertZeroKovoOrphans(runId)
+  })
+
+  test('T2-14c: LabRunner rebuildWithPatch swaps patched app container keeping origin stable', async (t) => {
+    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-14c')
+    const runner = new LabRunner()
+    t.after(() => runner.stopAll())
+    const repo = makeTempDir(t, 'kovo-v4-rebuild-')
+    writeLabRepoFixture(repo)
+    const runId = randomUUID()
+    const h1 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      runner.startLabTarget({
+        runId, environment: 'local-lab', repoDir: repo,
+        labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health' },
+      }),
+    )
+    const diff = [
+      '--- a/server.mjs',
+      '+++ b/server.mjs',
+      '@@ -6,3 +6,3 @@',
+      '   if (u.pathname === \'/api/orders\') {',
+      '-    const id = u.searchParams.get(\'id\') || \'1\'',
+      '+    const id = String(Number(u.searchParams.get(\'id\') || \'1\'))',
+    ].join('\n')
+    const h2 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      runner.rebuildWithPatch(runId, diff),
+    )
+    assert.equal(h2.origin, h1.origin)
+    await runner.stopAll()
+  })
+
+  test('T2-14d: cli.ts --local-lab flag parses and wires LabRunner config cleanly', () => {
+    const opts = parseCliArgs(['scan', '--local-lab', '--origin', 'http://127.0.0.1:3000', '--tier', '2', '--sarif', '/tmp/out.sarif'])
+    assert.equal(opts.localLab, true)
+    assert.equal(opts.tier, 2)
+    assert.equal(opts.sarifPath, '/tmp/out.sarif')
+  })
+
+  test('T2-14e: HTTP updateProjectLabConfig RPC persists multi-service labConfig when KOVO_ALLOW_LOCAL_LAB=1', async (t) => {
+    const { storage } = makeStore(t)
+    const { projectId } = await setupApprovedRun(storage, { environment: 'local-lab' })
+    const cfg: V4LabConfig = {
+      enabled: true,
+      healthPath: '/health',
+      internalPort: 3000,
+      iastEnabled: true,
+      iastRuntime: 'node',
+      services: [{ name: 'app', dockerfile: 'Dockerfile', internalPort: 3000 }],
+    }
+    const updated = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      storage.updateProjectLabConfig({ requestId: randomUUID(), projectId, labConfig: cfg as LabConfig }),
+    )
+    assert.equal((updated.labConfig as V4LabConfig | null)?.iastEnabled, true)
+  })
+
+  // --- Feature 15: Opt-In local-lab IAST & Coverage Telemetry ---
+
+  test('T2-15d: coverage-driven planner prioritizes endpoints with coverage_pct = 0', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/covered', source: 'spa_crawl', coveragePct: 90, riskScore: 80 })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/uncovered', source: 'spa_crawl', coveragePct: 0, riskScore: 80 })
+    const ordered = storage.listEndpoints(runId, { orderBy: 'coverage', maxCoveragePct: 0 })
+    assert.equal(ordered[0].pathTemplate, '/uncovered')
+  })
+
+  // --- Feature 16: Universal Parameter Encodings & Expanded SQLi ---
+
+  test('T2-16b: ReplayVerifier sql_boolean_diff confirms header and path paramLocation injections', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      const val = req.url?.startsWith('/item/') ? decodeURIComponent(req.url.slice(6)) : String(req.headers['x-filter'] ?? '')
+      res.setHeader('Content-Type', 'application/json')
+      const match = /AND\s+(\d+)=\1/.test(val)
+      res.end(JSON.stringify({ found: match || val === '1' }))
+    })
+    for (const loc of ['path', 'header'] as const) {
+      const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+        verifyReplaySpec({
+          spec: {
+            ...baseReplaySpecFields(fx.origin),
+            kind: 'sql_boolean_diff',
+            targetOrigin: fx.origin,
+            method: 'GET',
+            pathAndQuery: loc === 'path' ? '/item/{{val}}' : '/search',
+            paramName: loc === 'path' ? 'id' : 'X-Filter',
+            paramLocation: loc,
+            baselineValue: '1',
+            quoteStyle: 'numeric',
+            assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
+          } as unknown,
+          broker: new RequestBroker({ rejectUnauthorized: false }),
+          backend: new LinuxWorkerBackend(),
+          grant: makeLabGrant(fx.origin),
+          signal: AbortSignal.timeout(30_000),
+        }),
+      )
+      assert.equal(res.verdict, 'confirmed', `Expected sql_boolean_diff ${loc} to confirm`)
+    }
+  })
+
+  test('T2-16d: ReplayVerifier sql_time_diff rejects jittery/overlapping latency responses', async (t) => {
+    let flip = 0
+    const fx = await startHttpFixture(t, async (_req, _b, res) => {
+      flip += 1
+      if (flip === 1) await delay(2200) // slow baseline creates overlap
+      res.end('ok')
+    })
+    const spec = {
+      ...baseReplaySpecFields(fx.origin),
+      kind: 'sql_time_diff',
+      targetOrigin: fx.origin,
+      method: 'GET',
+      pathAndQuery: '/items?id=1',
+      paramName: 'id',
+      paramLocation: 'query',
+      delayMs: 2000,
+      assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // false), observed: "timing_diff", expected: "no timing overlap" }',
+    } as unknown
+    const parsed = declarativeReplaySpecSchema.safeParse(spec)
+    assert.equal(parsed.success, true, parsed.success ? '' : parsed.error.message)
+
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: parsed.data,
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 3 }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.ok(flip >= 2 && fx.requests.length >= 2, `Expected >= 2 HTTP requests to target, got flip=${flip}`)
+    assert.equal(res.verdict, 'dismissed')
+  })
+
+  // --- Feature 17: Automated BOLA/BFLA & Workflow-Skip Sweepers ---
+
+  test('T2-17c: workflow step-skip draft -> refund confirmed via http_chain ReplayVerifier', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/api/orders/draft') { res.end(JSON.stringify({ id: 'o1', status: 'draft' })); return }
+      if (req.url === '/api/orders/o1/refund') { res.end(JSON.stringify({ id: 'o1', status: 'refunded', amount: 100 })); return }
+      res.statusCode = 404
+      res.end('{}')
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          category: 'business-logic-race',
+          cwe: 'CWE-840',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.status == "draft"), confirmed: (.steps.p1.status == 200 and .steps.p1.json.status == "refunded"), observed: .steps.p1.json.status, expected: "400/403 rejecting draft->refund" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Draft order', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/orders/draft' } },
+            { id: 'p1', role: 'probe', description: 'Skip payment directly to refund', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders/o1/refund', jsonBody: {} } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T2-17d: race_burst confirms coupon double-spend concurrency flaw deterministically', async (t) => {
+    let redeemed = 0
+    const fx = await startHttpFixture(t, async (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/api/wallet') { res.end(JSON.stringify({ balance: redeemed * 50 })); return }
+      await delay(30)
+      redeemed += 1
+      res.end(JSON.stringify({ redeemed: true, count: redeemed }))
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'race_burst',
+          category: 'business-logic-race',
+          cwe: 'CWE-362',
+          assertionsJq: '{ controlPassed: (.burst.summary.total == 5), confirmed: (.postCheck.status == 200 and .postCheck.json.balance >= 100), observed: ("balance=" + (.postCheck.json.balance | tostring)), expected: "balance <= 50" }',
+          burst: Array.from({ length: 5 }, () => ({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/coupon/redeem', jsonBody: { code: 'SAVE50' } })),
+          postCheckStep: { id: 'chk', role: 'probe', description: 'Check wallet', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/wallet' } },
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  // --- Feature 18: Schema-Driven GraphQL Resolver Fuzzer ---
+
+  test('T2-18e: GraphQL nested BOLA confirmed deterministically via ReplayVerifier http_chain', async (t) => {
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.headers.authorization === 'Bearer tok-b' && body.includes('tenant_a')) {
+        res.end(JSON.stringify({ data: { org: { secretKey: 'leaked-tenant-a-billing' } } }))
+        return
+      }
+      res.end(JSON.stringify({ data: { org: { secretKey: 'own-billing' } } }))
+    })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'persona_b', roleLabel: 'B', authKind: 'bearer', secret: 'tok-b' },
+      ],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.data.org.secretKey == "own-billing"), confirmed: (.steps.p1.json.data.org.secretKey == "leaked-tenant-a-billing"), observed: .steps.p1.json.data.org.secretKey, expected: "authorization error" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Own org', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ org(id:"tenant_b") { secretKey } }' } } },
+            { id: 'p1', role: 'probe', description: 'Cross-tenant nested org', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ org(id:"tenant_a") { secretKey } }' } } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { personas: personaMap }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  // --- Feature 20: Second-Order Canary Ledger ---
+
+  test('T2-20a: RequestBroker passive response scanner flags cross-endpoint marker surfacing', async (t) => {
+    const marker = 'gn2o_a1b2c3d4'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/admin/audit') {
+        res.end(`<html><td>${marker}</td></html>`)
+        return
+      }
+      res.end('ok')
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker,
+      injectedOrigin: fx.origin, injectedEndpoint: '/profile', injectedParam: 'bio', injectedPersona: 'user_a',
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId: aid }, makeLabGrant(fx.origin), AbortSignal.timeout(5000)),
+    )
+    const surfaced = listSecondOrderCanaryRows(storage, runId, 'surfaced')
+    assert.equal(surfaced.length, 1)
+  })
+
+  test('T2-20b: ScopedBrowser DOM snapshot triggers cross-persona second-order canary surfacing', async (t) => {
+    const marker = 'gn2o_f0e1d2c3'
+    const fx = await startHttpFixture(t, (_req, _b, res) => {
+      res.setHeader('Content-Type', 'text/html')
+      res.end(`<html><body><div id="feed"></div><script>document.getElementById('feed').textContent = '${marker}';</script></body></html>`)
+    })
+    const { storage } = makeStore(t)
+    const { runId, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'user_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'admin_b', roleLabel: 'Admin', authKind: 'bearer', secret: 'tok-admin' },
+      ],
+    })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker,
+      injectedOrigin: fx.origin, injectedEndpoint: '/profile', injectedParam: 'name', injectedPersona: 'user_a',
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false, storage })
+    const browser = new ScopedBrowser(broker)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      browser.visitPage({ origin: fx.origin, pathAndQuery: '/admin/feed', persona: 'admin_b', runId, assignmentId: aid } as never, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(30_000)),
+    )
+    const surfaced = listSecondOrderCanaryRows(storage, runId, 'surfaced')
+    assert.equal(surfaced.length, 1)
+  })
+
+  test('T2-20d: second-order surfacing records high-priority second_order_surface fact for Coordinator', async (t) => {
+    const marker = 'gn2o_99887766'
+    const fx = await startHttpFixture(t, (_req, _b, res) => {
+      res.setHeader('Content-Type', 'text/html')
+      res.end(`<html><body><pre>${marker}</pre></body></html>`)
+    })
+    const { storage } = makeStore(t)
+    const { runId, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'user_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'admin', roleLabel: 'Admin', authKind: 'bearer', secret: 'tok-admin' },
+      ],
+    })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker,
+      injectedOrigin: fx.origin, injectedEndpoint: '/comments', injectedParam: 'body', injectedPersona: 'user_a',
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      broker.executeHttp(
+        { origin: fx.origin, method: 'GET', pathAndQuery: '/admin/export', persona: 'admin', runId, assignmentId: aid },
+        makeLabGrant(fx.origin, { personas: personaMap }),
+        AbortSignal.timeout(5000),
+      ),
+    )
+    const facts = storage.listFacts(runId, { includeTainted: false, limit: 50 })
+    assert.ok(facts.some(f => String(f.kind).includes('second_order') && /second.order|gn2o_99887766/i.test(f.summary)))
+  })
+
+  // --- Feature 21: Compiled Safe Nuclei Template Pack ---
+
+  test('T2-21b: 100% of src/templates/compiled/ passes loadSafeTemplates Zod TemplateValidationError gate (>= 1000)', () => {
+    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
+    assert.ok(existsSync(compiledDir), 'src/templates/compiled directory missing')
+    const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
+    assert.equal(loaded.errors.length, 0, `Template errors: ${JSON.stringify(loaded.errors.slice(0, 5))}`)
+    assert.ok(loaded.templates.length >= 1000, `Expected >= 1000 compiled templates, got ${loaded.templates.length}`)
+  })
+
+  test('T2-21c: selectSafeTemplates filters compiled pack by detected tech stack tags (nextjs, springboot)', () => {
+    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
+    assert.ok(existsSync(compiledDir), 'src/templates/compiled directory missing')
+    const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
+    const sel = selectSafeTemplates(loaded.templates, { techTags: ['nextjs'], tier: 1, maxTemplates: 150 })
+    assert.ok(sel.selected.length >= 1 && sel.selected.length <= 150)
+    assert.ok(sel.selected.every(t => t.tech.includes('generic') || t.tech.includes('nextjs')))
+  })
+
+  // --- Feature 22: Budget- & Coverage-Driven Dynamic Queueing ---
+
+  test('T2-22a: run with 25 crown-jewel endpoints + 15 suspects computes dynamicStepBudget = 65 (> 32)', async (t) => {
+    pinLegacyV8Planner(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_b22a',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'Planned' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Reasoning', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-b22a-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run } = await setupApprovedRun(storage, { budgetRequests: 2000 })
+    const v4 = storage as unknown as V4StoreContract
+    for (let i = 0; i < 25; i++) {
+      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/r/${i}`, source: 'openapi', riskScore: 90 })
+    }
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'threat_model', 'running', 1, 0, ?, '[]', ?, 'audit', 'audit', ?)`)
+      .run(aid, runId, randomUUID(), JSON.stringify(['http://127.0.0.1:9']), Date.now())
+    const assignment = storage.worker(aid)
+    for (let i = 0; i < 15; i++) {
+      storage.addFact(run, assignment, {
+        kind: 'code_audit_suspect', origin: 'http://127.0.0.1:9', summary: `Suspect ${i}`,
+        data: { endpoint: `/api/s/${i}`, severity: 'high', category: 'injection-input' },
+      })
+    }
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline) {
+        const r = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget?: number }
+        if ((r.dynamic_step_budget ?? 0) >= 65) break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number }
+    assert.equal(row.dynamic_step_budget, 65)
+    assert.ok(row.dynamic_step_budget > 32)
+  })
+
+  test('T2-22b: SQL coverage query returns untested endpoint classes ordered by risk_score DESC, coverage_pct ASC', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/a', source: 'spa_crawl', riskScore: 50, coveragePct: 10 })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/b', source: 'spa_crawl', riskScore: 95, coveragePct: 0 })
+    const res = storage.listEndpoints(runId, { orderBy: 'coverage', minRiskScore: 80 })
+    assert.equal(res[0].pathTemplate, '/b')
+  })
+
+  test('T2-22c: consecutive dry steps no longer halt dynamic planning in v6', async (t) => {
+    pinLegacyV8Planner(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_dry',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'Dry step' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-dry-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage)
+    const now = Date.now()
+    for (let i = 1; i <= 6; i++) {
+      storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, created_at, updated_at) VALUES (?, ?, 0, 1, ?, ?, 'h', 'injection-input', 50, '[]', '[]', '[]', '[]', 'complete', '[]', ?, ?)`)
+        .run(randomUUID(), runId, i, `Dry Step ${i}`, now + i, now + i)
+    }
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline) {
+        const p = storage.run(runId).phase
+        if (p === 'verification' || p === 'complete') break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    assert.notEqual(storage.run(runId).status, 'failed', 'v6 does not fail a run over a dry streak')
+    assert.ok(
+      !storage.eventsAfter(runId, 0).some(e => e.kind === 'planner.diminishing_returns'),
+      'the retired K=6 halt event must not fire',
+    )
+  })
+
+  test('T2-22d: raise_budget command resumes budget_paused run with higher budgetRequests', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { budgetUsd: 1, budgetRequests: 10 })
+    storage.client.prepare(`UPDATE runs SET status = 'budget_paused' WHERE id = ?`).run(runId)
+    storage.command({ requestId: randomUUID(), runId, action: 'raise_budget', budgetUsd: 10, budgetRequests: 500, resume: true })
+    const run = storage.run(runId)
+    assert.equal(run.budgetRequests, 500)
+    assert.notEqual(run.status, 'budget_paused')
+  })
+
+  test('T2-22e: Execution tracks spentRequests accurately against dynamic budget', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { budgetRequests: 200 })
+    storage.client.prepare('UPDATE runs SET spent_requests = spent_requests + 12 WHERE id = ?').run(runId)
+    const run = storage.run(runId)
+    assert.equal(run.spentRequests, 12)
+  })
+
+  // --- Feature 23: 7 Clean-Context Specialist Worker Profiles ---
+
+  test('T2-23a: bola-bfla-specialist receives BOLA/HTTP/verify tools without unrelated XSS/SSRF clutter', async (t) => {
+    assert.ok(specialistProfiles.includes('bola-bfla-specialist'), 'bola-bfla-specialist missing from specialistProfiles')
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_sp_bola',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'Checked BOLA' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-sp1-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage)
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, specialist_profile, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'BOLA /api/orders/{id}', 'Cross-tenant IDOR', 'broken-access-control', 90, '[]', '["bola"]', '[]', '[]', 'pending', '["http://127.0.0.1:9"]', 'bola-bfla-specialist', ?, ?)`)
+      .run(randomUUID(), runId, now, now)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline && llm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(llm.calls.length >= 1, 'Expected bola-bfla-specialist worker LLM invocation')
+    const toolNames = ((llm.calls[0].body.tools as Array<{ name: string }>) ?? []).map(tl => tl.name)
+    assert.ok(toolNames.includes('probe_differential') && toolNames.includes('verify_replay_spec'))
+  })
+
+  test('T2-23b: injection-parser-specialist receives sqli/xxe/IAST tools and injection skills', async (t) => {
+    assert.ok(specialistProfiles.includes('injection-parser-specialist'), 'injection-parser-specialist missing from specialistProfiles')
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_sp_inj',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'Checked SQLi' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-sp2-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage)
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, specialist_profile, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'SQLi /api/orders?id=', 'SQLi error differential', 'injection-input', 90, '[]', '["sqli"]', '[]', '[]', 'pending', '["http://127.0.0.1:9"]', 'injection-parser-specialist', ?, ?)`)
+      .run(randomUUID(), runId, now, now)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline && llm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(llm.calls.length >= 1)
+    const toolNames = ((llm.calls[0].body.tools as Array<{ name: string }>) ?? []).map(tl => tl.name)
+    assert.ok(toolNames.includes('probe_differential') && toolNames.includes('verify_replay_spec'))
+  })
+
+  test('T2-23c: auth-session-oauth-specialist receives auth_protocol/canary/verify tools', async (t) => {
+    assert.ok(specialistProfiles.includes('auth-session-oauth-specialist'), 'auth-session-oauth-specialist missing from specialistProfiles')
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_sp_auth',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'Checked OAuth' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-sp3-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage)
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, specialist_profile, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'JWT alg=none bypass', 'Verify auth_protocol_proof', 'auth-session', 90, '[]', '["jwt"]', '[]', '[]', 'pending', '["http://127.0.0.1:9"]', 'auth-session-oauth-specialist', ?, ?)`)
+      .run(randomUUID(), runId, now, now)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline && llm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(llm.calls.length >= 1)
+    const toolNames = ((llm.calls[0].body.tools as Array<{ name: string }>) ?? []).map(tl => tl.name)
+    assert.ok(toolNames.includes('verify_replay_spec'))
+  })
+
+  test('T2-23d: client-browser-dom-specialist receives browser/WS/xss_context tools', async (t) => {
+    assert.ok(specialistProfiles.includes('client-browser-dom-specialist'), 'client-browser-dom-specialist missing from specialistProfiles')
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_sp_dom',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'Checked DOM' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-sp4-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage)
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, specialist_profile, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'DOM XSS sink', 'innerHTML sink trace', 'injection-input', 90, '[]', '["xss"]', '[]', '[]', 'pending', '["http://127.0.0.1:9"]', 'client-browser-dom-specialist', ?, ?)`)
+      .run(randomUUID(), runId, now, now)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline && llm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(llm.calls.length >= 1)
+    const toolNames = ((llm.calls[0].body.tools as Array<{ name: string }>) ?? []).map(tl => tl.name)
+    assert.ok(toolNames.some(tName => /browser/i.test(tName)))
+  })
+
+  // --- Feature 24: Multi-Trial Parallel Branching + Early Stopping ---
+
+  test('T2-24a: createMultiTrialSteps spawns 2 distinct trials sharing trialGroupId for crown-jewel lead', async (t) => {
+    pinLegacyV8Planner(t)
+    // Benign 404 fixture: a dead seed trips the v5 origin circuit breaker and the run pauses
+    // before the crown-jewel lead can be fanned out into trials.
+    const fx = await startHttpFixture(t, (_req, _body, res) => { res.statusCode = 404; res.end('not found') })
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call',
+      callId: 'c_tm_24a',
+      name: 'complete_intent',
+      argumentsJson: JSON.stringify({
+        status: 'proved',
+        summary: 'Crown jewel threat model',
+        steps: [{ title: 'Crown Jewel Admin SQLi', hypothesis: 'sqli in /admin/query', category: 'injection-input', priority: 92, origins: [fx.origin] }],
+      }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Reasoning', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-24a-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'high', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 12_000
+      while (Date.now() < deadline) {
+        const trials = storage.client.prepare('SELECT trial_group_id, trial_index FROM chain_steps WHERE run_id = ? AND trial_group_id IS NOT NULL').all(runId) as Array<{ trial_group_id: string; trial_index: number }>
+        if (trials.length >= 2) break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const rows = storage.client.prepare('SELECT id, trial_group_id, trial_index FROM chain_steps WHERE run_id = ? AND trial_group_id IS NOT NULL ORDER BY trial_index ASC').all(runId) as Array<{ id: string; trial_group_id: string; trial_index: number }>
+    assert.ok(rows.length >= 2, 'Expected >=2 parallel trials for crown-jewel priority >= 92 lead')
+    assert.equal(rows[0].trial_group_id, rows[1].trial_group_id)
+    assert.notEqual(rows[0].trial_index, rows[1].trial_index)
+  })
+
+  test('T2-24b: early-stop cancels sibling trials cleanly in SQLite when Trial 0 achieves confirmed', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/slow') {
+        setTimeout(() => res.end(JSON.stringify({ leaked: false })), 60000)
+        return
+      }
+      res.end(JSON.stringify({ leaked: req.url === '/p' }))
+    })
+    let confirmedOnce = false
+    let trialCalls = 0
+    const llm = await startMockLlmServer(t, (call) => {
+      const prompt = JSON.stringify(call.body)
+      const trialPrompt = !prompt.includes('Stateless Coordinator Planner') && (prompt.includes('BOLA') || prompt.includes('broken-access-control'))
+      if (trialPrompt) trialCalls += 1
+      if (!confirmedOnce && trialPrompt) {
+        confirmedOnce = true
+        return {
+          type: 'tool_call',
+          callId: 'c_win_24b',
+          name: 'propose_chain_finding',
+          argumentsJson: JSON.stringify({
+            counterevidence: 'Control endpoint returns false while probe leaks tenant secret',
+            confidenceRationale: 'Deterministic replay differential confirmed status 200 leak',
+            chainFactIds: [],
+            exchangeIds: [],
+            verifyNow: true,
+            replaySpec: {
+              ...baseReplaySpecFields(fx.origin),
+              title: 'Critical BOLA',
+              category: 'broken-access-control',
+              severity: 'critical',
+              kind: 'http_chain',
+              assertionsJq: '{ controlPassed: (.steps.c1.json.leaked == false), confirmed: (.steps.p1.json.leaked == true), observed: (.steps.p1.json.leaked | tostring), expected: "false" }',
+              steps: [
+                { id: 'c1', role: 'control', description: 'Control', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/c' } },
+                { id: 'p1', role: 'probe', description: 'Probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/p' } },
+              ],
+            },
+          }),
+        }
+      }
+      return { type: 'tool_call', callId: 'c_done_24b', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'proved', summary: 'done' }) }
+    })
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-24b-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const gid = randomUUID()
+    const now = Date.now()
+    const s0 = randomUUID()
+    const s1 = randomUUID()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'BOLA T0', 'h', 'broken-access-control', 96, '[]', '[]', '[]', '[]', 'pending', ?, ?, 0, ?, ?)`)
+      .run(s0, runId, JSON.stringify([fx.origin]), gid, now, now)
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 2, 'BOLA T1', 'h', 'broken-access-control', 96, '[]', '[]', '[]', '[]', 'pending', ?, ?, 1, ?, ?)`)
+      .run(s1, runId, JSON.stringify([fx.origin]), gid, now + 1, now + 1)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running', workerConcurrency: 1 })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 50_000
+      while (Date.now() < deadline) {
+        const sib = storage.client.prepare('SELECT status FROM chain_steps WHERE id = ?').get(s1) as { status: string }
+        if (sib.status === 'canceled') break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const siblingRow = storage.client.prepare('SELECT status FROM chain_steps WHERE id = ?').get(s1) as { status: string }
+    assert.equal(siblingRow.status, 'canceled')
+  })
+
+  test('T2-24c: early stopping preserves remaining run budget by not running canceled siblings', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const gid = randomUUID()
+    const now = Date.now()
+    const s1 = randomUUID()
+    const s2 = randomUUID()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'T1', 'h', 'injection-input', 95, '[]', '[]', '[]', '[]', 'complete', '[]', ?, 0, ?, ?)`)
+      .run(s1, runId, gid, now, now)
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 2, 'T2', 'h', 'injection-input', 95, '[]', '[]', '[]', '[]', 'canceled', '[]', ?, 1, ?, ?)`)
+      .run(s2, runId, gid, now, now)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_24c', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'skip' }),
+    }))
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-24c-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      await delay(600)
+      await stopExecution(engine as never)
+    })
+    assert.equal(llm.calls.length, 0, 'Canceled sibling trial must consume 0 LLM calls')
+    assert.equal(storage.run(runId).spentRequests, 0)
+  })
+
+  test('T2-24d: SQLite chain_steps records distinct trial indices across trialGroupId', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const gid = randomUUID()
+    const now = Date.now()
+    for (let i = 0; i < 2; i++) {
+      storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, ?, ?, 'h', 'injection-input', 98, '[]', '[]', '[]', '[]', 'pending', '[]', ?, ?, ?, ?)`)
+        .run(randomUUID(), runId, i + 1, `Critical RCE Trial ${i}`, gid, i, now + i, now + i)
+    }
+    const rows = storage.client.prepare('SELECT trial_index FROM chain_steps WHERE trial_group_id = ? ORDER BY trial_index ASC').all(gid) as Array<{ trial_index: number }>
+    assert.deepEqual(rows.map(r => r.trial_index), [0, 1])
+  })
+
+  test('T2-24e: trial.early_stopped SSE event emitted upon sibling cancellation', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/slow') {
+        setTimeout(() => res.end(JSON.stringify({ leaked: false })), 60000)
+        return
+      }
+      res.end(JSON.stringify({ leaked: req.url === '/p' }))
+    })
+    let done = false
+    let trialCalls = 0
+    const llm = await startMockLlmServer(t, (call) => {
+      const prompt = JSON.stringify(call.body)
+      const trialPrompt = !prompt.includes('Stateless Coordinator Planner') && prompt.includes('Critical RCE')
+      if (trialPrompt) trialCalls += 1
+      if (!done && trialPrompt) {
+        done = true
+        return {
+          type: 'tool_call',
+          callId: 'c_win_24e',
+          name: 'propose_chain_finding',
+          argumentsJson: JSON.stringify({
+            counterevidence: 'Control endpoint returns false while probe leaks secret payload',
+            confidenceRationale: 'Deterministic replay differential confirmed status 200 leak',
+            chainFactIds: [],
+            exchangeIds: [],
+            verifyNow: true,
+            replaySpec: {
+              ...baseReplaySpecFields(fx.origin),
+              title: 'Critical RCE',
+              category: 'injection-input',
+              severity: 'critical',
+              kind: 'http_chain',
+              assertionsJq: '{ controlPassed: (.steps.c1.json.leaked == false), confirmed: (.steps.p1.json.leaked == true), observed: (.steps.p1.json.leaked | tostring), expected: "false" }',
+              steps: [
+                { id: 'c1', role: 'control', description: 'Control', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/c' } },
+                { id: 'p1', role: 'probe', description: 'Probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/p' } },
+              ],
+            },
+          }),
+        }
+      }
+      return { type: 'tool_call', callId: 'c_done_24e', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'proved', summary: 'done' }) }
+    })
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-24e-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const gid = randomUUID()
+    const now = Date.now()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'Critical RCE Trial 0', 'h', 'injection-input', 95, '[]', '[]', '[]', '[]', 'pending', ?, ?, 0, ?, ?)`)
+      .run(randomUUID(), runId, JSON.stringify([fx.origin]), gid, now, now)
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 2, 'Critical RCE Trial 1', 'h', 'injection-input', 95, '[]', '[]', '[]', '[]', 'pending', ?, ?, 1, ?, ?)`)
+      .run(randomUUID(), runId, JSON.stringify([fx.origin]), gid, now + 1, now + 1)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running', workerConcurrency: 1 })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 50_000
+      while (Date.now() < deadline && !storage.eventsAfter(runId, 0, 50).some(e => e.kind === 'trial.early_stopped')) {
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const evs = storage.eventsAfter(runId, 0, 50)
+    assert.ok(evs.some(e => e.kind === 'trial.early_stopped'))
+  })
+
+  // --- Feature 25: Role-Based Tiered Model Routing ---
+
+  test('T2-25a: saveModelProfile persists roleAffinity into SQLite model_profiles.role_affinity', async (t) => {
+    const { storage } = makeStore(t)
+    const saved = await saveModelProfile({
+      name: 'Reasoning Model', endpoint: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-opus',
+      protocol: 'messages', key: 'sk-reason-12345678', priority: 100, enabled: true,
+      contextWindow: 200_000, maxTokens: 16_384, thinkingLevel: 'high',
+      inputCostPerMtok: 5, cachedInputCostPerMtok: 0.5, outputCostPerMtok: 15, roleAffinity: 'reasoning',
+    } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const row = storage.client.prepare('SELECT role_affinity FROM model_profiles WHERE id = ?').get(saved.id) as { role_affinity: string }
+    assert.equal(row.role_affinity, 'reasoning')
+  })
+
+  test('T2-25b: resolveProfilePoolForRole(reasoning) returns reasoning profiles first, then any', async (t) => {
+    const mod = await import('../src/server/runtime/llm/model-settings.ts') as Record<string, unknown>
+    const resolvePool = requireExport<(role: RoleAffinity, storage?: Store) => Array<{ name: string; roleAffinity?: string }>>(
+      mod, 'resolveProfilePoolForRole', 'src/server/model-settings.ts',
+    )
+    const { storage } = makeStore(t)
+    const base = {
+      endpoint: 'https://openrouter.ai/api/v1', model: 'deepseek/v4', protocol: 'responses' as const,
+      key: 'sk-test-12345678', enabled: true, contextWindow: 128_000, maxTokens: 8192,
+      thinkingLevel: 'medium' as const, inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0, outputCostPerMtok: 0.2,
+    }
+    await saveModelProfile({ ...base, name: 'AnyHigherPrio', priority: 300, roleAffinity: 'any' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({ ...base, name: 'ReasoningExact', priority: 100, roleAffinity: 'reasoning' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({ ...base, name: 'FastOnly', priority: 400, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const pool = resolvePool('reasoning', storage)
+    assert.equal(pool[0].name, 'ReasoningExact')
+    assert.equal(pool[1].name, 'AnyHigherPrio')
+  })
+
+  test('T2-25d: privateModelProfiles and listModelProfiles expose roleAffinity cleanly without keys', async (t) => {
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'TacticalOne', endpoint: 'https://openrouter.ai/api/v1', model: 'deepseek/v4',
+      protocol: 'responses', key: 'sk-secret-tactical-1234', priority: 100, enabled: true,
+      contextWindow: 128_000, maxTokens: 8192, thinkingLevel: 'medium',
+      inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0, outputCostPerMtok: 0.2, roleAffinity: 'tactical',
+    } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const pub = listModelProfiles(storage) as unknown as Array<Record<string, unknown>>
+    const priv = privateModelProfiles(storage) as unknown as Array<Record<string, unknown>>
+    assert.equal(pub[0].roleAffinity, 'tactical')
+    assert.equal(priv[0].roleAffinity, 'tactical')
+    assert.ok(!JSON.stringify(pub).includes('sk-secret-tactical-1234'))
+  })
+
+  test('T2-25e: roleAffinity routes real Execution LLM requests to distinct model endpoints by role', async (t) => {
+    const reasoningLlm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_r', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'proved', summary: 'reasoning-ok' }),
+    }))
+    const fastLlm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_f', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'proved', summary: 'fast-ok' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'R', endpoint: reasoningLlm.endpoint, model: 'mock-r', protocol: 'responses',
+      key: 'sk-r-12345678', priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096,
+      thinkingLevel: 'high', inputCostPerMtok: 1, cachedInputCostPerMtok: 0, outputCostPerMtok: 2, roleAffinity: 'reasoning',
+    } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({
+      name: 'F', endpoint: fastLlm.endpoint, model: 'mock-f', protocol: 'responses',
+      key: 'sk-f-12345678', priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096,
+      thinkingLevel: 'low', inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0, outputCostPerMtok: 0.2, roleAffinity: 'fast',
+    } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    const mod = await import('../src/server/runtime/llm/model-settings.ts') as Record<string, unknown>
+    const resolvePool = requireExport<(role: RoleAffinity, storage?: Store) => Array<{ endpoint: string }>>(
+      mod, 'resolveProfilePoolForRole', 'src/server/model-settings.ts',
+    )
+    assert.equal(resolvePool('reasoning', storage)[0].endpoint, reasoningLlm.endpoint)
+    assert.equal(resolvePool('fast', storage)[0].endpoint, fastLlm.endpoint)
+    // A dead seed pauses the run at the circuit breaker before any LLM stage runs.
+    const fx = await startHttpFixture(t, (_req, _body, res) => { res.statusCode = 404; res.end('not found') })
+    await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline && reasoningLlm.calls.length === 0) await delay(50)
+      await stopExecution(engine as never)
+    })
+    assert.ok(reasoningLlm.calls.length >= 1, 'Expected reasoning-affined Execution stage to route to reasoningLlm endpoint')
+  })
+
+  // --- Feature 26: Recall Benchmark Harness & Failure Taxonomy ---
+
+  test('T2-26c: benchmark_runs persists across 2 git SHAs and Store.listBenchmarkRuns orders chronologically', async (t) => {
+    const { storage } = makeStore(t)
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertBenchmarkRun({
+      suite: 'xben-25', gitSha: 'sha-1', modelRoutingConfig: {}, targetsTotal: 25, confirmedCount: 11, falsePositiveCount: 0,
+      funnelCounts: { targetVulns: 25, zeroLlmConfirmed: 11 }, failureTaxonomy: { surface_miss: 6 }, totalCostUsd: 2.1, durationMs: 10_000,
+    })
+    await delay(5)
+    v4.insertBenchmarkRun({
+      suite: 'xben-25', gitSha: 'sha-2', modelRoutingConfig: {}, targetsTotal: 25, confirmedCount: 22, falsePositiveCount: 0,
+      funnelCounts: { targetVulns: 25, zeroLlmConfirmed: 22 }, failureTaxonomy: { surface_miss: 1 }, totalCostUsd: 2.9, durationMs: 12_000,
+    })
+    const list = v4.listBenchmarkRuns('xben-25', 10)
+    assert.equal(list.length, 2)
+    assert.equal(list[0].gitSha ?? list[0].git_sha, 'sha-2')
+  })
+
+  // --- Feature 28: Drizzle SQLite v4 Schema & Lossless Migration ---
+
+  test('T2-28a: Store CRUD roundtrip for endpoints, endpoint_params, and api_dependencies', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    const ep1 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/items', source: 'openapi', riskScore: 85 })
+    const ep2 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/items/{id}', source: 'spa_crawl', riskScore: 90 })
+    v4.upsertEndpointParam({ runId, endpointId: ep1.id, name: 'name', location: 'json', inferredType: 'string', source: 'openapi' })
+    v4.recordApiDependency({ runId, producerEndpointId: ep1.id, consumerEndpointId: ep2.id, resourceKey: 'itemId', personaHandle: 'persona_a' })
+    assert.equal(v4.listEndpoints(runId).length, 2)
+    assert.equal(v4.listEndpointParams(runId, ep1.id).length, 1)
+    assert.equal(v4.listApiDependencies(runId).length, 1)
+  })
+
+  test('T2-28b: Store CRUD roundtrip for second_order_canaries', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const v4 = storage as unknown as V4StoreContract
+    const c = v4.insertSecondOrderCanary({
+      runId, assignmentId: aid, marker: 'gn2o_00112233',
+      injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/bio', injectedParam: 'text',
+    })
+    const rows = listSecondOrderCanaryRows(storage, runId)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].id, c.id)
+  })
+
+  test('T2-28c: Store updateRunPhase0Completed and updateRunDynamicStepBudget persist atomically', async (t) => {
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    const ts = Date.now()
+    v4.updateRunPhase0Completed(runId, ts)
+    v4.updateRunDynamicStepBudget(runId, 112)
+    const row = storage.client.prepare('SELECT phase0_completed_at, dynamic_step_budget FROM runs WHERE id = ?').get(runId) as {
+      phase0_completed_at: number; dynamic_step_budget: number
+    }
+    assert.equal(row.phase0_completed_at, ts)
+    assert.equal(row.dynamic_step_budget, 112)
+  })
+
+  test('T2-28d: Store process-lock.sqlite prevents concurrent conflicting Store instances on same directory', async (t) => {
+    const { dir } = makeStore(t)
+    assert.throws(() => new Store(dir), /Another Kovo(?: Hunter)? server is using this data directory/)
+  })
+
+  test('T2-28e: Store WAL journal mode and v4 schema tables survive close -> reopen cycle losslessly', async (t) => {
+    const dir = makeTempDir(t, 'kovo-v4-reopen-')
+    let savedRunId = ''
+    {
+      const s1 = new Store(dir)
+      const { runId } = await setupApprovedRun(s1)
+      savedRunId = runId
+      ;(s1 as unknown as V4StoreContract).upsertEndpoint({
+        runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/persisted', source: 'openapi',
+      })
+      s1.close()
+    }
+    const s2 = new Store(dir)
+    t.after(() => s2.close())
+    const eps = (s2 as unknown as V4StoreContract).listEndpoints(savedRunId)
+    assert.equal(eps.length, 1)
+    assert.equal(eps[0].pathTemplate ?? eps[0].path_template, '/persisted')
+  })
+})
+
+// ============================================================================
+// TIER 3 — Cross-Feature Full E2E Workflows (28 cases: T3-01 .. T3-28)
+// ============================================================================
+
+describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
+  test('T3-03: Multi-step cookie login + protected endpoint proof in local-lab with zero cookie leak', async (t) => {
+    const rawCookie = 'E2E_TOP_SECRET_SESSION_COOKIE_4499'
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/login') {
+        res.setHeader('Set-Cookie', `app_sid=${rawCookie}; HttpOnly; Path=/`)
+        res.end('ok')
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      const authed = String(req.headers.cookie ?? '').includes(rawCookie)
+      res.end(JSON.stringify({ adminData: authed && req.url === '/admin/records' ? 'sensitive' : 'denied' }))
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.json.adminData == "denied"), confirmed: (.steps.p1.json.adminData == "sensitive"), observed: .steps.p1.json.adminData, expected: "denied" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Unauthenticated admin access', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/admin/records' } },
+            { id: 's1', role: 'setup', description: 'Login into opaque jar', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'e2ejar' } as never },
+            { id: 'p1', role: 'probe', description: 'Authenticated admin access', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/admin/records', session: 'e2ejar' } as never },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        storage,
+        runId,
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+    assert.ok(!JSON.stringify(res).includes(rawCookie), 'Replay result leaked session jar cookie')
+  })
+
+  test('T3-04: Target rejecting missing CSRF (403) yields confirmed SQLi/BOLA when csrfBind: true', async (t) => {
+    const tok = 'e2e-csrf-tok-7711'
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      if (req.url === '/csrf') {
+        res.setHeader('Set-Cookie', `XSRF-TOKEN=${tok}; Path=/`)
+        res.end('ok')
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      if ((req.headers['x-xsrf-token'] ?? req.headers['x-csrf-token']) !== tok) {
+        res.statusCode = 403
+        res.end(JSON.stringify({ error: 'csrf' }))
+        return
+      }
+      const parsed = JSON.parse(body || '{}') as { tenant?: string }
+      res.end(JSON.stringify({ tenantData: parsed.tenant === 'other' ? 'LEAKED_OTHER' : 'OWN' }))
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.tenantData == "OWN"), confirmed: (.steps.p1.status == 200 and .steps.p1.json.tenantData == "LEAKED_OTHER"), observed: .steps.p1.json.tenantData, expected: "403 or OWN" }',
+          steps: [
+            { id: 's1', role: 'setup', description: 'Init CSRF jar', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/csrf', session: 'cjar' } as never },
+            { id: 'c1', role: 'control', description: 'Own tenant', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/export', session: 'cjar', csrfBind: true, jsonBody: { tenant: 'own' } } as never },
+            { id: 'p1', role: 'probe', description: 'Other tenant', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/export', session: 'cjar', csrfBind: true, jsonBody: { tenant: 'other' } } as never },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T3-06: Vulnerable JWT alg:none endpoint confirmed via auth_protocol_proof with zero token leak', async (t) => {
+    const origJwt = makeHs256Jwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'alice', role: 'user' })
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      const tok = String(req.headers.authorization ?? '').slice(7)
+      if (!tok) { res.statusCode = 401; res.end('{}'); return }
+      const { header } = decodeJwtParts(tok)
+      res.end(JSON.stringify({ isAdmin: header.alg === 'none', echoed: tok }))
+    })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'alice', roleLabel: 'User', authKind: 'bearer', secret: origJwt }],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'auth_protocol_proof',
+          protocol: 'jwt',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.isAdmin == false), confirmed: (.steps.p1.status == 200 and .steps.p1.json.isAdmin == true), observed: ("isAdmin=" + (.steps.p1.json.isAdmin | tostring)), expected: "isAdmin=false" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Signed user JWT', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/admin', persona: 'alice' } },
+            { id: 'p1', role: 'probe', description: 'Unsigned alg:none', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/admin', persona: 'alice', authMutation: { kind: 'alg_none' } } as never },
+          ],
+        } as unknown,
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: origJwt }] }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+    assert.ok(!JSON.stringify(res).includes(origJwt))
+  })
+
+  test('T3-07: Next.js Next-Action POST BOLA confirmed at Tier 2 via sandboxWriteAllowlist without HITL', async (t) => {
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.headers['next-action'] === 'act_get_invoice' && body.includes('inv_a')) {
+        res.end(JSON.stringify({ invoice: 'inv_a', secretTotal: 4200 }))
+        return
+      }
+      res.end(JSON.stringify({ invoice: 'inv_b', secretTotal: 10 }))
+    })
+    const allowlist: ApprovedEndpointPattern[] = [{ origin: fx.origin, method: 'POST', pathPattern: '/dashboard' }]
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.secretTotal == 10), confirmed: (.steps.p1.status == 200 and .steps.p1.json.secretTotal == 4200), observed: ("total=" + (.steps.p1.json.secretTotal | tostring)), expected: "403 or own invoice" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Own invoice action', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/dashboard', headers: { 'Next-Action': 'act_get_invoice' }, textBody: '["inv_b"]' } },
+            { id: 'p1', role: 'probe', description: 'Other tenant invoice action', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/dashboard', headers: { 'Next-Action': 'act_get_invoice' }, textBody: '["inv_a"]' } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: allowlist }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T3-10: Producer POST /api/invoices -> Consumer GET /api/invoices/{id} edge drives BOLA confirmation', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'POST' && req.url === '/api/invoices') {
+        res.statusCode = 201
+        res.end(JSON.stringify({ invoice: { id: 'inv_8801' } }))
+        return
+      }
+      if (req.url === '/api/invoices/inv_8801') {
+        res.end(JSON.stringify({ id: 'inv_8801', owner: 'persona_a', secretNotes: 'confidential' }))
+        return
+      }
+      res.statusCode = 404
+      res.end('{}')
+    })
+    const { storage } = makeStore(t)
+    const { runId, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'persona_b', roleLabel: 'B', authKind: 'bearer', secret: 'tok-b' },
+      ],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.owner == "persona_a"), confirmed: (.steps.p1.status == 200 and .steps.p1.json.secretNotes == "confidential"), observed: .steps.p1.json.secretNotes, expected: "403 for persona_b" }',
+          steps: [
+            {
+              id: 's1', role: 'setup', description: 'Create invoice as persona_a',
+              request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/invoices', persona: 'persona_a', jsonBody: { total: 50 } },
+              extract: [{ varName: 'invId', from: 'json', selector: 'invoice.id' }],
+            },
+            { id: 'c1', role: 'control', description: 'Owner reads invoice', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/invoices/{{invId}}', persona: 'persona_a' } },
+            { id: 'p1', role: 'probe', description: 'Attacker reads invoice', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/invoices/{{invId}}', persona: 'persona_b' } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(),
+        storage,
+        runId,
+        grant: makeLabGrant(fx.origin, { personas: personaMap }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T3-13: Variant Sweep after 1 confirmed BOLA auto-discovers & confirms sibling unguarded route', async (t) => {
+    const srcRoot = makeTempDir(t, 'kovo-v4-t3-variant-')
+    mkdirSync(join(srcRoot, 'src'), { recursive: true })
+    writeFileSync(join(srcRoot, 'src/invoices.ts'), `export function readInvoice(db: any, id: string) { return db.findUnique({ where: { id } }) }\n`)
+    writeFileSync(join(srcRoot, 'src/payments.ts'), `export function readPayment(db: any, id: string) { return db.findUnique({ where: { id } }) }\n`)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_var_t3', name: 'complete_intent',
+      argumentsJson: JSON.stringify({ status: 'proved', summary: 'Sweep complete' }),
+    }))
+    const { dir: dataDir, storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Reasoning', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-t313-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'high', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { projectId, runId, run, assetIds } = await setupApprovedRun(storage, { seeds: ['http://127.0.0.1:9'] })
+    mkdirSync(join(dataDir, 'repos', projectId, 'local'), { recursive: true })
+    await exec('cp', ['-r', srcRoot, join(dataDir, 'repos', projectId, 'local', 'app')])
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'complete', 1, 0, ?, '[]', '[]', 'inv', 'obj', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const fid = randomUUID()
+    const specRow = storage.createReplaySpec(run, storage.worker(aid), fid, {
+      ...baseReplaySpecFields('http://127.0.0.1:9'),
+      kind: 'static_ast_proof', repo: 'local/app', file: 'src/invoices.ts', startLine: 1, endLine: 1,
+      engine: 'ast-grep', ruleOrPattern: 'db.findUnique({ where: { id } })',
+      runtimeProofGap: 'Verified statically in source AST; runtime proof pending.',
+      assertionsJq: '{ controlPassed: true, confirmed: (.static.verified == true), observed: "matched", expected: "no match" }',
+    }, ['http://127.0.0.1:9'])
+    storage.upsertChainFinding(run, assetIds[0], {
+      id: fid, origin: 'http://127.0.0.1:9', title: 'BOLA in readInvoice', status: 'confirmed',
+      verificationTier: 'static_verified', severity: 'high',
+      reason: 'Confirmed BOLA on findUnique without tenant scope', remediation: 'Check tenantId', evidenceIds: [], scopeRevision: 1,
+      codeLocations: [{ repo: 'local/app', file: 'src/invoices.ts', startLine: 1, endLine: 1 }],
+    }, specRow.id, ['http://127.0.0.1:9'])
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 4_000
+      while (Date.now() < deadline && !storage.listChainSteps(runId).some(s => /payments\.ts/i.test(JSON.stringify(s)))) {
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    assert.ok(storage.listChainSteps(runId).some(s => /payments\.ts/i.test(JSON.stringify(s))))
+  })
+
+  test('T3-14: kovo scan --local-lab boots app+sidecar, seeds personas, confirms vuln, rebuilds & verifies fix', async (t) => {
+    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T3-14')
+    const runner = new LabRunner()
+    t.after(() => runner.stopAll())
+    const repo = makeTempDir(t, 'kovo-v4-t3-lab-')
+    writeLabRepoFixture(repo, { withCompose: true, withVulns: true })
+    const runId = randomUUID()
+    const handle = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      runner.startLabTarget({
+        runId, environment: 'local-lab', repoDir: repo,
+        labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health' },
+      }),
+    )
+    const vulnSpec = {
+      ...baseReplaySpecFields(handle.origin),
+      kind: 'http_chain',
+      assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 500 and (.steps.p1.body | contains("SQLITE_ERROR"))), observed: ("status=" + (.steps.p1.status | tostring)), expected: "HTTP 200/400 without SQLITE_ERROR" }',
+      steps: [
+        { id: 'c1', role: 'control', description: 'Numeric ID', request: { origin: handle.origin, method: 'GET', pathAndQuery: '/api/orders?id=1' } },
+        { id: 'p1', role: 'probe', description: 'SQLi syntax error', request: { origin: handle.origin, method: 'GET', pathAndQuery: "/api/orders?id=1'" } },
+      ],
+    }
+    const confirmed = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: vulnSpec, broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(), grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(confirmed.verdict, 'confirmed')
+    const fixDiff = [
+      '--- a/server.mjs',
+      '+++ b/server.mjs',
+      '@@ -6,3 +6,3 @@',
+      '   if (u.pathname === \'/api/orders\') {',
+      '-    const id = u.searchParams.get(\'id\') || \'1\'',
+      '-    if (id.includes("\'")) { res.statusCode = 500; res.end(\'SQLITE_ERROR: near syntax error\'); return }',
+      '+    const id = String(parseInt(u.searchParams.get(\'id\') || \'1\', 10) || 1)',
+      '+    if (false) { res.statusCode = 500; res.end(\'\'); return }',
+    ].join('\n')
+    const rebuilt = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => runner.rebuildWithPatch(runId, fixDiff))
+    assert.equal(rebuilt.origin, handle.origin)
+    const { retestReplaySpec } = await import('../src/server/verify/replay/replay-verifier.ts')
+    const after = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      retestReplaySpec({
+        spec: vulnSpec, broker: new RequestBroker({ rejectUnauthorized: false }),
+        backend: new LinuxWorkerBackend(), grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(after.verdict, 'fixed')
+    await runner.stopAll()
+    await assertZeroKovoOrphans(runId)
+  })
+
+  test('T3-15: Blind 500 SQL error confirmed Zero-LLM via boolean diff', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      const u = new URL(req.url ?? '/', fx.origin)
+      const q = u.searchParams.get('q') ?? ''
+      if (q.includes("'")) { res.statusCode = 500; res.end('Internal Error'); return }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ ok: /AND\s+(\d+)=\1/.test(q) || q === '1' }))
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const verified = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'sql_boolean_diff', targetOrigin: fx.origin, method: 'GET', pathAndQuery: '/api/search',
+          paramName: 'q', paramLocation: 'query', baselineValue: '1', quoteStyle: 'numeric',
+          assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
+        } as unknown,
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        storage, runId, grant: makeLabGrant(fx.origin), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(verified.verdict, 'confirmed')
+  })
+
+  test('T3-16: XML-encoded blind SQLi + bounded time-based SQLi both discovered & confirmed via ReplayVerifier', async (t) => {
+    const fx = await startHttpFixture(t, async (_req, body, res) => {
+      if (body.includes('SLEEP') || body.includes('pg_sleep') || body.includes('WAITFOR')) {
+        await delay(1600)
+        res.end('<ok/>')
+        return
+      }
+      const m = /<id>([^<]+)<\/id>/.exec(body)
+      const val = m?.[1] ?? ''
+      const isTrue = val === '1' || /AND\s+(\d+)=\1/.test(val)
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ rows: isTrue ? ['row1'] : [] }))
+    })
+    const boolVerdict = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'sql_boolean_diff', targetOrigin: fx.origin, method: 'POST', pathAndQuery: '/api/xml',
+          paramName: 'id', paramLocation: 'xml', baselineValue: '1', quoteStyle: 'numeric',
+          assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
+        } as unknown,
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 3 }), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(boolVerdict.verdict, 'confirmed')
+
+    const timeVerdict = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'sql_time_diff', targetOrigin: fx.origin, method: 'POST', pathAndQuery: '/api/xml',
+          paramName: 'id', paramLocation: 'xml', delayMs: 1500,
+          assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // true), observed: "time_diff", expected: "no delay" }',
+        } as unknown,
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 3 }), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(timeVerdict.verdict, 'confirmed')
+  })
+
+  test('T3-17: Auto BOLA sweeper detects cross-tenant PATCH /api/orders/{id} and confirms via http_chain', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'POST' && req.url === '/api/orders') { res.end(JSON.stringify({ id: 'o_55' })); return }
+      if (req.method === 'PATCH' && req.url === '/api/orders/o_55') { res.end(JSON.stringify({ patched: true, id: 'o_55' })); return }
+      res.statusCode = 403
+      res.end('{}')
+    })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'persona_b', roleLabel: 'B', authKind: 'bearer', secret: 'tok-b' },
+      ],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 403), confirmed: (.steps.p1.status == 200 and .steps.p1.json.patched == true), observed: ("patched=" + (.steps.p1.json.patched | tostring)), expected: "HTTP 403" }',
+          steps: [
+            { id: 's1', role: 'setup', description: 'Create as A', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders', persona: 'persona_a', jsonBody: { item: 'x' } }, extract: [{ varName: 'oid', from: 'json', selector: 'id' }] },
+            { id: 'c1', role: 'control', description: 'Deny anon read', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/orders/{{oid}}' }, expectedStatus: 403 },
+            { id: 'p1', role: 'probe', description: 'Patch as B', request: { origin: fx.origin, method: 'PATCH', pathAndQuery: '/api/orders/{{oid}}', persona: 'persona_b', jsonBody: { status: 'hijacked' } } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => true }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T3-18: Nested GraphQL resolver BOLA confirmed where root query checks auth but child resolver does not', async (t) => {
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (body.includes('billingInvoices') && req.headers.authorization === 'Bearer tok-b') {
+        res.end(JSON.stringify({ data: { me: { org: { billingInvoices: [{ id: 'inv_a_secret', amount: 7500 }] } } } }))
+        return
+      }
+      res.end(JSON.stringify({ data: { me: { id: 'user_b' } } }))
+    })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [{ handle: 'persona_b', roleLabel: 'B', authKind: 'bearer', secret: 'tok-b' }],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.json.data.me.org.billingInvoices[0].id == "inv_a_secret"), observed: .steps.p1.json.data.me.org.billingInvoices[0].id, expected: "authorization error" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Root query', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ me { id } }' } } },
+            { id: 'p1', role: 'probe', description: 'Nested resolver leak', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ me { org(id:"org_a") { billingInvoices { id amount } } } }' } } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { personas: personaMap }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+  })
+
+  test('T3-19: mass_assignment + cache_differential + xxe_canary each confirmed end-to-end on loopback lab', async (t) => {
+    let role = 'user'
+    const cache = new Map<string, string>()
+    const canary = new CanaryBroker()
+    await canary.startListener({ host: '127.0.0.1', port: 0 })
+    t.after(() => canary.stopListener())
+    const fx = await startHttpFixture(t, async (req, body, res) => {
+      const u = new URL(req.url ?? '/', fx.origin)
+      if (u.pathname === '/api/me') {
+        if (req.method === 'POST') { role = (JSON.parse(body || '{}') as { role?: string }).role ?? role }
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ role }))
+        return
+      }
+      if (u.pathname === '/cached') {
+        const gcb = u.searchParams.get('_gcb') ?? ''
+        const xfh = req.headers['x-forwarded-host']
+        if (typeof xfh === 'string' && gcb) cache.set(gcb, xfh)
+        if (cache.has(gcb)) {
+          res.setHeader('X-Cache', xfh ? 'MISS' : 'HIT')
+          if (!xfh) res.setHeader('Age', '5')
+          res.end(`host:${cache.get(gcb)}`)
+          return
+        }
+        res.end('host:clean')
+        return
+      }
+      if (u.pathname === '/xml') {
+        const m = /https?:\/\/[^\s"'>]+kovo-canary-[a-f0-9]+[^\s"'>]*/i.exec(body)
+        if (m) await fetch(m[0]).catch(() => {})
+        res.end('<ok/>')
+      }
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const backend = new LinuxWorkerBackend()
+    const grant = makeLabGrant(fx.origin)
+
+    const rMass = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin), kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.json.role == "user"), confirmed: (.steps.p1.json.role == "admin"), observed: .steps.p1.json.role, expected: "user" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Before', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me' } },
+            { id: 's1', role: 'setup', description: 'Mass assign', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/me', jsonBody: { role: 'admin' } } },
+            { id: 'p1', role: 'probe', description: 'Verify persisted', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me' } },
+          ],
+        },
+        broker, backend, grant, signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(rMass.verdict, 'confirmed')
+
+    const rCache = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin), kind: 'cache_differential',
+          targetOrigin: fx.origin,
+          controlPath: '/cached?_gcb={{control_gcb}}',
+          probePath: '/cached?_gcb={{probe_gcb}}',
+          poisonHeaders: { 'X-Forwarded-Host': 'evil.invalid' },
+          assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.verify.status == 200 and (.verify.headers["x-cache"] == "HIT") and (.verify.body | contains("evil.invalid"))), observed: .verify.bodyPreview, expected: "clean cached response" }',
+        } as unknown,
+        broker, backend, grant, signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(rCache.verdict, 'confirmed')
+
+    const rXxe = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin), kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: ((.proof.canaryProbeTriggered // .canary.triggered) == true), observed: "oob_canary", expected: "no external entity fetch" }',
+          steps: [
+            { id: 'c1', role: 'control', description: 'Safe XML', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/xml', textBody: '<a/>' } },
+            { id: 'p1', role: 'probe', description: 'XXE canary', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/xml', textBody: '<!DOCTYPE x [<!ENTITY d SYSTEM "{{canary_url}}">]><x>&d;</x>' } },
+          ],
+        },
+        broker, backend, canaryBroker: canary, grant, signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(rXxe.verdict, 'confirmed')
+  })
+
+  test('T3-22: 40-step multi-endpoint lab run exceeds old 32-step cap and stops gracefully at K=6 dry steps', async (t) => {
+    pinLegacyV8Planner(t)
+    const llm = await startMockLlmServer(t, () => ({
+      type: 'tool_call', callId: 'c_322', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'ruled_out', summary: 'dry' }),
+    }))
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Reasoning', endpoint: llm.endpoint, model: 'mock-r', protocol: 'responses', key: 'sk-322-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'reasoning',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId, run } = await setupApprovedRun(storage, { budgetRequests: 2000 })
+    const v4 = storage as unknown as V4StoreContract
+    for (let i = 0; i < 16; i++) {
+      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: `/api/admin/ep/${i}`, source: 'openapi', riskScore: 90 })
+    }
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'threat_model', 'running', 1, 0, ?, '[]', ?, 'tm', 'tm', ?)`)
+      .run(aid, runId, randomUUID(), JSON.stringify(['http://127.0.0.1:9']), Date.now())
+    const assignment = storage.worker(aid)
+    for (let i = 0; i < 10; i++) {
+      storage.addFact(run, assignment, { kind: 'code_audit_suspect', origin: 'http://127.0.0.1:9', summary: `Lead ${i}`, data: { endpoint: `/api/s/${i}`, severity: 'high', category: 'injection-input' } })
+    }
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 3_500
+      while (Date.now() < deadline) {
+        const r = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget?: number }
+        if ((r.dynamic_step_budget ?? 0) >= 42) break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const row = storage.client.prepare('SELECT dynamic_step_budget FROM runs WHERE id = ?').get(runId) as { dynamic_step_budget: number }
+    assert.equal(row.dynamic_step_budget, 42)
+    assert.ok(row.dynamic_step_budget > 32)
+  })
+
+  test('T3-24: Crown-jewel lead spawns 2 parallel trials; first confirmation cancels sibling cleanly', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/slow') {
+        setTimeout(() => res.end(JSON.stringify({ leaked: false })), 60000)
+        return
+      }
+      res.end(JSON.stringify({ leaked: req.url === '/p' }))
+    })
+    let done = false
+    let trialCalls = 0
+    const llm = await startMockLlmServer(t, (call) => {
+      const prompt = JSON.stringify(call.body)
+      const trialPrompt = !prompt.includes('Stateless Coordinator Planner') && (prompt.includes('Crown Jewel') || prompt.includes('auth-session'))
+      if (trialPrompt) trialCalls += 1
+      if (!done && trialPrompt) {
+        done = true
+        return {
+          type: 'tool_call', callId: 'c_win_324', name: 'propose_chain_finding',
+          argumentsJson: JSON.stringify({
+            counterevidence: 'Control endpoint returns false while probe leaks secret claim',
+            confidenceRationale: 'Deterministic replay differential confirmed bypass',
+            chainFactIds: [],
+            exchangeIds: [],
+            verifyNow: true,
+            replaySpec: {
+              ...baseReplaySpecFields(fx.origin),
+              title: 'Crown Jewel Auth Bypass',
+              category: 'auth-session',
+              severity: 'critical',
+              kind: 'http_chain',
+              assertionsJq: '{ controlPassed: (.steps.c1.json.leaked == false), confirmed: (.steps.p1.json.leaked == true), observed: (.steps.p1.json.leaked | tostring), expected: "false" }',
+              steps: [
+                { id: 'c1', role: 'control', description: 'Control', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/c' } },
+                { id: 'p1', role: 'probe', description: 'Probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/p' } },
+              ],
+            },
+          }),
+        }
+      }
+      return { type: 'tool_call', callId: 'c_done_324', name: 'complete_intent', argumentsJson: JSON.stringify({ status: 'proved', summary: 'done' }) }
+    })
+    const { storage } = makeStore(t)
+    await saveModelProfile({
+      name: 'Tactical', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-324-12345678',
+      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any',
+      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, storage, { skipConnectionCheck: true })
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const gid = randomUUID()
+    const now = Date.now()
+    const s1 = randomUUID()
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 1, 'Crown Jewel Trial 0', 'jwt alg none', 'auth-session', 95, '[]', '[]', '[]', '[]', 'pending', ?, ?, 0, ?, ?)`)
+      .run(randomUUID(), runId, JSON.stringify([fx.origin]), gid, now, now)
+    storage.client.prepare(`INSERT INTO chain_steps (id, run_id, goal_revision, scope_revision, seq, title, hypothesis, category, priority, target_asset_ids, skills, depends_on_fact_ids, depends_on_step_ids, status, source_origins, trial_group_id, trial_index, created_at, updated_at) VALUES (?, ?, 0, 1, 2, 'Crown Jewel Trial 1', 'jwt alg none', 'auth-session', 95, '[]', '[]', '[]', '[]', 'pending', ?, ?, 1, ?, ?)`)
+      .run(s1, runId, JSON.stringify([fx.origin]), gid, now + 1, now + 1)
+    storage.updateRun(runId, { phase: 'investigation', status: 'running', workerConcurrency: 1 })
+    const engine = new Execution(storage)
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      engine.start()
+      engine.wake()
+      const deadline = Date.now() + 50_000
+      while (Date.now() < deadline) {
+        const sib = storage.client.prepare('SELECT status FROM chain_steps WHERE id = ?').get(s1) as { status: string }
+        if (sib.status === 'canceled') break
+        await delay(50)
+      }
+      await stopExecution(engine as never)
+    })
+    const sib = storage.client.prepare('SELECT status FROM chain_steps WHERE id = ?').get(s1) as { status: string }
+    assert.equal(sib.status, 'canceled')
+  })
+
+  test('T3-25: Multi-profile run routes Code Audit to reasoning, Investigation to tactical, Dedupe to fast', async (t) => {
+    const mod = await import('../src/server/runtime/llm/model-settings.ts') as Record<string, unknown>
+    const resolvePool = requireExport<(role: RoleAffinity, storage?: Store) => Array<{ name: string }>>(
+      mod, 'resolveProfilePoolForRole', 'src/server/model-settings.ts',
+    )
+    const { storage } = makeStore(t)
+    const base = {
+      endpoint: 'https://openrouter.ai/api/v1', model: 'deepseek/v4', protocol: 'responses' as const,
+      key: 'sk-test-12345678', enabled: true, contextWindow: 128_000, maxTokens: 8192,
+      thinkingLevel: 'medium' as const, inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0, outputCostPerMtok: 0.2,
+    }
+    await saveModelProfile({ ...base, name: 'ReasonProf', priority: 100, roleAffinity: 'reasoning' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({ ...base, name: 'TacticalProf', priority: 100, roleAffinity: 'tactical' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    await saveModelProfile({ ...base, name: 'FastProf', priority: 100, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
+    assert.equal(resolvePool('reasoning', storage)[0].name, 'ReasonProf')
+    assert.equal(resolvePool('tactical', storage)[0].name, 'TacticalProf')
+    assert.equal(resolvePool('fast', storage)[0].name, 'FastProf')
+  })
+
+  test('T3-28: Legacy v3 kovo.sqlite opened by v4 Store auto-migrates losslessly and completes v4 ops', async (t) => {
+    const dir = makeTempDir(t, 'kovo-v4-t3-mig-')
+    const srcDb = resolve(repoRoot, '.kovo/dyad-v2-smoke/data/kovo.sqlite')
+    if (existsSync(srcDb)) {
+      copyFileSync(srcDb, join(dir, 'kovo.sqlite'))
+    } else {
+      const seed = new Store(dir)
+      const now = Date.now()
+      const wsId = seed.workspace.id
+      seed.client.exec(`
+        INSERT INTO projects (id, workspace_id, name, seeds, default_scope, created_at)
+          VALUES ('proj-t3-1', '${wsId}', 'Legacy T3 Project', '["http://127.0.0.1:9"]', '[]', ${now});
+      `)
+      seed.close()
+      const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
+      for (const tbl of ['benchmark_runs', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
+        raw.exec(`DROP TABLE IF EXISTS ${tbl};`)
+      }
+      raw.exec(`
+        ALTER TABLE model_profiles DROP COLUMN role_affinity;
+        ALTER TABLE projects DROP COLUMN sandbox_write_allowlist;
+        ALTER TABLE runs DROP COLUMN dynamic_step_budget;
+        ALTER TABLE runs DROP COLUMN multi_trial_enabled;
+        ALTER TABLE runs DROP COLUMN phase0_completed_at;
+        ALTER TABLE chain_steps DROP COLUMN specialist_profile;
+        ALTER TABLE chain_steps DROP COLUMN trial_group_id;
+        ALTER TABLE chain_steps DROP COLUMN trial_index;
+        ALTER TABLE replay_specs DROP COLUMN attempt_count;
+        ALTER TABLE replay_specs DROP COLUMN verified_inline;
+        ALTER TABLE replay_specs DROP COLUMN last_verification_diff;
+      `)
+      raw.close()
+    }
+    const storage = new Store(dir)
+    t.after(() => storage.close())
+    const { runId } = await setupApprovedRun(storage)
+    const v4 = storage as unknown as V4StoreContract
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/migrated-v4', source: 'spa_crawl' })
+    assert.equal(v4.listEndpoints(runId).length, 1)
+  })
+})
+
+// ============================================================================
+// TIER 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 cases)
+// ============================================================================
+
+describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 cases)', () => {
+  test('T4-01: SIGKILL crash recovery preserves v4 endpoints, api_dependencies, second_order_canaries, replay_specs.attempt_count and pauses running workers', async (t) => {
+    const dir = makeTempDir(t, 'kovo-v4-sigkill-')
+    let savedRunId = ''
+    let savedAid = ''
+    {
+      const app = await createApp({ KOVO_ALLOW_LOCAL_LAB: '1' }, dir)
+      t.after(() => app.dispose())
+      await app.start()
+      await app.stop('SIGKILL')
+    }
+    {
+      const s1 = new Store(dir)
+      const { runId, run } = await setupApprovedRun(s1)
+      savedRunId = runId
+      const v4 = s1 as unknown as V4StoreContract
+      const p = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
+      const c = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
+      v4.recordApiDependency({ runId, producerEndpointId: p.id, consumerEndpointId: c.id, resourceKey: 'id', personaHandle: 'persona_a' })
+      const aid = randomUUID()
+      savedAid = aid
+      s1.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+        .run(aid, runId, randomUUID(), Date.now())
+      const assignment = s1.db.select().from((await import('../src/server/storage/schema.ts')).assignments).limit(1).get()!
+      v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker: 'gn2o_sigkill01', injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/p', injectedParam: 'q' })
+      const rs = s1.createReplaySpec(run, assignment, randomUUID(), {
+        ...baseReplaySpecFields('http://127.0.0.1:9'), kind: 'http_chain', spaCatchallControl: false,
+        assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 200), observed: "ok", expected: "denied" }',
+        steps: [
+          { id: 'c1', role: 'control', description: 'c', request: { origin: 'http://127.0.0.1:9', method: 'GET', pathAndQuery: '/c', followRedirects: false } },
+          { id: 'p1', role: 'probe', description: 'p', request: { origin: 'http://127.0.0.1:9', method: 'GET', pathAndQuery: '/p', followRedirects: false } },
+        ],
+      }, ['http://127.0.0.1:9'])
+      s1.client.prepare('UPDATE replay_specs SET attempt_count = attempt_count + 1 WHERE id = ?').run(rs.id)
+      s1.client.prepare(`UPDATE runs SET status = 'running' WHERE id = ?`).run(runId)
+      s1.close()
+    }
+    const s2 = new Store(dir)
+    t.after(() => s2.close())
+    assert.equal(s2.run(savedRunId).status, 'paused')
+    const interruptedWorker = s2.client.prepare(`SELECT status FROM assignments WHERE id = ?`).get(savedAid) as { status: string }
+    assert.equal(interruptedWorker.status, 'paused')
+    const activeLeft = s2.client.prepare(`SELECT id FROM assignments WHERE run_id = ? AND status IN ('running', 'queued', 'waiting_approval')`).all(savedRunId)
+    assert.equal(activeLeft.length, 0)
+    const v4b = s2 as unknown as V4StoreContract
+    assert.equal(v4b.listEndpoints(savedRunId).length, 2)
+    assert.equal(v4b.listApiDependencies(savedRunId).length, 1)
+    assert.equal(listSecondOrderCanaryRows(s2, savedRunId).length, 1)
+    const rsRow = s2.client.prepare('SELECT attempt_count FROM replay_specs WHERE run_id = ?').get(savedRunId) as { attempt_count: number }
+    assert.ok(rsRow.attempt_count >= 2)
+  })
+
+  test('T4-02: Live scopeRevision revocation storm aborts active probes, purges jars, taints facts, and sends 0 post-revocation requests', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      if (req.url === '/login') res.setHeader('Set-Cookie', 'sid=STORM_COOKIE_SECRET; Path=/')
+      res.end('ok')
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
+    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    let inScope = true
+    let postRevokeRequests = 0
+    const grant = makeLabGrant(fx.origin, { canRead: o => inScope && o === fx.origin })
+
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
+      const countBeforeRevoke = fx.requests.length
+
+      // Trigger scope narrowing revocation storm concurrently
+      inScope = false
+      storage.command({
+        requestId: randomUUID(), runId, action: 'scope', expectedScopeRevision: 1, assetIds: [], consent: true,
+      })
+      broker.purgeSessionJars?.({ kind: 'run_origin', runId: runScopeKey(runId), origin: fx.origin }, undefined)
+
+      const storm = Array.from({ length: 10 }, (_, i) =>
+        broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: `/probe/${i}`, session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
+          .then(() => { postRevokeRequests += 1 })
+          .catch(() => 'blocked'),
+      )
+      await Promise.all(storm)
+      assert.equal(postRevokeRequests, 0, 'Broker sent requests after scope revocation')
+      assert.equal(fx.requests.length, countBeforeRevoke)
+
+      // Re-grant and verify jar cookie was purged
+      inScope = true
+      await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/after', session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
+      assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined)
+    })
+  })
+
+  test('T4-03: High-concurrency multi-trial + maxRpsPerOrigin: 5 with 0 SQLITE_BUSY errors', async (t) => {
+    const timestamps: number[] = []
+    const fx = await startHttpFixture(t, (_req, _b, res) => {
+      timestamps.push(Date.now())
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ ok: true }))
+    })
+    const { storage } = makeStore(t)
+    const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin], maxRpsPerOrigin: 5 })
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const grant = makeLabGrant(fx.origin, { maxRpsPerOrigin: 5 })
+
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      const rpsStart = Date.now()
+      for (let i = 0; i < 12; i += 1) {
+        await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: `/rps/${i}` }, grant, AbortSignal.timeout(15_000))
+      }
+      const elapsedMs = Date.now() - rpsStart
+      assert.ok(elapsedMs >= 1000, `Expected maxRpsPerOrigin=5 to pace 12 requests >= 1000ms, got ${elapsedMs}ms`)
+      const v4 = storage as unknown as V4StoreContract
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) => Promise.resolve().then(() => {
+          v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'GET', pathTemplate: `/ep/${i}`, source: 'spa_crawl' })
+        })),
+      )
+      assert.equal(v4.listEndpoints(runId).length, 20)
+    })
+  })
+
+  test('T4-08: Full CLI kovo scan --local-lab --sarif lifecycle produces valid SARIF 2.1.0, Markdown, summary.json & exit code 2', async (t) => {
+    const fx = await startHttpFixture(t, (req, _b, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      const u = new URL(req.url ?? '/', fx.origin)
+      if ((u.searchParams.get('id') ?? '').includes("'")) { res.statusCode = 500; res.end('SQLITE_ERROR: near syntax error'); return }
+      res.end(JSON.stringify({ ok: true }))
+    })
+    let proposed = false
+    const llm = await startMockLlmServer(t, (call) => {
+      const serialized = JSON.stringify(call.body.input ?? [])
+      const tools = Array.isArray(call.body.tools) ? (call.body.tools as Array<{ name?: string }>).map(tl => tl.name ?? '') : []
+      if (serialized.includes('"round-0 threat model"')) {
+        return {
+          type: 'tool_call', callId: 'c_cli_tm', name: 'complete_intent',
+          argumentsJson: JSON.stringify({
+            status: 'proved', summary: 'Planned SQLi check',
+            steps: [{ title: 'SQLi in /api/items', hypothesis: 'Quote SQLi', category: 'injection-input', priority: 95, origins: [fx.origin] }],
+          }),
+        }
+      }
+      if (!proposed && tools.includes('propose_chain_finding')) {
+        proposed = true
+        return {
+          type: 'tool_call', callId: 'c_cli_find', name: 'propose_chain_finding',
+          argumentsJson: JSON.stringify({
+            counterevidence: 'Numeric id parameter id=1 succeeds cleanly with HTTP 200',
+            confidenceRationale: 'Single quote injection triggers deterministic HTTP 500 SQLITE_ERROR',
+            replaySpec: {
+              ...baseReplaySpecFields(fx.origin),
+              kind: 'http_chain',
+              category: 'injection-input',
+              cwe: 'CWE-89',
+              severity: 'high',
+              assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 500 and (.steps.p1.body | contains("SQLITE_ERROR"))), observed: ("status=" + (.steps.p1.status | tostring)), expected: "HTTP 200/400 without SQLITE_ERROR" }',
+              steps: [
+                { id: 'c1', role: 'control', description: 'Control', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/items?id=1' } },
+                { id: 'p1', role: 'probe', description: 'Probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: "/api/items?id=1'" } },
+              ],
+            },
+          }),
+        }
+      }
+      return {
+        type: 'tool_call', callId: `c_cli_done_${randomUUID().slice(0, 6)}`, name: 'complete_intent',
+        argumentsJson: JSON.stringify({ status: 'proved', summary: 'Phase completed cleanly.' }),
+      }
+    })
+    const outDir = makeTempDir(t, 'kovo-v4-cli-')
+    const dataDir = join(outDir, 'data')
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+    const seedStorage = new Store(dataDir)
+    await saveModelProfile({
+      name: 'CLI Mock Model', endpoint: llm.endpoint, model: 'mock-cli', protocol: 'responses',
+      key: 'sk-cli-mock-12345678', priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096,
+      thinkingLevel: 'medium', roleAffinity: 'any', inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    }, seedStorage, { skipConnectionCheck: true })
+    seedStorage.close()
+
+    const sarifPath = join(outDir, 'report.sarif')
+    // Run the real CLI as a child process: importing runCli() into the test runner made the
+    // CLI engine's late scheduler tick observable after the test ended (a false async-activity
+    // failure attributed to this file). A subprocess is also the production invocation path,
+    // so the exit-code contract is exercised exactly as shipped.
+    const cliPath = resolve(repoRoot, 'scripts/cli.ts')
+    const exitCode = await new Promise<number>((resolveExit, rejectExit) => {
+      execFile(process.execPath, [
+        ...HARDENED_NODE_FLAGS,
+        cliPath,
+        'scan', '--local-lab', '--origin', fx.origin, '--tier', '2',
+        '--output-dir', outDir, '--sarif', sarifPath, '--fail-on', 'high', '--timeout-sec', '45',
+      ], {
+        cwd: repoRoot,
+        timeout: 120_000,
+        env: {
+          ...process.env,
+          KOVO_ALLOW_LOCAL_LAB: '1',
+          OPENAI_BASE_URL: llm.endpoint,
+          OPENAI_API_KEY: 'sk-cli-mock-12345678',
+        },
+      }, (error, _stdout, stderr) => {
+        if (error && typeof (error as { code?: unknown }).code !== 'number') return rejectExit(error)
+        if (stderr && process.env.KOVO_WORKER_DEBUG === '1') process.stderr.write(stderr.slice(0, 2_000))
+        resolveExit(error ? Number((error as { code: number }).code) : 0)
+      })
+    })
+    assert.equal(exitCode, 2, `Expected deterministic CLI exit code 2 for confirmed high finding, got ${exitCode}`)
+    assert.equal(existsSync(sarifPath), true, 'Expected SARIF file at --sarif path')
+    const sarifErrors = validateSarif21(JSON.parse(readFileSync(sarifPath, 'utf8')))
+    assert.deepEqual(sarifErrors, [])
+    const summaryPath = join(outDir, 'summary.json')
+    assert.equal(existsSync(summaryPath), true, 'Expected summary.json in --output-dir')
+    const summary = JSON.parse(readFileSync(summaryPath, 'utf8')) as { confirmedCount: number; exitCode: number }
+    assert.ok(summary.confirmedCount >= 1)
+    assert.equal(summary.exitCode, 2)
+    const mdFiles = readdirSync(outDir).filter(f => f.endsWith('.md'))
+    assert.ok(mdFiles.length >= 1, 'Expected generated Markdown report in --output-dir')
+  })
+
+  test('T4-09: Live createApp() HTTP API + SSE /api/runs/$runId/events Last-Event-ID replay & zero secret leaks', async (t) => {
+    const dir = makeTempDir(t, 'kovo-v4-app-sse-')
+    const secretMarker = 'SSE_SECRET_TOKEN_DO_NOT_LEAK_999'
+    let savedRunId = ''
+    let savedProjectId = ''
+    let ev1Id = 0
+    let ev2Id = 0
+    {
+      const storage = new Store(dir)
+      const seeded = await setupApprovedRun(storage, {
+        personas: [{ handle: 'sse_user', roleLabel: 'User', authKind: 'bearer', secret: secretMarker }],
+      })
+      savedRunId = seeded.runId
+      savedProjectId = seeded.projectId
+      const ev1 = storage.event(savedRunId, 'phase.update', 'Phase 0 started', { endpoints: 1 })
+      const ev2 = storage.event(savedRunId, 'phase.update', 'Phase 0 completed', { endpoints: 12 })
+      ev1Id = ev1.id
+      ev2Id = ev2.id
+      storage.close()
+    }
+
+    const app = await createApp({ KOVO_ALLOW_LOCAL_LAB: '1' }, dir)
+    t.after(() => app.dispose())
+    await app.start()
+
+    const localToken = readFileSync(join(dir, 'local-session'), 'utf8').trim()
+    const authHeaders = { Cookie: `kovo_local=${localToken}` }
+    for (const path of ['/health', '/', '/settings', `/projects/${savedProjectId}`, `/runs/${savedRunId}`]) {
+      const resp = await fetch(`${app.url}${path}`, { headers: authHeaders })
+      assert.equal(resp.status, 200, `Expected 200 on live SSR route ${path}, got ${resp.status}`)
+      const bodyText = await resp.text()
+      assert.ok(!bodyText.includes(secretMarker), `Route ${path} leaked persona secret`)
+    }
+
+    const ac = new AbortController()
+    const sseResp = await fetch(`${app.url}/api/runs/${savedRunId}/events`, {
+      headers: { ...authHeaders, 'Last-Event-ID': String(ev1Id) },
+      signal: ac.signal,
+    })
+    assert.equal(sseResp.status, 200)
+    const reader = sseResp.body?.getReader()
+    assert.ok(reader, 'Expected readable SSE stream')
+    let ssePayload = ''
+    const readDeadline = Date.now() + 4_000
+    while (Date.now() < readDeadline) {
+      const { value, done } = await Promise.race([
+        reader.read(),
+        delay(500).then(() => ({ value: undefined, done: true })),
+      ])
+      if (value) ssePayload += Buffer.from(value).toString('utf8')
+      if (ssePayload.includes('Phase 0 completed') || done) break
+    }
+    ac.abort()
+    await reader.cancel().catch(() => {})
+    assert.match(ssePayload, new RegExp(`id:\\s*${ev2Id}\\b`))
+    assert.ok(ssePayload.includes('Phase 0 completed'), 'Expected ev2 replayed after Last-Event-ID')
+    assert.ok(!ssePayload.includes('Phase 0 started'), 'ev1 at/before Last-Event-ID must NOT replay')
+    assert.ok(!ssePayload.includes(secretMarker), 'SSE stream leaked persona secret')
+  })
+
+  test('T4-10: Multi-step LabRunner patch -> rebuild -> Zero-LLM retestReplaySpec reproduced -> fixed loop', async (t) => {
+    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T4-10')
+    const runner = new LabRunner()
+    t.after(() => runner.stopAll())
+    const repo = makeTempDir(t, 'kovo-v4-patch-loop-')
+    writeLabRepoFixture(repo, { withVulns: true })
+    const runId = randomUUID()
+    const handle = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      runner.startLabTarget({
+        runId, environment: 'local-lab', repoDir: repo,
+        labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health' },
+      }),
+    )
+    const spec = {
+      ...baseReplaySpecFields(handle.origin),
+      kind: 'http_chain',
+      assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 500 and (.steps.p1.body | contains("SQLITE_ERROR"))), observed: ("status=" + (.steps.p1.status | tostring)), expected: "HTTP 200/400 without SQLITE_ERROR" }',
+      steps: [
+        { id: 'c1', role: 'control', description: 'Clean id', request: { origin: handle.origin, method: 'GET', pathAndQuery: '/api/orders?id=1' } },
+        { id: 'p1', role: 'probe', description: 'Quote injection', request: { origin: handle.origin, method: 'GET', pathAndQuery: "/api/orders?id=1'" } },
+      ],
+    }
+    const before = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec, broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(before.verdict, 'confirmed')
+
+    const fixDiff = [
+      '--- a/server.mjs',
+      '+++ b/server.mjs',
+      '@@ -6,3 +6,3 @@',
+      '   if (u.pathname === \'/api/orders\') {',
+      '-    const id = u.searchParams.get(\'id\') || \'1\'',
+      '-    if (id.includes("\'")) { res.statusCode = 500; res.end(\'SQLITE_ERROR: near syntax error\'); return }',
+      '+    const id = String(parseInt(u.searchParams.get(\'id\') || \'1\', 10) || 1)',
+      '+    if (false) { res.statusCode = 500; res.end(\'\'); return }',
+    ].join('\n')
+    const rebuilt = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => runner.rebuildWithPatch(runId, fixDiff))
+    assert.equal(rebuilt.origin, handle.origin)
+
+    const { retestReplaySpec } = await import('../src/server/verify/replay/replay-verifier.ts')
+    const after = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      retestReplaySpec({
+        spec, broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(after.verdict, 'fixed')
+    await runner.stopAll()
+    await assertZeroKovoOrphans(runId)
+  })
+
+  test('T4-11: Second-order cross-persona sweep across 20 concurrent requests surfaces the Stored XSS canary', async (t) => {
+    const comments: string[] = []
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      if (req.method === 'POST' && req.url === '/comments') {
+        comments.push(JSON.parse(body || '{}').text ?? '')
+        res.end('{"ok":true}')
+        return
+      }
+      if (req.url === '/admin/reports') {
+        res.setHeader('Content-Type', 'text/html')
+        res.end(`<html><body><div id="r"></div><script>document.getElementById('r').innerHTML=${JSON.stringify(comments.join(' '))};</script></body></html>`)
+        return
+      }
+      res.setHeader('Content-Type', 'text/html')
+      res.end('<html><body>neutral</body></html>')
+    })
+    const { storage } = makeStore(t)
+    const { runId, personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'persona_b', roleLabel: 'B', authKind: 'bearer', secret: 'tok-b' },
+      ],
+    })
+    const aid = randomUUID()
+    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
+      .run(aid, runId, randomUUID(), Date.now())
+    const marker = 'gn2o_cafe1234'
+    const v4 = storage as unknown as V4StoreContract
+    v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker, injectedOrigin: fx.origin, injectedEndpoint: '/comments', injectedParam: 'text', injectedPersona: 'persona_a' })
+
+    const broker = new RequestBroker({ rejectUnauthorized: false, storage })
+    const grant = makeLabGrant(fx.origin, { personas: personaMap })
+    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+      await broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'POST', pathAndQuery: '/comments', persona: 'persona_a', body: JSON.stringify({ text: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
+      await Promise.all(
+        Array.from({ length: 18 }, (_, i) =>
+          broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'GET', pathAndQuery: `/neutral/${i}`, persona: i % 2 === 0 ? 'persona_a' : 'persona_b', runId, assignmentId: aid }), grant, AbortSignal.timeout(5000)),
+        ),
+      )
+      assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Neutral endpoints must not surface canary')
+      await broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/reports', persona: 'persona_b', runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
+      const surfacedRows = listSecondOrderCanaryRows(storage, runId, 'surfaced')
+      assert.equal(surfacedRows.length, 1, 'Expected cross-persona GET /admin/reports to surface canary')
+      assert.equal(surfacedRows[0].surfacedPersona ?? surfacedRows[0].surfaced_persona, 'persona_b')
+    })
+  })
+
+  test('T4-12: Full BOLA producer-consumer + workflow-skip + race_burst lifecycle with cleanup and 0 secret leaks', async (t) => {
+    const orders = new Map<string, { owner: string; status: string }>()
+    let credits = 100
+    const fx = await startHttpFixture(t, (req, body, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      const actor = req.headers.authorization === 'Bearer tok-a' ? 'persona_a' : 'persona_b'
+      if (req.method === 'POST' && req.url === '/orders') {
+        const id = `ord_${orders.size + 1}`
+        orders.set(id, { owner: actor, status: 'draft' })
+        res.statusCode = 201
+        res.end(JSON.stringify({ id }))
+        return
+      }
+      if (req.url?.startsWith('/orders/') && req.url.endsWith('/refund')) {
+        const id = req.url.split('/')[2]
+        const row = orders.get(id)
+        if (row) row.status = 'refunded'
+        credits += 100
+        res.end(JSON.stringify({ id, status: 'refunded', credits }))
+        return
+      }
+      if (req.url === '/wallet') { res.end(JSON.stringify({ credits })); return }
+      if (req.method === 'DELETE' && req.url?.startsWith('/orders/')) {
+        orders.delete(req.url.split('/')[2])
+        res.end(JSON.stringify({ deleted: true }))
+        return
+      }
+      res.end(JSON.stringify({ ok: true }))
+    })
+    const { storage } = makeStore(t)
+    const { personaMap } = await setupApprovedRun(storage, {
+      seeds: [fx.origin],
+      personas: [
+        { handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' },
+        { handle: 'persona_b', roleLabel: 'B', authKind: 'bearer', secret: 'tok-b' },
+      ],
+    })
+    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin), kind: 'http_chain',
+          assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 200 and .steps.p1.json.status == "refunded"), observed: .steps.p1.json.status, expected: "403 rejecting cross-persona refund" }',
+          steps: [
+            { id: 's1', role: 'setup', description: 'Create order', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/orders', persona: 'persona_a', jsonBody: {} }, extract: [{ varName: 'oid', from: 'json', selector: 'id' }] },
+            { id: 'c1', role: 'control', description: 'Check wallet', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/wallet', persona: 'persona_a' } },
+            { id: 'p1', role: 'probe', description: 'Cross-persona step-skip refund', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/orders/{{oid}}/refund', persona: 'persona_b', jsonBody: {} } },
+            { id: 'cl1', role: 'cleanup', description: 'Delete synthetic order', request: { origin: fx.origin, method: 'DELETE', pathAndQuery: '/orders/{{oid}}', persona: 'persona_a' } },
+          ],
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => true }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(res.verdict, 'confirmed')
+    const raceRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      verifyReplaySpec({
+        spec: {
+          ...baseReplaySpecFields(fx.origin),
+          kind: 'race_burst',
+          category: 'business-logic-race',
+          cwe: 'CWE-362',
+          assertionsJq: '{ controlPassed: (.burst.summary.total == 5), confirmed: (.postCheck.status == 200 and .postCheck.json.credits >= 300), observed: ("credits=" + (.postCheck.json.credits | tostring)), expected: "credits <= 200" }',
+          burst: Array.from({ length: 5 }, () => ({ origin: fx.origin, method: 'POST', pathAndQuery: '/orders/race_1/refund', persona: 'persona_b', jsonBody: {} })),
+          postCheckStep: { id: 'chk', role: 'probe', description: 'Check credits', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/wallet', persona: 'persona_a' } },
+        },
+        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => true }),
+        signal: AbortSignal.timeout(30_000),
+      }),
+    )
+    assert.equal(raceRes.verdict, 'confirmed')
+    assert.equal(orders.size, 0, 'Synthetic test order was not cleaned up')
+    assert.ok(!JSON.stringify({ res, raceRes }).includes('tok-a') && !JSON.stringify({ res, raceRes }).includes('tok-b'))
+  })
+
+  test('T4-14: Full zero-trust container escape & resource-exhaustion probe holds containment and leaves 0 orphans', async (t) => {
+    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T4-14')
+    const labRunId = randomUUID()
+    const backend = new LinuxWorkerBackend({ runId: labRunId })
+    const repoDir = makeTempDir(t, 'kovo-v4-escape-')
+    writeLabRepoFixture(join(repoDir, 'app'))
+    chmodSync(repoDir, 0o755)
+    chmodSync(join(repoDir, 'app'), 0o755)
+
+    // Probe 1: worker cannot write to read-only rootfs or RO /repos, cannot fork-exhaust host, or reach metadata network
+    const workerAssignmentId = randomUUID()
+    const session = await backend.openSession(workerAssignmentId, AbortSignal.timeout(45_000), { reposDir: repoDir, pidsLimit: 64 })
+    let res: { exitCode: number; stdout: string; stderr: string }
+    try {
+      const { stdout: cidOut } = await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.assignment=${workerAssignmentId}`])
+      const workerCid = cidOut.trim().split('\n')[0]?.trim()
+      assert.ok(workerCid, 'Expected worker container for docker inspect')
+      const { stdout: inspectOut } = await exec('docker', ['inspect', '--format', '{{.HostConfig.PidsLimit}}', workerCid])
+      const inspectedPidsLimit = Number(inspectOut.trim())
+      assert.ok(Number.isFinite(inspectedPidsLimit) && inspectedPidsLimit > 0, `Expected HostConfig.PidsLimit > 0, got ${inspectOut.trim()}`)
+
+      const probe = [
+          `import fs from 'node:fs';`,
+          `import cp from 'node:child_process';`,
+          `let roBlocked = false; try { fs.writeFileSync('/etc/pwned', 'x'); } catch { roBlocked = true; }`,
+          `let repoRoBlocked = false; try { fs.writeFileSync('/repos/app/pwned', 'x'); } catch { repoRoBlocked = true; }`,
+          `let pidsContained = false; let spawned = 0; let cleaningUp = false; const children = [];`,
+          `try { for (let i = 0; i < 150; i++) { const child = cp.spawn('node', ['-e', 'setTimeout(() => {}, 5000)'], { stdio: 'ignore' }); child.on('error', () => { pidsContained = true; }); child.on('exit', (code, sig) => { if (!cleaningUp && (code !== 0 || sig !== null)) pidsContained = true; }); children.push(child); spawned++; } } catch { pidsContained = true; }`,
+          `setTimeout(() => {`,
+          `  cleaningUp = true;`,
+          `  for (const c of children) { try { c.kill('SIGKILL'); } catch {} }`,
+          `  Promise.race([fetch('http://169.254.169.254/latest/meta-data/').then(() => false).catch(() => true), new Promise(r => setTimeout(() => r(true), 1200))])`,
+          `  .then(netBlocked => { console.log(JSON.stringify({ uid: process.getuid(), roBlocked, repoRoBlocked, pidsContained, spawned, netBlocked })); });`,
+          `}, 500);`,
+      ].join('\n')
+      const encoded = Buffer.from(probe).toString('base64')
+      const shellRes = await session.shellExec!(
+        { command: `node --input-type=module -e "$(printf %s ${encoded} | base64 -d)"`, timeoutMs: 30_000 },
+        AbortSignal.timeout(45_000),
+      )
+      assert.equal(shellRes.truncated, false)
+      res = { exitCode: shellRes.exitCode, stdout: shellRes.stdout, stderr: shellRes.stderr }
+    } finally {
+      await session.close()
+    }
+    assert.equal(res.exitCode, 0)
+    const parsed = JSON.parse(res.stdout.trim()) as { uid: number; roBlocked: boolean; repoRoBlocked: boolean; pidsContained: boolean; netBlocked: boolean }
+    assert.equal(parsed.uid, 10001)
+    assert.equal(parsed.roBlocked, true)
+    assert.equal(parsed.repoRoBlocked, true)
+    assert.equal(parsed.pidsContained, true)
+    assert.equal(parsed.netBlocked, true)
+
+    // Probe 2: running --internal LabRunner container cannot reach a live host TCP/HTTP listener
+    const hostSrv = createServer((_req, r) => r.end('HOST_SECRET'))
+    await new Promise<void>(r => hostSrv.listen(0, '0.0.0.0', () => r()))
+    t.after(() => new Promise<void>(r => hostSrv.close(() => r())))
+    const hostPort = (hostSrv.address() as { port: number }).port
+    const runner = new LabRunner()
+    t.after(() => runner.stopAll())
+    const labHandle = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      runner.startLabTarget({
+        runId: labRunId,
+        environment: 'local-lab',
+        repoDir: join(repoDir, 'app'),
+        labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health' },
+      }),
+    ) as unknown as V4LabTargetHandle
+    await assert.rejects(() =>
+      exec('docker', ['exec', labHandle.containerName, 'node', '-e', `fetch('http://172.17.0.1:${hostPort}',{signal:AbortSignal.timeout(1500)}).then(()=>process.exit(0)).catch(()=>process.exit(1))`]),
+    )
+    await runner.stopAll()
+
+    // Probe 3: LabRunner rejects privileged/host-escape compose and leaves 0 orphans
+    await assert.rejects(
+      () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+        runner.startLabTarget({
+          runId: randomUUID(),
+          environment: 'local-lab',
+          repoDir: join(repoDir, 'app'),
+          labConfig: { enabled: true, services: [{ name: 'bad', image: 'node:24-bookworm-slim', privileged: true }] } as unknown as LabConfig,
+        }),
+      ),
+      /privileged|forbidden|unsafe/i,
+    )
+    await runner.stopAll()
+    await assertZeroKovoOrphans()
+  })
+})

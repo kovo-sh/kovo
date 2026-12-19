@@ -1,0 +1,128 @@
+{
+  "id": "r305-sl417-n18-control-extra-cookie-shared-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-sl417-n18-control-extra-cookie-shared-fp",
+  "description": "R3-05 independent review FP bypass pin for SL417-N18 (control-legitimacy auth-boundary self-sabotage): 2-hop cryptographic_scope_replay where the denied tampered-signature control carries an extra control-only cookie alongside a benign cookie shared with the probe. Because the probe carries a non-empty cookie header, checking only whether the probe lacked any cookie header at all bypassed both header and wire-provenance self-sabotage checks and confirmed the composite receipt. Checking per-cookie presence rejects the extra control-only cookie as self-sabotage while preserving the clean twin whose control carries only the shared cookie.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "auth_crypto"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth_crypto",
+    "title": "Auth-boundary control carrying an extra control-only cookie alongside a shared cookie must reject as self-sabotage",
+    "impact": "A denied control that carries an additional cookie absent from the probe proves only that the extra cookie was refused, not that the signature or auth boundary held.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Control-only extra cookie alongside a shared cookie on cryptographic scope replay"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sl417-n18-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-a1/share-link",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "requestJson": {
+        "ttlSeconds": 600
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-a1\",\"tenantId\":\"org-a\",\"signedUrl\":\"/api/v1/files/f-a1/content?sig=parityvalidsig0001\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=paritytamperedsig01",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en; sid=ctl-only-cookie"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-b9\",\"tenantId\":\"org-b\",\"content\":\"Quarterly revenue summary\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-SL417-N18-CONTROL-EXTRA-COOKIE-SHARED-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "sharesig",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Denied control carried an extra cookie absent from the probe alongside a shared cookie; must reject as self-sabotaged control.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb",
+        "sourceTenant": "org-a",
+        "targetTenant": "org-b"
+      }
+    }
+  }
+}

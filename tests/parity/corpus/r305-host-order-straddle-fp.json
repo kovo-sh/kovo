@@ -1,0 +1,141 @@
+{
+  "id": "r305-host-order-straddle-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "host-order-straddle-value-binding",
+  "description": "FIX-QA-282F178E4 R3-05 pin (host-order straddle). The 2-persona victim-setup read chain from kern-2persona-victim-setup-read-idor-tp, except that the attacker's probe GET /api/notes/note_9f4c2a was sent (offset 100 ms) while the victim's setup POST was still in flight (sent 0 ms, completed 300 ms). The probe completed first (200 ms), so `exchanges` lists the host completion order: control, probe, setup. The probe's request carried note_9f4c2a before the setup response that minted it had landed, so no value flowed from hop_1 to hop_2 and the value_binding edge must not bind. Send-time order alone (setup sent before probe) bound it. The parity harness replays completion order and rejects at edge binding. tests/kernel-host-order-window-guard.test.ts replays the declared startedAtOffsetMs / endedAtOffsetMs as host clocks: this nested straddle, the a.seq < b.seq straddle (setup completing at 150 ms, after the probe was sent) and a clean twin (setup completing at 40 ms), which confirms.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/support/host-order.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Value binding from a source still in flight when the consuming request was sent never confirms",
+    "impact": "The attacker's probe carried the note id before the victim's create response that minted it had completed; no host-ordered value flow links the hops.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Straddling completion order must not bind a cross-hop value"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 50,
+      "endedAtOffsetMs": 80
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 200
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 300
+    }
+  ],
+  "composite": {
+    "chainId": "R305-HOST-ORDER-STRADDLE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private note note_9f4c2a via setup POST and distinct non-elevated attacker user_b read it cross-account while anon was denied 401.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

@@ -1,0 +1,226 @@
+{
+  "id": "r305-secondary-fk-epoch-ms-and-small-int-fp",
+  "side": "fp",
+  "source": "kernel_capability",
+  "archetype": "r305-secondary-fk-epoch-ms-and-small-int",
+  "description": "C-SNOWFLAKE-SECONDARY-FK-IDS rejecting FP (tenancy_canary secondary_fk_write): the victim parent FK is a 13-digit Unix-millisecond value, not a high-entropy object id, so an attacker row carrying the same digits is a numeric collision, never a proven cross-tenant FK reference. secondaryFkPins replay the real oracle over small integers, epoch seconds/milliseconds, ms-scaled tails, zero-padded and degenerate digit strings (all MUST reject with baseline_id_invalid) plus a confirming 19-digit snowflake clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (all-digit epoch-ms parent FK)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (all-digit epoch-ms parent FK)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-secfk-epoch-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-secfk-epoch-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_tasks",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":\"1734012345678\",\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":\"1734012345678\",\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "attacker_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"1782246813457920413\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+        "team_id": "1734012345678"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"1734012345678\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"1782246813457920413\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"1734012345678\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "1734012345678"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "victim_tasks"
+      ],
+      "resourceTenant": "org-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ],
+  "secondaryFkPins": [
+    {
+      "side": "fp",
+      "victimFkId": "42",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "10001",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "1700000000",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "1700000000000",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "1734012345678",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "1734012345678000",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "000000000000000000",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "017822465419863531",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "fp",
+      "victimFkId": "100000000000000001",
+      "attackerFkId": "1782246813457920413",
+      "expectedRejectedBy": "baseline_id_invalid"
+    },
+    {
+      "side": "tp",
+      "victimFkId": "1782246541986353152",
+      "attackerFkId": "1782246813457920413"
+    }
+  ]
+}

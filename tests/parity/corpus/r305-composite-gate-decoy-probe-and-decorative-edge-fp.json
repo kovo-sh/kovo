@@ -1,0 +1,97 @@
+{
+  "id": "r305-composite-gate-decoy-probe-and-decorative-edge-fp",
+  "side": "fp",
+  "archetype": "composite-gate-causal-hop-control-legitimacy",
+  "description": "R3-05 independent review (QA-8E3EA2A05-N4-COMPOSITE-GATE-CAUSAL-HOPS): a denied control on a cross-tenant read omits a non-transport request header carried by the succeeding probe (self-sabotaged control class). TerminalOracleRegistry.gateConfirmedComposite must judge the same terminal exchange as verifyCompositeReceipt (via receiptTerminalExchange, so a preceding decoy 200 probe cannot mask the terminal probe) and must require a live non-decorative/non-precondition incoming edge before waiving control legitimacy via dagControlBound (both composite-gate bypasses and clean twins are pinned in tests/composite-gate-causal-hop-control-legitimacy.test.ts). This corpus case pins the self-sabotaged control rejection across evaluateClaims, proofReceipt, and the TerminalOracleRegistry agentScriptReceipt single-hop envelope.",
+  "covers": {
+    "files": [
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken-access-control",
+    "title": "Self-sabotaged control omitting probe request header on cross-tenant read",
+    "impact": "Denied control omitted an extra request header present on the probe; control legitimacy must reject the differential.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Self-sabotaged cross-tenant read control fails closed across registry and receipt paths"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "agentScriptReceipt": true,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "broken_access_control",
+    "claimedDelta": "Cross-tenant project read where the denied control omitted a probe request header."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "self-sabotaged control",
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-gate-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_gate",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-c/projects/prj_58213",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb_gate",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-c/projects/prj_58213",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "x-org-override": "org-c"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org-c\",\"name\":\"Restricted roadmap\",\"budgetCents\":4410000,\"ownerUserId\":\"usr_victim_9910\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "access",
+      "controlExchangeId": "ctl_gate",
+      "probeExchangeId": "prb_gate"
+    }
+  ],
+  "source": "independent_review"
+}

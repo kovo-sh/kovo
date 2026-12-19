@@ -1,0 +1,479 @@
+{
+  "id": "r305-auth-sm-absent-baseline-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "BH51 rejecting FP (auth_state_machine): a not-found baseline only proves the object did not exist yet. An attacker-only self-service create-then-read (B 404, N 404 for a missing plan id, T creates, R 200) or a sequential-id create is not a denied -> authorized transition. The baseline and the negative control must be authorization denials of an existing object (401 / 403 / typed denial), never a not-found. The 403 / 403 clean twin keeps confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts"
+    ],
+    "classes": [
+      "authorization",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "auth_bypass",
+    "title": "Auth state-machine decoy: absent-object baseline treated as a denial delta",
+    "impact": "An attacker-only create-then-read shows no authorization delta; the object did not exist before the transition.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: absent-object baseline treated as a denial delta"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "An attacker-only create-then-read shows no authorization delta; the object did not exist before the transition.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me/subscription"
+  },
+  "personas": [
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-mallory)",
+      "role": "member",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-6b1f0d3e8a27c9"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/subscription",
+      "persona": "mallory",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unavailable\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/subscriptions",
+      "persona": "mallory",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unavailable\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/subscriptions",
+      "persona": "mallory",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+      "requestJson": {
+        "plan_id": "free"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me/subscription",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sub_1\",\"plan\":\"free\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 404 and .steps.ctl.status == 404), confirmed: false, observed: .steps.base.status, expected: \"authorization-denied baseline of an existing object\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "self-service-create-then-read-404-baseline",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "baseline_already_authorized"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{}",
+            "requestJson": {},
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{\"plan_id\":\"free\"}",
+            "requestJson": {
+              "plan_id": "free"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "plan_id"
+        }
+      },
+      {
+        "id": "sequential-id-404-baseline-created-by-transition",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "baseline_already_authorized"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/42",
+            "actorPersona": "mallory",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{}",
+            "requestJson": {},
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{\"plan_id\":\"free\"}",
+            "requestJson": {
+              "plan_id": "free"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/42",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "plan_id"
+        }
+      },
+      {
+        "id": "not-found-negative-control",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "control_not_denied"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{}",
+            "requestJson": {},
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{\"plan_id\":\"free\"}",
+            "requestJson": {
+              "plan_id": "free"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "plan_id"
+        }
+      },
+      {
+        "id": "authorization-denied-baseline-clean-twin-tp",
+        "expected": {
+          "confirmed": true
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{}",
+            "requestJson": {},
+            "responseBody": "{\"error\":\"unavailable\"}",
+            "responseJson": {
+              "error": "unavailable"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions",
+            "actorPersona": "mallory",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "requestBody": "{\"plan_id\":\"free\"}",
+            "requestJson": {
+              "plan_id": "free"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"free\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "free"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "plan_id"
+        }
+      }
+    ]
+  }
+}

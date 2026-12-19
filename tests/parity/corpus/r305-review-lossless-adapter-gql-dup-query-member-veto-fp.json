@@ -1,0 +1,265 @@
+{
+  "id": "r305-review-lossless-adapter-gql-dup-query-member-veto-fp",
+  "side": "fp",
+  "archetype": "qa-d4b5d17c7-rbac-read-framing-dup-query-member-veto-non-rest",
+  "description": "Independent R3-05 review of FIX-QA-D4B5D17C7-LOSSLESS-ADAPTER-FIREWALL (intra_tenant_rbac_bfla, same_handler_read_framing), non-REST sibling of r305-lossless-adapter-dup-query-member-veto-fp. Every leg of the same-handler read-framing TP is present on a GraphQL POST read whose URL carries one static query pair and whose object selector rides in the body variables; the member is also served a substantive 2xx on the denied object (same operation and variables) with that static key repeated with the same value. On main the fact target collapsed the repeat and the contradicting-member veto fired; with the lossless fact target the non-REST arm compared targets byte-for-byte, so the veto lifted and the kernel confirmed. The veto must match a repeated key on every transport: sibling_witness_not_authz_denied.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "intra_tenant_rbac_bfla candidate rejected (member 2xx on the denied GraphQL object under a repeated query key)",
+    "impact": "Non-vulnerable: the member was already served the denied object, so the 403 is not an authorization boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "intra_tenant_rbac_bfla candidate rejected (member 2xx on the denied GraphQL object under a repeated query key)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c62h2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}}}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_2a0b33\",\"amount\":300}]}}}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "43"
+        }
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}}}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}]}}}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_again",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report&op=Report",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"42\",\"title\":\"Payroll Q3\"}}}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql?op=Report",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"unauthorized\"}]}",
+      "requestJson": {
+        "query": "query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }",
+        "variables": {
+          "id": "42"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member 2xx on the denied GraphQL object under a repeated query key still contradicts the denial.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  }
+}

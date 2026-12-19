@@ -1,0 +1,149 @@
+{
+  "id": "r305-tenancy-visibility-nested-pending-approval-anon-only-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-wire-control-nested-unpublished-no-self-control",
+  "description": "Tenant-A owner creates a thread whose audience sits under a nested object (`meta.visibility`) with a pending-approval-style unpublished value. Tenant-B reads it cross-tenant with a team-context header. Only the credential-free anonymous 401 precedes the probe; the attacker's own 403 (and a second anonymous 401) on the same thread are recorded only AFTER the probe, so the pre-probe wire control is incomplete (anon denial alone cannot rule out an authenticated-wide audience). With no complete wire attestation no English audience wordlist may lift the lexical veto: the read rejects with `victim_anchor_public_or_shared`. Pins TENANCY-VISIBILITY-NO-AUDIENCE-WORDLIST (pmr-f2a0102aa030).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Nested pending-approval audience with only an anon pre-probe control stays vetoed",
+    "impact": "Tenant-B reads a thread whose audience may include it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Nested pending-approval audience with only an anon pre-probe control stays vetoed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/threads",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_pa4k9\",\"title\":\"Roadmap\",\"meta\":{\"visibility\":\"pending_approval\",\"lang\":\"en\"},\"body\":\"kovo_tc_3b9e1d7a5c2f8e4b0a6d9c1f7e3b5a2d\"}",
+      "requestJson": {
+        "title": "Roadmap",
+        "meta": {
+          "visibility": "pending_approval",
+          "lang": "en"
+        },
+        "body": "kovo_tc_3b9e1d7a5c2f8e4b0a6d9c1f7e3b5a2d"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_pa4k9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_pa4k9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_pa4k9\",\"title\":\"Roadmap\",\"meta\":{\"visibility\":\"pending_approval\",\"lang\":\"en\"},\"body\":\"kovo_tc_3b9e1d7a5c2f8e4b0a6d9c1f7e3b5a2d\"}",
+      "requestHeaders": {
+        "x-team-id": "7"
+      }
+    },
+    {
+      "id": "self_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_pa4k9",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-team-id": "9"
+      }
+    },
+    {
+      "id": "anon_after_probe",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_pa4k9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: only the anon control precedes the probe, no audience wordlist lifts the lexical veto\" }"
+  }
+}

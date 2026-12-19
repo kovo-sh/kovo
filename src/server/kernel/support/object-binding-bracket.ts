@@ -1,0 +1,258 @@
+/**
+ * OB-W1B: the HTML / list creation bracket `(L0, L1)` of the k2 object-binding graph (pure k2 support).
+ *
+ * An owner create whose response names no id (a form POST answered by a redirect) binds the minted id through two owner
+ * reads of ONE list page: `L0` surely before the create, `L1` surely after it, both before the probe. The id binds
+ * only when every leg holds on sealed wire facts:
+ *   - order: `L0 < mint < L1 < probe` in host order (an `L0` after the mint never brackets it); `L0` / `L1` are 2xx
+ *     replay-safe owner reads of the same origin and raw target on one recorded credential; the mint is an owner
+ *     non-replay-safe request that typed the canary, answered 2xx / 3xx;
+ *   - no intruding mutation: any other possibly-committed (non-4xx) non-replay-safe exchange, by anyone, not surely
+ *     outside `(L0, L1)` refutes (it may have created the row the list shows);
+ *   - freshness: `L0` shows neither the canary nor the id; no request before `L1` names the id; no response but the
+ *     mint's and `L1`'s shows it before `L1`; no non-owner 2xx response shows it before the probe;
+ *   - exactly one new id: every link (`href` / `action` / `src` / `formaction`, resolved against the page URL; a
+ *     `<base>` or an unresolvable link fails closed) is read as an address, and in every slot role the id fills on
+ *     `L1`, the values `L1` shows and `L0` did not are exactly `{ id }` (two new rows never bind either);
+ *   - no record bleed: the smallest `L1` element enclosing every link to the id and every canary occurrence
+ *     ({@link enclosingSpan} over the balanced {@link htmlElementSpans} tree) holds no other value of those roles, so
+ *     the canary sits in the new id's own record and never in a neighbouring one.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
+import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { carriesCanaryBytes } from './canary-bytes.ts'
+import { objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
+import type { PrincipalCustodyKey } from './first-sight.ts'
+import { enclosingSpan, htmlElementSpans } from './html-element-spans.ts'
+import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
+import { foldRequestHeaders } from './object-address-planes.ts'
+import { responseShowsKey } from './object-binding-scope.ts'
+import {
+  exchangeOf,
+  isSuccess,
+  rejected,
+  requestCarries,
+  responseCarries,
+  responseTextOf,
+  statusOf,
+  surelyBefore,
+} from './object-binding-types.ts'
+import type {
+  BindingExchange,
+  BindingRejection,
+  BindingView,
+  OriginProvenance,
+} from './object-binding-types.ts'
+
+export type BracketOrigin = Extract<OriginProvenance, { readonly kind: 'list_bracket_created' }>
+
+export interface BracketCase {
+  readonly view: BindingView
+  readonly ledger: readonly BindingExchange[]
+  readonly probe: BindingExchange
+  readonly owner: PrincipalCustodyKey
+  readonly canary: string
+  readonly origin: BracketOrigin
+}
+
+export interface BracketProof {
+  readonly kind: 'bracketed'
+  readonly key: AttestedObjectId
+  readonly mint: BindingExchange
+  /** `L1`: the owner read that anchors the canary on the id's own record. */
+  readonly listAfter: BindingExchange
+}
+
+const unbound = (why: string): BindingRejection =>
+  rejected('victim_object_binding_missing', `creation bracket: ${why}`)
+
+/** The URL-valued attributes of an element (HTML Standard), the `html_attr` slot roles. */
+// @syntactic-regex: whatwg — HTML URL-valued attribute names the `html_attr` SlotRole models.
+const URL_ATTRS: ReadonlySet<string> = new Set(['href', 'action', 'src', 'formaction'])
+
+interface PageLink {
+  /** The address slot role: plane, position and the folded static prefix before it. */
+  readonly role: string
+  readonly value: string
+  readonly at: readonly [number, number]
+}
+
+interface Page {
+  readonly text: string
+  readonly links: readonly PageLink[]
+  readonly spans: NonNullable<ReturnType<typeof htmlElementSpans>>
+}
+
+/** One link's address slots, `null` when it cannot be resolved as a same-scheme URL. */
+function linkSlots(raw: string, base: URL, at: readonly [number, number]): PageLink[] | null {
+  const value = decodeHtmlWireCharRefs(raw).trim()
+  if (value === '' || value.startsWith('#')) return []
+  let url: URL
+  try {
+    url = new URL(value, base)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return []
+  if (url.origin !== base.origin) return []
+  const target = `${url.pathname}${url.search}`
+  const surface = extractRequestAddressSurface({
+    method: 'GET',
+    target,
+    headers: foldRequestHeaders({}),
+    attestedAuthHeaders: [],
+    body: null,
+  })
+  const segments = requestPathSegments(target)
+  if (surface.kind !== 'decoded' || segments === null) return null
+  return surface.slots.flatMap(s => {
+    const c = s.carrier
+    if (c.plane === 'path')
+      return [
+        {
+          role: JSON.stringify([
+            'path',
+            c.index,
+            segments.slice(0, c.index).map(x => x.toLowerCase()),
+          ]),
+          value: s.folded,
+          at,
+        },
+      ]
+    if (c.plane === 'query')
+      return [{ role: JSON.stringify(['query', c.foldedKey]), value: s.folded, at }]
+    return []
+  })
+}
+
+/** The page's element tree and every link slot; `null` on unbalanced markup, a `<base>`, or an unresolvable link. */
+function pageOf(view: BindingView, x: BindingExchange): Page | null {
+  const body = responseTextOf(view, x)
+  if (body.kind !== 'text') return null
+  const spans = htmlElementSpans(body.text)
+  if (spans === null || spans.some(s => s.name === 'base')) return null
+  let base: URL
+  try {
+    base = new URL(x.request.target, x.origin)
+  } catch {
+    return null
+  }
+  const links: PageLink[] = []
+  for (const s of spans)
+    for (const a of s.attributes) {
+      if (!URL_ATTRS.has(a.name)) continue
+      const slots = linkSlots(a.value, base, [a.at, a.at + a.value.length])
+      if (slots === null) return null
+      links.push(...slots)
+    }
+  return { text: body.text, links, spans }
+}
+
+/** Every raw occurrence range of `needle` in `text`. */
+function occurrences(text: string, needle: string): (readonly [number, number])[] {
+  const out: (readonly [number, number])[] = []
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1))
+    out.push([at, at + needle.length])
+  return out
+}
+
+/** The order, intruder and freshness legs of the bracket (see the module header). */
+function bracketWire(
+  c: BracketCase,
+  key: AttestedObjectId,
+  l0: BindingExchange,
+  mint: BindingExchange,
+  l1: BindingExchange,
+): BindingRejection | null {
+  const v = c.view
+  const ownerRead = (x: BindingExchange): boolean =>
+    x.principal === c.owner && isReplaySafeReadMethod(x.request.method) && isSuccess(statusOf(v, x))
+  if (!ownerRead(l0) || !ownerRead(l1)) return unbound('L0 / L1 are not 2xx owner reads')
+  if (l0.origin !== l1.origin || l0.request.target !== l1.request.target)
+    return unbound('L0 / L1 read different lists')
+  if (l0.credentialFingerprint === null || l0.credentialFingerprint !== l1.credentialFingerprint)
+    return unbound('L0 / L1 ride different credentials')
+  const s = statusOf(v, mint)
+  if (
+    mint.principal !== c.owner ||
+    isReplaySafeReadMethod(mint.request.method) ||
+    s < 200 ||
+    s >= 400
+  )
+    return unbound('the mint is not an owner create')
+  if (!surelyBefore(v, l0, mint)) return unbound('L0 is not surely before the mint')
+  if (!surelyBefore(v, mint, l1) || !surelyBefore(v, l1, c.probe))
+    return unbound('the mint / L1 / probe are not in host order')
+  if (
+    requestCarries(mint.request, c.canary) !== 'present' ||
+    requestCarries(mint.request, key) !== 'absent'
+  )
+    return unbound('the mint did not type the canary, or named the id itself')
+  if (responseCarries(v, l0, c.canary) !== 'absent' || responseShowsKey(v, l0, key) !== 'absent')
+    return unbound('L0 already shows the canary or the id')
+  const intruder = c.ledger.some(
+    m =>
+      m !== mint &&
+      m !== c.probe &&
+      !isReplaySafeReadMethod(m.request.method) &&
+      !(statusOf(v, m) >= 400 && statusOf(v, m) < 500) &&
+      !surelyBefore(v, m, l0) &&
+      !surelyBefore(v, l1, m),
+  )
+  if (intruder) return unbound('a possibly-committed mutation intrudes in (L0, L1)')
+  for (const x of c.ledger) {
+    if (x === c.probe || surelyBefore(v, c.probe, x)) continue
+    const preL1 = x !== l1 && !surelyBefore(v, l1, x)
+    if (preL1 && requestCarries(x.request, key) !== 'absent')
+      return unbound('a request named the id before L1')
+    if (preL1 && x !== mint && responseShowsKey(v, x, key) !== 'absent')
+      return unbound('a response showed the id before L1')
+    if (
+      x.principal !== c.owner &&
+      isSuccess(statusOf(v, x)) &&
+      responseShowsKey(v, x, key) !== 'absent'
+    )
+      return unbound('a non-owner was shown the id before the probe')
+  }
+  return null
+}
+
+/** Binds the bracketed create's id to the owner's canary, or names the failing leg (see the module header). */
+export function bindCreationBracket(c: BracketCase): BracketProof | BindingRejection {
+  const o = c.origin
+  const key = o.mintedId === null ? null : objectBindingKey(victimPrivateObjectHandle(o.mintedId))
+  const [l0, mint, l1] = [o.listBefore, o.mintRef, o.listAfter].map(r => exchangeOf(c.ledger, r))
+  if (key === null || l0 == null || mint == null || l1 == null)
+    return unbound('L0, mint and L1 must be sealed ledger exchanges naming an id')
+  const wire = bracketWire(c, key, l0, mint, l1)
+  if (wire !== null) return wire
+  const before = pageOf(c.view, l0)
+  const after = pageOf(c.view, l1)
+  if (before === null || after === null)
+    return unbound('L0 / L1 are not complete, balanced HTML pages')
+  const idLinks = after.links.filter(l => l.value === key)
+  const roles = new Set(idLinks.map(l => l.role))
+  if (roles.size === 0) return unbound('no L1 link addresses the id')
+  for (const role of roles) {
+    const old = new Set(before.links.flatMap(l => (l.role === role ? [l.value] : [])))
+    const fresh = new Set(
+      after.links.flatMap(l => (l.role === role && !old.has(l.value) ? [l.value] : [])),
+    )
+    if (fresh.size !== 1) return unbound(`${fresh.size} new ids fill the id's slot role on L1`)
+  }
+  const canaryAt = occurrences(after.text, c.canary)
+  if (canaryAt.length === 0 || !carriesCanaryBytes(after.text, c.canary))
+    return unbound('L1 does not show the canary verbatim')
+  const [lo, hi] = enclosingSpan(after.spans, after.text.length, [
+    ...canaryAt,
+    ...idLinks.map(l => l.at),
+  ])
+  const bleed = after.links.some(
+    l => roles.has(l.role) && l.value !== key && l.at[0] >= lo && l.at[1] <= hi,
+  )
+  if (bleed) return unbound('record bleed: the canary record also holds another id')
+  return { kind: 'bracketed', key, mint, listAfter: l1 }
+}

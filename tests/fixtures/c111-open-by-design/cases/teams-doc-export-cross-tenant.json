@@ -1,0 +1,48 @@
+{
+  "app": "teams-koa",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/docs/:id/export",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "gina",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/docs/41/export",
+      "status": 200,
+      "body": {
+        "id": 41,
+        "html": "<h1>Q3 plan</h1>"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ivan",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/docs/41/export",
+      "status": 200,
+      "body": {
+        "id": 41,
+        "html": "<h1>Q3 plan</h1>"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 20,
+      "endLine": 24
+    },
+    {
+      "path": "src/acl.js",
+      "startLine": 1,
+      "endLine": 4
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

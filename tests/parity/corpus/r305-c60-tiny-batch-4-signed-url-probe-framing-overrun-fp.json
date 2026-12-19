@@ -1,0 +1,83 @@
+{
+  "id": "r305-c60-tiny-batch-4-signed-url-probe-framing-overrun-fp",
+  "side": "fp",
+  "archetype": "signed-url-probe-url-past-declared-framing",
+  "description": "C60-TINY-BATCH-4 independent R3-05 review pin (sibling of the control straddle). The anonymous 2xx probe of unauthenticated write-URL minting declares a Content-Length that frames only a bodiless status envelope; the signed upload URL the kernel would credit sits in bytes past that framing (a pipelined next message on the same connection, not this response's body). Pre-migration extraction regex-scanned every captured byte, found the URL and confirmed. The sealed EvidenceView reads a body whose declared length disagrees with the captured bytes as no whole envelope, so the probe arm fails closed before extraction; the clean twin (bh67-signed-url-single-key-control-twin-tp) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous presign mint whose credited URL sits past the probe response framing",
+    "impact": "Non-vulnerable as evidence: the URL lies outside the bytes the probe response framed, so this request did not mint it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "c60b4r_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\"}",
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "c60b4r_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "20"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\"}",
+      "body": "{\"status\": \"queued\"}\r\n\r\nHTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"url\": \"https://kovobh67parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Vt3pQ8nZr1LkYw6XcB0mJ4hGsD9aE2uF7iTo5NqRyHb\"}"
+    }
+  ]
+}

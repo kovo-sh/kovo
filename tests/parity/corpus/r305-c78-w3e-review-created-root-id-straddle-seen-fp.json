@@ -1,0 +1,176 @@
+{
+  "id": "r305-c78-w3e-review-created-root-id-straddle-seen-fp",
+  "side": "fp",
+  "archetype": "created-object-root-id-served-by-concurrent-read",
+  "description": "R3-05 independent review pin for C78-W3E-OBLIGATION-IR-INVARIANTS-2 (freshRecordId / readsCreatedObject chain split). An equal-role same-tenant peer is denied a create (POST /v1/orders, 403). The prober reads an unrelated settings resource, sends the same create (201; response root id plus a second minted invoice id), and cites a GET addressed by the second id whose collection row carries the create's ROOT id and every sent field. A cited activity read holding the create's host-order rank (sent before the create was sent, completed while it was in flight) already served the root id, so the root object may predate the create. The created-id veto (rec.fresh + unseenBeforeProbe) must reject: the unreviewed head narrowed freshRecordId by host order, returned null for the root id, dropped rec.fresh and confirmed the span-straddling unit twin (base rejected). The fix restores the citation split in freshRecordId and readsCreatedObject (both feed nominations / the rec.fresh veto). The proof-receipt replay signs sealed ranks but no host spans, so this corpus case rejects on base and head alike (generic regression guard); the discriminating unit pins live in tests/host-order-timestamp-and-rank-guard.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Created-object readback whose root id a concurrent read already served is no persisted delta",
+    "impact": "A peer was denied the create the prober then performed.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Created-object readback whose root id a concurrent read already served is no persisted delta"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "The prober created the order that an equal-role peer was denied.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/orders"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c78w3e-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "method": "POST",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "item": "sku_lamp_teak",
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 130,
+      "endedAtOffsetMs": 140,
+      "method": "GET",
+      "pathAndQuery": "/v1/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300,
+      "method": "POST",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_7Qk2Lm9Px4\",\"invoice_id\":\"inv_Rt5Vb8Nw3Z\"}",
+      "requestJson": {
+        "item": "sku_lamp_teak",
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 260,
+      "method": "GET",
+      "pathAndQuery": "/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ref\":\"ord_7Qk2Lm9Px4\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "method": "GET",
+      "pathAndQuery": "/v1/lines/inv_Rt5Vb8Nw3Z",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"ord_7Qk2Lm9Px4\",\"item\":\"sku_lamp_teak\",\"status\":\"shipped\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer",
+        "seen"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

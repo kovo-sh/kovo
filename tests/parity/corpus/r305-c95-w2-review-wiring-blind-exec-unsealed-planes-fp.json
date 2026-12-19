@@ -1,0 +1,142 @@
+{
+  "id": "r305-c95-w2-review-wiring-blind-exec-unsealed-planes-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-blind-exec-unsealed-request-planes",
+  "description": "C95-E-WIRE independent R3-05 review pin: an effect_controlled blind_exec spec bound only the leaf's probe exchange id to the cited sealed probe, so the leaf's echo veto (the evaluated value never sent) ran on caller-recorded request planes. Rejecting variants: a probe whose sealed target or body carries the evaluated value literally (a reflection, not an evaluation) while the leaf records a body-only or scrubbed plane set, and a plane set padded with a plane the wire never carried (effect_planes_unsealed). Once bound, the literal reflection rejects under the leaf's own echo veto. Clean twin: the leaf records exactly the sealed probe planes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "rce",
+      "ssti"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Evaluated value carried literally by the probe request (unsealed leaf planes)",
+    "vulnClass": "rce",
+    "impact": "The listener only shows a value the probe itself sent verbatim; no server-side evaluation is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The listener received the evaluated challenge value after the render request.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/render?cb=e3b0c44298fc1c149afbf4c8996fb924"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "t": "literalControlCanary9Zq4Wm2Xc8Vb"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/render?cb=e3b0c44298fc1c149afbf4c8996fb924",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "t": "opA5f1d2c9"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: leaf request planes are not the sealed request\" }"
+  },
+  "source": "independent_review",
+  "causalWiringPins": [
+    {
+      "id": "wiring-sealed-planes-twin",
+      "side": "tp",
+      "note": "clean twin: the leaf records exactly the sealed probe planes, which carry only the challenge fragment",
+      "carry": "none",
+      "planes": "sealed",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "wiring-query-carried-body-only-planes",
+      "side": "fp",
+      "note": "the sealed probe target carries the evaluated value (a literal reflection); a body-only recorder hides it from the echo veto",
+      "carry": "query",
+      "planes": "body_only",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_planes_unsealed"
+      }
+    },
+    {
+      "id": "wiring-body-carried-scrubbed-planes",
+      "side": "fp",
+      "note": "the sealed probe body carries the evaluated value; the leaf records a scrubbed body with the fragment only",
+      "carry": "body",
+      "planes": "fragment_body",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_planes_unsealed"
+      }
+    },
+    {
+      "id": "wiring-sealed-plus-forged-plane",
+      "side": "fp",
+      "note": "every sealed plane plus one plane the wire never carried",
+      "carry": "none",
+      "planes": "sealed_plus_extra",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_planes_unsealed"
+      }
+    },
+    {
+      "id": "wiring-query-carried-sealed-planes",
+      "side": "fp",
+      "note": "once the planes are bound, the leaf's own echo veto rejects the literal reflection",
+      "carry": "query",
+      "planes": "sealed",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "blind_exec_echoed_without_evaluation"
+      }
+    }
+  ]
+}

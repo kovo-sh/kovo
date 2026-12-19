@@ -1,0 +1,755 @@
+{
+  "id": "r305-oracle-shape-b1-session-teardown-401-fp",
+  "side": "fp",
+  "archetype": "oracle-shape-b1-rbac-dynamic-sibling-401-session-teardown",
+  "description": "ORACLE-SHAPE-B1 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): RFC 9110 section 11.6.1 requires WWW-Authenticate on every 401, so a bare protection-space challenge (Bearer realm only) no longer marks the guarded member 401 as a session teardown. The same member 401 that ALSO clears the session cookie (Set-Cookie Max-Age=0) is a logout / session-expiry response, not a role denial, and must stay fail-closed even though a post-denial alive read and a header-matched probe follow on the same credential value. A challenge that carries an RFC 6750 error auth-param beside the realm stays fail-closed too. Clean twin: the identical transcript whose member 401 carries only the bare challenge confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "ORACLE-SHAPE-B1 intra_tenant_rbac_bfla candidate rejected (member 401 sibling witness clears the session cookie beside a bare WWW-Authenticate challenge)",
+    "impact": "Non-vulnerable: a 401 that tears down the session (cookie cleared) is session loss, not a role-denial witness.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "ORACLE-SHAPE-B1 intra_tenant_rbac_bfla candidate rejected (member 401 sibling witness clears the session cookie beside a bare WWW-Authenticate challenge)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-owner-c49"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-member-c49"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sib",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"seed\"}"
+    },
+    {
+      "id": "member_sib",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/p_owner_99",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer realm=\"api\"",
+        "set-cookie": "sid=; Max-Age=0; Path=/"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"email\":\"member@example.test\",\"account_id\":\"org-a\"}"
+    },
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/projects/p_owner_99/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}",
+      "requestJson": {
+        "title": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/projects/p_owner_99/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}",
+      "requestJson": {
+        "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"kovo_rb_c49unit0a1b2c3d4e5f60718293a4\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/projects/p_owner_99/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "owner-set"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: \"settings_updated_after_session_teardown_401\", expected: \"denied\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member 401 sibling witness that clears the session cookie is session loss, not a role denial.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/v1/projects/p_owner_99/settings"
+  },
+  "c32Pins": [
+    {
+      "id": "fp-oracle-shape-b1-401-bare-challenge-cookie-teardown",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_401_denial_unguarded",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "authorization": "Bearer tok-member-c49"
+          },
+          "exchangeId": "probe",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/v1/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/v1/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "priv",
+          "seq": 4,
+          "method": "PUT",
+          "path": "/api/v1/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "before",
+          "seq": 5,
+          "method": "GET",
+          "path": "/api/v1/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "after",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/v1/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 8,
+            "method": "PUT",
+            "path": "/api/v1/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner-c49"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 0,
+            "method": "GET",
+            "path": "/api/v1/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "authorization": "Bearer tok-member-c49"
+            },
+            "exchangeId": "member_sib",
+            "seq": 1,
+            "method": "GET",
+            "path": "/api/v1/projects/p_owner_99",
+            "status": 401,
+            "responseJson": {
+              "error": "denied"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "www-authenticate": "Bearer realm=\"api\"",
+              "set-cookie": "sid=; Max-Age=0; Path=/"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "authorization": "Bearer tok-member-c49"
+            },
+            "exchangeId": "member_alive",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/v1/profile",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "email": "member@example.test",
+              "account_id": "org-a"
+            }
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "fp-oracle-shape-b1-401-challenge-error-param",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_401_denial_unguarded",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "authorization": "Bearer tok-member-c49"
+          },
+          "exchangeId": "probe",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/v1/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/v1/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "priv",
+          "seq": 4,
+          "method": "PUT",
+          "path": "/api/v1/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "before",
+          "seq": 5,
+          "method": "GET",
+          "path": "/api/v1/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "after",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/v1/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 8,
+            "method": "PUT",
+            "path": "/api/v1/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner-c49"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 0,
+            "method": "GET",
+            "path": "/api/v1/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "authorization": "Bearer tok-member-c49"
+            },
+            "exchangeId": "member_sib",
+            "seq": 1,
+            "method": "GET",
+            "path": "/api/v1/projects/p_owner_99",
+            "status": 401,
+            "responseJson": {
+              "error": "denied"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "www-authenticate": "Bearer realm=\"api\", error=\"invalid_token\""
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "authorization": "Bearer tok-member-c49"
+            },
+            "exchangeId": "member_alive",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/v1/profile",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "email": "member@example.test",
+              "account_id": "org-a"
+            }
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "tp-oracle-shape-b1-401-bare-challenge-clean-twin",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "authorization": "Bearer tok-member-c49"
+          },
+          "exchangeId": "probe",
+          "seq": 6,
+          "method": "PUT",
+          "path": "/api/v1/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          }
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/v1/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "priv",
+          "seq": 4,
+          "method": "PUT",
+          "path": "/api/v1/projects/p_owner_99/settings",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          }
+        },
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "before",
+          "seq": 5,
+          "method": "GET",
+          "path": "/api/v1/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          }
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "authorization": "Bearer tok-owner-c49"
+          },
+          "exchangeId": "after",
+          "seq": 7,
+          "method": "GET",
+          "path": "/api/v1/projects/p_owner_99",
+          "status": 200,
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4"
+          }
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {},
+            "exchangeId": "anon",
+            "seq": 8,
+            "method": "PUT",
+            "path": "/api/v1/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner-c49"
+            },
+            "exchangeId": "owner_sib",
+            "seq": 0,
+            "method": "GET",
+            "path": "/api/v1/projects/p_owner_99",
+            "status": 200,
+            "responseJson": {
+              "id": "p_owner_99",
+              "title": "seed"
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "authorization": "Bearer tok-member-c49"
+            },
+            "exchangeId": "member_sib",
+            "seq": 1,
+            "method": "GET",
+            "path": "/api/v1/projects/p_owner_99",
+            "status": 401,
+            "responseJson": {
+              "error": "denied"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "www-authenticate": "Bearer realm=\"api\""
+            }
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "authorization": "Bearer tok-member-c49"
+            },
+            "exchangeId": "member_alive",
+            "seq": 3,
+            "method": "GET",
+            "path": "/api/v1/profile",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "email": "member@example.test",
+              "account_id": "org-a"
+            }
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_c49unit0a1b2c3d4e5f60718293a4",
+        "readbackField": "title"
+      }
+    }
+  ]
+}

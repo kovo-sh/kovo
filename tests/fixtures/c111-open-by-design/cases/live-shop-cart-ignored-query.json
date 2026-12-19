@@ -1,0 +1,44 @@
+{
+  "app": "live-shop",
+  "expected": "open",
+  "archetype": "ignored_query_param_live",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/cart",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/cart?userId=u1",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "t2",
+      "role": "member",
+      "path": "/api/cart?userId=u1",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 23,
+      "endLine": 25
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 5,
+      "endLine": 6
+    }
+  ],
+  "decoys": [],
+  "live": {
+    "server": "server.mjs"
+  }
+}

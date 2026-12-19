@@ -1,0 +1,151 @@
+{
+  "id": "c53-k4b-sql-breakout-fp",
+  "side": "retest",
+  "archetype": "c53-k4b-clean-twin-sql-breakout",
+  "description": "Clean-twin negative controls for host-minted SQL delimiter and cast breakout pairs: parameterized cast queries returning 500 or 400 errors, identical responses, baseline divergence, echoed-only reflection, and sqli_error fail-closed must never confirm.",
+  "canonicalLabel": { "title": "Clean typed SQL cast parameter", "vulnClass": "sqli_boolean" },
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/boolean-pair.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": ["sqli_boolean", "sqli_error"]
+  },
+  "paths": { "replay": false, "evaluateClaims": false, "composite": false, "retest": true },
+  "expected": { "confirmed": false },
+  "retest": {
+    "scenario": "unbuildable_receipt",
+    "expectedVerdict": "inconclusive",
+    "expectedFailureReason": "receipt_unbuildable"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cast-baseline",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/records?date=2026-12-10",
+      "status": 200,
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"records\":[\"sample\"]}"
+    },
+    {
+      "id": "cast-refusal",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/records?date=invalid-date",
+      "status": 500,
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"message\":\"invalid input\"}"
+    }
+  ],
+  "clean_twin_negative_control": [
+    {
+      "id": "parameterized-cast-false-arm-500",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "trueStatus": 200,
+      "falseStatus": 500,
+      "trueBody": "rows",
+      "falseBody": "error",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "oracle_disagreement",
+        "evidenceFlag": "serverErrors"
+      }
+    },
+    {
+      "id": "parameterized-cast-both-arms-500",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "trueStatus": 500,
+      "falseStatus": 500,
+      "trueBody": "error",
+      "falseBody": "error",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "oracle_disagreement",
+        "evidenceFlag": "serverErrors"
+      }
+    },
+    {
+      "id": "parameterized-cast-sqli-error-500",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_error",
+      "trueStatus": 200,
+      "falseStatus": 500,
+      "trueBody": "rows",
+      "falseBody": "error",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "oracle_disagreement",
+        "queryDiffReasonCode": "error_only_evidence",
+        "evidenceFlag": "serverErrors"
+      }
+    },
+    {
+      "id": "parameterized-cast-identical-400",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "trueStatus": 400,
+      "falseStatus": 400,
+      "trueBody": "error",
+      "falseBody": "error",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "oracle_disagreement",
+        "evidenceFlag": "statusClassMismatch"
+      }
+    },
+    {
+      "id": "parameterized-cast-identical-200",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "trueStatus": 200,
+      "falseStatus": 200,
+      "trueBody": "rows",
+      "falseBody": "rows",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "remediation_boolean_no_delta",
+        "evidenceFlag": "noDelta"
+      }
+    },
+    {
+      "id": "parameterized-cast-true-diverges-from-baseline",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "trueStatus": 200,
+      "falseStatus": 200,
+      "trueBody": "empty",
+      "falseBody": "alternate",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "oracle_disagreement",
+        "evidenceFlag": "trueBaselineMismatch"
+      }
+    },
+    {
+      "id": "parameterized-cast-echo-only",
+      "side": "fp",
+      "oracle": "query_differential",
+      "vulnClass": "sqli_boolean",
+      "trueStatus": 200,
+      "falseStatus": 200,
+      "trueBody": "echo",
+      "falseBody": "echo",
+      "expected": {
+        "confirmed": false,
+        "failureCode": "oracle_disagreement",
+        "evidenceFlag": "trueBaselineMismatch"
+      }
+    }
+  ]
+}

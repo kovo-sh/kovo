@@ -1,0 +1,583 @@
+#!/usr/bin/env node
+/**
+ * check-post-merge-review — backstop over the post-merge Opus review ledger (scripts/lib/post-merge-review.mts).
+ *
+ *   node scripts/check-post-merge-review.mts --list-open [--json]       open findings (deferred P0s marked with their
+ *                                                                       ticket), review errors, pending reviews
+ *   node scripts/check-post-merge-review.mts --fail-on-open [--json]    exit 1 while any P0 is `open`, any range's
+ *                                                                       latest outcome is review_error, any review is
+ *                                                                       still pending, or the ledger has an unparsable
+ *                                                                       line (a blind review never passes: fail closed)
+ *   ... --fail-on-open --snapshot-pending-wait [--json]                 snapshot the pending review ids at start and
+ *                                                                       wait (ledger poll) only for THOSE to resolve;
+ *                                                                       reviews started later are ignored (reported as
+ *                                                                       ignoredConcurrentPending). Any open P0, review
+ *                                                                       error, malformed line, or snapshot review past
+ *                                                                       its own orphan backstop fails closed at once.
+ *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
+ *                                                                       (`--by` must resolve to a commit in --root)
+ *   node scripts/check-post-merge-review.mts --dispatch-open [--json]   claim + dispatch a fix-forward worker for every
+ *                                                                       unowned open P0 (scripts/lib/post-merge-p0-
+ *                                                                       dispatch.mts; same path the review child runs)
+ *   node scripts/check-post-merge-review.mts --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]
+ *                                                                       re-run (oldest first, own kovo-pmr scope, N at a
+ *                                                                       time, default 2) every range whose latest
+ *                                                                       outcome is review_error (orphaned starts are
+ *                                                                       ledgered review_orphaned first) via the child
+ *                                                                       (`post-merge-review.mts run`); each landed
+ *                                                                       branch sha is the closest `landed` merge-train
+ *                                                                       entry by updatedAt (fallback: range head).
+ *                                                                       Each range is claimed first (a fresh
+ *                                                                       review_started: pending, single-flight with
+ *                                                                       post-merge-review-auto-replay.mts); a child
+ *                                                                       with no outcome is ledgered review_error.
+ *                                                                       Never probes local Claude auth: the child's
+ *                                                                       reviewer routes to authenticated pool nodes.
+ *                                                                       A safety-stopped reviewer walks the child's
+ *                                                                       opus -> opus-cyber ladder; REPLAY lines name
+ *                                                                       the `tier=` that produced the outcome.
+ * Options: --state-dir <dir> (default: lib/kovo-state-dir.mts `gate`), --ledger <file>, --root <repo> (cwd).
+ * scripts/verify-flip-gates.sh runs `--fail-on-open --snapshot-pending-wait --json` next to check-kernel-review --fail-on-pending, so
+ * default-ON flips and releases fail closed until every post-merge P0 is closed.
+ * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close rejected /
+ * P0 left unowned / replay left errors, 2 usage error.
+ * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import { realpathSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import {
+  type FoldedDeferral,
+  type FoldedFinding,
+  type FoldedReview,
+  type LedgerRecord,
+  appendLedger,
+  closeFinding,
+  findOrphanedReviews,
+  foldLedger,
+  isOpenP0,
+  ledgerPath,
+  readLedger,
+  resolveStateDir,
+  replayStartedRecord,
+  reviewBlindness,
+  reviewLogPath,
+} from './lib/post-merge-review-ledger.mts'
+import type { ReviewSpawnFailure } from './lib/post-merge-review-spawn.mts'
+import { foldReviewStates } from './lib/post-merge-review-state.mts'
+import { recordOrphanedReviews } from './lib/post-merge-review-writer.mts'
+import {
+  type ChildExit,
+  childVerdict,
+  closeExit,
+  exitStatus,
+  foldInfraVerdict,
+} from './lib/merge-infra-verdict.mts'
+
+const TAG = 'check-post-merge-review'
+const SHA_RE = /^[0-9a-f]{7,64}$/
+/** --snapshot-pending-wait ledger poll interval; the wait itself ends at each review's own orphan backstop. */
+const SNAPSHOT_POLL_MS = 500
+
+interface Opts {
+  mode: 'list' | 'fail' | 'close' | 'dispatch' | 'replay' | 'help'
+  json: boolean
+  /** --fail-on-open only: wait for the reviews pending at gate start, ignore reviews started later. */
+  snapshotPendingWait: boolean
+  dryRun: boolean
+  concurrency: number
+  /** Merge-train queue file for --replay-errors ('' = merge-train-queue.mjs queuePath(env)). */
+  queue: string
+  stateDir: string
+  ledger: string
+  root: string
+  id: string
+  by: string
+}
+
+export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Opts {
+  const o: Opts = {
+    mode: 'help',
+    json: false,
+    snapshotPendingWait: false,
+    dryRun: false,
+    concurrency: 2,
+    queue: '',
+    stateDir: resolveStateDir(env),
+    ledger: '',
+    root: process.cwd(),
+    id: '',
+    by: '',
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i]!
+    const val = (): string => {
+      const v = argv[++i]
+      if (!v || v.startsWith('--')) throw new Error(`${a} requires a value`)
+      return v
+    }
+    if (a === '--list-open') o.mode = 'list'
+    else if (a === '--fail-on-open') o.mode = 'fail'
+    else if (a === '--dispatch-open') o.mode = 'dispatch'
+    else if (a === '--replay-errors') o.mode = 'replay'
+    else if (a === '--snapshot-pending-wait') o.snapshotPendingWait = true
+    else if (a === '--dry-run') o.dryRun = true
+    else if (a === '--queue') o.queue = resolve(val())
+    else if (a === '--concurrency') {
+      o.concurrency = Number(val())
+      if (!Number.isInteger(o.concurrency) || o.concurrency < 1)
+        throw new Error('--concurrency expects a positive integer')
+    } else if (a === '--close') [o.mode, o.id] = ['close', val()]
+    else if (a === '--by') o.by = val()
+    else if (a === '--json') o.json = true
+    else if (a === '--state-dir') o.stateDir = resolve(val())
+    else if (a === '--ledger') o.ledger = resolve(val())
+    else if (a === '--root') o.root = resolve(val())
+    else if (a === '-h' || a === '--help') o.mode = 'help'
+    else throw new Error(`unknown argument: ${a}`)
+  }
+  if (o.snapshotPendingWait && o.mode !== 'fail')
+    throw new Error('--snapshot-pending-wait requires --fail-on-open')
+  if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
+  if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
+    throw new Error(
+      `${o.mode === 'dispatch' ? '--dispatch-open' : '--replay-errors'} uses --state-dir, not --ledger`,
+    )
+  o.ledger ||= ledgerPath(o.stateDir)
+  return o
+}
+
+const brief = (f: FoldedFinding, deferral: FoldedDeferral | null) => ({
+  id: f.id,
+  severity: f.severity,
+  ruleId: f.ruleId,
+  branch: f.branch,
+  file: f.file,
+  line: f.line,
+  edge: f.edge,
+  proof: f.proof,
+  head: f.head,
+  ts: f.ts,
+  /** Auto-own withheld under a structural ticket (scripts/lib/post-merge-p0-dispatch.mts); still open + blocking. */
+  deferred: deferral ? { ticket: deferral.ticket, reason: deferral.reason, ts: deferral.ts } : null,
+})
+
+/**
+ * Scan the ledger: open findings (P0 first), review errors, still-pending reviews. `ok` requires all of them empty:
+ * an errored (unreplayed) or pending range was never fully reviewed, so its P0s are unknown, not absent.
+ */
+export function scanLedger(file: string, read = readLedger(file)) {
+  const { records, malformed } = read
+  const { findings, reviews, deferrals } = foldLedger(records)
+  const withDeferral = (f: FoldedFinding) => brief(f, deferrals.get(f.id) ?? null)
+  const open = findings.filter(f => f.status === 'open')
+  open.sort((a, b) => a.severity.localeCompare(b.severity))
+  const openP0 = open.filter(isOpenP0)
+  const reviewErrors = reviewBlindness(records).errored
+  const pending = reviews.filter(r => r.state === 'pending')
+  return {
+    ok: openP0.length === 0 && malformed === 0 && reviewErrors.length === 0 && pending.length === 0,
+    ledger: file,
+    malformed,
+    openP0Count: openP0.length,
+    openP0: openP0.map(withDeferral),
+    open: open.map(withDeferral),
+    closedCount: findings.filter(f => f.status === 'closed').length,
+    reviewErrors,
+    pending,
+  }
+}
+
+function resolveCommit(root: string, sha: string): string {
+  if (!SHA_RE.test(sha)) return ''
+  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  return r.status === 0 ? r.stdout.trim() : ''
+}
+
+/**
+ * --fail-on-open --snapshot-pending-wait: snapshot the pending review ids, then poll the ledger until every snapshot
+ * id resolves. Fails closed (ok=false) the moment any open P0 / review error / malformed line appears, or a snapshot
+ * review is past its own orphan backstop (findOrphanedReviews: backstopSec + idle log). Reviews that start after the
+ * snapshot never block (ignoredConcurrentPending); their P0s / errors still fail closed once recorded.
+ */
+async function snapshotPendingScan(o: Opts) {
+  const startedMs = Date.now()
+  const logMtime = (id: string) =>
+    statSync(reviewLogPath(o.stateDir, id), { throwIfNoEntry: false })?.mtimeMs ?? null
+  let initialPendingIds: string[] | null = null
+  for (;;) {
+    const read = readLedger(o.ledger)
+    const scan = scanLedger(o.ledger, read)
+    if (!initialPendingIds) {
+      initialPendingIds = scan.pending.map(r => r.reviewId)
+      process.stderr.write(
+        `${TAG}: snapshot: waiting on ${initialPendingIds.length} pre-existing pending review(s)\n`,
+      )
+    }
+    const initial = new Set(initialPendingIds)
+    const blocking = scan.openP0Count > 0 || scan.reviewErrors.length > 0 || scan.malformed > 0
+    const orphanedSnapshotIds = findOrphanedReviews(read.records, Date.now(), logMtime)
+      .map(r => r.reviewId)
+      .filter(id => initial.has(id))
+    const waitingOn = scan.pending.filter(r => initial.has(r.reviewId)).map(r => r.reviewId)
+    if (blocking || orphanedSnapshotIds.length > 0 || waitingOn.length === 0)
+      return {
+        ...scan,
+        ok: !blocking && orphanedSnapshotIds.length === 0,
+        snapshotPendingWait: {
+          initialPendingIds,
+          waitingOn,
+          orphanedSnapshotIds,
+          ignoredConcurrentPending: scan.pending
+            .filter(r => !initial.has(r.reviewId))
+            .map(r => r.reviewId),
+          waitedMs: Date.now() - startedMs,
+        },
+      }
+    await delay(SNAPSHOT_POLL_MS)
+  }
+}
+
+/** Claim + dispatch every open P0 (already-owned ones are reported, never re-dispatched). */
+async function dispatchOpen(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
+  const { dispatchOpenP0s, p0OutcomeLine } = await import('./lib/post-merge-p0-dispatch.mts')
+  const { findings } = foldLedger(readLedger(o.ledger).records)
+  const say = (m: string) => process.stderr.write(`${m}\n`)
+  const outcomes = await dispatchOpenP0s(
+    { repo: o.root, stateDir: o.stateDir, findings: findings.filter(isOpenP0) },
+    { env, say },
+  )
+  const ok = !outcomes.some(r => r.status === 'error')
+  if (o.json) process.stdout.write(`${JSON.stringify({ ok, outcomes })}\n`)
+  else for (const r of outcomes) process.stdout.write(`${p0OutcomeLine(r)}\n`)
+  return ok ? 0 : 1
+}
+
+/** Merge-train queue ticket fields replay reads (the queue file carries more). */
+export interface ReplayQueueTicket {
+  branch: string
+  sha: string
+  state: string
+  updatedAt: string
+}
+export interface ReplayPlan {
+  review: FoldedReview
+  branches: Array<{ name: string; sha: string; source: 'queue' | 'head' }>
+}
+
+/**
+ * Every range whose latest outcome is review_error (oldest error first). Each landed branch resolves to the
+ * `landed` queue entry closest (by updatedAt) to the range's ORIGINAL review start (its first `review_started`,
+ * i.e. the landing), never a replay claim's time; with none, to the range head.
+ */
+export function planReplay(
+  records: readonly LedgerRecord[],
+  entries: readonly ReplayQueueTicket[],
+): ReplayPlan[] {
+  const states = foldReviewStates(records)
+  return reviewBlindness(records).errored.map(review => {
+    const landedAt = states.get(review.reviewId)?.firstStartedAt ?? null
+    const ref = Date.parse(landedAt ?? review.outcomeAt ?? '')
+    const branches = review.landed.map(name => {
+      let best: ReplayQueueTicket | null = null
+      for (const e of entries) {
+        if (e.branch !== name || e.state !== 'landed') continue
+        const d = Math.abs(Date.parse(e.updatedAt) - ref)
+        if (!best || d < Math.abs(Date.parse(best.updatedAt) - ref)) best = e
+      }
+      return best
+        ? { name, sha: best.sha, source: 'queue' as const }
+        : { name, sha: review.head, source: 'head' as const }
+    })
+    return { review, branches }
+  })
+}
+
+/** The merge-train queue's tickets (`queueFile` '' = merge-train-queue.mjs queuePath(env)). */
+export async function readReplayQueue(
+  queueFile: string,
+  env: NodeJS.ProcessEnv,
+): Promise<ReplayQueueTicket[]> {
+  const q = await import('./lib/merge-train-queue.mjs')
+  const out: ReplayQueueTicket[] = []
+  for (const e of q.readQueue(queueFile || q.queuePath(env)).entries)
+    if ('updatedAt' in e && typeof e.updatedAt === 'string')
+      out.push({ branch: e.branch, sha: e.sha, state: e.state, updatedAt: e.updatedAt })
+  return out
+}
+
+/**
+ * The one replay child command (`--replay-errors` and post-merge-review-auto-replay.mts): the node argv running
+ * `post-merge-review.mts run` over the plan's range (started by post-merge-review-spawn.mts in its own scope), its
+ * log path, and the review queue it feeds.
+ */
+export function replayChildArgv(
+  t: { root: string; stateDir: string },
+  p: ReplayPlan,
+  env: NodeJS.ProcessEnv,
+): { argv: string[]; log: string } {
+  const child = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'post-merge-review.mts')
+  const reviewQueue = env.KOVO_REVIEW_QUEUE_FILE || join(t.stateDir, 'review-queue.json')
+  const argv = [
+    ...[child, 'run', '--repo', t.root],
+    ...['--base', p.review.base, '--head', p.review.head, '--state-dir', t.stateDir],
+    ...[
+      '--queue-file',
+      reviewQueue,
+      ...p.branches.flatMap(b => ['--branch', `${b.name}=${b.sha}`]),
+    ],
+  ]
+  return { argv, log: reviewLogPath(t.stateDir, p.review.reviewId) }
+}
+
+/** Run one plan through the scoped review child (post-merge-review-spawn.mts); resolves its exit. */
+async function runReplayChild(o: Opts, p: ReplayPlan, env: NodeJS.ProcessEnv): Promise<ChildExit> {
+  const { argv, log } = replayChildArgv(o, p, env)
+  const { defaultScopeProbe, spawnScopedReviewChild } =
+    await import('./lib/post-merge-review-spawn.mts')
+  return new Promise(done => {
+    const failed = (f: ReviewSpawnFailure) => {
+      process.stderr.write(`${TAG}: replay ${p.review.reviewId} spawn failed: ${f.reason}\n`)
+      done({ kind: 'spawn_error', message: f.reason })
+    }
+    const r = spawnScopedReviewChild(p.review.reviewId, argv, {
+      cwd: o.root,
+      env,
+      logPath: log,
+      detached: false,
+      spawnChild: spawn,
+      scopeProbe: defaultScopeProbe(env),
+      say: l => process.stderr.write(`${l}\n`),
+      onSpawnError: failed,
+    })
+    if (r.kind === 'spawn_failed') return failed(r)
+    r.child.on('close', (code, signal) => {
+      // systemd-run exited before node ran (e.g. it refused the unit): transport, never the review child's verdict.
+      if (r.startWitness() === 'not_started')
+        return failed({
+          errorClass: 'transport_failed',
+          reason: `systemd-run exit ${code ?? signal} before the review child started`,
+        })
+      done(closeExit(code, signal, ''))
+    })
+  })
+}
+
+/**
+ * Re-claim one queued plan right before its child spawns (fresh `review_started`, so its orphan backstop counts
+ * from the spawn, never from the up-front claim while it waited behind other plans). Proceeds only while the range
+ * is still ours: pending on our own claim, or errored again (our aged claim was orphaned and nobody re-claimed it).
+ * Any other state means another replayer claimed it (or it reached a verdict): skip, never double dispatch.
+ */
+export function reclaimForSpawn(
+  ledgerFile: string,
+  review: FoldedReview,
+  claimedAt: string,
+  backstopSec: number,
+  now: string,
+): boolean {
+  const r = foldLedger(readLedger(ledgerFile).records).reviews.find(
+    x => x.reviewId === review.reviewId,
+  )
+  const ours = r?.state === 'error' || (r?.state === 'pending' && r.startedAt === claimedAt)
+  if (ours) appendLedger(ledgerFile, [replayStartedRecord(review, backstopSec, now)])
+  return ours
+}
+
+/** --replay-errors: re-run every errored range, bounded concurrency, one line per range + a summary. */
+async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
+  const { records } = recordOrphanedReviews(o.stateDir, Date.now())
+  const plans = planReplay(records, await readReplayQueue(o.queue, env))
+  const label = (p: ReplayPlan) =>
+    `${p.review.reviewId} ${p.review.base.slice(0, 8)}..${p.review.head.slice(0, 8)} ` +
+    `branches=${p.branches.map(b => `${b.name}@${b.sha.slice(0, 8)}(${b.source})`).join(',')}`
+  if (o.dryRun) {
+    if (o.json) process.stdout.write(`${JSON.stringify({ ok: true, dryRun: true, plans })}\n`)
+    else for (const p of plans) process.stdout.write(`WOULD_REPLAY ${label(p)}\n`)
+    process.stderr.write(`${TAG}: ${plans.length} errored range(s) to replay (dry run)\n`)
+    return 0
+  }
+  const results: Array<{ reviewId: string; exit: number; state: string; detail: string }> = []
+  // Single-flight: every selected range is claimed (pending) up front, so a concurrent auto-replay skips it.
+  const { REVIEW_BACKSTOP_SEC } = await import('./lib/post-merge-review.mts')
+  const claimedAt = new Date().toISOString()
+  appendLedger(
+    o.ledger,
+    plans.map(p => replayStartedRecord(p.review, REVIEW_BACKSTOP_SEC, claimedAt)),
+  )
+  let next = 0
+  const worker = async () => {
+    while (next < plans.length) {
+      const p = plans[next++]!
+      if (
+        !reclaimForSpawn(
+          o.ledger,
+          p.review,
+          claimedAt,
+          REVIEW_BACKSTOP_SEC,
+          new Date().toISOString(),
+        )
+      ) {
+        results.push({ reviewId: p.review.reviewId, exit: 0, state: 'skipped', detail: 'claimed' })
+        if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> skipped claimed elsewhere\n`)
+        continue
+      }
+      const childExit = await runReplayChild(o, p, env)
+      const exit = exitStatus(childExit)
+      const fold = () => foldLedger(readLedger(o.ledger).records).reviews
+      if (fold().find(r => r.reviewId === p.review.reviewId)?.state === 'pending') {
+        // The child ledgered no outcome (spawn failure / crash): release the claim as a blocking error now.
+        const { reviewId, base, head, landed } = p.review
+        // A child that exited on its own but ledgered nothing is a review fault; spawn / crash / kill is transport.
+        const { reason, errorClass } = foldInfraVerdict<
+          number,
+          { reason: string; errorClass: 'review_failed' | 'transport_failed' }
+        >(
+          childVerdict(childExit, 'replay child', code => code),
+          {
+            conclusive: code => ({
+              reason: `replay child exit ${code} without an outcome`,
+              errorClass: 'review_failed',
+            }),
+            inconclusive: (_fault, detail) => ({
+              reason: `${detail} without an outcome`,
+              errorClass: 'transport_failed',
+            }),
+          },
+        )
+        const ts = new Date().toISOString()
+        appendLedger(o.ledger, [
+          {
+            kind: 'review_error',
+            reviewId,
+            base,
+            head,
+            landed,
+            ts,
+            reason,
+            errorClass,
+            gateFailures: [],
+          },
+        ])
+      }
+      const rv = fold().find(r => r.reviewId === p.review.reviewId)
+      const ok = rv?.state === 'done' && rv.outcomeAt !== p.review.outcomeAt
+      const tier = rv?.tier ? ` tier=${rv.tier}` : ''
+      const detail = ok
+        ? `verdict=${rv.verdict}${tier}`
+        : `${rv?.errorClass ?? 'no_outcome'}${tier}: ${rv?.reason ?? `child exit ${exit}`}`
+      results.push({ reviewId: p.review.reviewId, exit, state: ok ? 'done' : 'error', detail })
+      if (!o.json)
+        process.stdout.write(`REPLAY ${label(p)} -> ${ok ? 'done' : 'error'} ${detail}\n`)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(o.concurrency, plans.length) }, worker))
+  const failed = results.filter(r => r.state === 'error').length
+  const done = results.filter(r => r.state === 'done').length
+  if (o.json) process.stdout.write(`${JSON.stringify({ ok: failed === 0, results })}\n`)
+  process.stderr.write(
+    `${TAG}: replayed ${plans.length} errored range(s): ${done} done, ${failed} still errored, ` +
+      `${plans.length - done - failed} claimed elsewhere\n`,
+  )
+  return failed ? 1 : 0
+}
+
+export async function main(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
+  const out = (s: string) => process.stdout.write(`${s}\n`)
+  const err = (s: string) => process.stderr.write(`${TAG}: ${s}\n`)
+  let o: Opts
+  try {
+    o = parseArgs(argv, env)
+  } catch (e) {
+    err((e as Error).message)
+    return 2
+  }
+  if (o.mode === 'help') {
+    out(
+      'usage: check-post-merge-review.mts --list-open | --fail-on-open [--snapshot-pending-wait] | --dispatch-open ' +
+        '| --close <id> --by <sha> | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
+    )
+    return argv.length ? 0 : 2
+  }
+  if (o.mode === 'close') {
+    const by = resolveCommit(o.root, o.by)
+    if (!by) {
+      err(`--by ${o.by} does not resolve to a commit in ${o.root}`)
+      return 1
+    }
+    try {
+      const f = closeFinding(o.ledger, o.id, by, { kind: 'fix' })
+      out(
+        o.json
+          ? JSON.stringify({ ok: true, closed: brief(f, null), by })
+          : `closed ${f.id} by ${by}`,
+      )
+      return 0
+    } catch (e) {
+      err((e as Error).message)
+      return 1
+    }
+  }
+  if (o.mode === 'dispatch') return dispatchOpen(o, env)
+  if (o.mode === 'replay') return replayErrors(o, env)
+  const snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
+  const scan = snap ?? scanLedger(o.ledger)
+  if (o.json) out(JSON.stringify(scan))
+  else {
+    for (const f of scan.open)
+      out(
+        `OPEN ${f.severity} ${f.id} ${f.ruleId} branch=${f.branch ?? 'unattributed'} ${f.file}:${f.line ?? '-'}` +
+          (f.deferred ? ` deferred=${f.deferred.ticket}` : ''),
+      )
+    for (const r of scan.reviewErrors)
+      out(
+        `REVIEW_ERROR ${r.reviewId} ${r.base.slice(0, 8)}..${r.head.slice(0, 8)} ` +
+          `class=${r.errorClass}: ${r.reason}`,
+      )
+    for (const r of scan.pending) out(`PENDING ${r.reviewId} started ${r.startedAt ?? '-'}`)
+    if (snap) {
+      const w = snap.snapshotPendingWait
+      out(
+        `SNAPSHOT initial=${w.initialPendingIds.length} orphaned=${w.orphanedSnapshotIds.join(',') || '-'} ` +
+          `ignoredConcurrentPending=${w.ignoredConcurrentPending.join(',') || '-'} waitedMs=${w.waitedMs}`,
+      )
+    }
+    if (scan.malformed)
+      err(`${scan.malformed} unparsable ledger line(s) in ${scan.ledger} (fails closed)`)
+    out(
+      `${TAG}: ${scan.openP0Count} open P0, ${scan.open.length} open total, ${scan.closedCount} closed, ` +
+        `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending`,
+    )
+  }
+  return o.mode === 'fail' && !scan.ok ? 1 : 0
+}
+
+const isMain = (): boolean => {
+  try {
+    return (
+      !!process.argv[1] &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    )
+  } catch {
+    return false
+  }
+}
+if (isMain()) {
+  main(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code
+    },
+    err => {
+      process.stderr.write(`${TAG}: fatal: ${(err as Error)?.stack ?? err}\n`)
+      process.exitCode = 1
+    },
+  )
+}

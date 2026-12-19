@@ -1,0 +1,485 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { parseSessionId } from './core/ids/custody-ids.ts'
+import { hasProveStep, parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
+import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
+import { safeJsonParse } from './core/ports/store-primitives.ts'
+import { loadRunPersonaKeyring } from './boundary/custody/vault.ts'
+import { requireRedactionKeyring } from './core/result/stage-result.ts'
+import { redact } from './redact.ts'
+import type { NamedSecret } from './redact.ts'
+import type { Store } from './store.ts'
+
+export { testPersonaAuth } from './boundary/auth/persona-auth-probe.ts'
+
+export interface WorkerSessionToolCall {
+  id: string
+  name: string
+  argsPreview: string
+  status: 'ok' | 'error' | 'finding' | 'pending'
+  durationMs?: number
+  resultPreview?: string
+}
+
+export interface WorkerSessionTurn {
+  turn: number
+  timestamp?: number
+  durationMs?: number
+  thinking?: string
+  text?: string
+  tools: WorkerSessionToolCall[]
+}
+
+export interface WorkerShellArtifact {
+  id: string
+  kind: string
+  title: string
+  createdAt: number
+  command?: string
+  exitStatus?: number
+  stdout?: string
+  stderr?: string
+  preview?: string
+}
+
+export interface WorkerSessionData {
+  workerId: string
+  sessionId: string
+  turns: WorkerSessionTurn[]
+  artifacts: WorkerShellArtifact[]
+}
+
+/** Tools whose calls represent a finding proposal / kernel verification (rendered as `finding` when confirmed). */
+const FINDING_TOOLS: ReadonlySet<string> = new Set(['propose_chain_finding', 'verify_finding', 'verify_chain', 'kovo_verify'])
+/** Verification tools whose `finding` status depends on the tool result (proposals are findings on call). */
+const VERIFY_TOOLS: ReadonlySet<string> = new Set(['verify_finding', 'verify_chain', 'kovo_verify'])
+
+const strArg = (rec: Record<string, unknown>, key: string): string | undefined => {
+  const v = rec[key]
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined
+}
+const numArg = (rec: Record<string, unknown>, key: string): number | undefined => {
+  const v = rec[key]
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+/**
+ * The worker's durable session DB failed mid-read (locked / corrupt / mid-write). Carries only the SQLite result code and
+ * its generic text (never the path or row content); callers surface it instead of rendering a truncated transcript.
+ */
+export class WorkerSessionUnreadableError extends Error {
+  /** SQLite primary result code (e.g. 5 = SQLITE_BUSY, 11 = SQLITE_CORRUPT); `null` for a non-SQLite failure. */
+  readonly sqliteErrcode: number | null
+  constructor(cause: unknown, turnsRead: number) {
+    const rec = cause && typeof cause === 'object' ? (cause as { errcode?: unknown; errstr?: unknown }) : {}
+    const reason = typeof rec.errstr === 'string' ? rec.errstr : cause instanceof Error ? cause.name : 'unknown error'
+    super(`Worker session transcript is unreadable after ${turnsRead} turn(s) (${reason}); refusing to render a partial transcript.`)
+    this.name = 'WorkerSessionUnreadableError'
+    this.sqliteErrcode = typeof rec.errcode === 'number' ? rec.errcode : null
+  }
+}
+const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value)
+
+function pathOfUrl(raw: string): string {
+  try { const u = new URL(raw); return `${u.pathname}${u.search}` } catch { return raw }
+}
+
+/** Readable one-line summaries for v9 Option 7 investigator tools; `undefined` falls back to the generic shapes. */
+function summarizeV9ToolArgs(name: string, rec: Record<string, unknown>): string | undefined {
+  const actor = (): string => {
+    const principal = strArg(rec, 'principalId')
+    const cap = strArg(rec, 'capabilityId')
+    return principal ? ` [${principal}]` : cap ? ` [cap:${cap}]` : ''
+  }
+  switch (name) {
+    case 'http_send': {
+      const method = (strArg(rec, 'method') ?? 'GET').toUpperCase()
+      const path = strArg(rec, 'path') ?? strArg(rec, 'pathAndQuery') ?? '/'
+      return `${method} ${path}${actor()}`
+    }
+    case 'race_burst': {
+      const method = (strArg(rec, 'method') ?? 'POST').toUpperCase()
+      const count = numArg(rec, 'count')
+      return `race${count !== undefined ? ` ×${count}` : ''} ${method} ${pathOfUrl(strArg(rec, 'url') ?? '/')}${actor()}`
+    }
+    case 'verify_finding': {
+      // C17 unified verdict tool: exactly one trace mode (exchangeIds | scriptRunId | reproducer | script).
+      const ids = Array.isArray(rec.exchangeIds) ? rec.exchangeIds.filter((v): v is string => typeof v === 'string') : []
+      const steps = Array.isArray(rec.reproducer) ? rec.reproducer.length : 0
+      const script = strArg(rec, 'script')
+      const trace = ids.length > 0
+        ? `exchanges=${clip(ids.join(','), 120)}`
+        : strArg(rec, 'scriptRunId') ? `scriptRun=${clip(strArg(rec, 'scriptRunId')!, 80)}`
+          : steps > 0 ? `reproducer ×${steps}` : script ? `inline script (${script.split('\n').length} lines)` : 'trace=none'
+      const oracle = strArg(rec, 'oracle')
+      const title = strArg(rec, 'title')
+      return [trace, oracle ? `oracle=${clip(oracle, 40)}` : '', title ? `title="${clip(title, 120)}"` : ''].filter(Boolean).join(' ')
+    }
+    case 'verify_chain': {
+      const parts = [
+        `terminal=${strArg(rec, 'terminalExchangeId') ?? 'auto'}`,
+        strArg(rec, 'invariant') ? `invariant=${clip(strArg(rec, 'invariant')!, 80)}` : '',
+        strArg(rec, 'hypothesis') ? `hypothesis="${clip(strArg(rec, 'hypothesis')!, 160)}"` : '',
+      ]
+      return parts.filter(Boolean).join(' ')
+    }
+    case 'kovo_verify': {
+      const title = strArg(rec, 'title')
+      const scriptPath = strArg(rec, 'scriptPath')
+      const script = strArg(rec, 'script')
+      const source = scriptPath ? `script=${scriptPath}` : script ? `inline script (${script.split('\n').length} lines)` : ''
+      return [title ? `title="${clip(title, 160)}"` : '', source].filter(Boolean).join(' ') || undefined
+    }
+    case 'read_source': {
+      const path = strArg(rec, 'path') ?? '?'
+      const start = numArg(rec, 'startLine')
+      const end = numArg(rec, 'endLine')
+      return start !== undefined ? `${path}:${start}${end !== undefined ? `-${end}` : ''}` : path
+    }
+    case 'grep_source': {
+      const prefix = strArg(rec, 'pathPrefix')
+      return `"${clip(strArg(rec, 'query') ?? '', 120)}"${prefix ? ` in ${prefix}` : ''}`
+    }
+    case 'fork_branch': {
+      const directive = strArg(rec, 'directive')
+      return `${clip(strArg(rec, 'reason') ?? 'fork', 160)}${directive ? ` → ${clip(directive, 120)}` : ''}`
+    }
+    case 'hmac_sign': {
+      const alg = strArg(rec, 'algorithm')
+      return `capability=${strArg(rec, 'capabilityId') ?? '?'}${alg ? ` ${alg}` : ''}`
+    }
+    case 'complete':
+      return clip(strArg(rec, 'summary') ?? 'complete', 240)
+    default:
+      return undefined
+  }
+}
+
+/** Credential-bearing CLI flag values (`-b`/`--cookie`/`-u`/`--user`/`--password`/`--token`) masked before redaction. */
+const CLI_SECRET_FLAG_RE = /(\s(?:-b|-u|--cookie|--user|--password|--token)(?:\s+|=))(?:'[^']*'|"[^"]*"|\S+)/g
+
+/** `repo_bash` turn: `$ <first command line> (+N lines) [in <cwd>]`. */
+function summarizeShellCommand(rec: Record<string, unknown>, command: string): string {
+  const lines = command.trim().split('\n')
+  const more = lines.length > 1 ? ` (+${lines.length - 1} lines)` : ''
+  const first = (lines[0] ?? '').trim().replace(CLI_SECRET_FLAG_RE, '$1[redacted]')
+  const cwd = strArg(rec, 'cwd')
+  return `$ ${clip(first, 200)}${more}${cwd ? ` in ${clip(cwd, 80)}` : ''}`
+}
+
+/** `repo_bash` exit status from its structured result (`formatRepoBashToolResult` -> `exit_code`); unknown otherwise. */
+function shellExitStatus(resultText: string): number | undefined {
+  const trimmed = resultText.trim()
+  if (!trimmed.startsWith('{')) return undefined
+  try {
+    const out = JSON.parse(trimmed) as Record<string, unknown>
+    return typeof out.exit_code === 'number' ? out.exit_code : undefined
+  } catch {
+    return undefined // non-JSON executor diagnostic: rendered as exit '?' and classified by isError below
+  }
+}
+
+/** Coding swarm `bash` tool: its results open with an `exit=<code>` header (`worker-loop.ts` `shapeOutput`). */
+const CODING_SWARM_SHELL_TOOL = 'bash'
+const CODING_SWARM_EXIT_RE = /^exit=(-?\d+)\b[^\n]*\n?/
+
+/** Coding swarm `bash` result -> exit code + body (header stripped); `undefined` exit when the header is absent. */
+function codingSwarmShellResult(resultText: string): { exit: number | undefined; body: string } {
+  const m = CODING_SWARM_EXIT_RE.exec(resultText)
+  return m ? { exit: Number(m[1]), body: resultText.slice(m[0].length) } : { exit: undefined, body: resultText }
+}
+
+/** Coding swarm `bash` args -> the host builtin parse (same parser the dispatcher uses); `undefined` when malformed. */
+function parseCodingSwarmArgs(args: unknown): ParsedCodingSwarmCommand | undefined {
+  if (args == null || typeof args !== 'object' || Array.isArray(args)) return undefined
+  const rec = args as Record<string, unknown>
+  if (typeof rec.command !== 'string') return undefined
+  return parseCodingSwarmCommand(rec.command, typeof rec.stdin === 'string' ? rec.stdin : undefined)
+}
+
+/** A `kovo-run --prove` (historical: `kovo-prove`) call, alone or as a builtin `&&` chain step (`hasProveStep`). */
+function isCodingSwarmProveCall(args: unknown): boolean {
+  const parsed = parseCodingSwarmArgs(args)
+  return parsed !== undefined && hasProveStep(parsed)
+}
+
+/** True when one verification result document reports a confirmed / verified outcome. */
+function confirmedDocument(doc: unknown): boolean {
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return false
+  const out = doc as Record<string, unknown>
+  if (out.ok === false) return false
+  return out.verified === true || out.confirmed === true || out.status === 'confirmed'
+}
+
+/** True when a verification tool result (one JSON document) reports a confirmed outcome. */
+function verificationConfirmed(resultText: string): boolean {
+  const trimmed = resultText.trim()
+  return trimmed.startsWith('{') && confirmedDocument(safeJsonParse<unknown>(trimmed, null))
+}
+
+/**
+ * A prove body carries a confirmed verdict. A compound call prints every builtin's output in order, so the verdict is any
+ * top-level JSON document at a line boundary: one compact `{...}` line, or a column-0 `{` ... `}` pretty block.
+ */
+function proveBodyConfirmed(body: string): boolean {
+  const lines = body.trim().split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.startsWith('{')) continue
+    const end = lines[i] === '{' ? lines.indexOf('}', i + 1) : i
+    if (end < 0) continue
+    if (confirmedDocument(safeJsonParse<unknown>(lines.slice(i, end + 1).join('\n'), null))) return true
+  }
+  return false
+}
+
+/** `kovo-run` with a script (heredoc or `stdin`) -> `$ <first line> (N-line script)`; other commands as shell. */
+function summarizeCodingSwarmShell(rec: Record<string, unknown>, command: string): string {
+  const parsed = parseCodingSwarmArgs(rec)
+  if (parsed?.kind !== 'builtin' || parsed.builtin !== 'kovo-run' || !parsed.stdin) {
+    return summarizeShellCommand(rec, command)
+  }
+  const first = (command.trim().split('\n')[0] ?? '').trim().replace(CLI_SECRET_FLAG_RE, '$1[redacted]')
+  const lines = parsed.stdin.replace(/\n$/, '').split('\n').length
+  return `$ ${clip(first, 200)} (${lines}-line script)`
+}
+
+function summarizeArgs(args: unknown, secrets: readonly NamedSecret[], toolName = ''): string {
+  if (args == null) return ''
+  if (typeof args === 'string') return redact(args, secrets).slice(0, 320)
+  if (typeof args === 'object' && !Array.isArray(args)) {
+    const rec = args as Record<string, unknown>
+    const v9 = summarizeV9ToolArgs(toolName, rec)
+    if (v9 !== undefined) return redact(v9, secrets).slice(0, 320)
+    if (toolName === CODING_SWARM_SHELL_TOOL && typeof rec.command === 'string') {
+      return redact(summarizeCodingSwarmShell(rec, rec.command), secrets).slice(0, 320)
+    }
+    if (toolName === 'repo_bash' && typeof rec.command === 'string') {
+      return redact(summarizeShellCommand(rec, rec.command), secrets).slice(0, 320)
+    }
+    if (typeof rec.command === 'string') return redact(rec.command, secrets).slice(0, 320)
+    if (typeof rec.method === 'string' && typeof rec.origin === 'string') {
+      const path = typeof rec.pathAndQuery === 'string' ? rec.pathAndQuery : '/'
+      const persona = typeof rec.persona === 'string' ? ` [persona:${rec.persona}]` : ''
+      return redact(`${rec.method} ${rec.origin}${path}${persona}`, secrets).slice(0, 320)
+    }
+    if (typeof rec.title === 'string') {
+      const sev = typeof rec.severity === 'string' ? ` severity=${rec.severity}` : ''
+      return redact(`title="${rec.title}"${sev}`, secrets).slice(0, 320)
+    }
+    if (typeof rec.kind === 'string' && typeof rec.origin === 'string') {
+      return redact(`kind=${rec.kind} origin=${rec.origin}`, secrets).slice(0, 320)
+    }
+    if (typeof rec.name === 'string') {
+      return redact(`name=${rec.name}`, secrets).slice(0, 320)
+    }
+    try {
+      return redact(JSON.stringify(rec), secrets).slice(0, 320)
+    } catch {
+      return ''
+    }
+  }
+  return redact(String(args), secrets).slice(0, 320)
+}
+
+function joinResultContent(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map(part => {
+      if (typeof part === 'string') return part
+      if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+        return (part as { text: string }).text
+      }
+      return ''
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+function extractResultText(content: unknown, secrets: readonly NamedSecret[]): string {
+  const joined = joinResultContent(content)
+  return joined ? redact(joined, secrets).slice(0, 1200) : ''
+}
+
+export function readWorkerSession(storage: Store, runId: string, workerId: string): WorkerSessionData & { unreadableRows: number } {
+  const run = storage.run(runId)
+  const assignment = storage.runTelemetryRows.assignment(workerId)
+  if (!assignment || assignment.runId !== run.id) {
+    throw new Error('Worker assignment not found.')
+  }
+
+  // Fail closed: an empty keyring (no approved personas) is legitimate, but a keyring that failed to
+  // load throws `RedactionUnavailableError` — never render transcripts with `secrets = []`.
+  const secrets: NamedSecret[] = requireRedactionKeyring([loadRunPersonaKeyring(storage, run)], 'worker session transcript')
+
+  const turns: WorkerSessionTurn[] = []
+  let unreadableRows = 0
+  const sessionId = parseSessionId(assignment.sessionId)
+  if (sessionId === null) throw new Error('Worker assignment session id is not a custody token.')
+  const sessionPath = join(storage.directory, 'agent-sessions', `${sessionId}.sqlite`)
+  if (existsSync(sessionPath)) {
+    let sessionDb: DatabaseSync | undefined
+    try {
+      sessionDb = new DatabaseSync(sessionPath, { readOnly: true })
+      const rows = sessionDb
+        .prepare('SELECT record FROM entries ORDER BY commit_seq ASC')
+        .iterate()
+
+      const toolByCallId = new Map<string, WorkerSessionToolCall>()
+      const proveCallIds = new Set<string>()
+      let turnNo = 0
+
+      for (const row of rows) {
+        const record = typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
+        if (!record || typeof record !== 'object' || Array.isArray(record) ||
+            ('model' in record && !Array.isArray(record.model))) {
+          unreadableRows += 1
+          continue
+        }
+        const models = (record as { model?: Array<Record<string, unknown>> }).model ?? []
+        for (const msg of models) {
+          if (msg?.role === 'assistant') {
+            turnNo += 1
+            const content = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : []
+            const thinkingParts: string[] = []
+            const textParts: string[] = []
+            const tools: WorkerSessionToolCall[] = []
+
+            for (const block of content) {
+              if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+                thinkingParts.push(redact(block.thinking.trim(), secrets))
+              } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+                textParts.push(redact(block.text.trim(), secrets))
+              } else if (block?.type === 'toolCall' && typeof block.name === 'string') {
+                const callId = typeof block.id === 'string' ? block.id : `tc-${turnNo}-${tools.length}`
+                const tc: WorkerSessionToolCall = {
+                  id: callId,
+                  name: block.name,
+                  argsPreview: summarizeArgs(block.arguments, secrets, block.name),
+                  status: FINDING_TOOLS.has(block.name) && !VERIFY_TOOLS.has(block.name) ? 'finding' : 'pending',
+                }
+                tools.push(tc)
+                toolByCallId.set(callId, tc)
+                if (block.name === CODING_SWARM_SHELL_TOOL && isCodingSwarmProveCall(block.arguments)) {
+                  proveCallIds.add(callId)
+                }
+              }
+            }
+
+            if (thinkingParts.length || textParts.length || tools.length) {
+              turns.push({
+                turn: turnNo,
+                timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined,
+                durationMs: typeof msg.durationMs === 'number' ? msg.durationMs : undefined,
+                thinking: thinkingParts.length ? thinkingParts.join('\n').slice(0, 1400) : undefined,
+                text: textParts.length ? textParts.join('\n').slice(0, 1400) : undefined,
+                tools,
+              })
+            }
+          } else if (msg?.role === 'toolResult') {
+            const callId = typeof msg.toolCallId === 'string' ? msg.toolCallId : ''
+            const target = toolByCallId.get(callId)
+            if (target) {
+              const isErr = Boolean(msg.isError)
+              const preview = extractResultText(msg.content, secrets)
+              if (target.name === 'repo_bash') {
+                const exit = shellExitStatus(joinResultContent(msg.content))
+                target.argsPreview = `${target.argsPreview} → exit ${exit ?? '?'}`
+                target.status = isErr || exit !== 0 ? 'error' : 'ok'
+              } else if (target.name === CODING_SWARM_SHELL_TOOL) {
+                // `kovo-run --prove` (historical: `kovo-prove`) exits 0 only on a kernel confirmation; its body (or, in a
+                // builtin `&&` chain, one step's output in it) is the kernel verdict JSON.
+                const { exit, body } = codingSwarmShellResult(joinResultContent(msg.content))
+                if (exit !== undefined) target.argsPreview = `${target.argsPreview} → exit ${exit}`.trim()
+                const proved = proveCallIds.has(callId) && proveBodyConfirmed(body)
+                target.status = isErr || exit !== 0 ? 'error' : proved ? 'finding' : 'ok'
+              } else if (isErr) target.status = 'error'
+              else if (VERIFY_TOOLS.has(target.name)) target.status = verificationConfirmed(joinResultContent(msg.content)) ? 'finding' : 'ok'
+              else if (!FINDING_TOOLS.has(target.name)) target.status = 'ok'
+              if (typeof msg.durationMs === 'number') target.durationMs = msg.durationMs
+              if (preview) target.resultPreview = preview.slice(0, 600)
+            }
+          }
+        }
+      }
+    } catch (err) {
+      // Locked (SQLITE_BUSY) / corrupt session DB: never hand back the rows read so far as if they were the transcript.
+      throw new WorkerSessionUnreadableError(err, turns.length)
+    } finally {
+      try { sessionDb?.close() } catch { /* ignore */ }
+    }
+  }
+
+  const evidenceRows = storage.runTelemetryRows.assignmentEvidence(assignment.id)
+
+  const artifacts: WorkerShellArtifact[] = []
+  for (const ev of evidenceRows) {
+    if (ev.operationId === 'assignment') continue
+    let raw = ''
+    try {
+      raw = storage.artifact(run.id, ev.id).content
+    } catch {
+      raw = ''
+    }
+    const clean = redact(raw, secrets)
+    let command: string | undefined
+    let exitStatus: number | undefined
+    let stdout: string | undefined
+    let stderr: string | undefined
+    if (clean.trim().startsWith('{')) {
+      try {
+        const obj = JSON.parse(clean) as Record<string, unknown>
+        if (typeof obj.command === 'string') command = redact(obj.command, secrets)
+        if (typeof obj.exitStatus === 'number') exitStatus = obj.exitStatus
+        else if (typeof obj.exitCode === 'number') exitStatus = obj.exitCode
+        if (typeof obj.stdout === 'string') stdout = redact(obj.stdout, secrets).slice(0, 4000)
+        if (typeof obj.stderr === 'string' && obj.stderr.trim()) stderr = redact(obj.stderr, secrets).slice(0, 1500)
+      } catch {
+        // Non-JSON artifact; use preview fallback below.
+      }
+    }
+    artifacts.push({
+      id: ev.id,
+      kind: ev.kind,
+      title: ev.title,
+      createdAt: ev.createdAt,
+      command,
+      exitStatus,
+      stdout,
+      stderr,
+      preview: command ? undefined : clean.slice(0, 2400),
+    })
+  }
+
+  return {
+    workerId: assignment.id,
+    sessionId: assignment.sessionId,
+    turns,
+    unreadableRows,
+    artifacts,
+  }
+}
+
+/**
+ * Resolve the primary synced repository directory (`<dataDir>/repos/<projectId>/<owner>/<repo>`)
+ * for local-lab execution, honoring an optional `labConfig.repo` selector and falling back to
+ * `<dataDir>/repos/<projectId>` when no synced `<owner>/<repo>` directory exists.
+ */
+export function resolvePrimaryLabRepoDir(dataDir: string, projectId: string, preferredRepo?: string): string {
+  const repos = mountedRepoReaderPort()
+  const baseDir = repos.projectReposDir(dataDir, projectId)
+  const mountedRepos = repos.listMountedRepos(baseDir)
+  if (!mountedRepos.length) return baseDir
+
+  const normalizedWanted = preferredRepo?.trim().replace(/^\/?repos\//, '').replace(/^\/+|\/+$/g, '')
+  if (normalizedWanted) {
+    const wantedLower = normalizedWanted.toLowerCase()
+    const exact = mountedRepos.find(m => m.replace(/^\/repos\//, '').toLowerCase() === wantedLower)
+    if (exact) return join(baseDir, exact.replace(/^\/repos\//, ''))
+    const byRepoName = mountedRepos.find(m => m.replace(/^\/repos\//, '').toLowerCase().endsWith(`/${wantedLower}`))
+    if (byRepoName) return join(baseDir, byRepoName.replace(/^\/repos\//, ''))
+  }
+
+  const primaryRel = mountedRepos[0]!.replace(/^\/repos\//, '')
+  return primaryRel ? join(baseDir, primaryRel) : baseDir
+}

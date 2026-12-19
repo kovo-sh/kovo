@@ -1,0 +1,125 @@
+{
+  "id": "r305-c10v3-rc3-conflicting-resourceid-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-created-id-generic-key",
+  "description": "C10V3-RC3 seam A rejecting pin. Read mode over a bare JSON create. The owner (tenant-a) creates `POST /api/savingsaccounts {externalId: <canary>}`, which answers a non-echoing `{officeId: 3, clientId: 1, resourceId: 8, entityId: 9}`: two generic primary keys DISAGREE, so the body names no single created object. The owner reads `/api/savingsaccounts/8` back on the create's credential lineage (record 8 holds the canary) and the cross-tenant probe reads the same `/api/savingsaccounts/8`. Disagreeing generic ids bind nothing, so the oracle rejects with `victim_object_binding_missing`. The twin `{officeId: 3, clientId: 1, savingsId: 8, resourceId: 8, gsimId: 0}` confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Disagreeing generic resourceId and entityId do not bind the created object",
+    "impact": "The create answered two different generic primary ids; neither is proven to be the victim's created account.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Disagreeing generic resourceId and entityId do not bind the created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/savingsaccounts",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"officeId\":3,\"clientId\":1,\"resourceId\":8,\"entityId\":9}",
+      "requestJson": {
+        "clientId": 1,
+        "productId": 2,
+        "externalId": "kovo_tc_2b6e9d1a4f8c47b3e0a5d9c2f6b1e847"
+      }
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/savingsaccounts/8",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8,\"accountNo\":\"SA-0008\",\"externalId\":\"kovo_tc_2b6e9d1a4f8c47b3e0a5d9c2f6b1e847\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/savingsaccounts/8",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8,\"accountNo\":\"SA-0008\",\"externalId\":\"kovo_tc_2b6e9d1a4f8c47b3e0a5d9c2f6b1e847\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/savingsaccounts/8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.readback.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.resourceId == .steps.prb.json.id), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

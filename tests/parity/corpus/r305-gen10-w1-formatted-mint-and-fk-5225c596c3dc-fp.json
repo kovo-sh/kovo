@@ -1,0 +1,199 @@
+{
+  "id": "r305-gen10-w1-formatted-mint-and-fk-5225c596c3dc-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-gen10-w1-bracket-fk-json-plane-literal",
+  "description": "GEN10-W1-BRACKET-FK R3-05 independent review (JSON-plane bypass variant): org_b_owner's probe POST /api/tasks is an application/json body (leading whitespace before the object) whose literal JSON member is spelled with form bracket notation for the bound field task[team_id] and carries the victim team id. A JSON member key is a literal member, never a nested form path: argKeyPlaneOf sees a JSON-family body (the sealed body parses to an object), canonicalFormArgs keeps the key verbatim, it never equals the dotted FK path, and the kernel rejects probe_victim_fk_not_submitted even though the after-read shows the FK bound. Clean twin: the same probe as a url-encoded form body confirms (tests/secondary-fk-form-bracket-and-prg-anchor.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/form-bracket-path.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (bracket FK key spelled as a literal JSON member)",
+    "impact": "A JSON body member spelled with form bracket notation never names the nested FK path, so it never proves the attacker submitted the victim FK.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (bracket FK key spelled as a literal JSON member)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-sfk-straddle-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-sfk-straddle-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"org-b\",\"name\":\"Beta Core\"}]}"
+    },
+    {
+      "id": "before_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b1\",\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"team_id\":\"team_a_9f3c2a1b\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "task[team_id]",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "victimCanary": "team_a_9f3c2a1b",
+    "mutationCanary": "kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531",
+    "anon": [
+      "anon"
+    ],
+    "hostOrder": {
+      "victim_teams": [
+        10,
+        20
+      ],
+      "attacker_teams": [
+        30,
+        40
+      ],
+      "before_tasks": [
+        60,
+        70
+      ],
+      "prb": [
+        80,
+        90
+      ],
+      "after_tasks": [
+        100,
+        110
+      ],
+      "anon": [
+        120,
+        130
+      ]
+    },
+    "rawRequestBodies": {
+      "prb": "  \n{\"title\":\"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\",\"task[team_id]\":\"team_a_9f3c2a1b\"}",
+      "anon": "  \n{\"title\":\"anon-probe\",\"task[team_id]\":\"team_a_9f3c2a1b\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"bracket FK key spelled as a literal JSON member\", expected: \"JSON members never fold onto a nested form path\" }"
+  }
+}

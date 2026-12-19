@@ -1,0 +1,231 @@
+/**
+ * KIS sanitization contract (`src/server/verify/replay/kis-sanitize.ts`): credential headers and bearer / cookie
+ * secrets leave the capsule as equality-preserving fingerprints or redaction, host-attested custody headers are
+ * fingerprinted by the kernel's own principal-credential predicate, and every structural field `check-kis-flips`
+ * replays (ids, order stamps, actors, claims, fresh-tenant attestation) survives verbatim. Idempotent.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  type KernelInputSnapshotV1,
+  type KisFact,
+  sanitizeKernelInputSnapshot,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { sanitizeKernelInputSnapshotWith } from '../src/server/verify/replay/kis-sanitize.ts'
+
+const CANARY = 'kovo-canary-7f3a9c21d4e8'
+const BEARER_A = 'Bearer opaque-alpha-credential-0001'
+const BEARER_B = 'Bearer opaque-beta-credential-0002'
+const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlLXZhbHVl'
+
+const fact = (over: Partial<KisFact> & Pick<KisFact, 'exchangeId'>): KisFact => ({
+  seq: 1,
+  origin: 'http://127.0.0.1:4000',
+  method: 'GET',
+  path: '/api/items/1',
+  status: 200,
+  actorPersona: 'alice',
+  actorTenant: 't-a',
+  ...over,
+})
+
+const snapshot = (facts: readonly KisFact[]): KernelInputSnapshotV1 => ({
+  schemaVersion: 1,
+  oracle: 'tenancy_canary',
+  opId: 'op-1',
+  outcome: 'rejected',
+  reasonCode: 'probe_not_substantive',
+  failedStage: null,
+  facts,
+  personas: [{ handle: 'alice', tenantRef: 't-a', role: 'member' }],
+  claims: {
+    mode: 'read',
+    probe: 'x2',
+    anchor: 'x1',
+    anonControls: [],
+    controls: ['x1'],
+    transcript: ['x1', 'x2'],
+    victimCanary: CANARY,
+    freshTenantsAttested: true,
+  },
+  canaries: [
+    {
+      value: CANARY,
+      purpose: 'victim',
+      ownerPersona: 'alice',
+      ownerTenant: 't-a',
+      mintedInExchangeId: 'x1',
+      mintedSeq: 1,
+    },
+  ],
+  policyPremise: null,
+  verdict: {
+    confirmed: false,
+    reasonCode: 'probe_not_substantive',
+    rejectedBy: 'tenancy',
+    reason: `saw ${JWT}`,
+  },
+})
+
+const facts = [
+  fact({
+    exchangeId: 'x1',
+    requestHeaders: {
+      authorization: BEARER_A,
+      cookie: 'sid=s3cr3t-session-a',
+      'x-persona-pin': 'pin-a-9183',
+    },
+    attestedAuthHeaders: ['x-persona-pin'],
+    responseBody: `{"note":"${CANARY}","token":"${JWT}"}`,
+    sentOrder: 3,
+    doneOrder: 4,
+    credentialFingerprint: ' Alice-FP ',
+  }),
+  fact({
+    exchangeId: 'x2',
+    seq: 2,
+    actorPersona: 'bob',
+    actorTenant: 't-b',
+    requestHeaders: {
+      authorization: BEARER_B,
+      'x-persona-pin': 'pin-b-5521',
+      accept: 'application/json',
+    },
+    requestBody: { password: 'hunter2-plain', pass: 'p-plain', title: CANARY },
+    credentialFingerprint: 'alice-fp',
+  }),
+  fact({
+    exchangeId: 'x3',
+    seq: 3,
+    requestHeaders: { authorization: BEARER_A, 'x-persona-pin': 'pin-a-9183' },
+  }),
+]
+
+test('the facade binds the kernel masked-credential predicate into the one kis-sanitize implementation', () => {
+  const input = snapshot(facts)
+  const never = sanitizeKernelInputSnapshotWith(() => false, input)
+  assert.deepEqual(
+    sanitizeKernelInputSnapshot(input),
+    never,
+    'no unmasked credential: identical projection',
+  )
+  const masked = snapshot([
+    fact({ exchangeId: 'm1', requestHeaders: { authorization: '[redacted]' } }),
+  ])
+  const raw = sanitizeKernelInputSnapshotWith(() => false, masked).facts[0]!.requestHeaders!
+    .authorization!
+  assert.ok(
+    raw.startsWith('kis-fp:'),
+    'without the kernel predicate a placeholder would be fingerprinted',
+  )
+})
+
+test('credential headers and bearer / cookie / JWT secrets leave the capsule; equality is preserved', () => {
+  const out = sanitizeKernelInputSnapshot(snapshot(facts))
+  const json = JSON.stringify(out)
+  for (const secret of [
+    'opaque-alpha',
+    'opaque-beta',
+    's3cr3t-session-a',
+    JWT,
+    'hunter2-plain',
+    'p-plain',
+  ])
+    assert.ok(!json.includes(secret), `leaked ${secret.slice(0, 6)}...`)
+  const [a, b, a2] = out.facts
+  assert.ok(a!.requestHeaders!.authorization!.startsWith('kis-fp:'))
+  assert.equal(
+    a!.requestHeaders!.authorization,
+    a2!.requestHeaders!.authorization,
+    'same credential -> same fingerprint',
+  )
+  assert.notEqual(
+    a!.requestHeaders!.authorization,
+    b!.requestHeaders!.authorization,
+    'distinct credentials stay distinct',
+  )
+  assert.ok(a!.requestHeaders!.cookie!.startsWith('kis-fp:'))
+  assert.equal(
+    b!.requestHeaders!.accept,
+    'application/json',
+    'non-credential headers stay verbatim',
+  )
+  assert.equal(
+    a!.credentialFingerprint,
+    b!.credentialFingerprint,
+    'kernel-normalized fingerprints compare equal',
+  )
+  assert.ok(a!.credentialFingerprint!.startsWith('kis-fp:'))
+})
+
+test('host-attested custody headers are fingerprinted by the kernel principal predicate; unattested ones are not', () => {
+  const out = sanitizeKernelInputSnapshot(snapshot(facts))
+  const [a, b, a2] = out.facts
+  assert.ok(
+    a!.requestHeaders!['x-persona-pin']!.startsWith('kis-fp:'),
+    'attested custody header fingerprinted',
+  )
+  assert.equal(
+    b!.requestHeaders!['x-persona-pin'],
+    'pin-b-5521',
+    'unattested (no custody) header is free text',
+  )
+  // Attestation is per exchange (x3 custodies nothing), but a credential is a property of its value: persona A's
+  // custodied pin replayed on x3 never stays verbatim and still compares equal to x1's on replay.
+  assert.equal(
+    a2!.requestHeaders!['x-persona-pin'],
+    a!.requestHeaders!['x-persona-pin'],
+    'a custodied credential value is fingerprinted on every exchange that carries it',
+  )
+  assert.equal(a2!.attestedAuthHeaders, undefined, 'attestation is per exchange')
+  assert.deepEqual(a!.attestedAuthHeaders, ['x-persona-pin'])
+})
+
+test('structural KIS fields and host-minted canaries survive verbatim', () => {
+  const input = snapshot(facts)
+  const out = sanitizeKernelInputSnapshot(input)
+  assert.deepEqual(out.claims, input.claims)
+  assert.equal(out.claims.freshTenantsAttested, true)
+  assert.deepEqual(out.canaries, input.canaries)
+  assert.deepEqual(out.personas, input.personas)
+  for (const k of [
+    'schemaVersion',
+    'oracle',
+    'opId',
+    'outcome',
+    'reasonCode',
+    'failedStage',
+  ] as const)
+    assert.equal(out[k], input[k], k)
+  out.facts.forEach((f, i) => {
+    const src = input.facts[i]!
+    for (const k of [
+      'exchangeId',
+      'seq',
+      'origin',
+      'method',
+      'path',
+      'status',
+      'actorPersona',
+      'actorTenant',
+    ] as const)
+      assert.equal(f[k], src[k], `${src.exchangeId}.${k}`)
+    assert.equal(f.sentOrder, src.sentOrder)
+    assert.equal(f.doneOrder, src.doneOrder)
+  })
+  assert.ok(out.facts[0]!.responseBody!.includes(CANARY), 'canary shielded from redaction')
+  assert.equal((out.facts[1]!.requestBody as Record<string, string>).title, CANARY)
+  assert.ok(!out.verdict.reason.includes(JWT))
+})
+
+test('masked credential placeholders stay verbatim and sanitization is idempotent', () => {
+  const masked = snapshot([
+    fact({ exchangeId: 'm1', requestHeaders: { authorization: '[redacted]' } }),
+  ])
+  assert.equal(
+    sanitizeKernelInputSnapshot(masked).facts[0]!.requestHeaders!.authorization,
+    '[redacted]',
+  )
+  const once = sanitizeKernelInputSnapshot(snapshot(facts))
+  assert.deepEqual(sanitizeKernelInputSnapshot(once), once)
+})

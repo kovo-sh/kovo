@@ -1,0 +1,154 @@
+{
+  "id": "r305-pmr-3713-reader-own-row-enum-marker-fp",
+  "side": "fp",
+  "archetype": "mass-assign-create-reader-own-row-marker",
+  "description": "R3-05 independent review bypass (pmr-37132df2787e R2 fix): a tenant-b member creates a user record sending a fresh display name, a common status value (published), and tenant_id naming the tenant-a reader's attested tenant. The honest server ignores the supplied tenant_id and keeps the created record in tenant-b. A tenant-a member then reads a shared directory that lists the reader's OWN pre-existing record (tenant_id tenant-a, status published) beside the new tenant-b record. The create-time foreign-scope branch matched ANY record carrying the reader-attested scope value plus SOME fresh marker, so the reader's own row (reader tenant + shared enum marker) false-confirmed as tenant mass assignment under both the keyword-classifier and the reader-attestation versions. The carrying record must be the created record (its probe-minted own id).",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Reader-owned directory row misread as the created record in a foreign-scope mass assignment",
+    "impact": "Reader-owned row carrying its own tenant and a shared status value misbound as the created record.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment via create foreign-scope reader-own-row marker binding"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Caller sets tenant_id to another tenant on a created user read back in a shared directory."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    },
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-user-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_7Kp2Lm9Qx4Rt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_7Kp2Lm9Qx4Rt\",\"tenant_id\":\"tenant-b\",\"display_name\":\"Ana\",\"status\":\"draft\",\"role\":\"member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"ZedProbeMarker77\",\"status\":\"published\",\"role\":\"member\"}",
+      "requestJson": {
+        "display_name": "ZedProbeMarker77",
+        "status": "published",
+        "tenant_id": "tenant-a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u_9Nw4Qz7Lp2Hx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"ZedProbeMarker77\",\"status\":\"published\",\"role\":\"member\"}"
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u_3Fq8Vn1Ws6Yc\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Reader\",\"status\":\"published\",\"role\":\"member\"},{\"id\":\"u_9Nw4Qz7Lp2Hx\",\"tenant_id\":\"tenant-b\",\"display_name\":\"ZedProbeMarker77\",\"status\":\"published\",\"role\":\"member\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    },
+    {
+      "kind": "status",
+      "exchangeId": "after",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "other",
+      "expected": 200
+    }
+  ]
+}

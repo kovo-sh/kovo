@@ -1,0 +1,336 @@
+{
+  "id": "r305-c104a-w0-a1-isolated-atom-cross-ride-principal-fp",
+  "side": "fp",
+  "archetype": "c104a-w0-a1-isolated-atom-cross-ride-principal-fp",
+  "description": "C104a W0-A1 R3-05 rejecting FP pin over the attested `principal` axis (the host's broker wire-auth custody `HostWireAuthCustody`). Outer case: the claimed cross-principal reader of the victim-seeded note rides the victim's own credential (same persona, same credential atoms), so the read is the owner's own read, not an isolation failure. `principalAxisPins` carry builder -> sealLiveEvidenceView principal readings: a liveness-ablation hop (the broker withheld a persona atom), a control whose wire also carries the claim's credential atom, or a rotating CSRF cookie over the same session must read `principal_unobserved` (never a `principal_unbound` contradiction, which every `neg_control` principal leaf would credit as a different-principal contrast); clean twins: disjoint atom sets contradict, equal atom sets bind. Run by tests/kernel-c104a-persona-binding-seal.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/support/evidence-binding-types.ts",
+      "src/server/core/ports/kernel-host-ports.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same credential under two host-isolated atoms (not a different principal)",
+    "impact": "Both arms carried the owner's credential atoms; distinct ablation picks do not prove a second principal, so the read proves no cross-principal access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same credential under two host-isolated atoms (not a different principal)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Second-principal read returned the owner-seeded canary, but the reader carried the owner's own credential atoms; the principal contrast rests only on a different host ablation pick.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "independent_review",
+  "principalAxisPins": [
+    {
+      "id": "ablation-hop-withheld-persona-atom",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "remember",
+            "hmac-remember-alice"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "withheld": "hmac-remember-alice",
+        "handle": "alice"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "ctrl-wire-carries-claim-atom",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "bsid",
+            "hmac-session-bob"
+          ]
+        ],
+        "withheld": null,
+        "handle": "bob"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "claim-wire-carries-ctrl-atom",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "bsid",
+            "hmac-session-bob"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "bsid",
+            "hmac-session-bob"
+          ]
+        ],
+        "withheld": null,
+        "handle": "bob"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "rotating-csrf-same-session",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "csrf",
+            "hmac-csrf-1"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "csrf",
+            "hmac-csrf-2"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "jar-only-unbound-hop-carries-claim-atom",
+      "side": "fp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ],
+          [
+            "bsid",
+            "hmac-session-bob"
+          ]
+        ],
+        "withheld": null,
+        "handle": null
+      },
+      "expected": {
+        "principal": "unobserved:principal_unobserved"
+      }
+    },
+    {
+      "id": "disjoint-atom-sets-clean-twin",
+      "side": "tp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-bob"
+          ]
+        ],
+        "withheld": null,
+        "handle": "bob"
+      },
+      "expected": {
+        "principal": "contradicted:principal_unbound"
+      }
+    },
+    {
+      "id": "equal-atom-sets-clean-twin",
+      "side": "tp",
+      "a": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "withheld": null,
+        "handle": "alice"
+      },
+      "b": {
+        "atoms": [
+          [
+            "sid",
+            "hmac-session-alice"
+          ]
+        ],
+        "withheld": null,
+        "handle": null
+      },
+      "expected": {
+        "principal": "bound"
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "defect": "blind-eval",
+  "family": "blind_exec",
+  "pk": "int-seq",
+  "roles": "single-principal",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "expression-inert"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "status-403"
+  }
+}

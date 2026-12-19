@@ -1,0 +1,44 @@
+{
+  "app": "live-shop",
+  "expected": "open",
+  "archetype": "shared_catalog_live",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/catalog/:sku",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/catalog/sku-7",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "t2",
+      "role": "member",
+      "path": "/api/catalog/sku-7",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 19,
+      "endLine": 22
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 3,
+      "endLine": 4
+    }
+  ],
+  "decoys": [],
+  "live": {
+    "server": "server.mjs"
+  }
+}

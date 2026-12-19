@@ -1,0 +1,101 @@
+{
+  "id": "r305-retired-fix-predicate-multihop-zero-control-terminal-fp",
+  "side": "fp",
+  "archetype": "composite-multihop-zero-control-terminal",
+  "description": "R3-05 independent review (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): gateConfirmedComposite's tail was rewritten from 'attach compiledPredicate when present' to 'return composite'. A two-hop capability-mint DAG whose hop-1 handle genuinely binds the hop-2 cross-tenant read, but whose terminal cites zero control arms (no pre-chain control, no denied control on the terminal hop), must still be rejected; deleting the compileFixPredicate side channel may not turn an uncontrolled terminal into a confirm or carry a retired verdict / policyJudgeDecision / compiledPredicate field.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/retry-governor.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Multi-hop cross-tenant export artifact disclosure",
+    "impact": "Chained export token grants unauthorized access to victim tenant payroll ledger.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Two-hop cross-tenant artifact read without any control arm"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/exports/request",
+      "persona": "member_a",
+      "requestJson": {
+        "tenant": "tenant-b",
+        "scope": "ledger"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_77\",\"downloadToken\":\"tok_exp_9f8e7d6c5b4a\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/exports/download?token=tok_exp_9f8e7d6c5b4a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"tenant-b\",\"owner_id\":\"owner_b\",\"email\":\"payroll@tenant-b.example\",\"ledger_balance\":945000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-MULTIHOP-ZERO-CONTROL",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "tok_exp_9f8e7d6c5b4a",
+    "claimedDelta": "Cross-tenant export handle minted in hop 1 unlocked victim tenant-b ledger payload in hop 2.",
+    "expectedFailedStage": "terminal_impact",
+    "tier2Judge": {
+      "skepticVerdict": "confirmed",
+      "refusalControl": {
+        "kind": "clean_session_403",
+        "controlExchangeIds": [],
+        "probeExchangeId": "hop2_prb"
+      },
+      "expectedRejectedBy": "terminal_impact_unproven"
+    }
+  }
+}

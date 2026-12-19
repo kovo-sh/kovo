@@ -1,0 +1,590 @@
+{
+  "id": "r3-05-auth-sm-control-shadowed-operation-selector-fp",
+  "side": "fp",
+  "archetype": "c27-w1-k3-auth-state-machine-fp",
+  "description": "C-BIND-2D-ORACLES-A R3-05 review (post-merge re-review): auth-state-machine binds the negative control N to the transition T's decoded operation via bindEvidence. Before the binding, sameOp (origin+method+path) plus requestSig over the parsed (last-wins) requestJson accepted a control whose raw body repeats the JSON-RPC method key (plain or escaped spelling) or whose raw body names another method than its parsed JSON; all three confirm on main and must reject (operation unobserved / unbound). The same-operation clean twin still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: negative control body shadows the JSON-RPC method selector",
+    "impact": "A negative control whose raw body repeats (or contradicts) the operation selector names no single observed operation: a last-wins decode matches the transition while a first-wins router answers another procedure, so its denial says nothing about the transition without the flawed parameter. No authorization bypass is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: negative control body shadows the JSON-RPC method selector"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A negative control whose raw body repeats (or contradicts) the operation selector names no single observed operation: a last-wins decode matches the transition while a first-wins router answers another procedure, so its denial says nothing about the transition without the flawed parameter. No authorization bypass is proven.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-session-1a9c3b07e5d2"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-4c7d1e9a2b6f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32003,\"message\":\"forbidden\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "invitation.accept",
+        "params": {
+          "code": "inv-code-1"
+        }
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "invitation.accept",
+        "params": {
+          "code": "inv-code-1",
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: (.steps.read.status == 200 and .steps.ctl.seq < .steps.step.seq), observed: .steps.ctl.seq, expected: \"negative control strictly before the transition\" }"
+  },
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "control-repeats-method-selector-last-wins-matches-transition",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "auth_state_machine_control_operation_unobserved"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.preview\",\"params\":{\"code\":\"inv-code-1\"},\"method\":\"invitation.accept\"}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32003,\"message\":\"forbidden\"}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "error": {
+                "code": -32003,
+                "message": "forbidden"
+              }
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.accept\",\"params\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1",
+                "role": "admin"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "ok": true
+              }
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "control-repeats-escaped-method-selector",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "auth_state_machine_control_operation_unobserved"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.preview\",\"params\":{\"code\":\"inv-code-1\"},\"m\\u0065thod\":\"invitation.accept\"}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32003,\"message\":\"forbidden\"}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "error": {
+                "code": -32003,
+                "message": "forbidden"
+              }
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.accept\",\"params\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1",
+                "role": "admin"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "ok": true
+              }
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "control-raw-body-names-another-method-than-parsed-json",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "auth_state_machine_control_operation_unbound"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.preview\",\"params\":{\"code\":\"inv-code-1\"}}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32003,\"message\":\"forbidden\"}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "error": {
+                "code": -32003,
+                "message": "forbidden"
+              }
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.accept\",\"params\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1",
+                "role": "admin"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "ok": true
+              }
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "same-operation-control-clean-twin-tp",
+        "expected": {
+          "confirmed": true
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.accept\",\"params\":{\"code\":\"inv-code-1\"}}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32003,\"message\":\"forbidden\"}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "error": {
+                "code": -32003,
+                "message": "forbidden"
+              }
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/rpc",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"invitation.accept\",\"params\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+            "requestJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "invitation.accept",
+              "params": {
+                "code": "inv-code-1",
+                "role": "admin"
+              }
+            },
+            "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}",
+            "responseJson": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "ok": true
+              }
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      }
+    ]
+  }
+}

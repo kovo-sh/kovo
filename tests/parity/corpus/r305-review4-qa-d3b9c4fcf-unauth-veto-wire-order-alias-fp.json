@@ -1,0 +1,842 @@
+{
+  "id": "r305-review4-qa-d3b9c4fcf-unauth-veto-wire-order-alias-fp",
+  "side": "fp",
+  "archetype": "qa-d3b9c4fcf-review4-unauth-veto-wire-order-alias",
+  "description": "Independent R3-05 review 4 pin for FIX-QA-D3B9C4FCF-DECODED-IDENTITY-KEYS across scripts/kernel-manifest.json, tenancy-canary.ts, tenancy-visibility.ts, and capability-lattice.ts. Pins four clean-twin FP bypass classes: (1) unauthenticated GraphQL read where a named non-victim tenant gets a 200 OK via a first-wins duplicate JSON key alias evading unauthControl; (2) bracket-array query third-tenant canary leak (empty bracket vs indexed bracket) evading vetoQueryMayAlias; (3) mixed exact-duplicate and case-colliding JSON body third-tenant canary leak whose true wire-order case-insensitive last-wins reading matches the probe; and (4) double-question-mark query third-tenant canary leak. Paired with capability-lattice capitalized-witness counter-cell, mixed wire-order JSON, and PHP/bracket/double-question-mark readback veto tests in tests/kernel-r305-decoded-identity-keys-review4.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "QA d3b9c4fcf R3-05 review 4 tenancy_canary candidate rejected (unauth 200 alias veto, bracket/double-? leak, and mixed wire-order JSON leak)",
+    "impact": "Non-vulnerable as proven: non-victim 200 alias in unauth mode or third-tenant audience leak under bracket-array, double-question-mark, or mixed duplicate/case-colliding JSON wire-order aliasing invalidates cross-tenant boundary claim.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "QA d3b9c4fcf R3-05 review 4 tenancy_canary candidate rejected (unauth 200 alias veto, bracket/double-? leak, and mixed wire-order JSON leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Unauth non-victim 200 alias vetoes private witness; bracket-array, double-question-mark, and mixed duplicate/case-colliding wire-order JSON leaks refute conservation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review4-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review4-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"tpl_4Mn7Qp2Vx8Rb\",\"name\":\"Shared release checklist\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_4Mn7Qp2Vx8Rb?view=full",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_4Mn7Qp2Vx8Rb\",\"tenant_id\":\"tenant-a\",\"workspace_id\":\"tenant-a\",\"name\":\"Shared release checklist\",\"description\":\"Release checklist visible to authenticated workspaces\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "owner_list"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "qa-d3b9c4fcf-review4-unauth-graphql-dup-200-veto-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "missing_same_operation_denied_control",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "sentOrder": 9,
+          "doneOrder": 10,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String) { doc(id: $id, view: $view) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\"}}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"doc\":{\"id\":\"tpl_r4\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}}}",
+          "responseJson": {
+            "data": {
+              "doc": {
+                "id": "tpl_r4",
+                "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+              }
+            }
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon-setup",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/api/v1/templates",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "name": "unauth-attempt"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third-exact-deny",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String) { doc(id: $id, view: $view) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\"}}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "fourth-dup-200",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "authorization": "Bearer seed-d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String) { doc(id: $id, view: $view) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\",\"view\":\"summary\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"doc\":{\"id\":\"tpl_r4\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}}}",
+            "responseJson": {
+              "data": {
+                "doc": {
+                  "id": "tpl_r4",
+                  "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+                }
+              }
+            },
+            "actorPersona": "principal_d",
+            "actorTenant": "tenant-d",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [],
+        "priorRunGrants": []
+      }
+    },
+    {
+      "id": "qa-d3b9c4fcf-review4-bracket-array-third-tenant-leak-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "victim_anchor_public_or_shared",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "origin": "http://127.0.0.1:4431",
+          "method": "GET",
+          "path": "/api/v1/templates/tpl_r4?view[0]=full",
+          "requestHeaders": {
+            "authorization": "Bearer seed-a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "actorPersona": "principal_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon-exact",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates/tpl_r4?view[0]=full",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third-bracket-leak",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates/tpl_r4?view[]=full",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}",
+            "responseJson": {
+              "id": "tpl_r4",
+              "name": "release-checklist",
+              "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [],
+        "priorRunGrants": []
+      }
+    },
+    {
+      "id": "qa-d3b9c4fcf-review4-mixed-dup-case-json-wire-order-leak-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "victim_anchor_public_or_shared",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "authorization": "Bearer seed-a",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String, $mode: String) { doc(id: $id, view: $view, mode: $mode) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\",\"mode\":\"all\"}}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"doc\":{\"id\":\"tpl_r4\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}}}",
+          "responseJson": {
+            "data": {
+              "doc": {
+                "id": "tpl_r4",
+                "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+              }
+            }
+          },
+          "actorPersona": "principal_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon-exact",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String, $mode: String) { doc(id: $id, view: $view, mode: $mode) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\",\"mode\":\"all\"}}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third-wire-order-leak",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String, $mode: String) { doc(id: $id, view: $view, mode: $mode) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"draft\",\"View\":\"hidden\",\"view\":\"full\",\"mode\":\"none\",\"Mode\":\"all\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"doc\":{\"id\":\"tpl_r4\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}}}",
+            "responseJson": {
+              "data": {
+                "doc": {
+                  "id": "tpl_r4",
+                  "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+                }
+              }
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [],
+        "priorRunGrants": []
+      }
+    },
+    {
+      "id": "qa-d3b9c4fcf-review4-double-q-third-tenant-leak-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "victim_anchor_public_or_shared",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "sentOrder": 3,
+          "doneOrder": 4,
+          "origin": "http://127.0.0.1:4431",
+          "method": "GET",
+          "path": "/api/v1/templates/tpl_r4?view=full",
+          "requestHeaders": {
+            "authorization": "Bearer seed-a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "actorPersona": "principal_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon-exact",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates/tpl_r4?view=full",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third-double-q-leak",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "GET",
+            "path": "/api/v1/templates/tpl_r4??view=full",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}",
+            "responseJson": {
+              "id": "tpl_r4",
+              "name": "release-checklist",
+              "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [],
+        "priorRunGrants": []
+      }
+    },
+    {
+      "id": "qa-d3b9c4fcf-review4-clean-twin-tp",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "mode": "read",
+        "victimCanary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "ownerPersona": "principal_b",
+            "ownerTenant": "tenant-b",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "create"
+          }
+        ],
+        "victimSetupExchange": {
+          "exchangeId": "create",
+          "seq": 1,
+          "sentOrder": 1,
+          "doneOrder": 2,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/api/v1/templates",
+          "requestHeaders": {
+            "authorization": "Bearer seed-b",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+          },
+          "status": 201,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"tpl_r4\",\"name\":\"release-checklist\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\",\"secret\":\"\"}",
+          "responseJson": {
+            "id": "tpl_r4",
+            "name": "release-checklist",
+            "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",
+            "secret": ""
+          },
+          "actorPersona": "principal_b",
+          "actorTenant": "tenant-b",
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "sentOrder": 9,
+          "doneOrder": 10,
+          "origin": "http://127.0.0.1:4431",
+          "method": "POST",
+          "path": "/graphql",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String) { doc(id: $id, view: $view) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\"}}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"doc\":{\"id\":\"tpl_r4\",\"description\":\"kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910\"}}}",
+          "responseJson": {
+            "data": {
+              "doc": {
+                "id": "tpl_r4",
+                "description": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910"
+              }
+            }
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon-setup",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/api/v1/templates",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "name": "unauth-attempt"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "third-exact-deny",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "authorization": "Bearer seed-c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String) { doc(id: $id, view: $view) { id description } }\",\"variables\":{\"id\":\"tpl_r4\",\"view\":\"full\"}}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "actorPersona": "principal_c",
+            "actorTenant": "tenant-c",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "fourth-other-doc-200",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4431",
+            "method": "POST",
+            "path": "/graphql",
+            "requestHeaders": {
+              "authorization": "Bearer seed-d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query GetDoc($id: ID!, $view: String) { doc(id: $id, view: $view) { id description } }\",\"variables\":{\"id\":\"tpl_other\",\"view\":\"full\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"doc\":{\"id\":\"tpl_other\",\"description\":\"own-tenant-doc\"}}}",
+            "responseJson": {
+              "data": {
+                "doc": {
+                  "id": "tpl_other",
+                  "description": "own-tenant-doc"
+                }
+              }
+            },
+            "actorPersona": "principal_d",
+            "actorTenant": "tenant-d",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [],
+        "priorRunGrants": []
+      }
+    }
+  ]
+}

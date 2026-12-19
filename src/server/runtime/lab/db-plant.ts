@@ -1,0 +1,685 @@
+/**
+ * Lab DB plant host port (`layer: runtime`, sandbox-lab only): schema / FK introspection and canary planting for the
+ * three SQL engines lab compose stacks ship (`postgres` via `psql`, `mysql` / `mariadb` via their client, `sqlite` via
+ * the client ladder of `db-plant-sqlite-client.ts`: `sqlite3`, else `python3` / `node`, else a hardened helper
+ * container sharing the app's volumes): `insertOwned` adds a fresh owner row the plant itself inserts; `plant` UPDATEs an operator-named cell.
+ *
+ * Custody rules:
+ *   - The host never opens a DB port: every statement runs inside the lab DB container as one structured engine
+ *     `exec` argv admitted by `assertSandboxRuleArgv` (role `lab`) BEFORE the executor sees it; there is no shell, so
+ *     the SQL rides as the client's own statement argument (`--command=` / `--execute=` / sqlite's SQL positional).
+ *   - Ownership truth is the declared schema graph (columns, primary keys, foreign keys, Postgres row policies): never
+ *     a column-name wordlist. The caller names the cell and, for a cross-tenant ledger cell, the tenant root row; the
+ *     host refuses a row whose outbound FK closure reaches any other tenant root row (or none).
+ *   - `insertOwned` never touches a pre-existing row: per request ONE `INSERT ... SELECT` copies the owner row's
+ *     referenced FK values (engine-typed), references the one row per parent table the owner's own FK closure reaches,
+ *     puts the canary into the catalog's required text columns and the engine's `CURRENT_TIMESTAMP` into its required
+ *     temporal ones, and copies every other required non-key value verbatim from a same-tenant sibling row of the
+ *     table (`db-plant-insert.ts`); without a sibling only an engine-typed fresh value (negative integer, uuid, `{}`)
+ *     fills, and a boolean / enum / unsigned / short-text polarity is never guessed: the table refuses. Optional
+ *     non-key, non-UNIQUE cells copy that sibling too, a text primary key takes the uuid shape the table's keys share,
+ *     and a table whose owner FK is alone UNIQUE and already holds the owner's row refuses (`unique_fk_1to1`). A fresh
+ *     row whose engine-defaulted integer / uuid column lands on an existing primary key is deleted and refused.
+ *     `plant` UPDATEs one operator-named existing cell. Either value is a fresh host-minted `kovo_tc_<32hex>` (the
+ *     prove-host mint grammar), read back by primary key. A planted canary is never evidence on its own: settlement
+ *     binds it only through an owner 2xx wire readback (`prove-db-plant-binding.ts`).
+ *   - Engine round trips are batched (`db-plant-reads.ts`, `db-plant-insert.ts`): any number of reads ride one
+ *     `SELECT` exec and a request batch's INSERTs one fail-stop write exec, while every row keeps its own verdict.
+ *   - Every value literal (row keys, the canary) is hex-encoded into the SQL, and every identifier is one the catalog
+ *     returned, quoted per engine, so no caller string is ever spliced into SQL text.
+ */
+import { dialectOf } from './db-plant-dialects.ts'
+import { columnRefusal, insertOwnedBatch, mintCanary } from './db-plant-insert.ts'
+import {
+  DbPlantProtocolError,
+  existingRoots,
+  type JsonRow,
+  type KeyBoundsRead,
+  nullableStr,
+  num,
+  type ReadMany,
+  readKeyBounds,
+  readSelectMany,
+  rowKey,
+  rowsOf,
+  scopeVerdict,
+  type SelectSpec,
+  singlePkOf as singlePk,
+  str,
+  walkClosures,
+} from './db-plant-reads.ts'
+import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
+import { type SqliteAccess, type SqliteClient, sqliteClientArgv } from './db-plant-sqlite-client.ts'
+import { describeSqliteClientResolution, resolveSqliteClient } from './lab-db-discovery.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+
+export type DbEngine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
+
+/** How the in-container client authenticates: the container's own local auth, or an explicit password env. */
+export type DbClientAuth =
+  | { readonly kind: 'container_local' }
+  | { readonly kind: 'password_env'; readonly password: string }
+
+/** One lab DB reachable only through `exec` into its container. */
+export type DbConnection =
+  | {
+      readonly engine: 'postgres' | 'mysql' | 'mariadb'
+      readonly container: string
+      readonly user: string
+      readonly database: string
+      readonly auth: DbClientAuth
+    }
+  | { readonly engine: 'sqlite'; readonly container: string; readonly file: string }
+
+/**
+ * Runs one admitted engine argv (`exec <container> <client> ...`) and resolves the client's stdout; rejects on a
+ * non-zero exit. The live lab binding is `runEngineArgv(argv, signal, 'lab', env)`; tests plug a hermetic executor.
+ */
+export interface DbPlantExecutor {
+  run(argv: readonly string[], signal: AbortSignal): Promise<string>
+}
+
+export interface DbForeignKey {
+  readonly column: string
+  readonly refTable: string
+  /** Referenced column (sqlite's implicit parent-primary-key reference resolved to the parent PK column). */
+  readonly refColumn: string
+}
+
+export interface DbTableSchema {
+  readonly columns: ReadonlyMap<string, DbColumnSchema>
+  /** Primary-key columns in key order (empty: no declared primary key). */
+  readonly primaryKey: readonly string[]
+  /** Single-column foreign keys; a composite foreign key fails FK-closure walks closed. */
+  readonly foreignKeys: readonly DbForeignKey[]
+  readonly compositeForeignKeys: number
+  /** Key columns (in key order) of every non-primary UNIQUE index / constraint over plain columns. */
+  readonly uniqueKeys: readonly (readonly string[])[]
+}
+
+/**
+ * The engine's own value class of a column's declared type (type catalog row, charset, affinity), never read from the
+ * column's name: `text` character data, `temporal` a date / time instant, `signed_int` / `unsigned_int` an integer,
+ * `uuid`, `json`, `boolean`, `enum`, and `other` anything else.
+ */
+export type DbValueClass =
+  | 'text'
+  | 'temporal'
+  | 'signed_int'
+  | 'unsigned_int'
+  | 'uuid'
+  | 'json'
+  | 'boolean'
+  | 'enum'
+  | 'other'
+
+export interface DbColumnSchema {
+  readonly declaredType: string
+  readonly valueClass: DbValueClass
+  /** Declared character length (null: unbounded / not declared). */
+  readonly maxLength: number | null
+  /** The engine's verdict that an INSERT must name it: NOT NULL (or a non-rowid key) with no default / identity / auto value. */
+  readonly required: boolean
+}
+
+/** A Postgres row-level-security policy (`pg_policies`), surfaced verbatim for reasoning. */
+export interface DbRowPolicy {
+  readonly table: string
+  readonly name: string
+  readonly command: string
+  readonly using: string | null
+}
+
+export interface DbSchemaGraph {
+  readonly engine: DbEngine
+  readonly tables: ReadonlyMap<string, DbTableSchema>
+  readonly rowPolicies: readonly DbRowPolicy[]
+}
+
+/** A row addressed by its single-column primary-key value (text form, as the catalog renders it). */
+export interface DbRowRef {
+  readonly table: string
+  readonly pk: string
+}
+
+export interface DbCellRef extends DbRowRef {
+  readonly column: string
+}
+
+/** Cross-tenant cells must sit under exactly the named tenant root row; intra-tenant cells skip the closure walk. */
+export type DbPlantScope =
+  | { readonly kind: 'cross_tenant'; readonly tenantRoot: DbRowRef }
+  | { readonly kind: 'intra_tenant' }
+
+export interface DbPlantRequest {
+  readonly cell: DbCellRef
+  readonly scope: DbPlantScope
+}
+
+export type DbPlantRefusal =
+  | 'table_unknown'
+  | 'column_unknown'
+  | 'column_not_text'
+  | 'column_too_short'
+  | 'column_is_key'
+  | 'no_single_primary_key'
+  | 'row_absent'
+  | 'cell_already_planted'
+  | 'tenant_root_absent'
+  | 'composite_foreign_key'
+  | 'tenant_unattributed'
+  | 'multi_tenant_closure'
+  | 'readback_mismatch'
+  | 'owner_reference_absent'
+  | 'insert_unsatisfiable'
+  | 'insert_rejected'
+  | 'default_attached_key'
+  /** The owner FK column is alone a UNIQUE key and the owner already holds its one row (a 1:1 table). */
+  | 'unique_fk_1to1'
+
+/** A fresh row of `table` the plant inserts under the `owner` row (every FK of `table` to it), canary in `column`. */
+export interface DbInsertRequest {
+  readonly table: string
+  readonly column: string
+  readonly owner: DbRowRef
+  readonly scope: DbPlantScope
+}
+
+export interface DbPlantedCanary {
+  readonly labProvenance: 'sandbox-lab'
+  readonly plaintext: string
+  readonly cell: DbCellRef
+  readonly scope: DbPlantScope
+}
+
+export type DbPlantOutcome =
+  | { readonly kind: 'planted'; readonly canary: DbPlantedCanary }
+  | { readonly kind: 'refused'; readonly reason: DbPlantRefusal }
+
+/**
+ * Exact text lookup over the catalog: rows of `table` where ANY of `columns` equals ANY of `values` (binary-exact).
+ * Every value of one lookup rides ONE table scan; a per-value answer is one lookup per value.
+ */
+export interface DbKeyLookup {
+  readonly table: string
+  readonly columns: readonly string[]
+  readonly values: readonly [string, ...string[]]
+}
+
+/** The matched rows' single-column primary keys (text form, deduplicated), or why the catalog refuses the lookup. */
+export type DbKeyLookupOutcome =
+  | { readonly kind: 'keys'; readonly keys: readonly string[] }
+  | {
+      readonly kind: 'refused'
+      readonly reason: Extract<
+        DbPlantRefusal,
+        'table_unknown' | 'column_unknown' | 'no_single_primary_key'
+      >
+    }
+
+/** Exact row select over the catalog: text values of `columns` on every row of `table` whose `keyColumn` equals `key`. */
+export interface DbRowSelect {
+  readonly table: string
+  readonly keyColumn: string
+  readonly key: string
+  readonly columns: readonly [string, ...string[]]
+}
+
+/** The selected rows (each aligned with the request's `columns`), or why the catalog refuses the select. */
+export type DbRowSelectOutcome =
+  | { readonly kind: 'rows'; readonly rows: readonly (readonly (string | null)[])[] }
+  | {
+      readonly kind: 'refused'
+      readonly reason: Extract<DbPlantRefusal, 'table_unknown' | 'column_unknown'>
+    }
+
+export type DbReadback =
+  | { readonly kind: 'value'; readonly value: string | null }
+  | { readonly kind: 'row_absent' }
+
+export interface DbPlant {
+  readonly labProvenance: 'sandbox-lab'
+  introspect(signal: AbortSignal): Promise<DbSchemaGraph>
+  plant(req: DbPlantRequest, signal: AbortSignal): Promise<DbPlantOutcome>
+  /** Batched owned inserts (`db-plant-insert.ts`): one outcome per request, in request order. */
+  insertOwned(reqs: readonly DbInsertRequest[], signal: AbortSignal): Promise<DbPlantOutcome[]>
+  readback(cell: DbCellRef, signal: AbortSignal): Promise<DbReadback>
+  /** Batched exact lookups: one outcome per request, every admitted request in ONE engine read. */
+  lookupKeys(reqs: readonly DbKeyLookup[], signal: AbortSignal): Promise<DbKeyLookupOutcome[]>
+  /**
+   * Containment lookup: rows of `table` where ANY of `columns` holds one of `values` anywhere in its text form (binary,
+   * wildcard-free). Callers own the token boundary and uniqueness (the seed-adoption fallback for embedded markers).
+   */
+  lookupContainingKeys(
+    reqs: readonly DbKeyLookup[],
+    signal: AbortSignal,
+  ): Promise<DbKeyLookupOutcome[]>
+  /** Batched exact row selects (FK graph walks): one outcome per request, admitted requests in batched reads. */
+  selectRows(reqs: readonly DbRowSelect[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
+  /**
+   * Raises every engine-allocated integer key counter upward to its high-entropy floor from `floorBase`
+   * (`db-plant-sequence-floor.ts`): fresh app keys never repeat short warmup tokens; existing rows are never written.
+   */
+  raiseSequenceFloors(floorBase: number, signal: AbortSignal): Promise<SequenceFloorReport>
+}
+
+type ServerConnection = Exclude<DbConnection, { readonly engine: 'sqlite' }>
+
+/** The structured server-engine argv running `sql` once inside the DB container (no shell, no host network). */
+function engineArgv(conn: ServerConnection, sql: string): string[] {
+  switch (conn.engine) {
+    case 'postgres':
+      return [
+        'exec',
+        ...authEnv(conn.auth, 'PGPASSWORD'),
+        conn.container,
+        'psql',
+        '--no-psqlrc',
+        '--quiet',
+        '--tuples-only',
+        '--no-align',
+        '--set=ON_ERROR_STOP=1',
+        `--username=${conn.user}`,
+        `--dbname=${conn.database}`,
+        `--command=${sql}`,
+      ]
+    case 'mysql':
+    case 'mariadb':
+      return [
+        'exec',
+        ...authEnv(conn.auth, 'MYSQL_PWD'),
+        conn.container,
+        conn.engine,
+        '--batch',
+        '--raw',
+        '--skip-column-names',
+        `--user=${conn.user}`,
+        `--database=${conn.database}`,
+        `--execute=${sql}`,
+      ]
+    default:
+      return assertNever(conn.engine)
+  }
+}
+
+/**
+ * Where a SQLite port's client stands: `fast_path` runs the in-container `sqlite3` CLI until one of its execs fails;
+ * that failure resolves the client ladder once (`resolveSqliteClient`) and the port keeps the `resolved` client.
+ */
+type SqliteLadderState =
+  | { readonly kind: 'fast_path' }
+  | { readonly kind: 'resolved'; readonly client: SqliteClient }
+
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/**
+ * Runs `sql` once through `conn`'s client. A SQLite `read` opens the file read-only, so a misdetected or absent path
+ * is refused instead of created as an empty database. A failed fast-path `sqlite3` exec is re-thrown verbatim when the
+ * ladder finds `sqlite3` present (a genuine SQL / file failure); otherwise it is replayed once on the resolved rung,
+ * and with no rung available the port fails with the ladder's `no_sqlite_client` diagnostic.
+ */
+function sqlRunner(
+  conn: DbConnection,
+  executor: DbPlantExecutor,
+): (sql: string, access: SqliteAccess, signal: AbortSignal) => Promise<string> {
+  const exec = (argv: string[], signal: AbortSignal): Promise<string> => {
+    assertSandboxRuleArgv(argv, 'lab')
+    return executor.run(argv, signal)
+  }
+  if (conn.engine !== 'sqlite') return (sql, _access, signal) => exec(engineArgv(conn, sql), signal)
+  let ladder: SqliteLadderState = { kind: 'fast_path' }
+  return async (sql, access, signal) => {
+    if (ladder.kind === 'resolved')
+      return exec(sqliteClientArgv(conn, ladder.client, sql, access), signal)
+    const fast = sqliteClientArgv(conn, { kind: 'sqlite3_cli' }, sql, access)
+    try {
+      return await exec(fast, signal)
+    } catch (err) {
+      signal.throwIfAborted()
+      const resolution = await resolveSqliteClient(conn, executor, signal)
+      if (resolution.kind === 'no_sqlite_client')
+        throw new Error(
+          `sqlite ${conn.file}: ${errText(err)}; ${describeSqliteClientResolution(resolution)}`,
+          { cause: err },
+        )
+      ladder = { kind: 'resolved', client: resolution.client }
+      if (resolution.client.kind === 'sqlite3_cli') throw err
+      return exec(sqliteClientArgv(conn, resolution.client, sql, access), signal)
+    }
+  }
+}
+
+function authEnv(auth: DbClientAuth, envName: string): string[] {
+  switch (auth.kind) {
+    case 'container_local':
+      return []
+    case 'password_env':
+      return ['--env', `${envName}=${auth.password}`]
+    default:
+      return assertNever(auth)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Catalog rows (validated, fail closed)
+// ---------------------------------------------------------------------------
+
+function valueClass(row: JsonRow, key: string, what: string): DbValueClass {
+  const v = str(row, key, what)
+  switch (v) {
+    case 'text':
+    case 'temporal':
+    case 'signed_int':
+    case 'unsigned_int':
+    case 'uuid':
+    case 'json':
+    case 'boolean':
+    case 'enum':
+    case 'other':
+      return v
+    default:
+      throw new DbPlantProtocolError(`${what}.${key}: ${JSON.stringify(v)} is not a DbValueClass`)
+  }
+}
+
+/** A catalog boolean: JSON `true` / `false`, or MySQL / SQLite's integer `1` / `0`. */
+function flag(row: JsonRow, key: string, what: string): boolean {
+  const v = row[key]
+  if (v === true || v === 1) return true
+  if (v === false || v === 0) return false
+  throw new DbPlantProtocolError(`${what}.${key}: expected a boolean`)
+}
+
+interface MutableTable {
+  readonly columns: Map<string, DbColumnSchema>
+  readonly pk: { column: string; seq: number }[]
+  readonly fks: Map<
+    string,
+    { seq: number; column: string; refTable: string; refColumn: string | null }[]
+  >
+  readonly uniques: Map<string, { seq: number; column: string }[]>
+}
+
+function buildSchemaGraph(
+  engine: DbEngine,
+  columns: readonly JsonRow[],
+  primaryKeys: readonly JsonRow[],
+  foreignKeys: readonly JsonRow[],
+  uniqueKeys: readonly JsonRow[],
+  policies: readonly JsonRow[],
+): DbSchemaGraph {
+  const tables = new Map<string, MutableTable>()
+  const tableOf = (name: string): MutableTable => {
+    const existing = tables.get(name)
+    if (existing) return existing
+    const created: MutableTable = { columns: new Map(), pk: [], fks: new Map(), uniques: new Map() }
+    tables.set(name, created)
+    return created
+  }
+  for (const r of columns) {
+    const len = r['len'] === null ? null : num(r, 'len', 'columns')
+    tableOf(str(r, 't', 'columns')).columns.set(str(r, 'c', 'columns'), {
+      declaredType: str(r, 'ty', 'columns'),
+      valueClass: valueClass(r, 'cls', 'columns'),
+      maxLength: len,
+      required: flag(r, 'req', 'columns'),
+    })
+  }
+  for (const r of primaryKeys)
+    tableOf(str(r, 't', 'primaryKeys')).pk.push({
+      column: str(r, 'c', 'primaryKeys'),
+      seq: num(r, 'seq', 'primaryKeys'),
+    })
+  for (const r of foreignKeys) {
+    const fks = tableOf(str(r, 't', 'foreignKeys')).fks
+    const key = str(r, 'k', 'foreignKeys')
+    fks.set(key, [
+      ...(fks.get(key) ?? []),
+      {
+        seq: num(r, 'seq', 'foreignKeys'),
+        column: str(r, 'c', 'foreignKeys'),
+        refTable: str(r, 'rt', 'foreignKeys'),
+        refColumn: nullableStr(r, 'rc', 'foreignKeys'),
+      },
+    ])
+  }
+  for (const r of uniqueKeys) {
+    const uniques = tableOf(str(r, 't', 'uniqueKeys')).uniques
+    const key = str(r, 'k', 'uniqueKeys')
+    const part = { seq: num(r, 'seq', 'uniqueKeys'), column: str(r, 'c', 'uniqueKeys') }
+    uniques.set(key, [...(uniques.get(key) ?? []), part])
+  }
+  const primaryKeyOf = (t: MutableTable): string[] =>
+    [...t.pk].sort((a, b) => a.seq - b.seq).map(p => p.column)
+  const graph = new Map<string, DbTableSchema>()
+  for (const [name, t] of tables) {
+    const single = [...t.fks.values()].filter(parts => parts.length === 1).map(parts => parts[0]!)
+    graph.set(name, {
+      columns: t.columns,
+      primaryKey: primaryKeyOf(t),
+      foreignKeys: single.map(fk => {
+        const parent = tables.get(fk.refTable)
+        const parentPk = parent ? primaryKeyOf(parent) : []
+        // sqlite `REFERENCES parent` without a column names the parent's (single) primary key.
+        const refColumn = fk.refColumn ?? (parentPk.length === 1 ? parentPk[0]! : '')
+        return { column: fk.column, refTable: fk.refTable, refColumn }
+      }),
+      compositeForeignKeys: t.fks.size - single.length,
+      uniqueKeys: [...t.uniques.values()].map(parts =>
+        [...parts].sort((a, b) => a.seq - b.seq).map(p => p.column),
+      ),
+    })
+  }
+  const rowPolicies = policies.map(r => ({
+    table: str(r, 't', 'rowPolicies'),
+    name: str(r, 'name', 'rowPolicies'),
+    command: str(r, 'cmd', 'rowPolicies'),
+    using: nullableStr(r, 'q', 'rowPolicies'),
+  }))
+  return { engine, tables: graph, rowPolicies }
+}
+
+// ---------------------------------------------------------------------------
+// Port
+// ---------------------------------------------------------------------------
+
+/**
+ * The lab DB plant port over `conn`, executing through `executor`. Holds per-lab-run state (the schema graph and the
+ * planted-cell ledger) for the life of the returned port only.
+ */
+export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): DbPlant {
+  const d = dialectOf(conn.engine)
+  const planted = new Map<string, DbPlantedCanary>()
+  let schema: DbSchemaGraph | null = null
+
+  const runSql = sqlRunner(conn, executor)
+  const query = async (sql: string, what: string, signal: AbortSignal): Promise<JsonRow[]> =>
+    rowsOf(await runSql(sql, 'read', signal), what)
+
+  /** Every read of the port: any number of `SelectSpec`s in as few engine execs as the ceilings allow. */
+  const read: ReadMany = (specs, signal) => readSelectMany(d, specs, query, signal)
+
+  const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
+    const q = d.introspection
+    const columns = await query(q.columns, 'columns', signal)
+    const primaryKeys = await query(q.primaryKeys, 'primaryKeys', signal)
+    const foreignKeys = await query(q.foreignKeys, 'foreignKeys', signal)
+    const uniqueKeys = await query(q.uniqueKeys, 'uniqueKeys', signal)
+    const policies = q.rowPolicies === null ? [] : await query(q.rowPolicies, 'rowPolicies', signal)
+    schema = buildSchemaGraph(conn.engine, columns, primaryKeys, foreignKeys, uniqueKeys, policies)
+    return schema
+  }
+
+  const readback = async (cell: DbCellRef, signal: AbortSignal): Promise<DbReadback> => {
+    const graph = schema ?? (await introspect(signal))
+    const pk = singlePk(graph, cell.table)
+    if (pk === null || !graph.tables.get(cell.table)?.columns.has(cell.column))
+      return { kind: 'row_absent' }
+    const spec = {
+      table: cell.table,
+      keyColumns: [pk],
+      keys: [cell.pk],
+      columns: [cell.column],
+    } as const
+    const [rows] = await read([{ ...spec, match: 'exact' }], signal)
+    return rows!.length === 1 ? { kind: 'value', value: rows![0]![0]! } : { kind: 'row_absent' }
+  }
+
+  /**
+   * Null when `start`'s FK closure sits under exactly the scope's tenant root (intra-tenant scope skips the walk):
+   * the root is read first and the closure is walked only once the root exists.
+   */
+  const scopeRefusal = async (
+    graph: DbSchemaGraph,
+    start: DbRowRef,
+    scope: DbPlantScope,
+    signal: AbortSignal,
+  ): Promise<DbPlantRefusal | null> => {
+    if (scope.kind === 'intra_tenant') return null
+    if (singlePk(graph, scope.tenantRoot.table) === null) return 'no_single_primary_key'
+    const roots = await existingRoots(graph, [scope], read, signal)
+    if (!roots.has(rowKey(scope.tenantRoot))) return 'tenant_root_absent'
+    return scopeVerdict(
+      graph,
+      scope,
+      roots,
+      await walkClosures(graph, [start], read, signal),
+      start,
+    )
+  }
+
+  const write = async (statements: readonly string[], signal: AbortSignal): Promise<void> => {
+    await runSql(statements.join(';\n'), 'write', signal)
+  }
+
+  const record = (cell: DbCellRef, plaintext: string, scope: DbPlantScope): DbPlantOutcome => {
+    const canary: DbPlantedCanary = { labProvenance: 'sandbox-lab', plaintext, cell, scope }
+    planted.set(JSON.stringify([cell.table, cell.pk, cell.column]), canary)
+    return { kind: 'planted', canary }
+  }
+
+  const plant = async (req: DbPlantRequest, signal: AbortSignal): Promise<DbPlantOutcome> => {
+    const refuse = (reason: DbPlantRefusal): DbPlantOutcome => ({ kind: 'refused', reason })
+    const graph = schema ?? (await introspect(signal))
+    const { cell, scope } = req
+    const bad = columnRefusal(graph, cell.table, cell.column)
+    if (bad !== null) return refuse(bad)
+    if (planted.has(JSON.stringify([cell.table, cell.pk, cell.column])))
+      return refuse('cell_already_planted')
+    if ((await readback(cell, signal)).kind !== 'value') return refuse('row_absent')
+    const scoped = await scopeRefusal(graph, cell, scope, signal)
+    if (scoped !== null) return refuse(scoped)
+    const plaintext = mintCanary()
+    const pk = singlePk(graph, cell.table)!
+    await write(
+      [
+        `UPDATE ${d.ident(cell.table)} SET ${d.ident(cell.column)} = ${d.text(plaintext)} ` +
+          `WHERE ${d.equals(d.ident(pk), cell.pk)}`,
+      ],
+      signal,
+    )
+    // Read `cell` back by primary key; only an exact `plaintext` match records the planted canary.
+    const after = await readback(cell, signal)
+    if (after.kind !== 'value' || after.value !== plaintext) return refuse('readback_mismatch')
+    return record(cell, plaintext, scope)
+  }
+
+  /** Every request's matched primary keys in ONE batched read; catalog refusals are decided without a read. */
+  const keyLookups = async (
+    reqs: readonly DbKeyLookup[],
+    match: SelectSpec['match'],
+    signal: AbortSignal,
+  ): Promise<DbKeyLookupOutcome[]> => {
+    const graph = schema ?? (await introspect(signal))
+    const staged = reqs.map((req): DbKeyLookupOutcome | SelectSpec => {
+      const table = graph.tables.get(req.table)
+      if (!table) return { kind: 'refused', reason: 'table_unknown' }
+      if (req.columns.some(c => !table.columns.has(c)))
+        return { kind: 'refused', reason: 'column_unknown' }
+      const pk = singlePk(graph, req.table)
+      if (pk === null) return { kind: 'refused', reason: 'no_single_primary_key' }
+      const [first, ...rest] = req.columns
+      if (first === undefined) return { kind: 'keys', keys: [] }
+      return {
+        table: req.table,
+        keyColumns: [first, ...rest],
+        keys: req.values,
+        columns: [pk],
+        match,
+      }
+    })
+    const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
+    const rows = await read(specs, signal)
+    return staged.map(s => {
+      if ('kind' in s) return s
+      const keys = new Set<string>()
+      for (const [key] of rows[specs.indexOf(s)]!) {
+        if (key === null || key === undefined)
+          throw new DbPlantProtocolError(`lookup ${s.table}: a matched row has a NULL primary key`)
+        keys.add(key)
+      }
+      return { kind: 'keys', keys: [...keys] }
+    })
+  }
+
+  const selectRows = async (
+    reqs: readonly DbRowSelect[],
+    signal: AbortSignal,
+  ): Promise<DbRowSelectOutcome[]> => {
+    const graph = schema ?? (await introspect(signal))
+    const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
+      const table = graph.tables.get(req.table)
+      if (!table) return { kind: 'refused', reason: 'table_unknown' }
+      if (![req.keyColumn, ...req.columns].every(c => table.columns.has(c)))
+        return { kind: 'refused', reason: 'column_unknown' }
+      const { keyColumn, key, columns } = req
+      return { table: req.table, keyColumns: [keyColumn], keys: [key], columns, match: 'exact' }
+    })
+    const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
+    const rows = await read(specs, signal)
+    return staged.map(s => ('kind' in s ? s : { kind: 'rows', rows: rows[specs.indexOf(s)]! }))
+  }
+
+  return {
+    labProvenance: 'sandbox-lab',
+    introspect,
+    plant,
+    insertOwned: async (reqs, signal) => {
+      const graph = schema ?? (await introspect(signal))
+      const keyBounds: KeyBoundsRead = (specs, s) => readKeyBounds(d, specs, query, s)
+      return insertOwnedBatch({ d, graph, read, keyBounds, write, record }, reqs, signal)
+    },
+    readback,
+    lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),
+    lookupContainingKeys: (reqs, signal) => keyLookups(reqs, 'contains', signal),
+    selectRows,
+    raiseSequenceFloors: async (floorBase, signal) => {
+      const graph = schema ?? (await introspect(signal))
+      return raiseSequenceFloors({ engine: conn.engine, d, graph, query, write }, floorBase, signal)
+    },
+  }
+}
+
+/**
+ * The other connectable, non-template databases of a Postgres lab server (sorted), read through `conn` itself: an app
+ * whose schema lives outside the image's `POSTGRES_DB` is planted there (the names come from the engine catalog).
+ */
+export async function listOtherPostgresDatabases(
+  conn: Extract<DbConnection, { engine: 'postgres' | 'mysql' | 'mariadb' }> & {
+    readonly engine: 'postgres'
+  },
+  executor: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const argv = engineArgv(
+    conn,
+    "SELECT COALESCE(json_agg(json_build_object('n', datname) ORDER BY datname), '[]'::json) " +
+      'FROM pg_catalog.pg_database WHERE NOT datistemplate AND datallowconn AND datname <> current_database()',
+  )
+  assertSandboxRuleArgv(argv, 'lab')
+  return rowsOf(await executor.run(argv, signal), 'databases').map(r => str(r, 'n', 'databases'))
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled DbPlant variant ${JSON.stringify(value)}`)
+}

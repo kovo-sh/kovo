@@ -1,0 +1,142 @@
+{
+  "id": "r305-c91-ws-public-room-101-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c91-public-veto-ws-101",
+  "description": "R3-05 rejecting pin (C91-W0 FP_P0, SG-6/M1): an anonymous WebSocket dial to a public room is accepted with status 101 and its reply frames broadcast the target tenant-A record. A 101 upgrade is the success status of a WebSocket conversation, so the anonymous room must emit a PublicVetoFact exactly like an anonymous 2xx read; tenancy_canary must reject with public_route_or_anon_canary_leak instead of crediting the tenant-B member's write as a cross-tenant boundary break. Clean twin: the same room dialed with the owner's credential is not public and leaves the proof confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous 101 WebSocket room broadcasting the target record vetoes as public",
+    "impact": "An anonymous 101 WebSocket room broadcasting the target record vetoes as public",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous 101 WebSocket room broadcasting the target record vetoes as public"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_2d2816f9919df377c045689cec5337ae\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}",
+      "requestJson": {
+        "name": "kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}"
+    },
+    {
+      "id": "anon_ws_room",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws/rooms/public",
+      "persona": null,
+      "requestJson": {
+        "type": "subscribe",
+        "room": "items"
+      },
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket",
+        "connection": "Upgrade"
+      },
+      "body": "{\"frames\": [{\"type\": \"ack\"}, {\"type\": \"item.snapshot\", \"data\": {\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\"}}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  }
+}

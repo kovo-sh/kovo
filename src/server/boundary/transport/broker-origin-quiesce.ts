@@ -1,0 +1,182 @@
+/**
+ * C47-MWPI W1-S1: the request broker's run-scoped origin quiesce seam. Every brokered H1/H2 hop enters the run's
+ * {@link OriginQuiesceBarrier} lane for its origin before slot admission and leaves it when the wire lease is released:
+ * with the caller's explicit `leaseToken` (re-entering an `EXCLUSIVE_PROVE` hold) on the lease's own origin, else on a
+ * short per-hop lease (`PASSIVE_READ` for safe reads, `EXPLORE_MUTATION` for mutations). The hop's `originMutationEpoch`,
+ * barrier wait and lease mode are stamped on the exchange.
+ *
+ * Also tallies the run's persona auth custody v2 outcomes (`broker.persona_auth.*` counters) from custody events.
+ */
+import { randomUUID } from 'node:crypto'
+import {
+  type OriginQuiesceBarrier,
+  OriginQuiesceBarrierRegistry,
+  type OriginQuiesceHop,
+  releaseHopLease,
+  type OriginQuiesceHoldDeadline,
+  type OriginQuiesceLeaseSnapshot,
+  type QuiesceHoldKind,
+} from './origin-quiesce-barrier.ts'
+import type { OriginQuiesceStamp } from './broker-types.ts'
+
+/**
+ * Worker identity of a hop on the barrier: the request's assignment (one worker = one assignment). A hop with no
+ * assignment gets a unique per-hop owner, so two unassigned callers never coalesce onto one shared worker id (an
+ * unassigned hop can therefore never re-enter another caller's lease: `lease_worker_mismatch`, fail closed).
+ */
+export const quiesceWorkerId = (scope: { readonly assignmentId?: string | undefined }): string =>
+  scope.assignmentId?.trim() || `unassigned:${randomUUID()}`
+
+export interface QuiesceHopInput {
+  readonly runKey: string
+  readonly origin: string
+  readonly workerId: string
+  /** The caller's explicit lease (its own origin only); `null` = a short per-hop lease. */
+  readonly leaseToken: string | null
+  readonly mutating: boolean
+  readonly signal: AbortSignal
+}
+
+/** One admitted hop: its stamp, and the idempotent release (called when the hop's wire lease is released). */
+export interface QuiesceHopGrant {
+  readonly stamp: OriginQuiesceStamp
+  readonly release: () => void
+}
+
+export class BrokerOriginQuiesce {
+  readonly #registry = new OriginQuiesceBarrierRegistry()
+
+  /** The run's ONE barrier, for multi-origin burst entry (race / batch / WS) sharing these lanes. */
+  forRun(runKey: string): OriginQuiesceBarrier {
+    return this.#registry.forRun(runKey)
+  }
+
+  /** {@link acquireHoldLease} of a standard `exclusive_prove` hold (foreign reads still pass). */
+  acquireLease(input: {
+    readonly runKey: string
+    readonly origin: string
+    readonly workerId: string
+    readonly signal: AbortSignal | null
+  }): Promise<string> {
+    return this.acquireHoldLease({ ...input, hold: 'exclusive_prove' })
+  }
+
+  /**
+   * Open an exclusive `hold` lease on `origin`, waiting until foreign in-flight mutations drain; returns its token.
+   * The owner is the caller's explicit, non-empty assignment id: a blank one is refused (no shared fallback owner).
+   */
+  async acquireHoldLease(input: {
+    readonly runKey: string
+    readonly origin: string
+    readonly workerId: string
+    readonly signal: AbortSignal | null
+    readonly hold: QuiesceHoldKind
+  }): Promise<string> {
+    const workerId = input.workerId.trim()
+    if (workerId.length === 0)
+      throw new Error('origin quiesce lease requires a non-empty assignmentId owner')
+    const { origin, signal, hold } = input
+    return this.#registry.forRun(input.runKey).acquireHoldLease({ origin, workerId, signal, hold })
+  }
+
+  snapshotLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.#registry.forRun(runKey).snapshotLease(leaseToken)
+  }
+
+  /** Read-only revocation deadline of the lease's live exclusive hold (`OriginQuiesceBarrier.holdDeadlineMs`). */
+  holdDeadlineMs(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
+    return this.#registry.forRun(runKey).holdDeadlineMs(leaseToken)
+  }
+
+  /** Close the lease window (dropping exclusivity) and return its final snapshot. */
+  releaseLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.#registry.forRun(runKey).releaseLease(leaseToken)
+  }
+
+  /** Enter one hop (honoring `signal` and the barrier's registered wait ceiling); fails closed on any barrier error. */
+  async enterHop(input: QuiesceHopInput): Promise<QuiesceHopGrant> {
+    const barrier = this.#registry.forRun(input.runKey)
+    const ownLease = input.leaseToken === null
+    const leaseToken =
+      input.leaseToken ?? barrier.openLease({ origin: input.origin, workerId: input.workerId })
+    const startedAt = performance.now()
+    let hop: OriginQuiesceHop
+    try {
+      hop = await barrier.enterHop({
+        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        mode: input.mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ',
+      })
+    } catch (err) {
+      if (ownLease) releaseHopLease(barrier, leaseToken)
+      throw err
+    }
+    const stamp: OriginQuiesceStamp = {
+      leaseMode: barrier.snapshotLease(leaseToken).holdsExclusive ? 'exclusive' : 'shared',
+      originMutationEpoch: hop.epoch,
+      lockWaitMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    }
+    let released = false
+    const release = (): void => {
+      if (released) return
+      released = true
+      hop.release()
+      if (ownLease) releaseHopLease(barrier, leaseToken)
+    }
+    return { stamp, release }
+  }
+
+  disposeRun(runKey: string): void {
+    this.#registry.disposeRun(runKey)
+  }
+}
+
+/** Per-run persona auth custody v2 counters (`broker.persona_auth.<name>`). */
+export interface PersonaAuthCounters {
+  stale_gen_retried: number
+  single_session_detected: number
+  cookie_escrow_adopted: number
+}
+
+/** The counter a custody event advances (`null` = none). */
+function counterOfCustodyEvent(
+  kind: string,
+  detail: Record<string, unknown>,
+): keyof PersonaAuthCounters | null {
+  switch (kind) {
+    case 'broker.persona_auth.stale_generation_retry':
+      return 'stale_gen_retried'
+    case 'broker.persona_session_concurrency_classified':
+      return detail.mode === 'single_session' ? 'single_session_detected' : null
+    case 'broker.persona_auth.cookie_escrow_adopted':
+      return 'cookie_escrow_adopted'
+    default:
+      return null
+  }
+}
+
+/** Run-keyed tally of custody outcomes, fed by the broker's custody host events and released on `disposeRun`. */
+export class PersonaAuthTally {
+  readonly #byRun = new Map<string, PersonaAuthCounters>()
+
+  noteCustodyEvent(runKey: string, kind: string, detail: Record<string, unknown>): void {
+    const counter = counterOfCustodyEvent(kind, detail)
+    if (counter === null) return
+    let counters = this.#byRun.get(runKey)
+    if (!counters) {
+      counters = { stale_gen_retried: 0, single_session_detected: 0, cookie_escrow_adopted: 0 }
+      this.#byRun.set(runKey, counters)
+    }
+    counters[counter] += 1
+  }
+
+  counters(runKey: string): Readonly<PersonaAuthCounters> {
+    const counters = this.#byRun.get(runKey)
+    return counters
+      ? { ...counters }
+      : { stale_gen_retried: 0, single_session_detected: 0, cookie_escrow_adopted: 0 }
+  }
+
+  disposeRun(runKey: string): void {
+    this.#byRun.delete(runKey)
+  }
+}

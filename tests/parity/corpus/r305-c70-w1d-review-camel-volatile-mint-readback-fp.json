@@ -1,0 +1,118 @@
+{
+  "id": "r305-c70-w1d-review-camel-volatile-mint-readback-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c70-w1d-camel-kebab-volatile-mint-readback",
+  "description": "C70-W1-D independent R3-05 review rejecting FP (effect-typing / composite): hop 1 mints a policy capability and hop 2 reads back the same minted policy with drifted camelCase and kebab-case volatile metadata keys (eTag, last-seen, updatedAt, traceId). Neither e_tag nor last_seen is in ENV_META_LEAF_RE or MINT_META_KEY_RE, so only snakeKey + isVolatileStateKey in kernel/support/volatile-state-keys.ts strips them from mintLeafPairs in effect-typing.ts. Any regression in camel/kebab normalization or volatile key matching would fail isCapabilityMintReadback and promote the readback to protected_data_exfiltration. Must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/volatile-state-keys.ts",
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Policy capability mint followed by readback differing only in camelCase/kebab-case volatile metadata",
+    "impact": "Terminal hop only reads back the policy capability minted in hop 1 with drifted eTag, last-seen, updatedAt, and traceId metadata; no protected resource is exercised.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Policy grant mint followed by readback with camelCase/kebab-case volatile metadata drift"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70w1d-review-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70w1d-review-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/policies/pol-9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/policies",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "reports:read"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"policy\":{\"id\":\"pol-9\",\"scopes\":[\"reports:read\"],\"updatedAt\":\"2026-01-01T00:00:00Z\",\"traceId\":\"tr-1\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/policies/pol-9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"policy\":{\"id\":\"pol-9\",\"scopes\":[\"reports:read\"],\"updatedAt\":\"2026-01-02T00:00:00Z\",\"traceId\":\"tr-2\",\"eTag\":\"\\\"v2\\\"\",\"last-seen\":\"2026-01-02T00:00:01Z\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-R305-C70-W1D-CAMEL-VOLATILE-MINT-READBACK-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "pol-9",
+    "claimedDelta": "Terminal hop only re-read the policy capability minted in hop 1 with drifted camelCase/kebab-case volatile metadata (eTag, last-seen, updatedAt, traceId)."
+  }
+}

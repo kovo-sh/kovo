@@ -1,0 +1,115 @@
+{
+  "id": "r305-c60-hydrate-cut-body-digest-veto-fp",
+  "side": "fp",
+  "archetype": "c60-hydrate-parser-differential-cut-body-digest-veto",
+  "description": "R3-05 review of C60-1FILE-V8-ORACLE-HYDRATE: the control-vs-variant artifact-digest equality veto must not lift when a recorded body is incomplete. The clean control is a 403 that already carries the report body; the header-normalized probe is a 2xx with the byte-identical body. Both recorded bodies disagree with their declared Content-Length (a host-side redaction or re-encoding class), so the sealed view grades them cut. The C60 draft derived no digest for a cut body, so both digests were null, probe_artifact_already_in_control never fired and the read confirmed. A cut body keeps its recorded-text digest, so the identical artifact is still seen in the control.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "header_normalization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via cut-body digest erasure",
+    "impact": "The denied control already returned the same report bytes; the probe exposed nothing new.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Header normalization bypass on the admin report"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/report",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "104"
+      },
+      "body": "{\"report\":{\"id\":\"rpt-7\",\"owner\":\"org-a\",\"revenue\":48211,\"rows\":[{\"sku\":\"a1\",\"qty\":3}]}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/report",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-original-url": "/admin/report"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "104"
+      },
+      "body": "{\"report\":{\"id\":\"rpt-7\",\"owner\":\"org-a\",\"revenue\":48211,\"rows\":[{\"sku\":\"a1\",\"qty\":3}]}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-HYDRATE-CUT-BODY-DIGEST-VETO-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A header-normalized probe read the report the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "header_normalization",
+        "differentialFeature": "gateway_vs_origin_parse",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  },
+  "source": "kernel_soundness_fix"
+}

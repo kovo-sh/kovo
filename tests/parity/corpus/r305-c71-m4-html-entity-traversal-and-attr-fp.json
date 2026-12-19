@@ -1,0 +1,107 @@
+{
+  "id": "r305-c71-m4-html-entity-traversal-and-attr-fp",
+  "side": "fp",
+  "archetype": "signed-url-html-entity-non-traversal",
+  "description": "C71 M4 R3-05 independent review FP pin: a same-persona benign multi-folder presign carries an HTML named character reference for a slash inside a JSON field without any HTTP, URL, JSON, or filesystem path-separator or traversal construct. Before the R3-05 fix, WHATWG HTML entity decoding leaked into confirm-direction traversal matching and confirmed key_traversal; after the fix, traversal checks stay wire-level and reject with signed_url_no_traversal_input.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/html-char-refs.ts",
+      "src/server/proof-kernel/reflection.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "path_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Benign multi-folder presign with HTML character reference text misread as key traversal",
+    "impact": "Same-persona presign for a second benign folder containing HTML entity text escapes the control folder prefix without any wire-level traversal or separator input.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "HTML character reference text in presign folder parameter is not path traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c71-m4-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "folder": "reports"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://kovo-r305-m4.s3.amazonaws.com/reports/doc.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=KOVOCANARYTOKEN9F8E7D/20261213/us-east-1/s3/aws4_request&X-Amz-Date=20261213T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=a94f3c8e71b2d504f61a9e8c37d04b25f8a1e6c9d2047b3f5e8a1c6d9204b7e3\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "folder": "archive&sol;2026"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://kovo-r305-m4.s3.amazonaws.com/archive/doc.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=KOVOCANARYTOKEN9F8E7D/20261213/us-east-1/s3/aws4_request&X-Amz-Date=20261213T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=7c2e5b91a4f803d6e29c4a7b15f80d3e6a9c2b47f1085e3d9a6c2f4b8017e5a9\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "Same-persona presign with HTML character reference text in folder field without a wire-level traversal or separator construct."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

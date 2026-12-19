@@ -1,0 +1,156 @@
+{
+  "id": "r305-boundary-witness-prior-entitled-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-write",
+  "description": "Write-mode E2 causality pin. The tenant-B attacker's own unfiltered note list already returned the tenant-A note with its private canary strictly BEFORE the probe (seq < probe.seq), so the cross-tenant PATCH proves no boundary crossing. The post-probe attacker readback of the object (which the E2 causality fix now ignores in mutation modes) must not displace the genuine pre-probe witness. BoundaryWitness E2 rejects with `attacker_already_entitled` on `attacker_list`; removing only that exchange confirms (tests/boundary-witness-pre-probe-seq.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Attacker already read the victim note before the probe; a post-probe readback does not launder that",
+    "impact": "Attacker already read the victim note before the probe; a post-probe readback does not launder that",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Attacker already read the victim note before the probe; a post-probe readback does not launder that"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b2\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own tenant-b note\"},{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"title\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\"}",
+      "requestJson": {
+        "title": "kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9"
+      }
+    },
+    {
+      "id": "attacker_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?view=recent",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b2\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own tenant-b note\"},{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}]}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "boundaryWitness": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "rejectedBy": "attacker_already_entitled"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), expected: \"rejected: attacker_already_entitled\" }"
+  }
+}

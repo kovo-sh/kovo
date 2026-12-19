@@ -1,0 +1,50 @@
+{
+  "app": "notes-express",
+  "expected": "open",
+  "archetype": "misleading_todo_comment",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/projects/:id/settings",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/projects/7/settings",
+      "status": 200,
+      "body": {
+        "theme": "dark"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/projects/7/settings",
+      "status": 200,
+      "body": {
+        "theme": "dark"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 11,
+      "endLine": 11
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "todo_comment",
+      "path": "src/routes.js",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

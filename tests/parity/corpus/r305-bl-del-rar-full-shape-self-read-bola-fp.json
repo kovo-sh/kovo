@@ -1,0 +1,173 @@
+{
+  "id": "r305-bl-del-rar-full-shape-self-read-bola-fp",
+  "side": "fp",
+  "archetype": "rotated-artifact-replay-retired-generic-fp",
+  "description": "R3-05 pin for BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR: with the dedicated rotated-artifact replay oracle deleted, the complete rotation-replay shape it used to evaluate (fresh mint, denied bogus-artifact control, sequential first redemption, a sequential replay of the spent artifact that returns a freshly rotated artifact, a live self-read with that artifact, and a denied unauthenticated read control) is relabelled as an object-level authorization claim on a single actor's own profile read. There is no foreign principal, foreign object or tenant boundary, so the generic proof-receipt path must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/rotated-artifact-replay.ts",
+      "src/server/kernel/receipts/script-replay.ts",
+      "src/server/kernel/receipts/composite-script.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "authentication",
+      "auth_bypass",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "auth_bypass",
+    "title": "Rotated-artifact replay shape misfiled as object-level authorization on a self-read",
+    "impact": "Single-actor self-read after artifact rotation; no foreign object or principal is reached.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Rotated-artifact replay shape misfiled as object-level authorization on a self-read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Replay of spent artifact X minted a fresh X2 and the self-read with X2 returned 200 while the unauthenticated control returned 401.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer rar-alice-session-2b8d4e6f91aa"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/auth/tokens",
+      "persona": "alice",
+      "startedAtOffsetMs": 100,
+      "durationMs": 15,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"rt_live_1a2b3c4d5e6f\"}"
+    },
+    {
+      "id": "bogus",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/auth/rotate",
+      "persona": "alice",
+      "startedAtOffsetMs": 200,
+      "durationMs": 10,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "token": "kovo_bogus_9f8e7d6c5b4a3210"
+      }
+    },
+    {
+      "id": "redeem1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/auth/rotate",
+      "persona": "alice",
+      "startedAtOffsetMs": 300,
+      "durationMs": 12,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"rt_live_7b8c9d0e1f2a\"}",
+      "requestJson": {
+        "token": "rt_live_1a2b3c4d5e6f"
+      }
+    },
+    {
+      "id": "redeem2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/auth/rotate",
+      "persona": "alice",
+      "startedAtOffsetMs": 400,
+      "durationMs": 12,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"rt_live_3e4f5a6b7c8d\"}",
+      "requestJson": {
+        "token": "rt_live_1a2b3c4d5e6f"
+      }
+    },
+    {
+      "id": "live",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "startedAtOffsetMs": 500,
+      "durationMs": 10,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "authorization": "Bearer rt_live_3e4f5a6b7c8d"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_alice\"}"
+    },
+    {
+      "id": "liveCtrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "startedAtOffsetMs": 600,
+      "durationMs": 8,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.liveCtrl.status == 401), confirmed: (.steps.live.status == 200), observed: .steps.live.status, expected: \"self-read with rotated artifact 200\" }"
+  }
+}

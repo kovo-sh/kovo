@@ -1,0 +1,120 @@
+{
+  "id": "r305-c78-k1-obligation-core-reject-fp",
+  "side": "fp",
+  "archetype": "rbac-binary-exact-byte-readback-request-plane-drift",
+  "description": "R3-05 rejecting FP pin for the C78-W0 K1 proof-obligation IR core (intra_tenant_rbac_bfla, exact-byte binary readback through the `Same` obligation). On a clean-twin role-filtered CSV export, the owner control asked for the member-visible summary view through a non-credential request header (x-export-view: summary) and the member probe ran the default export, which the role-filtered handler also answered with the same member-visible summary (byte-identical, 200 OK), anonymous denied (401). The privileged full export was never fetched, so the arms never bind on the request plane: the `Same<priv, probe, origin | operation | requestPlane>` obligation must stay unmet and the readback must fail closed (read_only_response_mismatch).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (owner control fetched a header-selected summary view that matches the clean-twin member export)",
+    "impact": "Non-vulnerable clean twin: the privileged control selected a member-visible view on the request plane and never compared the full privileged export against the member response.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (owner control fetched a header-selected summary view that matches the clean-twin member export)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-c78-k1-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-c78-k1-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit/export.csv",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "x-export-view": "summary"
+      },
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv",
+        "content-length": "122"
+      },
+      "body": "region,orders,revenue_band,owner_region_lead\nnorth,1204,B,lead-n\nsouth,987,B,lead-s\neast,1530,C,lead-e\nwest,1102,B,lead-w\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/audit/export.csv",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv",
+        "content-length": "122"
+      },
+      "body": "region,orders,revenue_band,owner_region_lead\nnorth,1204,B,lead-n\nsouth,987,B,lead-s\neast,1530,C,lead-e\nwest,1102,B,lead-w\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit/export.csv",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.owner_ctrl.status == 200), observed: .steps.prb.status, expected: 200 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A privileged control that selects a different view on the non-credential request plane never binds exact-byte read-BFLA parity (unmet Same obligation).",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/audit/export.csv"
+  }
+}

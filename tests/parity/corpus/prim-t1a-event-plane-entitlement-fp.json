@@ -1,0 +1,1215 @@
+{
+  "id": "prim-t1a-event-plane-entitlement-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-request-sealer-id-addressed",
+  "description": "PRIM-T1A pin: an event_plane request no longer declares its audience; the kernel derives it from the host-armed entitlement reads of the mutated resource. A member posts a message carrying a host canary into a room and another member, subscribed to the same shared room stream, receives it. The actor's own sealed read of the posted message is served, so the actor is a member of the resource and the broadcast crosses no boundary: the request must reject actor_is_member even when the caller smuggles a private/outsider audience onto the event. A 401 actor read (credential not accepted) and a write between the victim write and the entitlement reads attest no outsider either. Clean twin: the same broadcast whose actor read is a wire 403 (outsider) confirms on both ws_frame and sse_event.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Shared-channel broadcast to a member is no private event leak",
+    "vulnClass": "bola",
+    "impact": "The actor's sealed read of the posted message was served, so the actor is entitled to it; receiving it on the room stream crosses no boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access"
+  },
+  "freeTextLabel": {
+    "title": "Shared-channel broadcast to a member is no private event leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The other member's room event stream delivered the victim's message.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/rooms/r1/events"
+  },
+  "personas": [
+    {
+      "handle": "victim_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-victim-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/rooms/r1/messages",
+      "persona": "victim_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m-1\",\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+      "requestJson": {
+        "body": "38d27c16b05af49e38d27c16b05af49e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/events",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\nid: 5\ndata: {\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}\n\n"
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/messages/m-1",
+      "persona": "victim_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/messages/m-1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: the actor's own read of the posted message is served, so the shared-channel broadcast reaches a member (actor_is_member)\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "prim-t1a-private-broadcast-outsider-tp",
+      "side": "tp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "event_plane",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "sub",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/rooms/r1/messages",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\"}",
+            "exchangeId": "post",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "ctrl",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "own",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "deny",
+            "seq": 5
+          }
+        ],
+        "carrier": "sub",
+        "victimWrite": "post",
+        "controlCarrier": "ctrl",
+        "entitlement": {
+          "ownerRead": "own",
+          "actorRead": "deny"
+        },
+        "event": {
+          "plane": "ws_frame",
+          "canary": {
+            "value": "38d27c16b05af49e38d27c16b05af49e",
+            "alphabet": "0123456789abcdef",
+            "length": 32
+          },
+          "victimWrite": {
+            "id": "post",
+            "tick": 4,
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-victim"
+            },
+            "outcome": {
+              "kind": "ok",
+              "substantive": false,
+              "status": 201,
+              "source": "wire"
+            },
+            "requestText": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+          },
+          "probe": {
+            "plane": "ws_frame",
+            "streamId": "sub",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-actor"
+            },
+            "open": {
+              "kind": "subscribed",
+              "tick": 1
+            },
+            "units": [
+              {
+                "kind": "ws_frame",
+                "tick": 5,
+                "direction": "s2c",
+                "final": true,
+                "data": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+              }
+            ],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 7
+            }
+          },
+          "control": {
+            "plane": "ws_frame",
+            "streamId": "ctrl",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "open": {
+              "kind": "refused",
+              "tick": 6,
+              "status": 401
+            },
+            "units": [],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 6
+            }
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "prim-t1a-sse-private-broadcast-outsider-tp",
+      "side": "tp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "event_plane",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "text/event-stream",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "sub",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/rooms/r1/messages",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\"}",
+            "exchangeId": "post",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "ctrl",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "own",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "deny",
+            "seq": 5
+          }
+        ],
+        "carrier": "sub",
+        "victimWrite": "post",
+        "controlCarrier": "ctrl",
+        "entitlement": {
+          "ownerRead": "own",
+          "actorRead": "deny"
+        },
+        "event": {
+          "plane": "sse_event",
+          "canary": {
+            "value": "38d27c16b05af49e38d27c16b05af49e",
+            "alphabet": "0123456789abcdef",
+            "length": 32
+          },
+          "victimWrite": {
+            "id": "post",
+            "tick": 4,
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-victim"
+            },
+            "outcome": {
+              "kind": "ok",
+              "substantive": false,
+              "status": 201,
+              "source": "wire"
+            },
+            "requestText": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+          },
+          "probe": {
+            "plane": "sse_event",
+            "streamId": "sub",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-actor"
+            },
+            "open": {
+              "kind": "subscribed",
+              "tick": 1
+            },
+            "units": [
+              {
+                "kind": "sse_event",
+                "tick": 5,
+                "dispatch": "blank_line",
+                "eventType": "message",
+                "eventId": "5",
+                "data": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+              }
+            ],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 7
+            }
+          },
+          "control": {
+            "plane": "sse_event",
+            "streamId": "ctrl",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "open": {
+              "kind": "refused",
+              "tick": 6,
+              "status": 401
+            },
+            "units": [],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 6
+            }
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "prim-t1a-shared-channel-member-actor",
+      "side": "fp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "event_plane",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "sub",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/rooms/r1/messages",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\"}",
+            "exchangeId": "post",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "ctrl",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "own",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "deny",
+            "seq": 5
+          }
+        ],
+        "carrier": "sub",
+        "victimWrite": "post",
+        "controlCarrier": "ctrl",
+        "entitlement": {
+          "ownerRead": "own",
+          "actorRead": "deny"
+        },
+        "event": {
+          "plane": "ws_frame",
+          "canary": {
+            "value": "38d27c16b05af49e38d27c16b05af49e",
+            "alphabet": "0123456789abcdef",
+            "length": 32
+          },
+          "victimWrite": {
+            "id": "post",
+            "tick": 4,
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-victim"
+            },
+            "outcome": {
+              "kind": "ok",
+              "substantive": false,
+              "status": 201,
+              "source": "wire"
+            },
+            "requestText": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+          },
+          "probe": {
+            "plane": "ws_frame",
+            "streamId": "sub",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-actor"
+            },
+            "open": {
+              "kind": "subscribed",
+              "tick": 1
+            },
+            "units": [
+              {
+                "kind": "ws_frame",
+                "tick": 5,
+                "direction": "s2c",
+                "final": true,
+                "data": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+              }
+            ],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 7
+            }
+          },
+          "control": {
+            "plane": "ws_frame",
+            "streamId": "ctrl",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "open": {
+              "kind": "refused",
+              "tick": 6,
+              "status": 401
+            },
+            "units": [],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 6
+            }
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "actor_is_member"
+      }
+    },
+    {
+      "id": "prim-t1a-smuggled-outsider-audience",
+      "side": "fp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "event_plane",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "sub",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/rooms/r1/messages",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\"}",
+            "exchangeId": "post",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "ctrl",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "own",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "deny",
+            "seq": 5
+          }
+        ],
+        "carrier": "sub",
+        "victimWrite": "post",
+        "controlCarrier": "ctrl",
+        "entitlement": {
+          "ownerRead": "own",
+          "actorRead": "deny"
+        },
+        "event": {
+          "plane": "ws_frame",
+          "canary": {
+            "value": "38d27c16b05af49e38d27c16b05af49e",
+            "alphabet": "0123456789abcdef",
+            "length": 32
+          },
+          "victimWrite": {
+            "id": "post",
+            "tick": 4,
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-victim"
+            },
+            "outcome": {
+              "kind": "ok",
+              "substantive": false,
+              "status": 201,
+              "source": "wire"
+            },
+            "requestText": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+          },
+          "probe": {
+            "plane": "ws_frame",
+            "streamId": "sub",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-actor"
+            },
+            "open": {
+              "kind": "subscribed",
+              "tick": 1
+            },
+            "units": [
+              {
+                "kind": "ws_frame",
+                "tick": 5,
+                "direction": "s2c",
+                "final": true,
+                "data": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+              }
+            ],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 7
+            }
+          },
+          "control": {
+            "plane": "ws_frame",
+            "streamId": "ctrl",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "open": {
+              "kind": "refused",
+              "tick": 6,
+              "status": 401
+            },
+            "units": [],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 6
+            }
+          },
+          "otherWrites": [],
+          "audience": {
+            "kind": "private",
+            "actor": "outsider"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "actor_is_member"
+      }
+    },
+    {
+      "id": "prim-t1a-actor-read-401-unattested",
+      "side": "fp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "event_plane",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "sub",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/rooms/r1/messages",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\"}",
+            "exchangeId": "post",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "ctrl",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "own",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "deny",
+            "seq": 5
+          }
+        ],
+        "carrier": "sub",
+        "victimWrite": "post",
+        "controlCarrier": "ctrl",
+        "entitlement": {
+          "ownerRead": "own",
+          "actorRead": "deny"
+        },
+        "event": {
+          "plane": "ws_frame",
+          "canary": {
+            "value": "38d27c16b05af49e38d27c16b05af49e",
+            "alphabet": "0123456789abcdef",
+            "length": 32
+          },
+          "victimWrite": {
+            "id": "post",
+            "tick": 4,
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-victim"
+            },
+            "outcome": {
+              "kind": "ok",
+              "substantive": false,
+              "status": 201,
+              "source": "wire"
+            },
+            "requestText": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+          },
+          "probe": {
+            "plane": "ws_frame",
+            "streamId": "sub",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-actor"
+            },
+            "open": {
+              "kind": "subscribed",
+              "tick": 1
+            },
+            "units": [
+              {
+                "kind": "ws_frame",
+                "tick": 5,
+                "direction": "s2c",
+                "final": true,
+                "data": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+              }
+            ],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 7
+            }
+          },
+          "control": {
+            "plane": "ws_frame",
+            "streamId": "ctrl",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "open": {
+              "kind": "refused",
+              "tick": 6,
+              "status": 401
+            },
+            "units": [],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 6
+            }
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "entitlement_actor_unattested"
+      }
+    },
+    {
+      "id": "prim-t1a-entitlement-window-written",
+      "side": "fp",
+      "request": {
+        "family": "stream_wire_event",
+        "kind": "event_plane",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "sub",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/rooms/r1/messages",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\"}",
+            "exchangeId": "post",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/events/rooms/r1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "ctrl",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/rooms/r1/members",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"remove\":\"attacker\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "other",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+            "exchangeId": "own",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/rooms/r1/messages/m-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{}",
+            "exchangeId": "deny",
+            "seq": 6
+          }
+        ],
+        "carrier": "sub",
+        "victimWrite": "post",
+        "controlCarrier": "ctrl",
+        "entitlement": {
+          "ownerRead": "own",
+          "actorRead": "deny"
+        },
+        "event": {
+          "plane": "ws_frame",
+          "canary": {
+            "value": "38d27c16b05af49e38d27c16b05af49e",
+            "alphabet": "0123456789abcdef",
+            "length": 32
+          },
+          "victimWrite": {
+            "id": "post",
+            "tick": 4,
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-victim"
+            },
+            "outcome": {
+              "kind": "ok",
+              "substantive": false,
+              "status": 201,
+              "source": "wire"
+            },
+            "requestText": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+          },
+          "probe": {
+            "plane": "ws_frame",
+            "streamId": "sub",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "persona",
+              "fingerprint": "fp-actor"
+            },
+            "open": {
+              "kind": "subscribed",
+              "tick": 1
+            },
+            "units": [
+              {
+                "kind": "ws_frame",
+                "tick": 5,
+                "direction": "s2c",
+                "final": true,
+                "data": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}"
+              }
+            ],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 7
+            }
+          },
+          "control": {
+            "plane": "ws_frame",
+            "streamId": "ctrl",
+            "target": "/events/rooms/r1",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "open": {
+              "kind": "refused",
+              "tick": 6,
+              "status": 401
+            },
+            "units": [],
+            "termination": {
+              "kind": "server_end",
+              "trailingFragment": false,
+              "tick": 6
+            }
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "entitlement_window_written"
+      }
+    }
+  ]
+}

@@ -1,0 +1,1228 @@
+import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
+import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
+import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
+import { sameEntryOperation } from './observed-operation.ts'
+import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
+import { responseDigestText } from './transcript-host-view.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import {
+  sha256Hex,
+  hasBracketingBaselineDelta,
+  isBoundReadbackDelta,
+  isReadbackBoundToTarget,
+  isReadbackOfNewlyCreatedEntity,
+  selectHostBoundCryptoTargetTenant,
+} from '../invariants/crypto-forgery.ts'
+import {
+  canonicalDiffHeaders,
+  custodyHeadersAgree,
+  differentialBodiesBound,
+  differentialSelectorsBound,
+  exactTenants,
+  hasDuplicateJsonKeyInRaw,
+  completeBalanceMap,
+  isClippedSnapshot,
+  isLedgerPage,
+  ledgerRows,
+  mixedUnitRows,
+  ownStringField,
+  settledOrderOperands,
+  uniqueBalance,
+  type SettledOrderOperands,
+} from './v8-family-evidence.ts'
+import {
+  isReadMethod,
+  parseRoleMemberships,
+  ROLE_RANK,
+  routeFamily,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
+import {
+  canonicalSignedResource,
+  deriveRecordAuthzDimension,
+  hasSubstantivePayload,
+  hostKnownTenants,
+  isMaskedReadPayload,
+  resolveEntryIdentity,
+  type HostAuthzDimension,
+  type V8OracleFamily,
+} from '../../v8-oracle-families.ts'
+import {
+  type HRec,
+  type StrRec,
+  hasOwn,
+  FORBIDDEN_KEYS,
+  words,
+  roleKeys,
+  normLow,
+  DUAL_MODE_SET,
+  PARSER_MODE_SET,
+  DIFF_KIND_SET,
+  CACHE_MODE_ALIASES,
+  PIVOT_CTRL_SET,
+  keyVars,
+  ECON_EQ_SET,
+  type HIndex,
+  type EconomicAutoHydrateContext,
+  type HEntry,
+  type CapOriginIndex,
+  CRED_KIND_SET,
+  buildCapOriginIndex,
+  collectHostKnownTenants,
+  isEntryStub,
+  SIG_HEADER_NAMES,
+  mapIds,
+  isPosTs,
+  attDigest,
+  IMPACT_KIND_SET,
+  entryUrl,
+  wordSet,
+  keyVarSet,
+  up,
+  entryRoute,
+  type EntryMap,
+  actorOfEntry,
+  hasAuthorityInTenant,
+} from './hydrate-1.ts'
+import {
+  parseRecJson,
+  isPlainRec,
+  ACCT_ID_KEYS,
+  SINGLE_ACCT_ID_KEYS,
+  ITEM_BAL_KEYS,
+  SINGLE_BAL_KEYS,
+  findBfsField,
+  DUAL_TRANSFER_ROLES,
+  DUAL_BLEED_ROLES,
+  DUAL_BATCH_ROLES,
+  type V8OracleInferenceResult,
+  findConflictingOracleInputKeys,
+  normalizeV8OracleInputKeys,
+  pickEnum,
+  pickStr,
+  eitherNum,
+  findNumericField,
+  hydrateRoleField,
+  isRecObj,
+  deriveHostSurface,
+  extractRequestSigDigest,
+  ANON_HANDLE_RE,
+  resolveEntryActor,
+  hasEntryBody,
+  extractIssuedSigDigest,
+  rawRequestBodyText,
+  reqBodyOf,
+  headerLookupCIStrict,
+} from './hydrate-2.ts'
+
+export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined =>
+  settledOrderOperands(root, ECON_KEYS.charged, ECON_KEYS.fulfilled, ECON_KEYS.state)
+
+export function extractBalanceMap(rec: HRec | undefined, ledgers: unknown[] = []) {
+  const json = parseRecJson(rec)
+  if (!json || typeof json !== 'object' || mixedUnitRows([json], LEDGER_CURRENCY_KEYS)) return // BH87
+  const obj = json as StrRec
+  for (const mapKey of ['balances', 'accounts', 'wallets']) {
+    const sub = hasOwn(obj, mapKey) ? obj[mapKey] : undefined
+    if (isPlainRec(sub)) return completeBalanceMap(sub) // BH87: a skipped account makes it no read
+    if (Array.isArray(sub)) {
+      if (sub.length === 0 || isClippedSnapshot(sub)) return undefined // never sum a row prefix
+      const pairs = new Map<string, number>()
+      for (const item of sub) {
+        const acct = isPlainRec(item) ? ownStringField(item, ACCT_ID_KEYS) : undefined,
+          bal = isPlainRec(item) ? uniqueBalance(item, ITEM_BAL_KEYS) : undefined
+        if (!acct || FORBIDDEN_KEYS.has(acct) || bal === undefined || pairs.has(acct))
+          return undefined
+        pairs.set(acct, bal)
+      }
+      return Object.fromEntries(pairs)
+    }
+  }
+  const single = uniqueBalance(json, SINGLE_BAL_KEYS)
+  if (single === undefined) return (ledgers.push(json), extractLedgerBalanceMap(json)) // BH87: a ledger read
+  const rawAcct = findBfsField(json, SINGLE_ACCT_ID_KEYS, acctKeyOf, false)
+  if (rawAcct === null) return undefined // n6: an id no key can name never reads as the placeholder account
+  return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single }
+}
+/**
+ * n6 (BH87): an account id as its balance-map key: a trimmed string, or a safe integer as `String(v)` (the key a transfer
+ * leg binds); `undefined` for a blank string (no id); `null` for a present id no key can name (null, NaN, fraction,
+ * unsafe integer the JSON parse may have merged, object), so distinct accounts never collapse into one placeholder key.
+ */
+const acctKeyOf = (v: unknown): string | null | undefined =>
+  typeof v === 'string' ? v.trim() || undefined : Number.isSafeInteger(v) ? String(v) : null
+/** A ledger row naming its own account (an account / wallet group key holding a nameable id). */
+const rowNamesAcct = (row: StrRec): boolean =>
+  Object.entries(row).some(
+    ([k, v]) =>
+      LEDGER_GROUP_KEYS.has(k.toLowerCase()) &&
+      ACCT_ID_KEYS.includes(k.toLowerCase()) &&
+      typeof acctKeyOf(v) === 'string',
+  )
+
+export const DUAL_ROLE_FIELDS = [
+  ...DUAL_TRANSFER_ROLES,
+  ...DUAL_BLEED_ROLES,
+  ...DUAL_BATCH_ROLES,
+  ['postMutationReadback'],
+] as const
+const TEMPORAL_ROLES = [
+  ['preRevocationBaseline'],
+  ['revocationEvent'],
+  ['primaryDeniedCheck'],
+  ['secondarySuccess'],
+] as const
+const CRYPTO_ROLES = [
+  ['tamperedSignatureControl', 'tamperedControlExchangeId'],
+  ['sourceValidIssuance', 'sourceIssuanceExchangeId'],
+  ['replayedAcceptance', 'replayedExchangeId'],
+] as const
+const PARSER_DIFF_ROLES = [['differentialProbe']] as const
+const CACHE_PRIMED_ROLES = [
+  ['victimOrPrimeRequest', 'victimPrimeExchangeId'],
+  ['attackerProbe'],
+] as const
+const PARSER_ROLES = [
+  ['cleanControl'],
+  ['postMutationReadback'],
+  ...PARSER_DIFF_ROLES,
+  ...CACHE_PRIMED_ROLES,
+] as const
+export const ECON_ROLES = [
+  ['baselineReadback', 'baselineExchangeId'],
+  ['finalReadback', 'finalExchangeId'],
+] as const
+const ECON_BAL_RAW_KEYS = words(
+  'balancesBefore balancesAfter authorizedDeposits authorizedWithdrawals beforeBalance afterBalance initialBalance finalBalance',
+)
+const DUAL_TRANSFER_KEYS = roleKeys(DUAL_TRANSFER_ROLES),
+  DUAL_BLEED_KEYS = roleKeys(DUAL_BLEED_ROLES),
+  DUAL_BATCH_KEYS = roleKeys(DUAL_BATCH_ROLES)
+const DUAL_INF_KEYS = [
+  ...DUAL_TRANSFER_KEYS,
+  ...DUAL_BLEED_KEYS,
+  ...DUAL_BATCH_KEYS,
+  ...words(
+    'sourceTenantId destTenantId observedOwnerTenantId primeTenantId ownTenantId foreignTenantId ownRecordId foreignRecordId ' +
+      'returnedForeignIds foreignDataObserved foreignMutationPersisted',
+  ),
+]
+const TEMPORAL_INF_KEYS = [
+  ...roleKeys(TEMPORAL_ROLES),
+  ...words('credentialKind credentialHandle primarySurface secondarySurface elevatedRoleGranted'),
+]
+const ECON_INF_KEYS = [
+  'equation',
+  ...roleKeys(ECON_ROLES),
+  ...ECON_BAL_RAW_KEYS,
+  ...words(
+    'actionExchangeIds actionsExchangeIds actionExchangeId paidAmount refundedAmounts baselineRefunded fulfilledValue fulfillmentState ' +
+      'subtotalAmount requiredThreshold discountApplied finalTotalPaid raceRequests authorizedCap deltaObserved',
+  ),
+]
+const CRYPTO_INF_KEYS = [
+  ...roleKeys(CRYPTO_ROLES),
+  ...words(
+    'sourceScope targetScope sourceSignedResource targetSignedResource tamperedSignatureDigest signatureDigest replayedSignatureDigest',
+  ),
+]
+const PDIFF_KEYS = [
+  ...roleKeys(PARSER_DIFF_ROLES),
+  ...words(
+    'differentialKind differentialFeature impactKind canonicalValue variantValue canonicalRequest variantRequest smuggledRequest parserDiff',
+  ),
+]
+const CPRIME_KEYS = [
+  ...roleKeys(CACHE_PRIMED_ROLES),
+  ...words(
+    'cacheKey cachePrimeRequest victimReadback cacheBleed victimArtifactDigest cacheHitObserved cleanControlContainsVictimData',
+  ),
+]
+const PCACHE_INF_KEYS = [...roleKeys([['cleanControl']]), ...PDIFF_KEYS, ...CPRIME_KEYS]
+const PIVOT_INF_KEYS = [
+  ...roleKeys([['preChainControlDenied', 'preChainControlExchangeId']]),
+  'attackerOriginPersona',
+]
+const hasPresentKey = (obj: StrRec, keys: readonly string[]): boolean =>
+  keys.some(k => hasOwn(obj, k) && obj[k] !== undefined && obj[k] !== null)
+export function inferV8OracleFamilyDetailed(rawInput: StrRec): V8OracleInferenceResult {
+  const conflicts = findConflictingOracleInputKeys(rawInput)
+  if (conflicts.length > 0) return { kind: 'conflicting', keys: conflicts }
+  const norm = normalizeV8OracleInputKeys(rawInput),
+    mode = typeof norm.mode === 'string' ? normLow(norm.mode).replace(/[\s-]+/g, '_') : ''
+  const matches: V8OracleFamily[] = []
+  if (DUAL_MODE_SET.has(mode) || hasPresentKey(norm, DUAL_INF_KEYS))
+    matches.push('dual_tenant_abac')
+  if (hasPresentKey(norm, TEMPORAL_INF_KEYS)) matches.push('temporal_revocation')
+  if (
+    hasPresentKey(norm, ECON_INF_KEYS) ||
+    (Array.isArray(norm.actions) && norm.actions.length > 0)
+  )
+    matches.push('economic_conservation')
+  if (
+    hasPresentKey(norm, CRYPTO_INF_KEYS) ||
+    (hasPresentKey(norm, ['sourceTenant']) && hasPresentKey(norm, ['targetTenant']))
+  ) {
+    matches.push('cryptographic_scope_replay')
+  }
+  if (
+    PARSER_MODE_SET.has(mode) ||
+    DIFF_KIND_SET.has(mode) ||
+    CACHE_MODE_ALIASES.has(mode) ||
+    hasPresentKey(norm, PCACHE_INF_KEYS)
+  ) {
+    matches.push('parser_cache_differential')
+  }
+  const hasPivotHop =
+    Array.isArray(norm.hops) &&
+    norm.hops.length > 0 &&
+    (hasPresentKey(norm, ['terminalImpact']) ||
+      norm.hops.some(h => isPlainRec(h) && (hasOwn(h, 'surface') || hasOwn(h, 'role'))))
+  if (
+    hasPresentKey(norm, PIVOT_INF_KEYS) ||
+    (typeof norm.controlKind === 'string' && PIVOT_CTRL_SET.has(normLow(norm.controlKind))) ||
+    hasPivotHop
+  ) {
+    matches.push('cross_surface_pivot')
+  }
+  return matches.length === 1
+    ? { kind: 'matched', family: matches[0]! }
+    : matches.length > 1
+      ? { kind: 'ambiguous', families: matches }
+      : { kind: 'unmapped' }
+}
+export function resolveDualAbacMode(raw: StrRec): string | undefined {
+  if (hasOwn(raw, 'mode') && raw.mode !== undefined) return pickEnum(raw, 'mode', DUAL_MODE_SET)
+  const hits = (
+    [
+      [DUAL_TRANSFER_KEYS, 'cross_org_transfer'],
+      [DUAL_BLEED_KEYS, 'dual_org_cache_bleed'],
+      [DUAL_BATCH_KEYS, 'batch_partial_authz'],
+    ] as const
+  ).flatMap(([ks, m]) => (hasPresentKey(raw, ks) ? [m] : []))
+  return hits.length === 1 ? hits[0] : undefined
+}
+function resolveParserCacheMode(raw: StrRec): {
+  mode?: 'parser_differential' | 'cache_primed'
+  inferredDifferentialKind?: string
+} {
+  const hasDiff = hasPresentKey(raw, PDIFF_KEYS),
+    hasCache = hasPresentKey(raw, CPRIME_KEYS)
+  if (hasDiff && hasCache) return {}
+  if (hasOwn(raw, 'mode') && raw.mode !== undefined) {
+    const rawMode = pickStr(raw, 'mode', 64),
+      norm = rawMode ? rawMode.toLowerCase().replace(/[\s-]+/g, '_') : ''
+    if (norm === 'parser_differential' || norm === 'cache_primed') return { mode: norm }
+    if (DIFF_KIND_SET.has(norm)) {
+      return hasOwn(raw, 'differentialKind') &&
+        raw.differentialKind !== undefined &&
+        pickEnum(raw, 'differentialKind', DIFF_KIND_SET) !== norm
+        ? {}
+        : { mode: 'parser_differential', inferredDifferentialKind: norm }
+    }
+    return CACHE_MODE_ALIASES.has(norm) ? { mode: 'cache_primed' } : {}
+  }
+  return hasDiff ? { mode: 'parser_differential' } : hasCache ? { mode: 'cache_primed' } : {}
+}
+export const ECON_KEYS = {
+  paid: keyVars('paid_amount amount_paid total_paid paid paid_cents'), // settled charge only, never gross order_amount
+  refTotal: keyVars('refunded_total baseline_refunded refunded_amount refunded total_refunded'),
+  actRefund: keyVars('refunded refund_amount refunded_amount refundedcents credited amount'),
+  // BH46: bare `paid` / `charged` are status flags as often as amounts, so they never read as the charge (fail closed).
+  charged: keyVars('paid_amount amount_paid charged_amount'),
+  // BH46: settled / charged total only; pre-discount subtotal / price / value never stand in (fail closed).
+  fulfilled: keyVars('fulfilled_value order_total total_amount final_total total'),
+  state: keyVars('fulfillment_state order_status status state'),
+  subtotal: keyVars('subtotal_amount subtotal cartsubtotal prediscounttotal'),
+  threshold: keyVars('required_threshold min_order_amount minimumsubtotal threshold minspend'),
+  discount: keyVars('discount_applied discount_amount discount'),
+  total: keyVars('final_total_paid total_paid finaltotal total'),
+} as const
+export function resolveEconomicEquation(
+  raw: StrRec,
+  baseRec: HRec | undefined,
+  finRec: HRec | undefined,
+): string | undefined {
+  if (hasOwn(raw, 'equation') && raw.equation !== undefined)
+    return pickEnum(raw, 'equation', ECON_EQ_SET)
+  const rawHits = (
+    [
+      [['refundedAmounts', 'baselineRefunded'], 'over_refund'],
+      [ECON_BAL_RAW_KEYS, 'balance_minting'],
+      [['fulfilledValue', 'fulfillmentState'], 'underpaid_fulfillment'],
+      [
+        ['subtotalAmount', 'requiredThreshold', 'discountApplied', 'finalTotalPaid'],
+        'ineligible_discount',
+      ],
+    ] as const
+  ).flatMap(([ks, eq]) => (hasPresentKey(raw, ks) ? [eq] : []))
+  if (rawHits.length === 1) return rawHits[0]
+  if (rawHits.length > 1) return undefined
+  const baseJson = parseRecJson(baseRec),
+    finJson = parseRecJson(finRec),
+    K = ECON_KEYS,
+    hostHits: string[] = []
+  if (
+    eitherNum(K.paid, baseJson, finJson) !== undefined &&
+    eitherNum(K.refTotal, finJson, baseJson) !== undefined
+  )
+    hostHits.push('over_refund')
+  if (extractBalanceMap(baseRec) !== undefined && extractBalanceMap(finRec) !== undefined)
+    hostHits.push('balance_minting')
+  if (chargedAndSettled(finJson)?.state !== undefined) hostHits.push('underpaid_fulfillment')
+  if (
+    eitherNum(K.subtotal, finJson, baseJson) !== undefined &&
+    eitherNum(K.threshold, finJson, baseJson) !== undefined &&
+    findNumericField(finJson, K.discount) !== undefined
+  )
+    hostHits.push('ineligible_discount')
+  return hostHits.length === 1 ? hostHits[0] : undefined
+}
+export interface HCtx {
+  out: StrRec
+  raw: StrRec
+  idx: HIndex
+  fallbackSig: string
+  econCtx?: EconomicAutoHydrateContext | undefined
+  explicit: Set<string>
+}
+const roleOf = (h: HCtx, field: string, alias?: string): void => {
+  if (hydrateRoleField(h.out, h.raw, field, h.idx, h.fallbackSig, alias)) h.explicit.add(field)
+}
+export const rolesOf = (h: HCtx, defs: readonly (readonly [string, string?])[]): void => {
+  for (const [f, a] of defs) roleOf(h, f, a)
+}
+export const recOf = (h: HCtx, field: string): HRec | undefined =>
+  isRecObj(h.out[field]) ? (h.out[field] as HRec) : undefined
+export const entryOf = (h: HCtx, field: string): HEntry | undefined => {
+  const r = recOf(h, field)
+  return r ? h.idx.entriesById.get(r.id) : undefined
+}
+export function hostAuthzDim(
+  e: HEntry | undefined,
+  capIdx?: CapOriginIndex,
+  preferredTenant?: string,
+  stripUrlTokens = false,
+): HostAuthzDimension {
+  const caps =
+    e && capIdx
+      ? [
+          ...(e.actorPersona?.startsWith('cap:') ? [e.actorPersona] : []),
+          ...(e.consumedCapabilities ?? []),
+          ...(e.emittedCapabilities ?? []),
+        ]
+      : []
+  const personaTenant = normLow(
+    (e ? resolveEntryIdentity(e).tenant : null) ??
+      caps.map(c => capIdx!.emitterActorOf(c)?.tenant).find(Boolean),
+  )
+  const view = e
+    ? {
+        ...(e.step.route === undefined ? {} : { route: e.step.route }),
+        ...(e.step.pathAndQuery === undefined ? {} : { pathAndQuery: e.step.pathAndQuery }),
+        json: e.step.json,
+        ...(e.step.body === undefined ? {} : { body: e.step.body }),
+        tenantId: personaTenant || null,
+      }
+    : undefined
+  return deriveRecordAuthzDimension(view, {
+    personaTenant,
+    ...(preferredTenant === undefined ? {} : { preferredTenant }),
+    stripUrlTokens,
+  })
+}
+
+export function hydrateTemporal(h: HCtx): void {
+  const { out, raw, idx } = h
+  rolesOf(h, TEMPORAL_ROLES)
+  const credKind = pickEnum(raw, 'credentialKind', CRED_KIND_SET)
+  if (credKind) out.credentialKind = credKind
+  const p = recOf(h, 'primaryDeniedCheck'),
+    sRec = recOf(h, 'secondarySuccess')
+  const s1 = p ? deriveHostSurface(idx.entriesById.get(p.id), p) : undefined,
+    s2 = sRec ? deriveHostSurface(idx.entriesById.get(sRec.id), sRec) : undefined
+  if (s1 === null || s2 === null) return
+  if (s1) out.primarySurface = s1
+  if (s2) out.secondarySurface = s2
+  for (const [field, a, b, max] of [
+    ['credentialHandle', p?.capabilityHandle, sRec?.capabilityHandle, 200],
+    ['actorId', p?.actorId, sRec?.actorId, 128],
+  ] as const) {
+    const pa = a?.trim() || '',
+      sa = b?.trim() || '',
+      rawVal = pickStr(raw, field, max)
+    if (pa && sa && pa === sa) out[field] = pa
+    else if (rawVal && (rawVal === pa || rawVal === sa)) out[field] = rawVal
+  }
+}
+/**
+ * ORACLE-SHAPE-9: one exchange's credential-bearing carrier set. `artifact`: the signature artifact digest (signature
+ * headers / query keys); `ambient`: sorted `name=sha256(value)` lines for the RFC 9421 `Signature` / `Signature-Input`
+ * and every credential header (`Authorization` bearer/JWT, cookies, API keys). A scrubbed value binds only through the
+ * broker-attested PRE-redaction `credentialFingerprint` (`fp=` line); duplicates, carrier conflicts, a malformed
+ * fingerprint, or a scrubbed value without one are `ambiguous` and never bind.
+ */
+type CarrierPlane =
+  | { readonly kind: 'carried'; readonly artifact: string | undefined; readonly ambient: string[] }
+  | { readonly kind: 'ambiguous' }
+const AMBIGUOUS_PLANE: CarrierPlane = { kind: 'ambiguous' }
+const isAmbientCarrierHeader = (e: HEntry | undefined): ((name: string) => boolean) => {
+  const isAuth = exchangeAuthHeaderPredicate({
+    attestedAuthHeaders: e?.wireCredentialProvenance?.vaultHeaderNames ?? [],
+  })
+  return name => {
+    const n = normLow(name)
+    return n === 'signature' || n === 'signature-input' || isAuth(n)
+  }
+}
+const isSigQueryKey = (k: string): boolean =>
+  k === 'sig' ||
+  k === 'signature' ||
+  k === 'hmac' ||
+  k === 'mac' ||
+  k === 'token' ||
+  k === 'x-amz-signature'
+const isSha256Hex = (v: string): boolean =>
+  v.length === 64 && [...v].every(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+const isScrubbedCarrier = (v: string): boolean =>
+  ['[redacted', '[persona:', '[pii:'].some(m => v.toLowerCase().includes(m))
+/** Fail closed on any scrubbed signature carrier (header or query) so it can never pose as an absent artifact. */
+function hasScrubbedArtifact(
+  hdrs: Readonly<Record<string, unknown>> | null | undefined,
+  rawPq: string | null | undefined,
+): boolean {
+  for (const [k, v] of Object.entries(hdrs ?? {})) {
+    const lk = normLow(k)
+    if (isScrubbedCarrier(lk)) return true
+    if (SIG_HEADER_NAMES.has(lk) && typeof v === 'string' && isScrubbedCarrier(v)) return true
+  }
+  const pq = (rawPq ?? '').split('#', 1)[0]!,
+    qIdx = pq.indexOf('?')
+  if (qIdx < 0) return false
+  const parsed = parseQueryPairs(pq)
+  if (parsed.kind === 'undecodable') return isScrubbedCarrier(pq.slice(qIdx + 1))
+  for (const [k, v] of parsed.pairs) {
+    const lk = normLow(k)
+    if (isScrubbedCarrier(lk) || (isSigQueryKey(lk) && isScrubbedCarrier(v))) return true
+  }
+  return false
+}
+function carrierPlane(rec: HRec | undefined, e: HEntry | undefined): CarrierPlane {
+  const hdrs = rec?.requestHeaders ?? e?.step.requestHeaders ?? null
+  const rawPq = e?.step.pathAndQuery ?? rec?.pathAndQuery ?? rec?.route ?? ''
+  if (hasScrubbedArtifact(hdrs, rawPq)) return AMBIGUOUS_PLANE
+  const artifact = extractRequestSigDigest(rec, e)
+  if (artifact === null) return AMBIGUOUS_PLANE
+  const fpRaw: unknown =
+    (rec as { credentialFingerprint?: unknown } | undefined)?.credentialFingerprint ??
+    (e as { credentialFingerprint?: unknown } | undefined)?.credentialFingerprint
+  const fp = fpRaw == null || fpRaw === '' ? '' : typeof fpRaw === 'string' ? fpRaw.trim() : null
+  if (fp === null || (fp && !isSha256Hex(fp))) return AMBIGUOUS_PLANE
+  const isAmbient = isAmbientCarrierHeader(e),
+    ambient: string[] = []
+  let scrubbed = false
+  for (const name of new Set(Object.keys(hdrs ?? {}).map(normLow))) {
+    if (!isAmbient(name)) continue
+    const v = headerLookupCIStrict(hdrs, name)
+    if (v === null) return AMBIGUOUS_PLANE
+    if (!v) continue
+    if (isScrubbedCarrier(v)) {
+      // RFC 9421 message signatures are per-request and never covered by persona credentialFingerprint.
+      if (name === 'signature' || name === 'signature-input') return AMBIGUOUS_PLANE
+      scrubbed = true
+    }
+    ambient.push(`${name}=${isScrubbedCarrier(v) ? 'scrubbed' : sha256Hex(v)}`)
+  }
+  if (scrubbed && !fp) return AMBIGUOUS_PLANE
+  if (fp) ambient.push(`fp=${fp}`)
+  return { kind: 'carried', artifact, ambient: ambient.sort() }
+}
+/** Carrier-set digest: the bare artifact digest when no ambient carrier rode along (legacy signed-URL binding). */
+const carrierDigest = (artifact: string | undefined, ambient: readonly string[]): string =>
+  ambient.length === 0
+    ? (artifact ?? '')
+    : sha256Hex([`artifact=${artifact ?? ''}`, ...ambient].join('\n'))
+const sameLines = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i])
+const lineNames = (a: readonly string[]): string[] => a.map(l => l.slice(0, l.indexOf('=')))
+/** PRG issuance (`302`/`303` same-origin, not a login sink): the signature artifact its `Location` carries. */
+function prgIssuedArtifact(
+  e: HEntry | undefined,
+): { digest: string | null; resource: string } | undefined {
+  const st = e?.step
+  if (!e || !st) return
+  const { status, method, pathAndQuery, responseHeaders } = st
+  if (
+    !exchangeIsPostRedirectGet({
+      status,
+      method,
+      pathAndQuery: pathAndQuery ?? null,
+      responseHeaders,
+      origin: e.origin,
+    })
+  )
+    return
+  const loc = headerLookupCIStrict(st.responseHeaders, 'location')
+  if (!loc) return loc === null ? { digest: null, resource: '' } : undefined
+  let resolvedPq = loc
+  if (typeof e.origin === 'string' && e.origin.trim()) {
+    try {
+      const origin = new URL(e.origin.trim())
+      const reqUrl = new URL(pathAndQuery ?? st.route ?? '/', origin)
+      const target = new URL(loc, reqUrl)
+      if (target.origin !== origin.origin) return { digest: null, resource: '' }
+      resolvedPq = `${target.pathname}${target.search}`
+    } catch {
+      return { digest: null, resource: '' }
+    }
+  }
+  if (hasScrubbedArtifact({}, resolvedPq)) return { digest: null, resource: '' }
+  const at = {
+    id: e.exchangeId,
+    hostSignature: '',
+    timestampMs: 0,
+    pathAndQuery: resolvedPq,
+    requestHeaders: {},
+  }
+  const digest = extractRequestSigDigest(at)
+  return digest === undefined
+    ? undefined
+    : { digest, resource: canonicalSignedResource(resolvedPq) }
+}
+/** Lossless target path + wire-ordered query pairs (dropping only signature query keys on the artifact path). */
+function nonCarrierTarget(
+  rawPathOrUrl: string | null | undefined,
+  dropSigKeys: boolean,
+): { readonly path: string; readonly pairs: readonly (readonly [string, string])[] } | null {
+  const raw = rawPathOrUrl?.trim() ?? ''
+  if (!raw) return null
+  let target = raw.split('#', 1)[0]!
+  if (target.toLowerCase().startsWith('http://') || target.toLowerCase().startsWith('https://')) {
+    try {
+      const u = new URL(raw)
+      target = `${u.pathname}${u.search}`
+    } catch {
+      return null
+    }
+  }
+  const qIdx = target.indexOf('?'),
+    path = qIdx >= 0 ? target.slice(0, qIdx) : target
+  let end = path.length
+  while (end > 0 && path[end - 1] === '/') end -= 1
+  const clean = path.slice(0, end) || (path.startsWith('/') ? '/' : '')
+  if (!clean) return null
+  if (qIdx < 0) return { path: clean, pairs: [] }
+  const parsed = parseQueryPairs(target)
+  if (parsed.kind === 'undecodable' || parsed.secondQuestionMark) return null
+  const pairs = dropSigKeys
+    ? parsed.pairs.filter(([k]) => !isSigQueryKey(normLow(k)))
+    : parsed.pairs
+  return { path: clean, pairs }
+}
+const sameTarget = (
+  a: ReturnType<typeof nonCarrierTarget>,
+  b: ReturnType<typeof nonCarrierTarget>,
+): boolean =>
+  Boolean(
+    a &&
+    b &&
+    a.path === b.path &&
+    a.pairs.length === b.pairs.length &&
+    a.pairs.every(([ak, av], i) => ak === b.pairs[i]![0] && av === b.pairs[i]![1]),
+  )
+/**
+ * A tampered arm that differs from the replay ONLY in its carrier set: one observed operation, the same recorded
+ * request body, the same path/query (dropping signature query keys only on the artifact path), and identical
+ * non-carrier headers.
+ */
+function carrierOnlyDelta(
+  [t, tE]: readonly [HRec | undefined, HEntry | undefined],
+  [r, rE]: readonly [HRec | undefined, HEntry | undefined],
+  bearer: boolean,
+): boolean {
+  if (!t || !r || !tE || !rE) return false
+  const tb = rawRequestBodyText(tE),
+    rb = rawRequestBodyText(rE)
+  if (tb === null || rb === null || tb !== rb) return false
+  // One observed operation (method + operation key + origin), and one concrete target once carrier keys are dropped.
+  const tq = nonCarrierTarget(t.pathAndQuery ?? t.route, !bearer),
+    rq = nonCarrierTarget(r.pathAndQuery ?? r.route, !bearer)
+  if (!(sameEntryOperation(tE, rE) && sameTarget(tq, rq))) return false
+  const tIsAmb = isAmbientCarrierHeader(tE),
+    rIsAmb = isAmbientCarrierHeader(rE)
+  const tNames = new Set(Object.keys(t.requestHeaders ?? {}).map(normLow)),
+    rNames = new Set(Object.keys(r.requestHeaders ?? {}).map(normLow))
+  for (const n of new Set([...tNames, ...rNames])) {
+    if (tIsAmb(n) || rIsAmb(n) || (!bearer && SIG_HEADER_NAMES.has(n))) continue
+    if (tNames.has(n) !== rNames.has(n)) return false
+    const a = headerLookupCIStrict(t.requestHeaders, n),
+      b = headerLookupCIStrict(r.requestHeaders, n)
+    if (a === null || b === null || a !== b) return false
+  }
+  return true
+}
+interface CarrierBinding {
+  readonly tampered: string
+  /** `isolated`: a present tampered carrier on a {@link carrierOnlyDelta} request (may stand on a 400/422 refusal). */
+  readonly carrier: 'absent' | 'isolated' | 'present'
+  readonly valid: string
+  readonly replayed: string
+  /** No signature artifact anywhere on the source: the credential carrier set itself is the replayed token. */
+  readonly bearer: boolean
+}
+const UNBOUND: CarrierBinding = {
+  tampered: '',
+  carrier: 'present',
+  valid: '',
+  replayed: '',
+  bearer: false,
+}
+/**
+ * ORACLE-SHAPE-9 binding: the replay presents the source's artifact and NO credential the source did not present in
+ * scope A (subset), so its acceptance is attributable only to scope-A material. The tampered arm must isolate the
+ * credited carrier: on the artifact path it must hold the replay's ambient credentials identical (`sameLines`), varying
+ * or omitting only the signature artifact; on the bearer path it presents the replay's credential carrier NAMES with
+ * distinct material (never a missing/extra slot), except an unauthenticated wire that omits every carrier. An omitted
+ * carrier is `absent` (the kernel then demands an auth denial); a tampered arm presenting the credited material itself
+ * matches the valid digest (rejects).
+ */
+function bindCryptoCarriers(
+  [t, s, r]: readonly [CarrierPlane, CarrierPlane, CarrierPlane],
+  tE: HEntry | undefined,
+  capIdx: CapOriginIndex,
+  art: Readonly<
+    Record<'t' | 's' | 'r', string | undefined> & { issued: string | null | undefined }
+  >,
+  isIsolated: (bearer: boolean) => boolean,
+  peerArtifactControl: boolean,
+): CarrierBinding {
+  if (s.kind === 'ambiguous' || r.kind === 'ambiguous' || art.issued === null) return UNBOUND
+  const vArt = art.s ?? s.artifact ?? art.issued,
+    rArt = art.r ?? r.artifact,
+    valid = carrierDigest(vArt, s.ambient),
+    bearer = vArt === undefined && valid !== ''
+  const bound =
+    valid !== '' &&
+    rArt === vArt &&
+    (rArt !== undefined || r.ambient.length > 0) &&
+    r.ambient.every(l => s.ambient.includes(l))
+  const replayed = bound ? valid : carrierDigest(rArt, r.ambient)
+  const base = { valid, replayed, bearer }
+  if (t.kind === 'ambiguous') return { ...base, tampered: '', carrier: 'present' }
+  const tArt = art.t ?? t.artifact
+  // The tampered arm presents the credited material itself (the valid artifact / a replayed credential value): the
+  // denial no longer isolates it, so it matches the valid digest and rejects.
+  const sharesCred = t.ambient.some(l => !l.endsWith('=scrubbed') && r.ambient.includes(l))
+  if (
+    (tArt === rArt && sameLines(t.ambient, r.ambient)) ||
+    (bearer ? sharesCred : tArt !== undefined && tArt === vArt)
+  )
+    return { ...base, tampered: valid, carrier: 'present' }
+  const absent = { ...base, tampered: '', carrier: 'absent' } as const,
+    none = { ...base, tampered: '', carrier: 'present' } as const,
+    present = (tampered: string, allowIsolated = true): CarrierBinding => ({
+      ...base,
+      tampered,
+      carrier: allowIsolated && isIsolated(bearer) ? 'isolated' : 'present',
+    })
+  if (bearer) {
+    if (tArt !== undefined) return none
+    if (t.ambient.length === 0) {
+      const prov = tE?.wireCredentialProvenance
+      const unauthenticated = Boolean(tE && !prov?.authenticated && !resolveEntryActor(capIdx, tE))
+      return unauthenticated ? absent : none
+    }
+    return sameLines(lineNames(t.ambient), lineNames(r.ambient))
+      ? present(carrierDigest(undefined, t.ambient))
+      : none
+  }
+  const exactAmbient = sameLines(t.ambient, r.ambient)
+  if (
+    !exactAmbient &&
+    !(
+      peerArtifactControl &&
+      tArt !== undefined &&
+      sameLines(lineNames(t.ambient), lineNames(r.ambient))
+    )
+  )
+    return none
+  // When an ambient credential rides alongside a signature artifact, only an auth denial (never a 400/422 syntax
+  // validation refusal) proves the artifact itself is an authorization boundary.
+  return tArt === undefined
+    ? absent
+    : present(carrierDigest(tArt, t.ambient), exactAmbient && r.ambient.length === 0)
+}
+/**
+ * Artifact-path peer control: when `tE` swaps the ambient credential relative to `rE`, accept ONLY a 403 forbidden
+ * denial from a same-tenant peer of at least equal role on a cross-tenant target (never cross-tenant, lower-role,
+ * unauthenticated 401, or own-tenant resource ownership denials).
+ */
+function isPeerArtifactControl(
+  tE: HEntry | undefined,
+  rE: HEntry | undefined,
+  dstT: string,
+  idx: HIndex,
+  labels: Readonly<Record<string, string>> | undefined,
+  capIdx: CapOriginIndex,
+  crossTenantTarget: boolean,
+): boolean {
+  if (!crossTenantTarget || !tE || !rE || foldStatus(tE.step.status).kind !== 'forbidden')
+    return false
+  const tId = resolveEntryIdentity(tE),
+    rId = resolveEntryIdentity(rE)
+  if (
+    !(
+      tId.tenant &&
+      rId.tenant &&
+      normLow(tId.tenant) === normLow(rId.tenant) &&
+      tId.role &&
+      rId.role &&
+      ROLE_RANK[tId.role] >= ROLE_RANK[rId.role]
+    )
+  )
+    return false
+  const rAuth = bearerActorOwnTenantsAndAuth([rE], idx, labels, capIdx, dstT)
+  return !rAuth.authorizedInTarget && !rAuth.ownTenants.has(dstT)
+}
+/** Host-known memberships and authority of a bearer-path actor so entitled/own-tenant reads never confirm as replays. */
+function bearerActorOwnTenantsAndAuth(
+  entries: readonly (HEntry | undefined)[],
+  idx: HIndex,
+  labels: Readonly<Record<string, string>> | undefined,
+  capIdx: CapOriginIndex,
+  targetTenant: string,
+): { ownTenants: Set<string>; authorizedInTarget: boolean } {
+  const ownTenants = new Set<string>(),
+    namedActors = new Set<string>()
+  let authorizedInTarget = false
+  const mergeLabelCI = (a: string | null, rl?: string | null): string | null => {
+    let reg: string | undefined
+    if (a && labels) {
+      if (hasOwn(labels, a) && typeof labels[a] === 'string') reg = labels[a]
+      else {
+        const low = normLow(a)
+        for (const [k, v] of Object.entries(labels))
+          if (normLow(k) === low && typeof v === 'string') {
+            reg = v
+            break
+          }
+      }
+    }
+    return reg && rl && reg !== rl ? `${reg}; ${rl}` : (reg ?? rl ?? null)
+  }
+  const addLabel = (label: string | null | undefined): void => {
+    for (const m of parseRoleMemberships(label)) if (m.tenant) ownTenants.add(normLow(m.tenant))
+  }
+  const inspect = (e: HEntry): void => {
+    const act = actorOfEntry(e)?.trim() || null,
+      idn = resolveEntryIdentity(e),
+      merged = mergeLabelCI(act, e.actorRoleLabel)
+    if (idn.tenant) ownTenants.add(normLow(idn.tenant))
+    if (e.actorTenant) ownTenants.add(normLow(e.actorTenant))
+    if (e.step.actor.tenant) ownTenants.add(normLow(e.step.actor.tenant))
+    addLabel(merged)
+    for (const cap of [
+      ...(e.actorPersona?.startsWith('cap:') ? [e.actorPersona] : []),
+      ...(e.consumedCapabilities ?? []),
+    ]) {
+      const em = capIdx.emitterActorOf(cap)
+      if (!em) continue
+      const emLabel = mergeLabelCI(em.actor, em.roleLabel)
+      if (em.tenant) ownTenants.add(normLow(em.tenant))
+      addLabel(emLabel)
+      if (
+        targetTenant &&
+        hasAuthorityInTenant({ actor: em.actor, role: em.role, roleLabel: emLabel }, targetTenant)
+          .authorized
+      ) {
+        authorizedInTarget = true
+      }
+    }
+    const resolvedAct = resolveEntryActor(capIdx, e)
+    if (resolvedAct) namedActors.add(normLow(resolvedAct))
+    if (
+      targetTenant &&
+      hasAuthorityInTenant(
+        { actor: act, role: idn.role ?? e.step.actor.role, roleLabel: merged },
+        targetTenant,
+      ).authorized
+    ) {
+      authorizedInTarget = true
+    }
+  }
+  for (const e of entries) if (e) inspect(e)
+  if (namedActors.size > 0) {
+    for (const e of idx.entriesById.values()) {
+      const act = actorOfEntry(e)?.trim()
+      if (act && namedActors.has(normLow(act))) inspect(e)
+    }
+  }
+  return { ownTenants, authorizedInTarget }
+}
+export function hydrateCryptoScope(h: HCtx): void {
+  const { out, idx } = h
+  rolesOf(h, CRYPTO_ROLES)
+  const tRec = recOf(h, 'tamperedSignatureControl'),
+    sRec = recOf(h, 'sourceValidIssuance'),
+    rRec = recOf(h, 'replayedAcceptance')
+  const tE = entryOf(h, 'tamperedSignatureControl'),
+    sE = entryOf(h, 'sourceValidIssuance'),
+    rE = entryOf(h, 'replayedAcceptance')
+  const planes = [carrierPlane(tRec, tE), carrierPlane(sRec, sE), carrierPlane(rRec, rE)] as const
+  const sSig = planes[1].kind === 'ambiguous' ? null : planes[1].artifact,
+    prg = prgIssuedArtifact(sE)
+  const capIdx = buildCapOriginIndex(idx.entriesById.values(), ANON_HANDLE_RE),
+    sDim = hostAuthzDim(sE, capIdx),
+    rDim = hostAuthzDim(rE, capIdx)
+  const hostKnown = collectHostKnownTenants(
+    idx.personaRoleLabels ?? h.econCtx?.personaRoleLabels,
+    idx.entriesById.values(),
+    e => [
+      ...(e.actorTenant ? [e.actorTenant.toLowerCase()] : []),
+      ...(e.step.actor.tenant ? [e.step.actor.tenant.toLowerCase()] : []),
+    ],
+  )
+  const rbIds =
+    h.econCtx?.verifiedPostMutationReadbackId !== undefined
+      ? h.econCtx.verifiedPostMutationReadbackId
+        ? [h.econCtx.verifiedPostMutationReadbackId]
+        : []
+      : (h.econCtx?.postChainReadbackExchangeIds ?? [])
+  const replayThin = Boolean(rE && (!rRec || !hasSubstantivePayload(rRec) || isEntryStub(rE)))
+  const postRb =
+    rE && !stepReadsState(rE.step) && rbIds.length > 0
+      ? mapIds(rbIds, idx.entriesById).find(rb =>
+          Boolean(
+            rb.exchangeId !== rE.exchangeId &&
+            rb.exchangeId !== tE?.exchangeId &&
+            rb.exchangeId !== sE?.exchangeId &&
+            is2xx(rb.step.status) &&
+            stepReadsState(rb.step) &&
+            isPosTs(rb.timestampMs) &&
+            (!isPosTs(rE.timestampMs) || rb.timestampMs! >= rE.timestampMs!) &&
+            hasEntryBody(rb) &&
+            !isEntryStub(rb) &&
+            !isMaskedReadPayload(rb.step.json, rb.step.body) &&
+            isReadbackBoundToTarget(rb, rE) &&
+            (!replayThin ||
+              hasBracketingBaselineDelta(rb, rE, idx.entriesById) ||
+              isReadbackOfNewlyCreatedEntity(rb, rE, idx.entriesById)),
+          ),
+        )
+      : undefined
+  const rbDim = postRb ? hostAuthzDim(postRb, capIdx) : null
+  const same = Boolean(sRec && rRec && sRec.id === rRec.id),
+    emitted = new Set(sE?.emittedCapabilities ?? [])
+  const linked = same
+    ? undefined
+    : rE?.cryptoAttestations?.find(a => emitted.has(a.derivedFromCapabilityId))?.artifactDigest
+  const labels = idx.personaRoleLabels ?? h.econCtx?.personaRoleLabels
+  const artSrcT = sDim.tenant,
+    artRSelT = selectHostBoundCryptoTargetTenant(rDim.responseTenants, artSrcT, hostKnown),
+    artDstT =
+      artRSelT ||
+      (rbDim ? selectHostBoundCryptoTargetTenant(rbDim.responseTenants, artSrcT, hostKnown) : '') ||
+      artSrcT ||
+      rDim.tenant
+  const bind = same
+    ? UNBOUND
+    : bindCryptoCarriers(
+        planes,
+        tE,
+        capIdx,
+        {
+          t: attDigest(tE),
+          s: linked ?? attDigest(sE),
+          r: linked ?? attDigest(rE),
+          issued: prg?.digest === null ? null : (extractIssuedSigDigest(sE) ?? prg?.digest),
+        },
+        bearer => carrierOnlyDelta([tRec, tE], [rRec, rE], bearer),
+        isPeerArtifactControl(
+          tE,
+          rE,
+          artDstT,
+          idx,
+          labels,
+          capIdx,
+          Boolean(artSrcT && artDstT && artSrcT !== artDstT),
+        ),
+      )
+  // ORACLE-SHAPE-9: a bearer credential is not bound to a URL resource, so only a host-known tenant pair scopes it.
+  const sSigned = bind.bearer
+      ? ''
+      : sDim.issuedSignedResource || prg?.resource || (sSig ? sDim.requestSignedResource : ''),
+    rSigned = bind.bearer ? '' : rDim.requestSignedResource
+  const srcT = bind.bearer ? sDim.personaTenant : artSrcT,
+    rSelT = bind.bearer
+      ? selectHostBoundCryptoTargetTenant(rDim.responseTenants, srcT, hostKnown)
+      : artRSelT
+  const dstT = bind.bearer
+    ? rSelT ||
+      (rbDim ? selectHostBoundCryptoTargetTenant(rbDim.responseTenants, srcT, hostKnown) : '') ||
+      srcT ||
+      rDim.tenant
+    : artDstT
+  if (postRb) out.persistedImpact = true
+  if (srcT) out.sourceTenant = srcT
+  if (dstT) out.targetTenant = dstT
+  if (sSigned) out.sourceSignedResource = sSigned
+  if (rSigned) out.targetSignedResource = rSigned
+  const bearerAuth =
+    bind.bearer && dstT && dstT !== srcT
+      ? bearerActorOwnTenantsAndAuth([sE, rE], idx, labels, capIdx, dstT)
+      : null
+  const bearerKnown =
+    hostKnown.has(srcT) &&
+    hostKnown.has(dstT) &&
+    (srcT === dstT ||
+      Boolean(bearerAuth && !bearerAuth.authorizedInTarget && !bearerAuth.ownTenants.has(dstT)))
+  const [srcS, dstS] = bind.bearer
+    ? bearerKnown
+      ? [`tenant:${srcT}`, `tenant:${dstT}`]
+      : ['', '']
+    : sSigned && rSigned && sSigned !== rSigned
+      ? [`resource:${sSigned}`, `resource:${rSigned}`]
+      : sDim.responseScope && rDim.responseScope
+        ? [sDim.responseScope, rDim.responseScope]
+        : sSigned && rSigned
+          ? [`resource:${sSigned}`, `resource:${rSigned}`]
+          : [srcT ? `tenant:${srcT}` : '', dstT ? `tenant:${dstT}` : '']
+  if (srcS) out.sourceScope = srcS
+  if (dstS) out.targetScope = dstS
+  out.tamperedSignatureDigest = bind.tampered
+  out.tamperedSignatureCarrier = bind.carrier
+  out.signatureDigest = bind.valid
+  out.replayedSignatureDigest = bind.replayed
+}
+const fold = (t: string): string => t.trim().toLowerCase()
+/**
+ * Case-folded non-empty string leaves of a decoded JSON value by exact path (JSON-encoded segments), plus its keys and
+ * every node path it fills (any value type, containers included).
+ */
+function jsonStringLeaves(root: unknown): {
+  leaves: Map<string, string>
+  keys: Set<string>
+  paths: Set<string>
+} {
+  const leaves = new Map<string, string>(),
+    keys = new Set<string>(),
+    paths = new Set<string>(),
+    stack: Array<readonly [unknown, readonly (string | number)[]]> = [[root, []]]
+  while (stack.length > 0) {
+    const [n, at] = stack.pop()!,
+      p = JSON.stringify(at)
+    paths.add(p)
+    if (typeof n === 'string' && fold(n)) leaves.set(p, fold(n))
+    else if (Array.isArray(n)) n.forEach((v, i) => stack.push([v, [...at, i]]))
+    else if (n !== null && typeof n === 'object')
+      for (const [k, v] of Object.entries(n)) {
+        if (fold(k)) keys.add(fold(k))
+        stack.push([v, [...at, k]])
+      }
+  }
+  return { leaves, keys, paths }
+}
+/**
+ * One decoded reading of an entry's response JSON: its complete raw wire text, or the host's own pre-parsed record when
+ * no text was kept (`responseDigestText`, the text a derived digest names). `null`: absent, cut or a repeated key.
+ */
+function completeResponseJson(e: HEntry | undefined): { readonly value: unknown } | null {
+  const text = e ? responseDigestText(e) : null
+  return text === null ? null : creditReading(parseWireJsonText(text))
+}
+/**
+ * QA-A66FA24EF: whether `cache_primed`'s clean control already exposes the victim's data, judged on sealed wire only
+ * (a body digest that differs by one dynamic field proves nothing). Clear (`false`) only when both responses are
+ * complete JSON with one reading, the victim prime carries >= 1 string leaf at a path the control does not fill at all,
+ * none of the differing victim values recurs anywhere in the control (leaf or key) — including leaves at control-filled
+ * paths so reordered/relocated exposed data never escapes the veto — and the control never names the victim's
+ * host-attested tenant. A path both bodies fill never clears, even with differing values: a per-response dynamic field
+ * (render stamp, request id, token) differs there on the same victim data (pmr-6c1391696311). Any absent / cut / lossy
+ * / ambiguous body, or no victim-only string leaf, is exposed.
+ */
+function cleanControlHoldsVictimData(ctrl: HEntry | undefined, prime: HEntry | undefined): boolean {
+  const [c, p] = [completeResponseJson(ctrl), completeResponseJson(prime)]
+  if (!c || !p || !prime) return true
+  const [held, victim] = [jsonStringLeaves(c.value), jsonStringLeaves(p.value)]
+  const anywhere = new Set([...held.leaves.values(), ...held.keys])
+  const differing = [...victim.leaves].filter(([at, v]) => held.leaves.get(at) !== v)
+  const only = differing.filter(([at]) => !held.paths.has(at))
+  const tenant =
+    [prime.actorTenant, prime.step.actor.tenant, resolveEntryIdentity(prime).tenant]
+      .map(t => (typeof t === 'string' ? fold(t) : ''))
+      .find(Boolean) ?? ''
+  return (
+    only.length === 0 ||
+    differing.some(([, v]) => anywhere.has(v)) ||
+    (tenant !== '' && anywhere.has(tenant))
+  )
+}
+export function hydrateParserCache(h: HCtx): void {
+  const { out, raw } = h
+  rolesOf(h, PARSER_ROLES)
+  const { mode, inferredDifferentialKind } = resolveParserCacheMode(raw)
+  if (mode) out.mode = mode
+  if (mode === 'cache_primed') {
+    const ck = pickStr(raw, 'cacheKey', 256),
+      prime = recOf(h, 'victimOrPrimeRequest')
+    if (ck) out.cacheKey = ck
+    if (prime?.artifactDigest) out.victimArtifactDigest = prime.artifactDigest
+    out.cleanControlContainsVictimData = cleanControlHoldsVictimData(
+      entryOf(h, 'cleanControl'),
+      entryOf(h, 'victimOrPrimeRequest'),
+    )
+    return
+  }
+  if (mode !== 'parser_differential') return
+  const dk =
+    hasOwn(raw, 'differentialKind') && raw.differentialKind !== undefined
+      ? pickEnum(raw, 'differentialKind', DIFF_KIND_SET)
+      : inferredDifferentialKind
+  const df = pickStr(raw, 'differentialFeature', 128),
+    ik = pickEnum(raw, 'impactKind', IMPACT_KIND_SET)
+  if (dk) out.differentialKind = dk
+  if (df) out.differentialFeature = df
+  if (ik) out.impactKind = ik
+  const c = entryOf(h, 'cleanControl'),
+    p = entryOf(h, 'differentialProbe'),
+    att = [c, p].flatMap(e => e?.wireCredentialProvenance?.vaultHeaderNames ?? []),
+    es = [...h.idx.entriesById.values()],
+    rawT = es.map(e => e.actorTenant ?? e.step.actor.tenant),
+    ts = exactTenants(rawT, hostKnownTenants(es)),
+    // BH46: both arms address the same object (header selectors + body); else no request differential.
+    bound = Boolean(
+      dk &&
+      c &&
+      p &&
+      custodyHeadersAgree(c.step.requestHeaders, p.step.requestHeaders, att) &&
+      differentialSelectorsBound(dk, c.step.requestHeaders, p.step.requestHeaders, att, ts) &&
+      [c, p].every(e => rawRequestBodyText(e) !== null) &&
+      differentialBodiesBound(dk, reqBodyOf(c), reqBodyOf(p)),
+    )
+  const wire = (e: HEntry): string | null =>
+    dk === 'path_normalization'
+      ? entryUrl(e)
+      : dk === 'content_type_confusion'
+        ? headerLookupCIStrict(e.step.requestHeaders, 'content-type')
+        : dk === 'duplicate_json_key'
+          ? rawRequestBodyText(e)
+          : canonicalDiffHeaders(e.step.requestHeaders, att)
+  const [cv, pv] = bound ? [wire(c!), wire(p!)] : [null, null]
+  if (cv !== null && pv !== null) {
+    out.canonicalValue = cv
+    out.variantValue =
+      dk === 'content_type_confusion'
+        ? pv || cv
+        : dk === 'duplicate_json_key'
+          ? pv.length > 0 && hasDuplicateJsonKeyInRaw(pv)
+            ? pv
+            : cv
+          : pv
+  } else out.canonicalValue = out.variantValue = ''
+  const rbE = entryOf(h, 'postMutationReadback')
+  if (ik === 'mutation' && recOf(h, 'postMutationReadback'))
+    out.mutationPersisted = Boolean(
+      rbE && !isEntryStub(rbE) && isBoundReadbackDelta(rbE, p, h.idx.entriesById),
+    )
+}
+
+export const SCOPED_CTL = wordSet('dual_tenant_abac temporal_revocation cryptographic_scope_replay')
+
+export type EconOpCtx = {
+  baseRec?: HRec | undefined
+  finRec?: HRec | undefined
+  actRecs: readonly HRec[]
+  idx: HIndex
+  fallbackSig: string
+  econCtx?: EconomicAutoHydrateContext | undefined
+}
+
+export const SERIAL_STATUS: ReadonlySet<number> = new Set([200, 201, 204, 403, 409, 412, 429])
+export const LEDGER_ARRAY_KEYS = ['entries', 'transactions', 'ledger'] as const
+const LEDGER_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet('amount amount_cents delta')
+const LEDGER_GROUP_KEYS: ReadonlySet<string> = keyVarSet(
+  'tenant_id tenant org_id account_id wallet_id',
+)
+const LEDGER_DIR_KEYS: ReadonlySet<string> = keyVarSet('type direction entry_type kind')
+const LEDGER_STATUS_KEYS: ReadonlySet<string> = wordSet('status state')
+const LEDGER_CURRENCY_KEYS: ReadonlySet<string> = keyVarSet(
+  'currency currency_code asset unit denom',
+)
+const LEDGER_CREDIT_RE =
+  /^(?:credit|deposit|inflow|topup|top_up|settlement|settlement_credit|payout_credit|adjustment_credit|income|mint)$/i
+const LEDGER_DEBIT_RE =
+  /^(?:debit|withdrawal|outflow|charge|purchase|payment|spend|fee|payout|transfer_out|refund|chargeback|debit_adjustment|expense)$/i
+const LEDGER_NONFINAL_RE =
+  /^(?:failed|fail|pending|processing|queued|reversed|void|voided|declined|cancelled|canceled|rejected|expired|draft|unconfirmed)$/i
+export function extractLedgerBalanceMap(json: unknown): Record<string, number> | undefined {
+  const items = ledgerRows(json, LEDGER_ARRAY_KEYS)
+  if (items.length === 0) return undefined
+  if (isClippedSnapshot(items) || mixedUnitRows(items, LEDGER_CURRENCY_KEYS)) return undefined // BH87: one unit
+  if (isLedgerPage(json, items)) return undefined // BH92: a page of the history sums no balance
+  const totals = new Map<string, number>()
+  for (const item of items) {
+    if (!isPlainRec(item)) return undefined // BH87: an unread row makes the ledger no read
+    let amt: number | undefined,
+      dir = '',
+      group = ''
+    for (const [ek, ev] of Object.entries(item)) {
+      const lk = ek.toLowerCase(),
+        sv = typeof ev === 'string' ? ev.trim() : ''
+      if (LEDGER_AMOUNT_KEYS.has(lk)) {
+        if (typeof ev !== 'number' || !Number.isFinite(ev)) return undefined
+        amt ??= ev
+      } else if (!dir && LEDGER_DIR_KEYS.has(lk) && sv) dir = sv
+      else if (LEDGER_GROUP_KEYS.has(lk)) {
+        // n6: a numeric id keeps its account, an unnamable one is no read. A numeric tenant / org id shares no namespace
+        // with the account ids a transfer leg names, so it keys no account; a row with no account id is then no read.
+        const gk = acctKeyOf(ev),
+          orgNum = typeof ev === 'number' && !ACCT_ID_KEYS.includes(lk)
+        if (gk === null || (orgNum && !rowNamesAcct(item))) return undefined
+        if (!orgNum) group ||= gk ?? ''
+      } else if (LEDGER_STATUS_KEYS.has(lk) && LEDGER_NONFINAL_RE.test(sv)) return undefined
+    }
+    if (amt === undefined) return undefined
+    if (dir && !LEDGER_DEBIT_RE.test(dir) && !LEDGER_CREDIT_RE.test(dir)) return undefined
+    const key = group && !FORBIDDEN_KEYS.has(group) ? group : 'default'
+    totals.set(
+      key,
+      (totals.get(key) ?? 0) + (dir && LEDGER_DEBIT_RE.test(dir) && amt > 0 ? -amt : amt),
+    )
+  }
+  return totals.size > 0 && !(totals.has('default') && totals.size > 1) // BH87: the placeholder never names an account
+    ? Object.assign(Object.create(null) as Record<string, number>, Object.fromEntries(totals))
+    : undefined
+}
+export const isHostPseudoOpEntry = (e: HEntry | undefined): boolean =>
+  Boolean(
+    e &&
+    (e.evidenceRole === 'host_capability_op' ||
+      e.evidenceRole === 'host_crypto_op' ||
+      e.step.evidenceRole === 'host_capability_op' ||
+      e.step.evidenceRole === 'host_crypto_op' ||
+      e.op === 'capability' ||
+      e.op === 'crypto' ||
+      /^(?:SEAL|SIGN|DERIVE)$/i.test(e.step.method)),
+  )
+export const isRaceOpEntry = (e: HEntry | undefined): boolean =>
+  Boolean(e && (e.op === 'race' || Boolean(e.raceBatchId?.trim())))
+export const isRealMut = (e: HEntry): boolean => !stepReadsState(e.step) && !isHostPseudoOpEntry(e)
+export const isOkMutation = (e: HEntry): boolean => is2xx(e.step.status) && isRealMut(e)
+export const methodRouteFam = (e: HEntry): string =>
+  `${up(e.step.method)}|${routeFamily(entryRoute(e))}`
+export function filterEconomicActionRecords(
+  actRecs: readonly HRec[],
+  entriesById: EntryMap,
+): HRec[] {
+  const real = actRecs.filter(a => !isHostPseudoOpEntry(entriesById.get(a.id)))
+  const mutating = real.filter(a => {
+    const e = entriesById.get(a.id)
+    return e ? !stepReadsState(e.step) : !isReadMethod(a.method)
+  })
+  return mutating.length > 0 ? mutating : real
+}
+export const actorRouteKey = (e: HEntry): string => {
+  const act = normLow(actorOfEntry(e)),
+    fam = routeFamily(entryRoute(e))
+  return act && fam ? `${act}|${up(e.step.method)}|${fam}` : ''
+}

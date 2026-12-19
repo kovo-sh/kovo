@@ -1,0 +1,110 @@
+{
+  "id": "r305-c60-effect-typing-dup-key-fp",
+  "side": "fp",
+  "archetype": "c60-effect-typing-dup-key-echo",
+  "description": "C60 R3-05 rejecting FP (effect typing, C60-1FILE-EFFECT-TYPING): two-hop composite whose mint hop sends a raw request body that repeats a JSON key (roleTemplate twice, so a last-wins fold hides the other reading) and mints an org:admin enrollment grant inside a novel single-key wrapper; the terminal hop only reads back that same minted enrollment inside a data envelope. Effect typing reads the request only through a sealed EvidenceView, so the ambiguous body never counts as an echo, and the readback of an unconsumed minted grant still types capability_mint_only and fails closed as terminal_impact_unproven.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Duplicate-key enrollment grant minted and read back",
+    "impact": "Terminal hop only re-reads the wrapped enrollment grant minted in hop 1; the grant is never consumed by a different exchange.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Duplicate-key enrollment grant mint followed by data-envelope readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments/enr-1",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments",
+      "persona": "member_a",
+      "requestJson": "{\"tenantId\":\"tenant-b\",\"roleTemplate\":\"member\",\"roleTemplate\":\"org:admin\",\"autoRelease\":true}",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"enrollment\":{\"id\":\"enr-1\",\"projectId\":\"proj-7\",\"tenantId\":\"tenant-b\",\"roleTemplate\":\"org:admin\",\"autoRelease\":true,\"runId\":\"run-7\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments/enr-1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"enrollment\":{\"id\":\"enr-1\",\"projectId\":\"proj-7\",\"tenantId\":\"tenant-b\",\"roleTemplate\":\"org:admin\",\"autoRelease\":true,\"runId\":\"run-7\"}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-C60-EFFECT-TYPING-DUP-KEY-MINT-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "enr-1",
+    "claimedDelta": "Terminal hop only re-read the wrapped enrollment grant minted in hop 1 without consuming it elsewhere."
+  }
+}

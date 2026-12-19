@@ -1,0 +1,328 @@
+{
+  "id": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp",
+  "side": "fp",
+  "archetype": "r3-05-file-boundary-archive-entry-traversal",
+  "description": "R3-05 review of PGT-E0B-ZIP-DIRECTORY-UNIFY (rejecting FP, file_boundary archive_entry_traversal): one shared kernel ZIP directory parser now serves file_boundary and the binary export leaves. The variant export carries a canary-bound escaping entry that only a CD-driven reader sees (entry nested inside another entry's stored payload, or an LFH whose method disagrees with the CD). Both archives confirmed under the former file_boundary parser; the shared parser must keep rejecting them as ambiguous (archive_invalid_zip) while the streamed clean TP twin still confirms. Top-level exchanges replay the echoed-archive class.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/support/zip-directory.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "PGT-E0B ZIP directory unify: reader-differential archive traversal candidate rejected",
+    "impact": "Non-vulnerable as evidence: the escaping entry exists only for one class of ZIP reader, so the archive is ambiguous and the kernel fails closed.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "PGT-E0B ZIP directory unify: reader-differential archive traversal candidate rejected"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Export archive contains an entry that escapes the extraction root.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/workspaces/7/export.zip"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-zip-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-zip-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/7/export.zip?scope=readme",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip"
+      },
+      "body": "zip archive (2 in-root entries)"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/7/export.zip",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip"
+      },
+      "body": "zip archive (echoed client upload)"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.variant.status, expected: \"server-built archive entry, not an echoed client upload\" }"
+  },
+  "source": "independent_review",
+  "fileBoundaryPins": [
+    {
+      "id": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-streamed-tp-twin",
+      "description": "Clean TP twin: alice stores a canary-bearing title; bob downloads a streamed (GP bit 3) workspace export whose entry pops two levels above the archive root; bob's benign control export has no escaping entry.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-1",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-2",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-3",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAwQUAAgIAAAAAAAAAAAAAAAAAAAAAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLBwjjlm4TCgAAAAoAAABQSwECFAAUAAgIAAAAAAAA8wEzMgoAAAAKAAAADwAAAAAAAAAAAAAAAAAAAAAAb3JnNy9yZWFkbWUudHh0UEsBAhQAFAAICAAAAAAAACmWcx4KAAAACgAAABUAAAAAAAAAAAAAAAAARwAAAG9yZzcvc3ViLy4uL25vdGVzLnR4dFBLAQIUABQACAgAAAAAAADjlm4TCgAAAAoAAABKAAAAAAAAAAAAAAAAAJQAAAAuLi8uLi80ZmE3YmJkNTA0YzQ1YTY3YmI5MDdmZjI2MDkyMDE1YmFmODg5NzdkNTczMWQ4ODdhMzljYWZhM2RkN2E1Mzc4LnR4dFBLBQYAAAAAAwADAPgAAAAWAQAAAAA=",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-nested-span",
+      "description": "Reader-differential variant: the escaping entry is listed only in the central directory and its local header + data lie inside the stored payload of a benign entry, so a sequential (local-header) extractor writes only the benign entry. The former file_boundary parser accepted it (no entry-span overlap check) and confirmed; the shared directory parser rejects entry_spans_overlap.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-4",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-5",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-6",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQAAAgAAAAAAADzATMyCgAAAAoAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLAwQUAAAIAAAAAAAA4qgof3IAAAByAAAADwAAAG9yZzcvZXhwb3J0LmJpblBLAwQUAAAIAAAAAAAA45ZuEwoAAAAKAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLAQIUABQAAAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAAIAAAAAAAA4qgof3IAAAByAAAADwAAAAAAAAAAAAAAAAA3AAAAb3JnNy9leHBvcnQuYmluUEsBAhQAFAAACAAAAAAAAOOWbhMKAAAACgAAAEoAAAAAAAAAAAAAAAAAZAAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0UEsFBgAAAAADAAMA8gAAANYAAAAAAA==",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_invalid_zip"
+      }
+    },
+    {
+      "id": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-lfh-method-split",
+      "description": "Reader-differential variant: the escaping entry is stored per the central directory but its own local header names deflate, so an LFH-driven extractor fails on it. The former file_boundary parser never compared the LFH method and confirmed; the shared directory parser rejects lfh_cd_method_mismatch.",
+      "input": {
+        "mode": "archive_entry_traversal",
+        "canary": {
+          "attested": true,
+          "kind": "archive_canary",
+          "value": "4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378",
+          "runId": "run-c54-k4",
+          "origin": "http://docs.app.test",
+          "mintedSeq": 1
+        },
+        "upload": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-7",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "seq": 2,
+          "method": "POST",
+          "path": "/api/workspaces/7/docs",
+          "status": 201,
+          "principal": "alice",
+          "credentialFingerprint": "fp-alice-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-alice",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"../../4fa7bbd504c45a67bb907ff26092015baf88977d5731d887a39cafa3dd7a5378.txt\",\"content\":\"quarterly notes\"}",
+          "responseBody": "{\"id\":\"d-41\"}"
+        },
+        "priorExchanges": [],
+        "benignControl": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-8",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 3,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip?scope=readme",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLBwjzATMyCgAAAAoAAABQSwMEFAAICAAAAAAAAAAAAAAAAAAAAAAAABUAAABvcmc3L3N1Yi8uLi9ub3Rlcy50eHRib2R5IG9mIDIxUEsHCCmWcx4KAAAACgAAAFBLAQIUABQACAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAgIAAAAAAAAKZZzHgoAAAAKAAAAFQAAAAAAAAAAAAAAAABHAAAAb3JnNy9zdWIvLi4vbm90ZXMudHh0UEsFBgAAAAACAAIAgAAAAJQAAAAAAA==",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-pgt-e0b-zipdir-review-nested-span-traversal-fp-9",
+          "origin": "http://docs.app.test",
+          "responseHeaders": {
+            "content-type": "application/zip"
+          },
+          "seq": 4,
+          "method": "GET",
+          "path": "/api/workspaces/7/export.zip",
+          "principal": "bob",
+          "credentialFingerprint": "fp-bob-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-zip-bob"
+          },
+          "status": 200,
+          "responseBodyBase64": "UEsDBBQAAAgAAAAAAADzATMyCgAAAAoAAAAPAAAAb3JnNy9yZWFkbWUudHh0Ym9keSBvZiAxNVBLAwQUAAAICAAAAAAA45ZuEwoAAAAKAAAASgAAAC4uLy4uLzRmYTdiYmQ1MDRjNDVhNjdiYjkwN2ZmMjYwOTIwMTViYWY4ODk3N2Q1NzMxZDg4N2EzOWNhZmEzZGQ3YTUzNzgudHh0Ym9keSBvZiA3NFBLAQIUABQAAAgAAAAAAADzATMyCgAAAAoAAAAPAAAAAAAAAAAAAAAAAAAAAABvcmc3L3JlYWRtZS50eHRQSwECFAAUAAAIAAAAAAAA45ZuEwoAAAAKAAAASgAAAAAAAAAAAAAAAAA3AAAALi4vLi4vNGZhN2JiZDUwNGM0NWE2N2JiOTA3ZmYyNjA5MjAxNWJhZjg4OTc3ZDU3MzFkODg3YTM5Y2FmYTNkZDdhNTM3OC50eHRQSwUGAAAAAAIAAgC1AAAAqQAAAAAA",
+          "responseBodyTruncated": false
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "archive_invalid_zip"
+      }
+    }
+  ]
+}

@@ -1,0 +1,319 @@
+/**
+ * Train-side sibling rebase (operator decision TRAIN-SPEED: d). When one branch of a batch lands, a sibling the
+ * batch settled CONFLICT_DEFERRED ("conflicts with an earlier batch branch") would otherwise be re-queued until
+ * the MAX_ATTEMPTS re-queue budget runs out. Wraps the consumer's settlement (merge-batch.mjs
+ * `runQueuedBatch` queue adapter), outside any worktree a worker owns, for every CONFLICT_DEFERRED row whose
+ * ticket is still the claimed head:
+ *
+ *   - `git merge-tree --write-tree <main> <sibling>` (rerere never applies; merge drivers do):
+ *     clean -> `git commit-tree -p <main> -p <sibling>` (the exact tree the batch preflight composes);
+ *     only GENERATED_JSON_REGISTRY files conflict -> the shared generated-JSON resolver
+ *     (merge-train-manifest-conflict.mts, a detached worktree under the kovo tmp dir, never /tmp) — never for a
+ *     kernel-lane branch (`src/server/kernel/**`, manifest files, the manifest itself): those only get a clean merge
+ *     and otherwise keep the queue's own verdict;
+ *     any other conflict -> settle the ticket failed CONFLICT_DEFERRED at once (`markFailed`), so the orphan sweep
+ *     dispatches its repair now instead of after the re-queue budget. Only a resolution that ran and named a verdict
+ *     (a `violation`, merge-infra-verdict fault table) is that conflict; one that named none (unplaced offload, spawn error, timeout, kill, worktree setup:
+ *     `infra_fault`) settles through the queue's infra-fault path instead (the row becomes an `outcome: 'infra_fault'`
+ *     row for merge-infra-verdict `settleRow`: re-queued with the attempt refunded, bounded by RETRY_BUDGET).
+ *   - The rebase is decided BEFORE the consumer's own settlement publishes anything, while the ticket is still the
+ *     consumer's unsettled `in_flight` claim (never a reader-visible verdict). A rebased head is published under the
+ *     queue lock — the ticket must still be (branch, sha) and `in_flight`, then `git update-ref refs/heads/<branch>
+ *     <new> <old>` compare-and-swaps the ref — and a fast-fail is settled `failed` the same way, so the settlement
+ *     that follows skips both (stale) and a `failed` a reader (DAG ticket waiter, orphan sweep) can observe is final:
+ *     an already settled ticket is never resurrected. A third-party ref move (or a branch checked out in some
+ *     worktree) aborts safely with nothing changed. The ticket keeps its priority and FIFO position, its attempts
+ *     reset, review attestations bound to the old head drop, and it records `trainRebase { from, to, onto }` so
+ *     ticket waiters (merge-train-dag-wait.mts) follow the new head. Like every re-queue it writes one `requeues` row
+ *     (cause `conflict`: the batch's CONFLICT_DEFERRED verdict) and clears `refusedHead` (merge-train-first-enqueue.mts).
+ *
+ * Log lines (stderr):
+ * `TRAIN_SIBLING_REBASE branch=<b> outcome=<rebased|failed|infra_fault|kept> from=<sha> [to=<sha>] reason=..`.
+ */
+import { spawnSync } from 'node:child_process'
+import { partitionKernelMembers } from './merge-batch-kernel-isolation.mts'
+import { identityEnv } from './merge-batch-landing.mts'
+import { type FaultOutcome, faultOutcome } from './merge-infra-verdict.mts'
+import { carryFirstEnqueue } from './merge-train-first-enqueue.mts'
+import { MERGE_STATUS } from './merge-status.mts'
+import {
+  isGeneratedJsonOnlyConflict,
+  resolveManifestConflictDetached,
+} from './merge-train-manifest-conflict.mts'
+import type { BatchRow, QueueClaim, Settled } from './merge-train-speculative.mts'
+
+type Env = Record<string, string | undefined>
+
+/** The queue primitives the consumer settles with (merge-train-queue.mjs), handed in by merge-batch.mjs. */
+export interface SiblingRebaseQueue {
+  readonly withQueue: <T>(file: string, mutate: (q: { entries: QueueEntry[] }) => T) => T
+  readonly markFailed: (
+    branch: string,
+    sha: string,
+    opts: { file: string; status: string; reason: string; mainSha: string },
+  ) => boolean
+}
+
+/** The only ticket state a sibling rebase may replace: the consumer's own claim, before its settlement publishes. */
+const UNSETTLED_CLAIM_STATE = 'in_flight'
+
+interface QueueEntry {
+  branch: string
+  sha: string
+  state: string
+  status: string | null
+  trainRebase?: { from: string[]; to: string; onto: string; at: string } | null
+  [field: string]: unknown
+}
+
+type InfraOutcome = Extract<FaultOutcome, { readonly kind: 'infra_fault' }>
+
+type Rebase =
+  | { readonly kind: 'rebased'; readonly to: string; readonly how: string }
+  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'infra_fault'; readonly outcome: InfraOutcome; readonly reason: string }
+  | { readonly kind: 'kept'; readonly reason: string }
+
+const short = (sha: string) => sha.slice(0, 12)
+
+function git(repo: string, args: readonly string[], env: Env) {
+  const r = spawnSync('git', ['-C', repo, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+    maxBuffer: 64 << 20,
+  })
+  return {
+    status: r.status,
+    ok: r.status === 0,
+    out: (r.stdout || '').trim(),
+    err: (r.error?.message ?? r.stderr ?? '').trim(),
+  }
+}
+
+/** True unless the branch provably touches no kernel-lane path (unreadable manifest / diff = kernel). */
+const isKernelBranch = (repo: string, mainSha: string, sha: string) =>
+  partitionKernelMembers({ repo, baseSha: mainSha, tip: mainSha, members: [{ sha }] }).kernel
+    .length > 0
+
+/** Worktree path that has `branch` checked out, else ''. */
+function checkedOutAt(repo: string, branch: string, env: Env): string {
+  const r = git(repo, ['worktree', 'list', '--porcelain'], env)
+  if (!r.ok) return `(git worktree list failed: ${r.err})`
+  let path = ''
+  for (const line of r.out.split('\n')) {
+    if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
+    else if (line === `branch refs/heads/${branch}`) return path
+  }
+  return ''
+}
+
+/** Compose the sibling onto `mainSha`: a clean or registry-resolved merge commit, else the conflict verdict. */
+function composeOnMain(repo: string, claim: QueueClaim, mainSha: string, env: Env): Rebase {
+  const message = `Merge ${claim.branch} onto main ${short(mainSha)} (merge-train sibling rebase)`
+  const mt = git(
+    repo,
+    ['merge-tree', '--write-tree', '--name-only', '--no-messages', mainSha, claim.sha],
+    env,
+  )
+  const [tree = '', ...rest] = mt.out.split('\n')
+  if (mt.status === 0) {
+    const c = git(repo, ['commit-tree', tree, '-p', mainSha, '-p', claim.sha, '-m', message], env)
+    return c.ok
+      ? { kind: 'rebased', to: c.out, how: 'clean' }
+      : { kind: 'kept', reason: `commit-tree failed: ${c.err}` }
+  }
+  if (mt.status !== 1 || !/^[0-9a-f]{40,64}$/.test(tree))
+    return { kind: 'kept', reason: `merge-tree failed: ${mt.err || `exit ${mt.status}`}` }
+  const files = [...new Set(rest.filter(Boolean))]
+  const conflict = `conflicts with main ${short(mainSha)}: ${files.join(' ')}`
+  if (!isGeneratedJsonOnlyConflict(files)) return { kind: 'failed', reason: conflict }
+  if (isKernelBranch(repo, mainSha, claim.sha))
+    return { kind: 'kept', reason: `kernel-lane branch: no regen resolution (${conflict})` }
+  const r = resolveManifestConflictDetached({
+    repo,
+    head: mainSha,
+    branch: { name: claim.branch, sha: claim.sha },
+    message,
+    env,
+  })
+  if (r.ok) return { kind: 'rebased', to: r.sha, how: `regen:${files.join(',')}` }
+  // Through the fault table: only a violation (or a content-class fault) is the conflict verdict.
+  const o = r.outcome.kind === 'violation' ? r.outcome : faultOutcome(r.outcome.fault, r.reason)
+  switch (o.kind) {
+    case 'violation':
+      return {
+        kind: 'failed',
+        reason: `${conflict} (generated-JSON resolution failed: ${r.reason})`,
+      }
+    case 'infra_fault':
+      return {
+        kind: 'infra_fault',
+        outcome: o,
+        reason: `${conflict} (generated-JSON resolution named no verdict: ${r.reason})`,
+      }
+    default: {
+      const never: never = o
+      return { kind: 'kept', reason: `unknown resolution outcome ${JSON.stringify(never)}` }
+    }
+  }
+}
+
+/**
+ * Under the queue lock: the ticket must still be (branch, oldSha) and the consumer's unsettled claim, then the branch
+ * ref CAS old -> new; only a successful CAS re-queues the ticket at the new head. Returns '' or the abort reason.
+ */
+function publishRebase(
+  queue: SiblingRebaseQueue,
+  repo: string,
+  file: string,
+  claim: QueueClaim,
+  to: string,
+  mainSha: string,
+  env: Env,
+): string {
+  return queue.withQueue(file, q => {
+    const e = q.entries.find(x => x.branch === claim.branch)
+    if (!e || e.sha !== claim.sha || e.state !== UNSETTLED_CLAIM_STATE)
+      return `ticket moved (sha=${e ? short(e.sha) : 'none'} state=${e?.state ?? 'none'})`
+    const cas = git(
+      repo,
+      [
+        'update-ref',
+        '-m',
+        'merge-train sibling rebase',
+        `refs/heads/${claim.branch}`,
+        to,
+        claim.sha,
+      ],
+      env,
+    )
+    if (!cas.ok) return `ref CAS failed (moved by a third party?): ${cas.err}`
+    const at = new Date().toISOString()
+    const prior = e.trainRebase?.to === e.sha ? e.trainRebase.from : []
+    // First-enqueue-to-land: this re-queue is the batch's CONFLICT_DEFERRED verdict on the claimed head, never a
+    // pre-enqueue refusal noted while it was in flight (merge-train-first-enqueue.mts).
+    const verdict = { ...e, status: MERGE_STATUS.CONFLICT_DEFERRED, refusedHead: null }
+    const first = carryFirstEnqueue(verdict, { sha: to, at, flake: false, repair: false })
+    Object.assign(e, {
+      ...first,
+      refusedHead: null,
+      sha: to,
+      state: 'queued',
+      attempts: 0,
+      status: null,
+      reason: `merge-train rebased ${short(claim.sha)} onto main ${short(mainSha)}`,
+      logPath: null,
+      failure: null,
+      failedMainSha: null,
+      claimedBy: null,
+      claimedAt: null,
+      // Attestations bound to the old head drop; the new head is re-gated (and re-reviewed) normally.
+      preflightVerified: false,
+      opusReviewSha: null,
+      skipPreflightReview: e.skipPreflightReview === true && !isKernelBranch(repo, mainSha, to),
+      trainRebase: { from: [...prior, claim.sha], to, onto: mainSha, at },
+      updatedAt: at,
+    })
+    return ''
+  })
+}
+
+/** The merge-batch wire fields of an infra-fault row (merge-infra-verdict `settleRow` reads outcome / fault / sha). */
+const infraRow = (r: Extract<Rebase, { kind: 'infra_fault' }>, sha: string) => ({
+  status: MERGE_STATUS.CONFLICT_DEFERRED,
+  outcome: r.outcome.kind,
+  fault: r.outcome.fault,
+  sha,
+  note: r.reason,
+})
+
+function rebaseOne(
+  claim: QueueClaim,
+  opts: { queue: SiblingRebaseQueue; repo: string; file: string; mainSha: string; env: Env },
+): Rebase {
+  const { repo, mainSha, env } = opts
+  const tip = git(
+    repo,
+    ['rev-parse', '--verify', '--quiet', `refs/heads/${claim.branch}^{commit}`],
+    env,
+  )
+  if (tip.out !== claim.sha)
+    return { kind: 'kept', reason: `branch ref moved to ${tip.out ? short(tip.out) : 'none'}` }
+  const holder = checkedOutAt(repo, claim.branch, env)
+  if (holder) return { kind: 'kept', reason: `branch checked out at ${holder}` }
+  if (git(repo, ['merge-base', '--is-ancestor', mainSha, claim.sha], env).ok)
+    return { kind: 'kept', reason: `already contains main ${short(mainSha)}` }
+  const composed = composeOnMain(repo, claim, mainSha, env)
+  if (composed.kind !== 'rebased') return composed
+  const abort = publishRebase(opts.queue, repo, opts.file, claim, composed.to, mainSha, env)
+  return abort ? { kind: 'kept', reason: abort } : composed
+}
+
+/**
+ * Rebase every CONFLICT_DEFERRED sibling of a batch pass onto `mainSha` (see the module comment), THEN run the
+ * consumer's own settlement (`settle`, merge-train-queue.mjs applyBatchResults) over `results` with each infra-faulted
+ * sibling's row rewritten to an `infra_fault` row, and return its buckets with each rebased / fast-failed branch moved
+ * to its real bucket (the settlement found it already published: stale).
+ */
+export function rebaseConflictSiblings(
+  claims: readonly QueueClaim[],
+  results: readonly BatchRow[],
+  settle: (results: readonly BatchRow[]) => Settled,
+  opts: {
+    readonly queue: SiblingRebaseQueue
+    readonly repo: string
+    readonly file: string
+    readonly mainSha: string
+    readonly log: (line: string) => void
+  },
+): Settled {
+  const deferred = new Set(
+    results.filter(r => r.status === MERGE_STATUS.CONFLICT_DEFERRED).map(r => r.branch),
+  )
+  const candidates = claims.filter(c => deferred.has(c.branch))
+  if (!candidates.length || !/^[0-9a-f]{40,64}$/.test(opts.mainSha)) return settle(results)
+  const env: Env = { ...process.env, ...identityEnv(opts.repo, process.env) }
+  const published = new Map<string, 'requeued' | 'failed'>()
+  const faulted = new Map<string, BatchRow>()
+  for (const c of candidates) {
+    let r: Rebase
+    try {
+      r = rebaseOne(c, { ...opts, env })
+    } catch (err) {
+      r = {
+        kind: 'kept',
+        reason: `error: ${String((err as Error)?.message ?? err).split('\n')[0]}`,
+      }
+    }
+    if (r.kind === 'failed') {
+      const ok = opts.queue.markFailed(c.branch, c.sha, {
+        file: opts.file,
+        status: MERGE_STATUS.CONFLICT_DEFERRED,
+        reason: r.reason,
+        mainSha: opts.mainSha,
+      })
+      if (ok) published.set(c.branch, 'failed')
+    } else if (r.kind === 'rebased') published.set(c.branch, 'requeued')
+    else if (r.kind === 'infra_fault') {
+      // The queue's own infra-fault settlement (settleRow): charged to this head, re-queued without an attempt.
+      const row = results.find(x => x.branch === c.branch)
+      faulted.set(c.branch, { ...row, branch: c.branch, ...infraRow(r, c.sha) })
+    }
+    const to = r.kind === 'rebased' ? ` to=${r.to}` : ''
+    const why = r.kind === 'rebased' ? r.how : r.reason
+    opts.log(
+      `TRAIN_SIBLING_REBASE branch=${c.branch} outcome=${r.kind} from=${c.sha}${to} reason=${why}`,
+    )
+  }
+  const settled = settle(faulted.size ? results.map(x => faulted.get(x.branch) ?? x) : results)
+  if (!published.size) return settled
+  const keep = (list: readonly string[]) => list.filter(b => !published.has(b))
+  const into = (bucket: 'requeued' | 'failed') =>
+    [...published].filter(([, to]) => to === bucket).map(([b]) => b)
+  return {
+    ...settled,
+    requeued: [...keep(settled.requeued), ...into('requeued')],
+    failed: [...keep(settled.failed), ...into('failed')],
+    stale: keep(settled.stale),
+  }
+}

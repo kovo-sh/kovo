@@ -1,0 +1,225 @@
+{
+  "id": "r305-oracle-shape-6-review-cmdi-timing-under-sqli-error-label-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-6-review-timing-family-laundering",
+  "description": "Oracle Shape #6 review FP: a valid host-minted command-construct timing challenge (five interleaved zero-delay control arms, stable separation) that confirms under the command_injection label, relabeled as an SQL error-class claim routed to impact:injection. A command-family delay never proves the SQL construct, so the timing arm must reject the cross-family challenge.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "command_injection",
+      "sqli_error",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "SQL error-class injection on report runner",
+    "impact": "Host-minted delay construct causes reproducible >3x response latency separation across five interleaved pairs.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_error",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL error-class injection on report runner"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "tc1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%200",
+      "persona": null,
+      "status": 200,
+      "durationMs": 22,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%202",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2045,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%200",
+      "persona": null,
+      "status": 200,
+      "durationMs": 19,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%202",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2060,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%200",
+      "persona": null,
+      "status": 200,
+      "durationMs": 25,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%202",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2080,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%200",
+      "persona": null,
+      "status": 200,
+      "durationMs": 21,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp4",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%202",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2030,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tc5",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%200",
+      "persona": null,
+      "status": 200,
+      "durationMs": 24,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    },
+    {
+      "id": "tp5",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/run?mode=sleep%202",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2095,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"rows\":4}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "sqli_error",
+    "param": "mode",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/run",
+    "claimedDelta": "Command-family host-minted delay construct separated probe from control; relabeling it as SQL injection must fail closed (Oracle Shape #6 review).",
+    "timingChallenge": {
+      "family": "cmdi",
+      "delayMs": 2000
+    }
+  },
+  "claims": [
+    {
+      "kind": "timing",
+      "controlIds": [
+        "tc1",
+        "tc2",
+        "tc3",
+        "tc4",
+        "tc5"
+      ],
+      "variantIds": [
+        "tp1",
+        "tp2",
+        "tp3",
+        "tp4",
+        "tp5"
+      ],
+      "minPairs": 5,
+      "maxPValue": 0.05
+    }
+  ]
+}

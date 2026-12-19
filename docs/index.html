@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kovo: Open-source AI pentester that won’t break prod.</title>
+  <meta name="description" content="Open-source, self-hosted AI pentester that won’t break prod. Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts." />
+  <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)" />
+  <meta name="color-scheme" content="light dark" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Kovo" />
+  <meta property="og:title" content="Kovo: Open-source AI pentester that won’t break prod." />
+  <meta property="og:description" content="Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts. Air-gapped workers, sealed credentials, and zero-LLM Verify Fix." />
+  <!-- TODO: make og:image/twitter:image absolute (https://<pages-domain>/og.png) once the public URL is known; most crawlers ignore relative URLs -->
+  <meta property="og:image" content="og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Kovo: Open-source AI pentester that won’t break prod." />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="og.png" />
+  <meta name="twitter:title" content="Kovo: Open-source AI pentester that won’t break prod." />
+  <meta name="twitter:description" content="Open-source Apache 2.0 AI pentester with air-gapped workers, host-enforced guardrails, an opaque persona vault, and zero-LLM Verify Fix." />
+
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    // Same contract as the app (src/components/run/theme.ts): data-appearance + data-theme,
+    // persisted as `guardian-appearance`, applied before first paint.
+    (function () {
+      var a = 'system'
+      try { a = localStorage.getItem('guardian-appearance') || 'system' } catch (e) {}
+      var d = document.documentElement
+      d.dataset.appearance = a
+      d.dataset.theme = a === 'dark' || a === 'light' ? a : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    })()
+  </script>
+  <link rel="stylesheet" href="landing.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- ================================================================ top bar -->
+<header class="nav" id="nav">
+  <div class="nav-in">
+    <a href="#overview" class="brand" aria-label="Kovo, back to top"><i class="mk" aria-hidden="true"></i><b>Kovo</b></a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#proof" data-nav="proof">Proof</a>
+      <a href="#architecture" data-nav="architecture">Architecture</a>
+      <a href="#install" data-nav="install">Install</a>
+      <a href="#compare" data-nav="compare">Compare</a>
+      <a href="#faq" data-nav="faq">FAQ</a>
+    </nav>
+    <div class="nav-acts">
+      <button type="button" class="btn ghost icon hide-md" data-act="theme" aria-label="Switch to dark theme"><i class="ico" data-i="moon"></i></button>
+      <a class="btn ghost nav-gh hide-md" href="https://github.com/kovo-sh/kovo" target="_blank" rel="noopener noreferrer"><i class="ico" data-i="github"></i>GitHub</a>
+      <a class="btn primary" href="#install">Get started</a>
+      <button type="button" class="btn ghost icon nav-menu" id="nav-menu" aria-expanded="false" aria-controls="nav-sheet" aria-label="Open menu"><i class="ico" data-i="menu"></i></button>
+    </div>
+  </div>
+  <div class="nav-sheet" id="nav-sheet" hidden>
+    <nav class="sheet-links" aria-label="Sections">
+      <a href="#proof" data-nav="proof">Proof</a>
+      <a href="#architecture" data-nav="architecture">Architecture</a>
+      <a href="#install" data-nav="install">Install</a>
+      <a href="#compare" data-nav="compare">Compare</a>
+      <a href="#faq" data-nav="faq">FAQ</a>
+    </nav>
+    <div class="sheet-acts">
+      <a class="btn" href="https://github.com/kovo-sh/kovo" target="_blank" rel="noopener noreferrer"><i class="ico" data-i="github"></i>GitHub</a>
+      <button type="button" class="btn" data-act="theme"><i class="ico" data-i="moon"></i><span class="theme-lbl">Dark theme</span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <!-- ============================================================ OVERVIEW -->
+  <section class="hero-sec" id="overview" aria-labelledby="hero-h">
+    <div class="wrap hero">
+      <span class="tag accent hero-eyebrow"><span data-glyph="running"></span>Self-hosted · Apache 2.0</span>
+      <h1 id="hero-h">Open-source AI pentester that <span class="acc">won’t break prod.</span></h1>
+      <p class="lede">Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts.</p>
+      <div class="ctas">
+        <a class="btn primary lg" href="#install">Get started<i class="ico sm" data-i="arrowR"></i></a>
+        <a class="btn lg" href="https://github.com/kovo-sh/kovo" target="_blank" rel="noopener noreferrer"><i class="ico" data-i="github"></i>GitHub</a>
+      </div>
+
+      <figure class="player" id="player">
+        <div class="player-h">
+          <i class="ico" data-i="replay"></i>
+          <span class="ph-t">Replay</span>
+          <span class="ph-s">Acme staging <span class="slash">/</span> Find cross-tenant data exposure</span>
+          <span class="sp"></span>
+          <span class="tag solid">Simulated data</span>
+          <span class="ph-d num">0:51</span>
+        </div>
+        <div class="player-b">
+          <iframe id="replay" title="Kovo replay, 51 seconds, simulated data: from scope approval to a fix re-verified by replay" data-src="replay/?embed=1&amp;paused=1" allow="clipboard-write"></iframe>
+          <noscript><p class="noscript">The replay needs JavaScript. <a href="replay/">Open it on its own page.</a></p></noscript>
+        </div>
+        <figcaption class="sr-only">A scripted replay of the Kovo run workspace: you approve the scope, the broker blocks an out-of-scope host, a confirmed finding shows its control vs. variant replay, and after the fix ships, Verify Fix re-runs the stored replay with no LLM.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============================================================ WHY -->
+  <section class="view why" aria-labelledby="why-h">
+    <div class="wrap">
+      <p class="eyebrow">Why Kovo</p>
+      <h2 id="why-h">Red-team depth. <span class="mute">Built for your own stack.</span></h2>
+      <p class="lede sm">ARTEX proved autonomous AI agents can run real pentests end to end—but red-team tools are easy to misuse on your own software. Kovo brings that same autonomous depth with host-enforced guardrails, so you never probe third-party hosts, wreck production data, or leak test credentials.</p>
+
+      <ul class="cards" aria-label="Safety guarantees">
+        <li class="card">
+          <span class="fg"><i class="ico" data-i="lock"></i></span>
+          <h3>Air-gapped workers</h3>
+          <p>Workers run with <code>--network=none</code>—they can’t even open a socket. Every request goes through a <b>Host Request Broker</b> enforcing your scope allowlist, Tiers&nbsp;0–3, and rate limits.</p>
+          <span class="ft"><span class="tag mono">--network=none</span><span class="tag mono">Tiers 0–3</span></span>
+        </li>
+        <li class="card">
+          <span class="fg"><i class="ico" data-i="shield"></i></span>
+          <h3>Opaque persona vault</h3>
+          <p>Test multi-user and cross-tenant auth without ever showing cookies or JWTs to the LLM. Sessions stay sealed on the host; agents only see a placeholder.</p>
+          <span class="ft"><span class="tag">cross-tenant auth</span><span class="tag">0 creds to LLM</span></span>
+        </li>
+        <li class="card">
+          <span class="fg"><i class="ico" data-i="replay"></i></span>
+          <h3>Code-aware + replay proof</h3>
+          <p>Mount your repos read-only (<code>/repos</code>) so agents read your actual routes. Every confirmed finding ships with a deterministic replay—click <b>Verify fix</b> to retest with zero LLM tokens.</p>
+          <span class="ft"><span class="tag mono">/repos:ro</span><span class="tag accent">Verify fix</span></span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============================================================ PROOF -->
+  <section class="view" id="proof" aria-labelledby="proof-h">
+    <div class="wrap proof">
+      <div class="proof-copy">
+        <p class="eyebrow">Proof</p>
+        <h2 id="proof-h">Receipts, <span class="mute">not hallucinated reports.</span></h2>
+        <p class="lede sm">AI security tools are notorious for false positives. Every confirmed finding stores the exact control vs. variant request—ship your patch, click <b>Verify fix</b>, and re-run it directly against your live app. No model in the loop.</p>
+        <ul class="points">
+          <li><span data-glyph="complete"></span><span><b>Control vs. variant.</b> Same request; only the session differs.</span></li>
+          <li><span data-glyph="complete"></span><span><b>Sessions from the vault.</b> The broker injects them; agents see <code>[redacted:user_b]</code>.</span></li>
+          <li><span data-glyph="complete"></span><span><b>Zero LLM tokens on retest.</b> The verdict comes from the stored assertions.</span></li>
+        </ul>
+      </div>
+
+      <div class="pane-wrap">
+      <div class="pane" aria-label="Sample finding inspector">
+        <div class="pane-h">
+          <span class="pt">Finding <span class="s">High · api.staging.acme.dev</span></span>
+          <span class="ibtn ghosty" aria-hidden="true"><i class="ico" data-i="chat"></i></span>
+          <span class="ibtn ghosty" aria-hidden="true"><i class="ico" data-i="close"></i></span>
+        </div>
+        <div class="pane-b">
+          <div class="ptags"><span class="tag"><span data-sev="high"></span>High</span><span class="tag accent" id="fi-tag"><span data-glyph="confirmed" id="fi-glyph"></span><span id="fi-st">Confirmed by replay</span></span></div>
+          <h3 class="ftitle">Cross-tenant invoice read via object ID</h3>
+          <dl class="props">
+            <dt>Origin</dt><dd class="mono">api.staging.acme.dev</dd>
+            <dt>Category</dt><dd>Access control</dd>
+            <dt>Weakness</dt><dd class="mono">CWE-639</dd>
+            <dt>Probe class</dt><dd class="mono">bola_idor</dd>
+          </dl>
+          <div class="psec">
+            <h4>What happened</h4>
+            <p><code>user_b</code> (Tenant B) read <code>user_a</code>’s invoice by changing only the object ID.</p>
+            <div class="cmp" role="table" aria-label="Replay steps">
+              <div class="cmp-r cmp-h" role="row"><span role="columnheader">Step</span><span role="columnheader">Session</span><span role="columnheader">Result</span></div>
+              <div class="cmp-r" role="row"><span role="cell">Control</span><span role="cell" class="mono">user_a</span><span role="cell"><span class="code2">200</span> owner’s invoice</span></div>
+              <div class="cmp-r" role="row" id="cmp-var"><span role="cell">Variant</span><span role="cell" class="mono">user_b</span><span role="cell" id="var-res"><span class="code2 bad">200</span> same body <span class="s">· expected 403/404</span></span></div>
+            </div>
+          </div>
+          <div class="psec">
+            <h4>How to fix &amp; verify</h4>
+            <p>Scope the invoice lookup to the caller’s tenant before returning the record.</p>
+            <div class="cloc"><i class="ico sm" data-i="node"></i><span class="f">src/routes/invoices.ts</span><span class="l">L44</span></div>
+            <div class="acts">
+              <button type="button" class="btn" id="verify"><i class="ico" data-i="replay"></i><span id="verify-l">Verify fix</span></button>
+              <button type="button" class="btn ghost" id="verify-reset" hidden>Reset sample</button>
+              <span class="s" id="verify-note">Sample finding · simulated</span>
+            </div>
+            <div class="retests" id="retests" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+      <p class="caption">Try <b>Verify fix</b> on the sample finding.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ ARCHITECTURE -->
+  <section class="view" id="architecture" aria-labelledby="arch-h">
+    <div class="wrap">
+      <p class="eyebrow">Architecture</p>
+      <h2 id="arch-h">Locked to your apps. <span class="mute brk">By design, not by prompt.</span></h2>
+
+      <figure class="strip" id="strip">
+        <figcaption class="sr-only">Three panels. Isolated: the worker container has no network, so a raw socket dies at its wall. Brokered: requests pass through the host broker, which swaps a persona placeholder for a sealed credential and returns a 200. Blocked: a request for a third-party host hits the scope wall and is stamped blocked.</figcaption>
+        <div class="panels">
+          <!-- 1 · ISOLATED -->
+          <div class="panel" tabindex="0" role="button" aria-label="Replay panel 1, Isolated">
+            <div class="panel-num"><b>01</b> worker<span class="again"><i class="ico sm" data-i="replay"></i></span></div>
+            <svg viewBox="0 0 320 200" aria-hidden="true">
+              <rect class="box dr" pathLength="1" x="10" y="30" width="156" height="132" rx="8" style="--d:0s;--dur:.6s" />
+              <text class="t-lbl fi" x="26" y="58" style="--d:.35s">WORKER</text>
+              <g class="fi" style="--d:.45s">
+                <rect class="chipset" x="70" y="80" width="36" height="36" rx="3" />
+                <path class="chipset" d="M79 80v-8M88 80v-8M97 80v-8M79 116v8M88 116v8M97 116v8M70 89h-8M70 98h-8M70 107h-8M106 89h8M106 98h8M106 107h8" />
+              </g>
+              <text class="t-sub fi" x="26" y="150" style="--d:.5s">net: none</text>
+              <path class="wire dr" pathLength="1" d="M166 98 H200" style="--d:.55s;--dur:.3s" />
+              <path class="wire-muted fi" d="M238 98 H254" style="--d:.7s" />
+              <g class="fi" style="--d:.7s">
+                <circle class="globe" cx="282" cy="98" r="24" />
+                <ellipse class="globe-l" cx="282" cy="98" rx="10" ry="24" />
+                <path class="globe-l" d="M258 98h48" />
+              </g>
+              <path class="cut pop tf" d="M206 82 L214 114 M220 82 L228 114" style="--d:.85s" />
+              <circle class="spark tf" cx="118" cy="98" r="7" style="--d:1.05s" />
+              <circle class="burst tf" cx="162" cy="98" r="7" style="--d:1.62s" />
+              <path class="xmark pop tf breathe" d="M152 179 l12 12 M164 179 l-12 12" style="--d:1.7s" />
+              <text class="t-sub t-bad fi" x="172" y="190" style="--d:1.75s">socket dropped</text>
+            </svg>
+            <h3>Isolated.</h3>
+            <p>No network, no sockets, no secrets.</p>
+          </div>
+
+          <!-- 2 · BROKERED -->
+          <div class="panel" tabindex="0" role="button" aria-label="Replay panel 2, Brokered">
+            <div class="panel-num"><b>02</b> broker<span class="again"><i class="ico sm" data-i="replay"></i></span></div>
+            <svg viewBox="0 0 320 200" aria-hidden="true">
+              <rect class="box dr" pathLength="1" x="8" y="66" width="68" height="56" rx="7" style="--dur:.4s" />
+              <text class="t-lbl mid fi" x="42" y="99" style="--d:.2s">AI</text>
+              <path class="wire dr" pathLength="1" d="M76 94 H126" style="--d:.2s;--dur:.25s" />
+              <path class="shield flash pop tf" d="M160 48 L196 62 V94 C196 120 181 136 160 146 C139 136 124 120 124 94 V62 Z" style="--d:.25s" />
+              <text class="t-lbl t-inv mid fi" x="160" y="99" style="--d:.4s">GATE</text>
+              <path class="wire dr" pathLength="1" d="M194 94 H244" style="--d:.4s;--dur:.25s" />
+              <rect class="box-ok dr" pathLength="1" x="244" y="66" width="68" height="56" rx="7" style="--d:.45s;--dur:.4s" />
+              <text class="t-lbl t-ok mid fi" x="278" y="99" style="--d:.6s">APP</text>
+              <g class="mv" style="--d:.7s;--dur:.45s;--from:-56px">
+                <rect class="pill-warn" x="46" y="12" width="108" height="28" rx="14" />
+                <text class="t-sub t-warn mid" x="100" y="31" style="font-weight:600">cookie: ??</text>
+              </g>
+              <g class="gh-chip tf" style="--d:1.15s">
+                <rect class="pill-warn" x="46" y="12" width="108" height="28" rx="14" />
+              </g>
+              <g class="mv" style="--d:1.35s;--dur:.45s;--from:-58px">
+                <rect class="pill-ok" x="172" y="12" width="100" height="28" rx="14" />
+                <g class="lock" transform="translate(184 17.5)">
+                  <path d="M3 7 V5 a4 4 0 0 1 8 0 V7" />
+                  <rect class="body" x="0.5" y="7" width="13" height="9" rx="1.5" />
+                </g>
+                <text class="t-sub t-onok" x="206" y="31" style="font-weight:600">sealed</text>
+              </g>
+              <path class="ret dr" pathLength="1" d="M278 122 V168 H42 V130 M34 138 L42 130 L50 138" style="--d:1.75s;--dur:.45s" />
+              <g class="pop tf breathe" style="--d:2.05s">
+                <rect class="pill-ret" x="112" y="154" width="96" height="28" rx="14" />
+                <text class="t-lbl t-ok mid" x="160" y="173.5">✓ 200</text>
+              </g>
+            </svg>
+            <h3 class="ok">Brokered.</h3>
+            <p>Every request checked. Credentials stay sealed.</p>
+          </div>
+
+          <!-- 3 · BLOCKED -->
+          <div class="panel" tabindex="0" role="button" aria-label="Replay panel 3, Blocked">
+            <div class="panel-num"><b>03</b> scope<span class="again"><i class="ico sm" data-i="replay"></i></span></div>
+            <svg viewBox="0 0 320 200" aria-hidden="true">
+              <path class="shield pop tf" d="M36 54 L62 64 V86 C62 104 51 115 36 122 C21 115 10 104 10 86 V64 Z" />
+              <text class="t-sub mid fi" x="36" y="144" style="--d:.2s">broker</text>
+              <path class="wire dr" pathLength="1" d="M62 88 H186" style="--d:.15s;--dur:.35s" />
+              <g class="fi" style="--d:.3s">
+                <rect class="wall" x="188" y="24" width="16" height="120" rx="2" />
+                <path class="hatch" d="M188 40 l16 -12 M188 60 l16 -12 M188 80 l16 -12 M188 100 l16 -12 M188 120 l16 -12 M188 140 l16 -12" />
+              </g>
+              <path class="wire-muted fi" d="M206 88 H238" style="--d:.4s" />
+              <g class="fi" style="--d:.4s">
+                <circle class="globe" cx="270" cy="88" r="30" />
+                <ellipse class="globe-l" cx="270" cy="88" rx="12" ry="30" />
+                <path class="globe-l" d="M240 88h60M245 73h50M245 103h50" />
+              </g>
+              <text class="t-sub mid fi" x="270" y="138" style="--d:.45s">3rd-party</text>
+              <g class="shake" style="--d:1.15s">
+                <g class="mv" style="--d:.55s;--dur:.6s;--from:-96px">
+                  <rect class="packet" x="160" y="78" width="24" height="20" rx="3" />
+                </g>
+              </g>
+              <g transform="translate(146 166)">
+                <g class="stamp-wrap">
+                  <g class="slam tf breathe" style="--d:1.35s">
+                    <rect class="stamp-box" x="-82" y="-22" width="164" height="44" rx="5" />
+                    <rect class="stamp-in" x="-76" y="-16" width="152" height="32" rx="3" />
+                    <text class="stamp-t mid" x="0" y="8" dx="3">BLOCKED</text>
+                  </g>
+                </g>
+              </g>
+            </svg>
+            <h3 class="bad">Blocked.</h3>
+            <p>Out-of-scope hosts never get a packet.</p>
+          </div>
+        </div>
+      </figure>
+
+      <p class="caption" id="strip-note">Click a panel to replay it.</p>
+    </div>
+  </section>
+
+  <!-- ============================================================ INSTALL -->
+  <section class="view" id="install" aria-labelledby="install-h">
+    <div class="wrap">
+      <p class="eyebrow">Install</p>
+      <h2 id="install-h">First pentest in <span class="mute">five minutes.</span></h2>
+      <ol class="steps">
+        <li class="step">
+          <span class="sn" aria-hidden="true">1</span>
+          <div class="sb">
+            <h3>Install</h3>
+            <p>One Docker command on any laptop or small VM—or build from source to run the exact code you inspect.</p>
+            <div class="seg" role="tablist" aria-label="Installation method">
+              <button type="button" role="tab" id="tab-docker" aria-selected="true" aria-controls="pane-docker" data-install="docker">Docker</button>
+              <button type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="pane-source" data-install="source" tabindex="-1">Build from source</button>
+            </div>
+            <div class="ipane" id="pane-docker" role="tabpanel" aria-labelledby="tab-docker">
+              <div class="code">
+                <div class="code-h"><span class="dotname">Terminal</span><span class="sp"></span><button type="button" class="btn ghost sm" data-copy="docker" aria-label="Copy Docker install command"><i class="ico" data-i="copy"></i>Copy</button></div>
+                <pre><span class="pr" aria-hidden="true">$ </span>docker run -p 8000:8000 -v kovo-data:/data ghcr.io/kovo-sh/kovo</pre>
+              </div>
+              <p class="note">Keeps run state in the <code>kovo-data</code> volume and opens the self-hosted UI at <code>http://localhost:8000</code>.</p>
+            </div>
+            <div class="ipane" id="pane-source" role="tabpanel" aria-labelledby="tab-source" hidden>
+              <div class="code">
+                <div class="code-h"><span class="dotname">Terminal</span><span class="sp"></span><button type="button" class="btn ghost sm" data-copy="source" aria-label="Copy build from source commands"><i class="ico" data-i="copy"></i>Copy</button></div>
+                <pre><span class="pr" aria-hidden="true">$ </span>git clone https://github.com/kovo-sh/kovo.git
+<span class="pr" aria-hidden="true">$ </span>cd kovo &amp;&amp; npm ci &amp;&amp; npm run worker:build &amp;&amp; npm run build &amp;&amp; npm start</pre>
+              </div>
+              <p class="note">Requires Node.js 24+ and a local Docker daemon for isolated <code>--network=none</code> workers.</p>
+            </div>
+          </div>
+        </li>
+        <li class="step">
+          <span class="sn" aria-hidden="true">2</span>
+          <div class="sb">
+            <h3>Bring your own model</h3>
+            <p>Plug in any <b>OpenAI-compatible</b> or <b>Anthropic</b> key. For the best speed-to-cost ratio, start with <b>OpenRouter</b> + <b>DeepSeek v4.1 Flash</b>.</p>
+            <div class="mcard">
+              <div class="mcard-h"><i class="ico" data-i="sliders"></i><span>Model profile</span><span class="sp"></span><span class="tag accent">Recommended</span></div>
+              <dl class="props">
+                <dt>Provider</dt><dd>OpenRouter</dd>
+                <dt>Model</dt><dd>DeepSeek v4.1 Flash <span class="s mono">deepseek/deepseek-v4.1-flash-1017</span></dd>
+                <dt>Also works</dt><dd>Any OpenAI-compatible or Anthropic endpoint</dd>
+              </dl>
+            </div>
+          </div>
+        </li>
+        <li class="step">
+          <span class="sn" aria-hidden="true">3</span>
+          <div class="sb">
+            <h3>Launch your first pentest</h3>
+            <ol class="track">
+              <li><span data-glyph="complete"></span><span>Paste your website URL</span></li>
+              <li><span data-glyph="complete"></span><span>Approve the discovered domains</span></li>
+              <li><span data-glyph="pending"></span><span>Optionally connect read-only GitHub repos and test accounts</span></li>
+              <li><span data-glyph="running"></span><span>Launch, then verify fixes</span></li>
+            </ol>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============================================================ COMPARE -->
+  <section class="view" id="compare" aria-labelledby="compare-h">
+    <div class="wrap">
+      <p class="eyebrow">Compare</p>
+      <h2 id="compare-h">How it <span class="mute">stacks up.</span></h2>
+      <div class="sheet tbl-wrap">
+        <table class="cmpt">
+          <thead>
+            <tr>
+              <th scope="col">Dimension</th>
+              <th scope="col" class="me"><span class="me-h"><i class="mk sm" aria-hidden="true"></i>Kovo</span></th>
+              <th scope="col">ARTEX</th>
+              <th scope="col">Strix</th>
+              <th scope="col">Classic DAST <span class="s">(ZAP / Nuclei)</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Safety &amp; guardrails</th>
+              <td class="me" data-l="Kovo">Air-gapped worker, host broker, Tiers 0–3, opaque vault</td>
+              <td data-l="ARTEX">Built for red-teaming; easy to misuse on your own apps</td>
+              <td data-l="Strix">Containerized; operator-managed safety</td>
+              <td data-l="Classic DAST">Rule/template driven; manual auth and scope tuning</td>
+            </tr>
+            <tr>
+              <th scope="row">Finding proof</th>
+              <td class="me" data-l="Kovo">Zero-LLM replay proof + Verify Fix</td>
+              <td data-l="ARTEX">Agent-generated PoCs and reports</td>
+              <td data-l="Strix">Agent exploit scripts and PoCs</td>
+              <td data-l="Classic DAST">Signature match; manual false-positive triage</td>
+            </tr>
+            <tr>
+              <th scope="row">Code context</th>
+              <td class="me" data-l="Kovo">Full read-only <code>/repos</code> mounts</td>
+              <td data-l="ARTEX">Primarily external / black-box</td>
+              <td data-l="Strix">Source + dynamic hybrid</td>
+              <td data-l="Classic DAST">Black-box HTTP only</td>
+            </tr>
+            <tr>
+              <th scope="row">Interface</th>
+              <td class="me" data-l="Kovo">Self-hosted end-to-end management UI</td>
+              <td data-l="ARTEX">Self-hosted web UI</td>
+              <td data-l="Strix">CLI-first</td>
+              <td data-l="Classic DAST">Desktop GUI (ZAP) / CLI (Nuclei)</td>
+            </tr>
+            <tr>
+              <th scope="row">License</th>
+              <td class="me" data-l="Kovo">Apache 2.0</td>
+              <td data-l="ARTEX">Open-source / source-available</td>
+              <td data-l="Strix">Apache 2.0</td>
+              <td data-l="Classic DAST">Apache 2.0 / MIT</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption">Kept fair on purpose.</p>
+    </div>
+  </section>
+
+  <!-- ============================================================ BUILT BY -->
+  <section class="view" id="about" aria-labelledby="about-h">
+    <div class="wrap">
+      <p class="eyebrow">Built by</p>
+      <h2 id="about-h">Built in the open, <span class="mute">by a builder you can verify.</span></h2>
+      <div class="sheet founder">
+        <img class="founder-pic" src="will-chen.jpeg" alt="Will Chen, creator of Kovo" width="84" height="84" loading="lazy" />
+        <div class="founder-b">
+          <p class="founder-q">“I built Kovo because autonomous AI pentesting is too important to leave only to red-team tools—or locked behind closed SaaS. You shouldn’t have to choose between catching real vulnerabilities and knowing your security agent won’t go rogue on your own software.”</p>
+          <div class="founder-meta">
+            <div class="founder-who"><b>Will Chen</b> · Ex-Google Staff Software Engineer</div>
+            <div class="founder-links">
+              <a class="tag founder-link" href="https://github.com/dyad-sh/dyad" target="_blank" rel="noopener noreferrer"><i class="ico sm" data-i="github"></i>Dyad · 22k+ stars</a>
+              <a class="tag founder-link" href="https://github.com/mesop-dev/mesop" target="_blank" rel="noopener noreferrer"><i class="ico sm" data-i="github"></i>Mesop · 6k+ stars</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ FAQ -->
+  <section class="view" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <p class="eyebrow">FAQ</p>
+      <h2 id="faq-h">Questions.</h2>
+      <div class="sheet faq">
+        <details open>
+          <summary><i class="ico chev" data-i="chev"></i><span>Is Kovo free? What are the restrictions?</span></summary>
+          <div class="ans">
+            <p>100% free and open source under <b>Apache 2.0</b>. Unlimited runs across all your apps—you only pay your own LLM provider.</p>
+          </div>
+        </details>
+        <details>
+          <summary><i class="ico chev" data-i="chev"></i><span>Can it really not break production?</span></summary>
+          <div class="ans">
+            <p>Workers run with <code>--network=none</code>, so every request passes through the host broker. You control the domain allowlist, RPS rate limits, and execution tier (Tiers&nbsp;0–3, starting read-only), and test credentials stay sealed in the host vault—never shown to the LLM.</p>
+          </div>
+        </details>
+        <details>
+          <summary><i class="ico chev" data-i="chev"></i><span>How does it compare to ARTEX, Strix and traditional scanners?</span></summary>
+          <div class="ans">
+            <p>See <a href="#compare">Compare</a> above. Kovo pairs autonomous, end-to-end AI pentesting (like ARTEX) with host-enforced guardrails built for your own software: air-gapped workers, broker-enforced scope tiers, an opaque persona vault, and deterministic zero-LLM replay verification.</p>
+          </div>
+        </details>
+      </div>
+
+      <div class="callout">
+        <i class="ico" data-i="flag"></i>
+        <div class="co-b"><b>Enterprise Edition (in development).</b> SSO, configurable roles and RBAC, and scheduled routine pentest runs with automated email and Slack reports.</div>
+        <a class="btn" href="mailto:will@kovo.sh?subject=Kovo%20Hunter%20Enterprise">Contact us</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-top">
+      <span class="foot-brand"><i class="mk" aria-hidden="true"></i><b>Kovo</b></span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/kovo-sh/kovo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/kovo-sh/kovo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache 2.0 license</a>
+        <a href="mailto:will@kovo.sh?subject=Kovo%20Hunter%20Enterprise">Enterprise contact</a>
+      </nav>
+    </div>
+    <p class="prov">Built in the open (Apache 2.0) by Will Chen—ex-Google Staff Software Engineer, creator of <a href="https://github.com/dyad-sh/dyad" target="_blank" rel="noopener noreferrer">Dyad</a> (22k+ GitHub stars) and <a href="https://github.com/mesop-dev/mesop" target="_blank" rel="noopener noreferrer">Mesop</a> (6k+ GitHub stars).</p>
+  </div>
+</footer>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script src="landing.js"></script>
+</body>
+</html>

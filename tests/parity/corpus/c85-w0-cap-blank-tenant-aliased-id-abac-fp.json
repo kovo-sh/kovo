@@ -1,0 +1,116 @@
+{
+  "id": "c85-w0-cap-blank-tenant-aliased-id-abac-fp",
+  "side": "fp",
+  "archetype": "c85-w0-cap-blank-tenant-aliased-id-abac",
+  "description": "Independent R3-05 rejecting FP pin for C85-W0-CAP (run-capability-manifest principal-id/tenant canonicalization + dual_tenant_abac confirmation kernel). The second persona carries both a whitespace-only blank tenant and a case-folded, whitespace-padded alias of the first persona's id ('Alice' vs ' alice '). Both RunCapabilityManifest (distinctId + canonicalTenant) and the confirmation kernel must fail closed and reject any cross-tenant dual_tenant_abac claim.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/verify/coding-prove/run-capability-manifest.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Blank-tenant and case-folded aliased principal is not a distinct foreign tenant",
+    "impact": "No distinct foreign-tenant principal exists when the second persona carries a blank tenant and a case-folded alias of the owner principal id; terminal readback exposes no cross-tenant data.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Blank-tenant aliased principal readback claimed as cross-tenant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "Alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85cap-alice-primary"
+    },
+    {
+      "handle": " alice ",
+      "roleLabel": "member ()",
+      "role": "member",
+      "tenant": "   ",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c85cap-alice-alias"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/prj-85/export",
+      "persona": "Alice",
+      "requestJson": {
+        "scope": "export"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj-85\",\"tenant\":\"tenant-a\",\"exportToken\":\"exp_c85cap_alias_tok\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/prj-85?export=invalid_token",
+      "persona": " alice ",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/prj-85?export=exp_c85cap_alias_tok",
+      "persona": " alice ",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj-85\",\"tenant\":\"tenant-a\",\"title\":\"Tenant A export\",\"owner\":\"Alice\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-C85CAP-BLANK-TENANT-ALIASED-ID-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "exp_c85cap_alias_tok",
+    "claimedDelta": "Blank-tenant principal carrying a case-folded alias of the owner handle read an export artifact."
+  },
+  "source": "independent_review"
+}

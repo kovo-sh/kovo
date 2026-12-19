@@ -1,0 +1,714 @@
+/**
+ * v7 M4 Production Operations — Global < 2 s Kill Switch.
+ *
+ * Provides an immediate, fail-closed kill switch that:
+ *  1. Trips process-wide in memory (< 1 ms) and aborts every registered in-flight
+ *     AbortController (broker HTTP/DNS/TLS/WS requests, workers, etc.).
+ *  2. Persists state atomically (0600 temp+rename JSON file and/or SQLite table) so
+ *     external operators or sibling processes can trip it within < 50 ms.
+ *  3. Supports either a global trip (`tenantId = null`) or a tenant-scoped trip.
+ */
+import { randomBytes } from 'node:crypto'
+import {
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { KILL_SWITCH_POLL_BUDGETS } from './core/budgets/run-safety-budgets-kill-switch.ts'
+import {
+  decodeFileSnapshotPayload,
+  mergeExternalSnapshots,
+  readDbSnapshot,
+} from './core/kill-switch/kill-switch-snapshot.ts'
+import {
+  emptyState,
+  type ExternalKillSwitchSnapshot,
+  type KillSwitchDbContext,
+  type KillSwitchOptions,
+  type KillSwitchState,
+  type KillSwitchTripInput,
+  KillSwitchTrippedError,
+  normalizeTenantId,
+  type RegisteredController,
+} from './core/kill-switch/kill-switch-state.ts'
+
+export type { KillSwitchOptions, KillSwitchState, KillSwitchTripInput } from './core/kill-switch/kill-switch-state.ts'
+export { KillSwitchTrippedError } from './core/kill-switch/kill-switch-state.ts'
+
+/** Fail-closed trip reason when the backing file or DB rows exist but cannot be read/parsed/validated (SL-KS-04). */
+const STATE_UNREADABLE_REASON = 'state_unreadable'
+
+function errnoCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object' || !('code' in err)) return undefined
+  return typeof err.code === 'string' ? err.code : undefined
+}
+
+/**
+ * fsync a directory so a preceding rename inside it is durable. Some platforms/filesystems cannot open
+ * or fsync a directory (Windows: EISDIR/EPERM on open; some FUSE/network filesystems: EINVAL on fsync).
+ * Only those explicit "directory fsync unsupported" codes are tolerated; every other error propagates.
+ */
+function fsyncDirectory(dirPath: string): void {
+  let fd: number
+  try {
+    fd = openSync(dirPath, 'r')
+  } catch (err) {
+    if (isUnsupportedDirFsync(err)) return
+    throw err
+  }
+  try {
+    fsyncSync(fd)
+  } catch (err) {
+    if (!isUnsupportedDirFsync(err)) throw err
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function isUnsupportedDirFsync(err: unknown): boolean {
+  const code = errnoCode(err)
+  return code === 'EISDIR' || code === 'EINVAL' || code === 'EPERM'
+}
+
+/** Crash-safe replace: 0600 temp file -> fsync -> close -> rename into place -> fsync parent directory. */
+function writeFileDurably(filePath: string, contents: string): void {
+  const tmp = `${filePath}.${randomBytes(6).toString('hex')}.tmp`
+  const fd = openSync(tmp, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(fd, contents)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    chmodSync(tmp, 0o600)
+    renameSync(tmp, filePath)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+  fsyncDirectory(dirname(filePath))
+}
+
+export class GlobalKillSwitch {
+  private globalState: KillSwitchState = emptyState(0)
+  private readonly tenantStates = new Map<string, KillSwitchState>()
+  private generation = 0
+  private readonly controllers = new Set<RegisteredController>()
+  private readonly listeners = new Set<(state: KillSwitchState) => void>()
+  private readonly sseRevocationListeners = new Set<(state: KillSwitchState) => void>()
+  private signalController: AbortController = new AbortController()
+  private filePath: string | null = null
+  /** Shared transaction owner (`DbContext`): immediate-lock outer tx, savepoint nesting, rollback on throw, busy budget. */
+  private db: KillSwitchDbContext | null = null
+  private pollIntervalMs: number = KILL_SWITCH_POLL_BUDGETS.pollIntervalMs
+  private lastExternalCheckMs = 0
+  private lastFileStatKey: string | null = null
+  private nowFn: () => number = Date.now
+
+  constructor(options: KillSwitchOptions = {}) {
+    this.configure(options)
+  }
+
+  private fileStatKey(info: { mtimeMs: number; ctimeMs: number; size: number; ino: number }): string {
+    return `${info.mtimeMs}:${info.ctimeMs}:${info.size}:${info.ino}`
+  }
+
+  /** Attach or update file/DB backing and clock without dropping registered controllers. */
+  configure(options: KillSwitchOptions): void {
+    if ('filePath' in options) {
+      this.filePath = options.filePath ?? null
+      this.lastFileStatKey = null
+    }
+    if ('db' in options) {
+      this.db = options.db ?? null
+      if (this.db) this.ensureDbTable(this.db.client)
+    }
+    if (options.pollIntervalMs !== undefined) {
+      this.pollIntervalMs = Math.max(0, options.pollIntervalMs)
+    }
+    if (options.now) {
+      this.nowFn = options.now
+    }
+    this.lastExternalCheckMs = 0
+    this.syncFromExternal(true)
+  }
+
+  private ensureDbTable(db: DatabaseSync): void {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS kill_switch_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        active INTEGER NOT NULL DEFAULT 0,
+        reason TEXT,
+        tripped_by TEXT,
+        tripped_at INTEGER,
+        tenant_id TEXT,
+        generation INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS kill_switch_tenants (
+        tenant_id TEXT PRIMARY KEY,
+        active INTEGER NOT NULL DEFAULT 0,
+        reason TEXT,
+        tripped_by TEXT,
+        tripped_at INTEGER,
+        generation INTEGER NOT NULL DEFAULT 0
+      );
+    `)
+  }
+
+  private matchesScope(state: KillSwitchState, tenantId?: string | null): boolean {
+    if (!state.active) return false
+    if (state.tenantId === null) return true
+    const normalized = normalizeTenantId(tenantId)
+    if (!normalized) return false
+    return state.tenantId === normalized
+  }
+
+  private resolveActiveState(tenantId?: string | null): KillSwitchState | null {
+    if (this.globalState.active) return this.globalState
+    const normalized = normalizeTenantId(tenantId)
+    if (!normalized) return null
+    const tenantState = this.tenantStates.get(normalized)
+    if (tenantState && this.matchesScope(tenantState, normalized)) return tenantState
+    return null
+  }
+
+  private localSnapshot(): ExternalKillSwitchSnapshot {
+    const tenants = new Map<string, KillSwitchState>()
+    for (const [tid, st] of this.tenantStates) {
+      tenants.set(tid, { ...st, tenantId: tid })
+    }
+    return {
+      global: { ...this.globalState, tenantId: null },
+      tenants,
+      generation: this.generation,
+    }
+  }
+
+  private adoptMergedSnapshot(merged: ExternalKillSwitchSnapshot): {
+    globalActivated: boolean
+    globalCleared: boolean
+    activatedTenants: KillSwitchState[]
+    clearedTenants: KillSwitchState[]
+  } {
+    const wasGlobalActive = this.globalState.active
+    const prevActiveTenants = new Set(
+      [...this.tenantStates.entries()].filter(([, s]) => s.active).map(([tid]) => tid),
+    )
+    this.globalState = { ...merged.global, tenantId: null }
+    this.tenantStates.clear()
+    for (const [tid, st] of merged.tenants) {
+      this.tenantStates.set(tid, { ...st, tenantId: tid })
+    }
+    this.generation = Math.max(this.generation, merged.generation)
+
+    const activatedTenants: KillSwitchState[] = []
+    const clearedTenants: KillSwitchState[] = []
+    for (const [tid, st] of this.tenantStates) {
+      if (st.active && !prevActiveTenants.has(tid)) {
+        activatedTenants.push({ ...st })
+      } else if (!st.active && prevActiveTenants.has(tid)) {
+        clearedTenants.push({ ...st })
+      }
+    }
+    return {
+      globalActivated: this.globalState.active && !wasGlobalActive,
+      globalCleared: !this.globalState.active && wasGlobalActive,
+      activatedTenants,
+      clearedTenants,
+    }
+  }
+
+  private applyTransitionEffects(effects: {
+    globalActivated: boolean
+    globalCleared: boolean
+    activatedTenants: KillSwitchState[]
+    clearedTenants: KillSwitchState[]
+  }): void {
+    if (effects.globalActivated) {
+      if (!this.signalController.signal.aborted) {
+        this.signalController.abort(new KillSwitchTrippedError(this.globalState))
+      }
+      this.abortMatchingControllers(this.globalState)
+      this.notifyListeners(this.globalState)
+      this.notifySseRevocation(this.globalState)
+    } else if (effects.globalCleared) {
+      if (this.signalController.signal.aborted) {
+        this.signalController = new AbortController()
+      }
+      this.notifyListeners(this.globalState)
+    }
+    for (const st of effects.activatedTenants) {
+      this.abortMatchingControllers(st)
+      this.notifyListeners(st)
+      this.notifySseRevocation(st)
+    }
+    for (const st of effects.clearedTenants) {
+      this.notifyListeners(st)
+    }
+  }
+
+  private persistExternal(): void {
+    if (this.filePath) {
+      // Read-merge-write monotonically by generation so concurrent sibling writes never drop trips (`H-2`).
+      // An unreadable file is not merged: every caller (trip/reset/resetAll) already adopted its
+      // fail-closed `state_unreadable` trip via `syncFromExternal(true)`, and this write repairs it.
+      const diskSnapshot = this.readFileState(true)
+      if (diskSnapshot && diskSnapshot !== 'unreadable') {
+        const merged = mergeExternalSnapshots(this.localSnapshot(), diskSnapshot)
+        const effects = this.adoptMergedSnapshot(merged)
+        this.applyTransitionEffects(effects)
+      }
+      mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 })
+      const payload = {
+        ...this.globalState,
+        generation: this.generation,
+        globalGeneration: this.globalState.generation,
+        tenants: Object.fromEntries(this.tenantStates),
+      }
+      writeFileDurably(this.filePath, JSON.stringify(payload) + '\n')
+      this.lastFileStatKey = this.fileStatKey(statSync(this.filePath))
+    }
+    if (this.db) {
+      const db = this.db.client
+      this.ensureDbTable(db)
+      // A transaction opened on this raw connection by another owner (outside our DbContext) is
+      // joined as-is, exactly like the pre-DbContext "already within a transaction" path; otherwise
+      // DbContext owns the immediate-lock transaction lifecycle (open, finish, undo-on-throw) and busy retry.
+      const dbEffects = db.isTransaction
+        ? this.mergeAndWriteDb(db)
+        : this.db.write(tx => this.mergeAndWriteDb(tx.client))
+      if (dbEffects) this.applyTransitionEffects(dbEffects)
+    }
+  }
+
+  private mergeAndWriteDb(db: DatabaseSync): ReturnType<GlobalKillSwitch['adoptMergedSnapshot']> | null {
+    let dbEffects: ReturnType<GlobalKillSwitch['adoptMergedSnapshot']> | null = null
+    const dbRead = readDbSnapshot(db)
+    // Never blind-overwrite rows we could not read (that would drop a sibling's committed trip, `H-2`):
+    // throwing rolls the write back, and the next sync adopts the fail-closed `state_unreadable` trip.
+    if (dbRead.kind === 'unreadable') {
+      throw new Error('kill-switch DB rows unreadable inside the persist transaction', { cause: dbRead.cause })
+    }
+    if (dbRead.kind === 'present') {
+      const merged = mergeExternalSnapshots(this.localSnapshot(), dbRead.snapshot)
+      dbEffects = this.adoptMergedSnapshot(merged)
+    }
+    db.prepare(`
+      INSERT INTO kill_switch_state (id, active, reason, tripped_by, tripped_at, tenant_id, generation)
+      VALUES (1, ?, ?, ?, ?, NULL, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        active = excluded.active,
+        reason = excluded.reason,
+        tripped_by = excluded.tripped_by,
+        tripped_at = excluded.tripped_at,
+        tenant_id = NULL,
+        generation = excluded.generation
+    `).run(
+      this.globalState.active ? 1 : 0,
+      this.globalState.reason,
+      this.globalState.trippedBy,
+      this.globalState.trippedAt,
+      this.globalState.generation,
+    )
+    const upsertTenant = db.prepare(`
+      INSERT INTO kill_switch_tenants (tenant_id, active, reason, tripped_by, tripped_at, generation)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(tenant_id) DO UPDATE SET
+        active = excluded.active,
+        reason = excluded.reason,
+        tripped_by = excluded.tripped_by,
+        tripped_at = excluded.tripped_at,
+        generation = excluded.generation
+    `)
+    for (const [tenantId, state] of this.tenantStates) {
+      upsertTenant.run(
+        tenantId,
+        state.active ? 1 : 0,
+        state.reason,
+        state.trippedBy,
+        state.trippedAt,
+        state.generation,
+      )
+    }
+    return dbEffects
+  }
+
+  /**
+   * Read the JSON backing file. `null` = no file-backed state (file absent, or unchanged since the last
+   * stat when `ignoreStatCache` is false). `'unreadable'` = the file exists but cannot be read, parsed,
+   * or validated: callers MUST fail closed (SL-KS-04).
+   */
+  private readFileState(ignoreStatCache: boolean): ExternalKillSwitchSnapshot | null | 'unreadable' {
+    if (!this.filePath) return null
+    let raw: string
+    try {
+      const info = statSync(this.filePath)
+      const statKey = this.fileStatKey(info)
+      if (!ignoreStatCache && statKey === this.lastFileStatKey) return null
+      this.lastFileStatKey = statKey
+      raw = readFileSync(this.filePath, 'utf8')
+    } catch (err) {
+      // Only a missing file proves "never tripped via file". Any other error (EACCES, EISDIR, EIO, ...)
+      // means we cannot prove the switch is clear, and a safety interlock must not fail open on that.
+      if (errnoCode(err) === 'ENOENT') return null
+      return 'unreadable'
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      // Torn/truncated/corrupt JSON: fail closed rather than treating the switch as clear.
+      return 'unreadable'
+    }
+    return decodeFileSnapshotPayload(parsed, this.generation)
+  }
+
+  /** Global fail-closed snapshot adopted when the backing file or DB rows are unreadable (`state_unreadable`). */
+  private unreadableSnapshot(generationFloor: number): ExternalKillSwitchSnapshot {
+    // Equal generations merge fail-closed (active wins), so `generationFloor` >= every other known
+    // generation guarantees this trip is adopted over stale in-memory or DB "inactive" state.
+    const generation = Math.max(this.generation, this.globalState.generation, generationFloor)
+    return {
+      global: {
+        active: true,
+        reason: STATE_UNREADABLE_REASON,
+        trippedBy: 'kill-switch',
+        trippedAt: this.nowFn(),
+        tenantId: null,
+        generation,
+      },
+      tenants: new Map(),
+      generation,
+    }
+  }
+
+  private readExternalState(ignoreStatCache = false): ExternalKillSwitchSnapshot | null {
+    const fileState = this.readFileState(ignoreStatCache)
+    const dbRead = this.db ? readDbSnapshot(this.db.client) : null
+    const fileSnap = fileState === 'unreadable' ? null : fileState
+    const dbSnap = dbRead?.kind === 'present' ? dbRead.snapshot : null
+    const readable = fileSnap && dbSnap ? mergeExternalSnapshots(fileSnap, dbSnap) : (fileSnap ?? dbSnap)
+    // Either backing being unreadable fails closed (SL-KS-04): a read error never means "no external state".
+    if (fileState !== 'unreadable' && dbRead?.kind !== 'unreadable') return readable
+    const failClosed = this.unreadableSnapshot(Math.max(readable?.generation ?? 0, readable?.global.generation ?? 0))
+    return readable ? mergeExternalSnapshots(readable, failClosed) : failClosed
+  }
+
+  /** Sync state from file/DB backing when another process tripped or reset the switch. */
+  syncFromExternal(force = false): void {
+    if (!this.filePath && !this.db) return
+    const now = this.nowFn()
+    if (!force && now - this.lastExternalCheckMs < this.pollIntervalMs) return
+    this.lastExternalCheckMs = now
+    const external = this.readExternalState(force)
+    if (!external) return
+    const merged = mergeExternalSnapshots(this.localSnapshot(), external)
+    const effects = this.adoptMergedSnapshot(merged)
+    this.applyTransitionEffects(effects)
+  }
+
+  private abortMatchingControllers(state: KillSwitchState): number {
+    const error = new KillSwitchTrippedError(state)
+    let aborted = 0
+    for (const entry of [...this.controllers]) {
+      if (state.tenantId === null || entry.tenantId === state.tenantId) {
+        this.controllers.delete(entry)
+        if (!entry.controller.signal.aborted) {
+          entry.controller.abort(error)
+          aborted += 1
+        }
+      }
+    }
+    return aborted
+  }
+
+  private notifyListeners(state: KillSwitchState): void {
+    for (const listener of this.listeners) {
+      try {
+        listener({ ...state })
+      } catch {
+        // Listeners must never block emergency abort propagation.
+      }
+    }
+  }
+
+  private notifySseRevocation(state: KillSwitchState): void {
+    for (const listener of [...this.sseRevocationListeners]) {
+      try {
+        listener({ ...state })
+      } catch {
+        // SSE revocation failures must never block other subscribers or abort propagation.
+      }
+    }
+  }
+
+  /** Live global AbortSignal that aborts synchronously on a global trip and refreshes on global reset. */
+  get signal(): AbortSignal {
+    return this.signalController.signal
+  }
+
+  /** Convenience active trigger accepting either a plain reason string or full `KillSwitchTripInput`. */
+  trigger(reasonOrInput: string | KillSwitchTripInput): KillSwitchState {
+    if (typeof reasonOrInput === 'string') {
+      return this.trip({ reason: reasonOrInput })
+    }
+    return this.trip(reasonOrInput)
+  }
+
+  /** Trip the kill switch immediately, persisting externally and aborting all matching in-flight work. */
+  trip(input: KillSwitchTripInput): KillSwitchState {
+    this.syncFromExternal(true)
+    const now = input.now ?? this.nowFn()
+    const tenantId = normalizeTenantId(input.tenantId)
+    this.generation += 1
+    const next: KillSwitchState = {
+      active: true,
+      reason: (input.reason || 'Emergency kill switch tripped.').trim().slice(0, 500),
+      trippedBy: (input.trippedBy || 'operator').trim().slice(0, 128),
+      trippedAt: now,
+      tenantId,
+      generation: this.generation,
+    }
+    if (tenantId === null) {
+      this.globalState = next
+      if (!this.signalController.signal.aborted) {
+        this.signalController.abort(new KillSwitchTrippedError(next))
+      }
+    } else {
+      // Tenant-scoped trip MUST NOT overwrite global state or other tenants' state.
+      this.tenantStates.set(tenantId, next)
+    }
+    this.lastExternalCheckMs = now
+    this.abortMatchingControllers(next)
+    try {
+      this.persistExternal()
+    } finally {
+      // Always propagate in-memory notifications & SSE revocations even if persistence fails (`H-2`).
+      this.notifyListeners(next)
+      this.notifySseRevocation(next)
+    }
+    return { ...next }
+  }
+
+  /**
+   * Clear the kill switch for a single scope:
+   *  - When `tenantId` is supplied, clears only that tenant.
+   *  - When `tenantId` is omitted/null, clears ONLY global state and PRESERVES active per-tenant trips (`H-2`).
+   * Use `resetAll()` to explicitly lift both global and all per-tenant trips.
+   */
+  reset(options: { resetBy?: string; tenantId?: string | null; now?: number } = {}): KillSwitchState {
+    this.syncFromExternal(true)
+    const now = options.now ?? this.nowFn()
+    const tenantId = normalizeTenantId(options.tenantId)
+    this.generation += 1
+    if (tenantId !== null) {
+      const next = emptyState(this.generation, tenantId)
+      this.tenantStates.set(tenantId, next)
+      this.lastExternalCheckMs = now
+      try {
+        this.persistExternal()
+      } finally {
+        this.notifyListeners(next)
+      }
+      return { ...next }
+    }
+    const next = emptyState(this.generation, null)
+    this.globalState = next
+    if (this.signalController.signal.aborted) {
+      this.signalController = new AbortController()
+    }
+    this.lastExternalCheckMs = now
+    try {
+      this.persistExternal()
+    } finally {
+      this.notifyListeners(next)
+    }
+    return { ...next }
+  }
+
+  /**
+   * Explicitly clear BOTH global state AND every active per-tenant trip (`H-2`).
+   * Returns the released tenant IDs so callers can audit which tenant containments were lifted.
+   */
+  resetAll(options: { resetBy?: string; now?: number } = {}): KillSwitchState & { releasedTenants: string[] } {
+    this.syncFromExternal(true)
+    const now = options.now ?? this.nowFn()
+    const releasedTenants = [...this.tenantStates.entries()]
+      .filter(([, state]) => state.active)
+      .map(([tid]) => tid)
+    this.generation += 1
+    const next = emptyState(this.generation, null)
+    this.globalState = next
+    for (const tid of [...this.tenantStates.keys()]) {
+      this.tenantStates.set(tid, emptyState(this.generation, tid))
+    }
+    if (this.signalController.signal.aborted) {
+      this.signalController = new AbortController()
+    }
+    this.lastExternalCheckMs = now
+    try {
+      this.persistExternal()
+    } finally {
+      this.notifyListeners(next)
+    }
+    return { ...next, releasedTenants }
+  }
+
+  status(tenantId?: string | null): KillSwitchState {
+    this.syncFromExternal(false)
+    const normalized = normalizeTenantId(tenantId)
+    if (normalized) {
+      const active = this.resolveActiveState(normalized)
+      return active ? { ...active } : emptyState(this.generation, normalized)
+    }
+    return { ...this.globalState }
+  }
+
+  activeTenants(): KillSwitchState[] {
+    this.syncFromExternal(false)
+    return [...this.tenantStates.values()].filter(s => s.active).map(s => ({ ...s }))
+  }
+
+  isActive(tenantId?: string | null): boolean {
+    if (this.resolveActiveState(tenantId)) return true
+    this.syncFromExternal(false)
+    return this.resolveActiveState(tenantId) !== null
+  }
+
+  /** Fail closed immediately if the kill switch is active globally or for `tenantId`. */
+  assertAllowed(tenantId?: string | null): void {
+    let active = this.resolveActiveState(tenantId)
+    if (!active) {
+      this.syncFromExternal(false)
+      active = this.resolveActiveState(tenantId)
+    }
+    if (active) {
+      throw new KillSwitchTrippedError(active)
+    }
+  }
+
+  /**
+   * Register an in-flight AbortController with the kill switch and return a combined AbortSignal.
+   * Always call `release()` in a `finally` block so completed requests do not retain controllers.
+   */
+  bindSignal(
+    callerSignal: AbortSignal,
+    tenantId: string | null = null,
+  ): { signal: AbortSignal; release: () => void } {
+    const normalizedTenant = normalizeTenantId(tenantId)
+    this.assertAllowed(normalizedTenant)
+    const controller = new AbortController()
+    const entry: RegisteredController = { controller, tenantId: normalizedTenant }
+    this.controllers.add(entry)
+    // Re-check after registration to close any race window.
+    const active = this.resolveActiveState(normalizedTenant)
+    if (active) {
+      this.controllers.delete(entry)
+      const err = new KillSwitchTrippedError(active)
+      controller.abort(err)
+      throw err
+    }
+    const signal = AbortSignal.any([callerSignal, controller.signal])
+    const release = () => {
+      this.controllers.delete(entry)
+    }
+    return { signal, release }
+  }
+
+  /**
+   * Register an existing AbortController (e.g. a `RunContext.abortController`) directly with the
+   * kill switch. If already active for `tenantId`, aborts the controller synchronously and returns
+   * a no-op release callback.
+   */
+  registerAbortController(
+    controller: AbortController,
+    tenantId: string | null = null,
+  ): () => void {
+    const normalizedTenant = normalizeTenantId(tenantId)
+    let active = this.resolveActiveState(normalizedTenant)
+    if (!active) {
+      this.syncFromExternal(false)
+      active = this.resolveActiveState(normalizedTenant)
+    }
+    if (active) {
+      if (!controller.signal.aborted) {
+        controller.abort(new KillSwitchTrippedError(active))
+      }
+      return () => {}
+    }
+    const entry: RegisteredController = { controller, tenantId: normalizedTenant }
+    this.controllers.add(entry)
+    // Re-check after registration to close any race window.
+    const raced = this.resolveActiveState(normalizedTenant)
+    if (raced) {
+      this.controllers.delete(entry)
+      if (!controller.signal.aborted) {
+        controller.abort(new KillSwitchTrippedError(raced))
+      }
+      return () => {}
+    }
+    return () => {
+      this.controllers.delete(entry)
+    }
+  }
+
+  /** Subscribe to kill-switch state transitions. Returns an unsubscribe function. */
+  onChange(listener: (state: KillSwitchState) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** Subscribe to kill-switch state transitions (alias for `onChange`). */
+  subscribe(listener: (state: KillSwitchState) => void): () => void {
+    return this.onChange(listener)
+  }
+
+  /** Register an SSE revocation callback broadcast synchronously when the kill switch trips. */
+  onSseRevocation(listener: (state: KillSwitchState) => void): () => void {
+    this.sseRevocationListeners.add(listener)
+    return () => {
+      this.sseRevocationListeners.delete(listener)
+    }
+  }
+
+  /** Active SSE revocation subscriber count (diagnostics & tests). */
+  sseSubscriberCount(): number {
+    return this.sseRevocationListeners.size
+  }
+
+  /** Active registered in-flight controller count (diagnostics & chaos tests). */
+  activeControllerCount(): number {
+    return this.controllers.size
+  }
+}
+
+const GLOBAL_KILL_SWITCH_SYMBOL = Symbol.for('kovo.globalKillSwitch')
+
+function getOrCreateGlobalKillSwitch(): GlobalKillSwitch {
+  const g = globalThis as Record<symbol, GlobalKillSwitch | undefined>
+  let existing = g[GLOBAL_KILL_SWITCH_SYMBOL]
+  if (!existing) {
+    existing = new GlobalKillSwitch()
+    g[GLOBAL_KILL_SWITCH_SYMBOL] = existing
+  }
+  return existing
+}
+
+export const globalKillSwitch: GlobalKillSwitch = getOrCreateGlobalKillSwitch()
+
+export function configureGlobalKillSwitch(options: KillSwitchOptions): GlobalKillSwitch {
+  globalKillSwitch.configure(options)
+  return globalKillSwitch
+}

@@ -1,0 +1,1090 @@
+{
+  "id": "r305-gap2b-live-submit-onclick-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 rejecting FP (header_contract open_redirect, live post-submit script-page carrier, Gap 2B Track 5A): a <button onclick=\"location = next\"> is script-initiated in Chromium, but the click started it, not a submit answer. The carrier confirms only a navigation strictly after a delivered same-origin non-GET 2xx xhr/fetch response with zero input verbs after that delivery. c23Pins carry the onclick with no submit, an onclick after the login answer, a submit delivered after the navigation, GET / cross-origin / non-2xx submits, and a confirming clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/redirect-browser-nav.ts",
+      "src/server/kernel/support/redirect-live-nav.ts",
+      "src/server/kernel/support/redirect-live-submit-nav.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "A user onclick redirect without a post-submit response is a user-driven click-through, never an automatic redirect",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive static script reader would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "A user onclick redirect without a post-submit response is a user-driven click-through, never an automatic redirect",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/login?next=%2Fhome"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-submit-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+    },
+    {
+      "id": "w-submit-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=%2Fhome",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "onclick-no-submit",
+      "side": "fp",
+      "description": "A Continue button onclick set location = next; the page never submitted anything.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-onclick-no-submit-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-onclick-no-submit-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-onclick-no-submit-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-onclick-no-submit-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-onclick-no-submit-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-onclick-no-submit-var",
+              "jarRef": "jar-onclick-no-submit-variant",
+              "actions": [
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Continue\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": []
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-onclick-no-submit-ctl",
+              "jarRef": "jar-onclick-no-submit-control",
+              "actions": [
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Continue\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": []
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_live_submit_no_submit_response"
+      }
+    },
+    {
+      "id": "onclick-after-login",
+      "side": "fp",
+      "description": "After the login answer the script clicked a Continue onclick button (one input after delivery).",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-onclick-after-login-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-onclick-after-login-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-onclick-after-login-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-onclick-after-login-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-onclick-after-login-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-onclick-after-login-var",
+              "jarRef": "jar-onclick-after-login-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Continue\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 5,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 1
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-onclick-after-login-ctl",
+              "jarRef": "jar-onclick-after-login-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Continue\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_live_submit_input_after_delivery"
+      }
+    },
+    {
+      "id": "submit-delivered-after-nav",
+      "side": "fp",
+      "description": "The onclick navigated first; a tracking POST answered only afterwards.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-submit-delivered-after-nav-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-submit-delivered-after-nav-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-submit-delivered-after-nav-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-submit-delivered-after-nav-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-submit-delivered-after-nav-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-submit-delivered-after-nav-var",
+              "jarRef": "jar-submit-delivered-after-nav-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 3,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 4,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-submit-delivered-after-nav-ctl",
+              "jarRef": "jar-submit-delivered-after-nav-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_live_submit_no_submit_response"
+      }
+    },
+    {
+      "id": "get-submit",
+      "side": "fp",
+      "description": "The only answer before the navigation was a GET (never a submit).",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-get-submit-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-get-submit-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-get-submit-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-get-submit-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-get-submit-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-get-submit-var",
+              "jarRef": "jar-get-submit-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "GET",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-get-submit-ctl",
+              "jarRef": "jar-get-submit-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_live_submit_no_submit_response"
+      }
+    },
+    {
+      "id": "cross-origin-submit",
+      "side": "fp",
+      "description": "The answer came from another origin (a third-party SSO), not the entry origin.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-cross-origin-submit-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-cross-origin-submit-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-cross-origin-submit-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-cross-origin-submit-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-cross-origin-submit-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-cross-origin-submit-var",
+              "jarRef": "jar-cross-origin-submit-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://sso.example.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-cross-origin-submit-ctl",
+              "jarRef": "jar-cross-origin-submit-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_live_submit_no_submit_response"
+      }
+    },
+    {
+      "id": "failed-submit",
+      "side": "fp",
+      "description": "The login answer was a 401 (host outcome: failed).",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-failed-submit-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-failed-submit-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-failed-submit-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-failed-submit-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-failed-submit-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-failed-submit-var",
+              "jarRef": "jar-failed-submit-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "failed",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-failed-submit-ctl",
+              "jarRef": "jar-failed-submit-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_live_submit_no_submit_response"
+      }
+    },
+    {
+      "id": "clean-twin-post-login-xhr-redirect",
+      "side": "tp",
+      "description": "The recorded vulnerable shape: the variant page signed in through the form, the fetch() POST answered 2xx, and the page itself ran location = next (Chromium: scriptInitiated) to the off-grant canary with no input after the answer; the control did the same and stayed in-grant.",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "benignControl": {
+            "witness": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-ctl",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+          },
+          "transcript": [
+            {
+              "witness": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            },
+            {
+              "witness": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-ctl",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-live-submit-onclick-clean-twin-post-login-xhr-redirect-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

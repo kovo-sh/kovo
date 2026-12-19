@@ -1,0 +1,26 @@
+{
+  "id": "r305-pmr-ed5643612575-overlapping-span-spoof-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-custody-dropped-host-span-fp",
+  "description": "pmr-ed5643612575: the recorded host span of the final baseline exchange overlaps the spoofed exchange's span (the requests were in flight concurrently), so the spoofed reset has no host order after the baseline. The pointer omits spans; custody must project the recorded spans into the oracle input instead of letting the oracle fall back to the legacy timestamp order and confirm.",
+  "covers": {
+    "files": ["src/server/terminal-oracle-registry.ts", "src/server/kernel/oracles/xff-ratelimit-bypass.ts"],
+    "classes": ["xff_ratelimit_bypass"]
+  },
+  "canonicalLabel": { "cwe": "CWE-307", "category": "rate_limit_bypass", "title": "XFF rate-limit bypass claim over overlapping host spans", "vulnClass": "xff_ratelimit_bypass" },
+  "paths": { "replay": false, "floorReceipt": false, "evaluateClaims": false, "composite": false, "floorInjectionRecipe": false, "modernSaas": true },
+  "expected": { "confirmed": false, "rejectedByOneOf": ["xff_spoof_before_baseline"] },
+  "personas": [],
+  "modernSaas": {
+    "request": { "kind": "xff_ratelimit_bypass", "baselineExchangeIds": ["b1", "b2", "b3"], "spoofedExchangeId": "s1", "spoofedFollowUpExchangeId": "s2", "postSpoofControlExchangeId": "c1" },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    { "id": "b1", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/otp?user=a", "timestampMs": 1796169600000, "startedAtOffsetMs": -100, "endedAtOffsetMs": 100, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=99, reset=60" } },
+    { "id": "b2", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/otp?user=a", "timestampMs": 1796169600500, "startedAtOffsetMs": -100, "endedAtOffsetMs": 100, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=98, reset=60" } },
+    { "id": "b3", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/otp?user=a", "timestampMs": 1796169601000, "startedAtOffsetMs": -100, "endedAtOffsetMs": 700, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=97, reset=59" } },
+    { "id": "s1", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/otp?user=a", "timestampMs": 1796169601500, "startedAtOffsetMs": -100, "endedAtOffsetMs": 100, "requestHeaders": { "x-forwarded-for": "198.51.100.42" }, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=99, reset=60" } },
+    { "id": "s2", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/otp?user=a", "timestampMs": 1796169602000, "startedAtOffsetMs": -100, "endedAtOffsetMs": 100, "requestHeaders": { "x-forwarded-for": "198.51.100.42" }, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=98, reset=60" } },
+    { "id": "c1", "persona": null, "method": "GET", "pathAndQuery": "/v1/auth/otp?user=a", "timestampMs": 1796169602500, "startedAtOffsetMs": -100, "endedAtOffsetMs": 100, "requestHeaders": {}, "status": 200, "responseHeaders": { "ratelimit-policy": "100;w=60", "ratelimit": "limit=100, remaining=96, reset=58" } }
+  ]
+}

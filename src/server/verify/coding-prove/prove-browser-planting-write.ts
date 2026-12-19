@@ -1,0 +1,118 @@
+/**
+ * Host-observed stored-XSS planting writes of a `browser_exec` round (`layer: verify`, C104b Change 4 / Edge E4).
+ *
+ * A planting write is a non-read exchange that carried the round's minted handle and committed on the wire. Two commit
+ * shapes exist:
+ *   - `accepted_2xx`: the write answered `2xx`;
+ *   - `post_redirect_get`: the write answered the kernel's own Post-Redirect-Get (`exchangeIsPostRedirectGet`: a
+ *     same-origin `302` / `303` that is never a login / SSO sink).
+ *
+ * A PRG response alone is not a commit witness: a server-rendered form that fails validation also answers `302` /
+ * `303` back to the form and flashes the submitted value into the WRITER's own session, so the writer re-renders its
+ * own unsaved input. A PRG write therefore binds a render only when the viewer is a principal DISTINCT from the writer
+ * (`bindPlantingWriteViewer`): a distinct session cannot see the writer's flash, so its render is the commit witness.
+ */
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
+import { assertNever } from '../../run-status.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+
+/** How the planting write committed on the wire. */
+export type PlantingWriteCommit = 'accepted_2xx' | 'post_redirect_get'
+
+export interface HandlePlantingWrite {
+  readonly exchange: RecordedProveExchange
+  readonly commit: PlantingWriteCommit
+}
+
+export type PlantingWriteViewerBinding =
+  | { readonly kind: 'bound'; readonly write: HandlePlantingWrite }
+  /** A PRG write viewed by its own writer: a validation flash re-render is indistinguishable from a commit. */
+  | { readonly kind: 'self_render_unwitnessed'; readonly write: HandlePlantingWrite }
+
+/** Commit shape of a non-read exchange; `null` = refused, or a non-PRG redirect (an auth bounce stored nothing). */
+function commitOf(e: RecordedProveExchange): PlantingWriteCommit | null {
+  if (isHttp2xx(e.status)) return 'accepted_2xx'
+  return exchangeIsPostRedirectGet(e) ? 'post_redirect_get' : null
+}
+
+/**
+ * Every planting write among the first `priorCount` exchanges (those completed before the render began) that carried
+ * `handle`, decoded as a non-read operation, and committed `2xx` or PRG, in ledger order.
+ */
+export function findHandlePlantingWrites(
+  exchanges: readonly RecordedProveExchange[],
+  priorCount: number,
+  handle: string,
+): readonly HandlePlantingWrite[] {
+  const writes: HandlePlantingWrite[] = []
+  for (const exchange of exchanges.slice(0, priorCount)) {
+    if (!exchange.usedHandles.includes(handle) || decodedRequestOf(exchange).isReadOperation)
+      continue
+    const commit = commitOf(exchange)
+    if (commit !== null) writes.push({ exchange, commit })
+  }
+  return writes
+}
+
+/**
+ * Bind a planting write to the persona whose render settles it. A `2xx` write binds any viewer (the kernel still
+ * demands writer / viewer separation itself); a PRG write binds only a distinct-principal viewer, the commit witness
+ * that rules out a validation flash, and emits `coding_prove.browser_exec.prg_planting_write_bound`.
+ */
+export function bindPlantingWriteViewer(
+  write: HandlePlantingWrite,
+  viewer: string,
+  emitCounter: (name: string) => void,
+): PlantingWriteViewerBinding {
+  switch (write.commit) {
+    case 'accepted_2xx':
+      return { kind: 'bound', write }
+    case 'post_redirect_get':
+      if (viewer === write.exchange.actorPersona) return { kind: 'self_render_unwitnessed', write }
+      emitCounter('coding_prove.browser_exec.prg_planting_write_bound')
+      return { kind: 'bound', write }
+    default:
+      return assertNever(write.commit, 'PlantingWriteCommit')
+  }
+}
+
+/**
+ * The planting writes that ORIGINATE the minted nonce, in ledger order (the attribution set for the one-writer check).
+ *
+ * A handle-carrying write by actor X is a read-back echo, not an independent plant, when an earlier originating write
+ * by a distinct actor Y exists and, strictly between the two on the host ledger, an exchange of X that did NOT carry
+ * the handle received a response body holding the nonce under a credential other than Y's: the server already served
+ * Y's stored nonce to X, so X re-submitted server-held content (a form round-tripping a stored field). Without that
+ * host-observed read-back (a self-plant, a reflected echo, a shared session, a clipped body), X's write stays an
+ * originator and several originating actors still fail closed (`browser_exec_write_actor_ambiguous`).
+ */
+export function originatingPlantingWrites(
+  exchanges: readonly RecordedProveExchange[],
+  writes: readonly HandlePlantingWrite[],
+  mint: { readonly handle: string; readonly nonce: string },
+): readonly HandlePlantingWrite[] {
+  if (mint.nonce.length === 0) return writes
+  const indexOf = new Map(exchanges.map((e, i) => [e.exchangeId, i]))
+  const originators: { readonly write: HandlePlantingWrite; readonly at: number }[] = []
+  for (const write of writes) {
+    const at = indexOf.get(write.exchange.exchangeId)
+    if (at === undefined) return writes
+    const actor = write.exchange.actorPersona
+    const echoes = originators.some(
+      o =>
+        o.write.exchange.actorPersona !== actor &&
+        exchanges
+          .slice(o.at + 1, at)
+          .some(
+            r =>
+              r.actorPersona === actor &&
+              r.credentialFingerprint !== o.write.exchange.credentialFingerprint &&
+              !r.usedHandles.includes(mint.handle) &&
+              r.responseBody.includes(mint.nonce),
+          ),
+    )
+    if (!echoes) originators.push({ write, at })
+  }
+  return originators.map(o => o.write)
+}

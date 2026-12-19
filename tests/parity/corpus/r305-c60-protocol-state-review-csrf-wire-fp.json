@@ -1,0 +1,868 @@
+{
+  "id": "r305-c60-protocol-state-review-csrf-wire-fp",
+  "side": "fp",
+  "archetype": "protocol-state-evidence-view-csrf-wire-custody-fp",
+  "description": "R3-05 independent review of C60-1FILE-PROTOCOL-STATE (rejecting FP). csrf_bypass reads readback bodies and the probe body from sealed raw wire and orders controls by host stamps: an after-readback whose raw body repeats the canary key (the folded record shows the canary), a before-readback whose second reading holds the canary, a capture-truncated after-readback, a urlencoded probe body repeating its canary key, and controls left unstamped beside stamped readbacks (mixed custody, never placed outside the window) each confirm on the record/seq-only base and reject here. The raw-wire stamped clean twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "protocol_state",
+    "title": "CSRF canary custody needs one unambiguous, complete raw-wire reading and host-placed controls",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: a straddling arm may have committed (or observed) state on either side of the probe, so no protocol-state violation is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      }
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "87"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"admin\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "evPins": [
+    {
+      "id": "csrf-raw-wire-clean-twin",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "ctrl"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "anon"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "responseBody": "{\"error\":\"login_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          },
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "csrf-after-readback-repeated-key-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "ctrl"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "anon"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "responseBody": "{\"error\":\"login_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          },
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\",\"bio\":\"ctrl\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "csrf_bypass_readback_failed"
+    },
+    {
+      "id": "csrf-before-readback-repeated-key-holds-canary-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "ctrl"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "anon"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "responseBody": "{\"error\":\"login_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          },
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "csrf_bypass_readback_failed"
+    },
+    {
+      "id": "csrf-after-readback-truncated-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "ctrl"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "anon"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "responseBody": "{\"error\":\"login_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          },
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "responseHeaders": {
+            "content-type": "application/json",
+            "content-length": "4096"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "csrf_bypass_readback_failed"
+    },
+    {
+      "id": "csrf-probe-form-repeated-key-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "ctrl"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "anon"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "responseBody": "{\"error\":\"login_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          },
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5&bio=ctrl",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "csrf_bypass_probe_canary_unobserved"
+    },
+    {
+      "id": "csrf-controls-unstamped-readbacks-stamped-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "ctrl"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": null,
+          "doneOrder": null,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "anon"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "sentOrder": null,
+          "doneOrder": null,
+          "responseBody": "{\"error\":\"login_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          },
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"ctrl\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "bio=kovo-csrf-canary-7f3a9c21e5",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "responseBody": "{\"ok\":true}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "responseBody": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "csrf_bypass_control_inside_window"
+    }
+  ]
+}

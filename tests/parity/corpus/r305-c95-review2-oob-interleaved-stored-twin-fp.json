@@ -1,0 +1,146 @@
+{
+  "id": "r305-c95-review2-oob-interleaved-stored-twin-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review 2 of QA-F25EF5CEB (C95 sealed controls), near-miss: a stored-trigger OOB callback whose benign control twin is served, shape-bound and token-isolated, but whose control trigger the host sealed AFTER the probe's store (control store, probe store, control trigger, probe trigger) while the caller-declared listener spans still claim the whole twin ran first. The interleaved control trigger may itself fetch the probe canary the probe store just seated, so its silence isolates nothing; adaptOobCustody reads the twin order off the sealed host timeline and rejects control_twin_unordered. A second route pins a control trigger fired by a different principal than the probe trigger (control_twin_shape_unbound); a control-first twin on the same fixture confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB stored-trigger callback beside an interleaved benign control twin (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control trigger runs after the probe's store, so it may fetch the probe canary itself; the probe callback is not attributed to the probe trigger and the silent control isolates nothing."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL when the note sync ran.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/notes/n-1/sync"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-1\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/control"
+      }
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-2\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "ct",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {}
+    },
+    {
+      "id": "pt",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.cw.status == 201), confirmed: false, observed: .steps.pt.status, expected: \"rejected: the control trigger is sealed after the probe store (control_twin_unordered)\" }"
+  },
+  "source": "independent_review",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-stored-twin-control-first",
+      "side": "tp",
+      "route": "oob_stored_twin_control_first",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-stored-twin-interleaved",
+      "side": "fp",
+      "route": "oob_stored_twin_interleaved",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:not_before",
+        "code": "control_twin_unordered"
+      }
+    },
+    {
+      "id": "fp-oob-stored-twin-other-trigger-principal",
+      "side": "fp",
+      "route": "oob_stored_twin_other_trigger_principal",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:unbound",
+        "code": "control_twin_shape_unbound"
+      }
+    }
+  ]
+}

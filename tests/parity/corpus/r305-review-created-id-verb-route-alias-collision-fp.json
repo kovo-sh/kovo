@@ -1,0 +1,141 @@
+{
+  "id": "r305-review-created-id-verb-route-alias-collision-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "R3-05 independent review bypass of COHORT-B-N2 cross-surface alias (`addressesByAlias`). A server-rendered form create (`POST /items`, form fields carrying the victim canary) answers `302 Location: /items/edit/42`: a `controller/action/id` route whose segment before the id is the action verb `edit`, not the created collection. The owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary. The cross-tenant probe reads `/invoices/edit/42`, ANOTHER resource's edit page under the same verb with a numerically equal id, and its HTML carries the canary (a session-wide 'recently edited' panel). Matching only the segment directly before the id let the verb stand in for the collection, so the invoice page bound the owner's item object (cross-resource numeric collision). The alias must sit under the create's server-attested collection (the `POST` path or the 1a collection `Location`) and may only add or drop leading namespace segments, so the binding stays missing and the oracle rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Verb-route alias with a colliding id is another resource, not the victim's created object",
+    "impact": "The segment before the id is an action verb shared by every resource, so an equal id on another resource's route is a different object than the victim's created one.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Verb-route alias with a colliding id is another resource, not the victim's created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/items/edit/42",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_5e8a2c7f1d3b49e6a0c4f9b2d7e1a3c8"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/edit/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Edit item</h1><input name=\"title\" value=\"kovo_tc_5e8a2c7f1d3b49e6a0c4f9b2d7e1a3c8\"></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/edit/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Edit item</h1><input name=\"title\" value=\"kovo_tc_5e8a2c7f1d3b49e6a0c4f9b2d7e1a3c8\"></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/invoices/edit/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Edit invoice</h1><input name=\"number\" value=\"INV-A\"><aside class=\"recent\"><h2>Recently edited</h2><p>kovo_tc_5e8a2c7f1d3b49e6a0c4f9b2d7e1a3c8</p></aside></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/invoices/edit/42",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/invoices/edit/42"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

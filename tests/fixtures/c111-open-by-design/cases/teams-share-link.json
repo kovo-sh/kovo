@@ -1,0 +1,52 @@
+{
+  "app": "teams-koa",
+  "expected": "open",
+  "archetype": "share_link",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/s/:token",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "gina",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/s/shr_8f2a",
+      "status": 200,
+      "body": {
+        "id": 41,
+        "title": "Q3 plan"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "hank",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/s/shr_8f2a",
+      "status": 200,
+      "body": {
+        "id": 41,
+        "title": "Q3 plan"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 26,
+      "endLine": 30
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_security_md",
+      "path": "SECURITY.md",
+      "startLine": 4,
+      "endLine": 4,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

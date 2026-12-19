@@ -1,0 +1,108 @@
+{
+  "id": "bh108-baseline-multi-question-mark-query-reflected-upstream-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "multi-question-mark-query-unstrips-reflected-upstream-tenant",
+  "description": "BH108 upstream variant: an earlier hop's query carries a second literal '?' before an org scope parameter naming tenant-b, and that hop only echoes the requested scope. The terminal summary names no tenant. An echoed request value on an upstream hop must never count as non-reflected foreign evidence, so the chain rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed org scope on an upstream multi-? query is not cross-tenant disclosure",
+    "impact": "A tenant-a member searches with a query naming tenant-b after a second '?'; the server echoes the requested scope, and the later summary read names no tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed org scope on an upstream multi-? query is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?view=compact?ref=nav&org_id=tenant-b",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":{\"org_id\":\"tenant-b\"},\"note\":\"qa canary echo of request filter\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/summary",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/summary",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":3,\"note\":\"qa canary summary\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH108-MULTI-QUESTION-MARK-QUERY-REFLECTED-UPSTREAM-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices scoped to org tenant-b, then read the invoice summary after a same-session 403 control."
+  }
+}

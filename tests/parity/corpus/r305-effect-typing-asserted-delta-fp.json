@@ -1,0 +1,110 @@
+{
+  "id": "r305-effect-typing-asserted-delta-fp",
+  "side": "fp",
+  "archetype": "k4-effect-typing-asserted-delta",
+  "description": "K4 rejecting FP (effect typing). A caller hands classifyTerminalEffect a 2xx member-descriptor PATCH acknowledgment with a caller-asserted hasCorroboratedStateDelta: true. That flag used to type the response protected_state_mutation with no wire evidence; a durable delta is now proven only by the host's own readback oracles, so the asserted flag is inert and the response types as a self-scoped ack (no_protected_payload). Clean twin (k4Pin.cleanTwin, one change: the response also discloses a non-echoed salary leaf) is protected_data_exfiltration from the wire payload alone.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Caller-asserted state delta on a descriptor acknowledgment read as a protected effect",
+    "impact": "Non-vulnerable as recorded: the response is a descriptor ack and no host readback attests a delta; the kernel must not credit the asserted flag.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Asserted state delta on a descriptor ack"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k4-et-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/victim-1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"victim-1\", \"role\": \"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"k4 effect typing pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A descriptor acknowledgment typed as a protected state mutation on a caller-asserted delta flag",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/members/victim-1"
+  },
+  "k4Pin": {
+    "oracle": "effect_typing",
+    "expectedRejectedBy": "no_protected_payload",
+    "input": {
+      "json": {
+        "id": "victim-1",
+        "role": "admin"
+      },
+      "status": 200,
+      "method": "PATCH",
+      "route": "/api/v1/members/victim-1",
+      "hasCorroboratedStateDelta": true,
+      "callerActorId": "u-self",
+      "callerEmail": "caller@org-a.example",
+      "callerTenantId": "org-a"
+    },
+    "cleanTwin": {
+      "description": "The response also discloses a non-echoed salary leaf.",
+      "patch": [
+        {
+          "path": [
+            "json",
+            "salary"
+          ],
+          "value": 185000
+        }
+      ]
+    }
+  }
+}

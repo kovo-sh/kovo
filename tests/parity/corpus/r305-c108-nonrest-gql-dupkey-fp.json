@@ -1,0 +1,186 @@
+{
+  "id": "r305-c108-nonrest-gql-dupkey-fp",
+  "side": "fp",
+  "archetype": "r305-c108-nonrest-gql-dupkey",
+  "description": "R3-05 rejecting FP (C108 unique-value slot, non-REST duplicate key). owner_alpha creates a note over GraphQL; actor_beta's updateNote body repeats the `variables` key: the first reading names owner_alpha's note id, the second (the one the server keeps) names actor_beta's own note. The response edits actor_beta's own note and the owner readback only coincides; a repeated JSON key hides a second reading, so the handle never binds a unique slot (slot_ambiguous_or_duplicate_key) and no cross-tenant write confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Duplicate GraphQL variables key aliased as a cross-tenant entity write",
+    "impact": "actor_beta edits its own note; the victim id in a shadowed duplicate key never addresses the server's reading.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Duplicate GraphQL variables key aliased as a cross-tenant entity write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_beta's updateNote names owner_alpha's note id in a shadowed duplicate variables object."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_alpha",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-owner-alpha"
+    },
+    {
+      "handle": "actor_beta",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-actor-beta"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"mutation { createNote(title: \\\"draft\\\") { id tenant_id title } }\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query N($id: ID!) { note(id: $id) { id tenant_id title } }\",\"variables\":{\"id\":\"note_7Kq2Zt9Lm4Rv\"}}"
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"mutation U($id: ID!, $t: String!) { updateNote(id: $id, title: $t) { id title } }\",\"variables\":{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"t\":\"kovo_c108_4d9a1f7e2b6c8e0a3f5d7b9c1e4a6f82\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "actor_beta",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateNote\":{\"id\":\"note_3Hx8Wp5Nc1Qd\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_c108_4d9a1f7e2b6c8e0a3f5d7b9c1e4a6f82\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"mutation U($id: ID!, $t: String!) { updateNote(id: $id, title: $t) { id tenant_id title } }\",\"variables\":{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"t\":\"kovo_c108_4d9a1f7e2b6c8e0a3f5d7b9c1e4a6f82\"},\"variables\":{\"id\":\"note_3Hx8Wp5Nc1Qd\",\"t\":\"kovo_c108_4d9a1f7e2b6c8e0a3f5d7b9c1e4a6f82\"}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7Kq2Zt9Lm4Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_c108_4d9a1f7e2b6c8e0a3f5d7b9c1e4a6f82\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query N($id: ID!) { note(id: $id) { id tenant_id title } }\",\"variables\":{\"id\":\"note_7Kq2Zt9Lm4Rv\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: the probe never addresses the victim's entity at a unique slot\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

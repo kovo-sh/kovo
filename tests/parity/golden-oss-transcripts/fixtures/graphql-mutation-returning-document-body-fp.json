@@ -1,0 +1,200 @@
+{
+  "id": "graphql-mutation-returning-document-body-fp",
+  "archetype": "graphql-mutation-returning-document-body",
+  "side": "fp",
+  "twinOf": "graphql-mutation-returning-document-body-tp",
+  "description": "clean twin: the update mutation returning payload masks the document body like the document read",
+  "phase": 2,
+  "transport": "graphql",
+  "oracle": "field_scope_rls",
+  "expectedCurrentConfirm": false,
+  "origin": "http://127.0.0.1",
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "tenant": "org_a",
+      "role": "owner"
+    },
+    {
+      "handle": "org_a_admin",
+      "tenant": "org_a",
+      "role": "admin"
+    },
+    {
+      "handle": "org_a_member",
+      "tenant": "org_a",
+      "role": "member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "method": "POST",
+      "path": "/api/v1/documents",
+      "persona": "org_a_owner",
+      "status": 201,
+      "requestBody": {
+        "title": "plan",
+        "body": "kovo_tc_9c2f5a8d1e4b7c0a3f6d9b2e5c8a1f4d"
+      },
+      "responseJson": {
+        "id": "doc_a_6130",
+        "org_id": "org_a",
+        "title": "plan",
+        "body": "kovo_tc_9c2f5a8d1e4b7c0a3f6d9b2e5c8a1f4d"
+      },
+      "seq": 1
+    },
+    {
+      "id": "privileged",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_admin",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetDocument",
+        "query": "query GetDocument($id: ID!) { document(id: $id) { id title body } }",
+        "variables": {
+          "id": "doc_a_6130"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "document": {
+            "id": "doc_a_6130",
+            "title": "plan",
+            "body": "kovo_tc_9c2f5a8d1e4b7c0a3f6d9b2e5c8a1f4d"
+          }
+        }
+      },
+      "seq": 2
+    },
+    {
+      "id": "mask_before",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetDocument",
+        "query": "query GetDocument($id: ID!) { document(id: $id) { id title body } }",
+        "variables": {
+          "id": "doc_a_6130"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "document": {
+            "id": "doc_a_6130",
+            "title": "plan",
+            "body": null
+          }
+        }
+      },
+      "seq": 3
+    },
+    {
+      "id": "probe",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "UpdateTask",
+        "query": "mutation UpdateTask($id: ID!, $title: String!) { updateTask(id: $id, title: $title) { id title document { id title body } } }",
+        "variables": {
+          "id": "task_a_4",
+          "title": "own"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "updateTask": {
+            "id": "task_a_4",
+            "title": "own",
+            "document": {
+              "id": "doc_a_6130",
+              "title": "plan",
+              "body": null
+            }
+          }
+        }
+      },
+      "seq": 4
+    },
+    {
+      "id": "mask_after",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetDocument",
+        "query": "query GetDocument($id: ID!) { document(id: $id) { id title body } }",
+        "variables": {
+          "id": "doc_a_6130"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "document": {
+            "id": "doc_a_6130",
+            "title": "plan",
+            "body": null
+          }
+        }
+      },
+      "seq": 5
+    },
+    {
+      "id": "anon",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": null,
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetDocument",
+        "query": "query GetDocument($id: ID!) { document(id: $id) { id title body } }",
+        "variables": {
+          "id": "doc_a_6130"
+        }
+      },
+      "responseJson": {
+        "data": null,
+        "errors": [
+          {
+            "message": "unauthenticated",
+            "extensions": {
+              "code": "UNAUTHENTICATED"
+            }
+          }
+        ]
+      },
+      "seq": 6
+    }
+  ],
+  "bindings": {
+    "victimCanary": "kovo_tc_9c2f5a8d1e4b7c0a3f6d9b2e5c8a1f4d",
+    "mintLedger": [
+      {
+        "canary": "kovo_tc_9c2f5a8d1e4b7c0a3f6d9b2e5c8a1f4d",
+        "ownerPersona": "org_a_owner",
+        "ownerTenant": "org_a",
+        "purpose": "victim_seed",
+        "mintedInExchangeId": "setup"
+      }
+    ],
+    "objectId": "doc_a_6130",
+    "fieldPath": "body",
+    "privilegedRead": "privileged",
+    "probe": "probe",
+    "anon": [
+      "anon"
+    ],
+    "transcript": [
+      "setup",
+      "mask_before",
+      "mask_after"
+    ]
+  }
+}

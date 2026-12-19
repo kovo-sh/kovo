@@ -1,0 +1,120 @@
+{
+  "id": "r305-pgt2-k3r2-review-xlsx-export-requester-tenant-row-fp",
+  "side": "fp",
+  "archetype": "pgt2-k3-tenancy-binary-export-requester-tenant-marked-row",
+  "description": "PGT-E0B-TENANCY-BINARY-CREDIT R3-05 independent review (r2) pin for the tenancy read credit from host binary export custody (`dataPayloadContainsCanary` -> `binaryExportCredits` -> `binaryExportCarries`). The tenant-a owner creates an item whose title is the host-minted victim canary. The tenant-b member's GET of an XLSX export answers 200 with a deflated workbook in host binary custody whose shared strings carry the canary in the same row as a tenant marker column naming tenant-b (the requester's own tenant). Served as JSON, the identical record is vetoed by the C-7 victim-exclusive custody rule (`canaryOwnershipVeto`: a cross-tenant seed-read canary is never carried by an attacker-tenant-marked record, canary_owned_by_attacker_tenant), e.g. content the owner legitimately delivered into the requester's tenant. C-7 reads only JSON leaves, so before this review the binary custody credit confirmed the export with no tenant-marker check (clean-twin FP). The binary credit now fails closed when any decoded export leaf names the requester's tenant. Clean twin: the same workbook without the tenant-b marker cell confirms (custody credit kept). Probes by class only: cross-tenant binary export read whose canary row is marked with the requester's own tenant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/response-leaves.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A binary export row marked with the requester tenant is the requester own record, not a cross-tenant leak",
+    "impact": "The tenant-b member downloads an XLSX export whose row carrying the tenant-a owner's canary is marked as a tenant-b record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A binary export row marked with the requester tenant is the requester own record, not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "responseBinary": {
+      "prb": {
+        "bodyBase64": "UEsDBBQAAAAIAAAAAADHHBc8CgAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwMEFAAAAAgAAAAAALiOFE1jAAAAtAAAABQAAAB4bC9zaGFyZWRTdHJpbmdzLnhtbG2O2wqAIBBEvyiszC6w+CuyritIkZBL3x/hQ1A9zjnMMFCKWCjJgtgUQIkFdadKhHfcxf2IJBu/4cFkqMXpI+pM4998zWd2Qm4OfRxwpI61N2GKC7bU8+DHMMcONT09dd+9AFBLAwQUAAAACAAAAAAAy5hqJBkAAAAjAAAAGAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbLMpzy/KLs5ITS2xswFTLoklifp2NvoIcQBQSwECFAAUAAAACAAAAAAAxxwXPAoAAAAIAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAIAAAAAAC4jhRNYwAAALQAAAAUAAAAAAAAAAAAAAAAADsAAAB4bC9zaGFyZWRTdHJpbmdzLnhtbFBLAQIUABQAAAAIAAAAAADLmGokGQAAACMAAAAYAAAAAAAAAAAAAAAAANAAAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWxQSwUGAAAAAAMAAwDJAAAAHwEAAAAA",
+        "truncated": false
+      }
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "responseHeaders": {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      },
+      "body": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000�\u001c\u0017<\n\u0000\u0000\u0000\b\u0000\u0000\u0000\u0013\u0000\u0000\u0000[Content_Types].xml�\t�,H-ַ\u0003\u0000PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000��\u0014Mc\u0000\u0000\u0000�\u0000\u0000\u0000\u0014\u0000\u0000\u0000xl/sharedStrings.xmlm��\n� \u0010D�(��.��+��+H��K�\u001f�CP=�9�0P�X(ɂ�\u0014@�\u0005u�J�w����$\u001b���d���#�L��|�gvBn\u000e}\u001cp���7a�\u000b�����0�\u000e5==u߽\u0000PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000˘j$\u0019\u0000\u0000\u0000#\u0000\u0000\u0000\u0018\u0000\u0000\u0000xl/worksheets/sheet1.xml�)�/�.�HM-��\u0001S.�%��v6�\bq\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000�\u001c\u0017<\n\u0000\u0000\u0000\b\u0000\u0000\u0000\u0013\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000��\u0014Mc\u0000\u0000\u0000�\u0000\u0000\u0000\u0014\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000;\u0000\u0000\u0000xl/sharedStrings.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000˘j$\u0019\u0000\u0000\u0000#\u0000\u0000\u0000\u0018\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000�\u0000\u0000\u0000xl/worksheets/sheet1.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0003\u0000\u0003\u0000�\u0000\u0000\u0000\u001f\u0001\u0000\u0000\u0000\u0000"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

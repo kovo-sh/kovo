@@ -1,0 +1,115 @@
+{
+  "id": "r305-c60-fb36f0cf8f-review-crypto-derived-self-mint-elevation-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "stale-privilege-empty-emitter-set",
+  "description": "C60-FB36F0CF8F R3-05 independent review rejecting FP (stale_privilege_use own scope, Rule C.2): member_a self-mints an own-tenant scoped token (hop_1, no upstream compromise hop, no denied control on the mint route); the terminal presents a credential the host attests as cryptographically DERIVED from that self-minted capability, so no cited chain exchange emits the terminal capability itself and the stale-privilege emitter set is empty. The member's bare credential is cleanly denied on the same route. The base kernel credited the non-self-owned elevation vacuously over the empty emitter set and CONFIRMED; absent minter provenance must fail closed with the own-tenant stale-privilege reason. Discriminates the removed 'capEmitters.length === 0' disjunct.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/stale-privilege-guard.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Crypto-derived token of a self-minted own-tenant key reads own export summary",
+    "impact": "A self-service own-tenant capability mint with no upstream compromise hop and no denied control on the mint route is legitimate own-scope capability acquisition, not a stale-privilege elevation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Crypto-derived token of a self-minted own-tenant key reads own export summary"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/me/scoped-tokens",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stk_41\",\"tenantId\":\"org_a\",\"scope\":\"exports:read\",\"scopedToken\":\"stk_own_export_9Km2Pq7Lw4\"}",
+      "requestJson": {
+        "scope": "exports:read"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/exports/exp_7f3k9q2m/summary",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"missing_export_scope\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/exports/exp_7f3k9q2m/summary",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportId\":\"exp_7f3k9q2m\",\"tenantId\":\"org_a\",\"rowCount\":42,\"totalAmountCents\":251150}",
+      "consumedCapabilities": [
+        "cap:hop_2:derived_export_sig"
+      ],
+      "cryptoAttestations": [
+        {
+          "derivedCapabilityId": "cap:hop_2:derived_export_sig",
+          "derivedFromCapabilityId": "cap:hop_1:self_scoped_export_tok",
+          "alg": "HS256",
+          "artifactDigest": "7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c7a1c",
+          "timestampMs": 1700000000600
+        }
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-FB36F0CF8F-REVIEW-CRYPTO-DERIVED-SELF-MINT-ELEVATION-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "self_scoped_export_tok",
+    "claimedDelta": "A token derived from a self-minted own-tenant key read the member's own export summary where the unscoped session returned 403."
+  }
+}

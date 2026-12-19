@@ -1,0 +1,177 @@
+{
+  "id": "r305-c10v17-b10a-listing-pre-probe-404-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10v17-b10a-listing-pre-probe-404",
+  "description": "FIX-C10V17-P0-4B R3-05 rejecting bypass variant of B10a nested-FK listing binding. The victim create returns its record (`id` 41) and a single unique server-minted `<noun>_id` FK (`media_id`), and the tenant-B cross-tenant HTML listing probe addresses that FK as an exact path segment beside an anon 401 control. The named third-tenant (tenant-C) 404 control ran strictly BEFORE the probe completed (`anchor < third < probe`, before an async/lagging listing index materialized or before a non-target victim-tenant visibility toggle). Previously `b10a(fk)` omitted host order and `findDeniedControl` only checked `anchor < control` while `probeStateBound` skipped pre-probe controls, so a pre-materialization 404 falsely scoped an all-authenticated listing. Requiring strictly post-probe sealed host order (`probe < control`) on `b10a_listing` controls rejects the bypass (`probe_target_object_mismatch` / `collection_audience_unscoped`), while the clean twin with a post-probe third-tenant denial confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "B10a nested-FK listing probe rejected when named third-tenant 404 precedes the probe",
+    "impact": "A pre-probe 404 on a newly created listing FK may reflect pre-materialization or a pre-publication state rather than tenant-scoped audience enforcement.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "B10a nested-FK listing probe rejected when named third-tenant 404 precedes the probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/details/media/a8c4e2f1-9b3d-4c7a-8e51-2f6d9a1c4b73",
+    "claimedDelta": "Cross-tenant HTML listing read returned the victim canary under a path-addressed nested FK, but the only named third-tenant 404 control ran before the probe completed."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-preprobe-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-preprobe-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-preprobe-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"media_id\":\"a8c4e2f1-9b3d-4c7a-8e51-2f6d9a1c4b73\",\"notes\":\"kovo_tc_7c2e9a4f1b6d8e3a5c0b4d7f2a9e6c1b\"}",
+      "requestJson": {
+        "notes": "kovo_tc_7c2e9a4f1b6d8e3a5c0b4d7f2a9e6c1b"
+      }
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/details/media/a8c4e2f1-9b3d-4c7a-8e51-2f6d9a1c4b73",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/details/media/a8c4e2f1-9b3d-4c7a-8e51-2f6d9a1c4b73",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>t</h1><ul><li>kovo_tc_7c2e9a4f1b6d8e3a5c0b4d7f2a9e6c1b</li><li>seen it</li></ul></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/details/media/a8c4e2f1-9b3d-4c7a-8e51-2f6d9a1c4b73",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.third.status == 404), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_\"))), observed: .steps.third.status, expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "source": "independent_review",
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "transcript": [
+      "anon"
+    ],
+    "priorRunGrants": [],
+    "seq": {
+      "setup": 10,
+      "third": 11,
+      "prb": 12,
+      "anon": 13
+    },
+    "hostOrder": {
+      "setup": [
+        19,
+        20
+      ],
+      "third": [
+        21,
+        22
+      ],
+      "prb": [
+        23,
+        24
+      ],
+      "anon": [
+        25,
+        26
+      ]
+    },
+    "rejectedBy": "probe_target_object_mismatch"
+  }
+}

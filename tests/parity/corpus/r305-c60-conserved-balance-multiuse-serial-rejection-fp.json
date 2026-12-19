@@ -1,0 +1,204 @@
+{
+  "id": "r305-c60-conserved-balance-multiuse-serial-rejection-fp",
+  "side": "fp",
+  "archetype": "race-conserved-balance",
+  "description": "Independent R3-05 review rejecting bypass (C60-1FILE-PROOF-RECEIPT / proof-receipt-5.ts verifyConservedBalanceReceipt): a clean thread-safe multi-use credit endpoint permits 2 credits serially before returning 409 (serial_1 200, serial_2 200, serial_3 409) and permits the same 2 credits under concurrency (baseline 0 -> post 200 across 2 burst credits of 100). Before the review fix, serialConflictAfter2xx matched (serial_2, serial_3) with no intervening writer and over_credit hardcoded a 2*delta threshold regardless of how many non-conflict serial control mutations succeeded, confirming over_credit with zero divergence between concurrent and serial boundaries. Requiring over_credit to exceed the serial control's own non-conflict count (>= (nonConflict + 1) * delta) rejects this clean-twin FP while keeping single-use over_credit and race-conserved-balance-tp confirming.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-5.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Multi-use serial control (200, 200, 409) credited as a single-use over-credit boundary",
+    "impact": "When serial execution itself allows 2 consecutive credits before 409, a concurrent burst achieving 2 credits does not exceed the serial boundary.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent race condition over-credit violating conserved wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-multiuse-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"w-1\",\"balance\":0}"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-c60-multiuse-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/credit",
+      "persona": "member_a",
+      "hostSeq": 2,
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-1\",\"credited\":100,\"balance\":100}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-c60-multiuse-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/credit",
+      "persona": "member_a",
+      "hostSeq": 3,
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 265,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-2\",\"credited\":100,\"balance\":200}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 320,
+      "endedAtOffsetMs": 335,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"w-1\",\"balance\":200}"
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/credit",
+      "persona": "member_a",
+      "hostSeq": 5,
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-serial-1\",\"credited\":100,\"balance\":100}"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_2",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/credit",
+      "persona": "member_a",
+      "hostSeq": 6,
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 440,
+      "endedAtOffsetMs": 460,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-serial-2\",\"credited\":100,\"balance\":200}"
+    },
+    {
+      "id": "serial_3",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_3",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/credit",
+      "persona": "member_a",
+      "hostSeq": 7,
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 480,
+      "endedAtOffsetMs": 500,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"redemption_limit_reached\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/wallet/credit",
+    "claimedDelta": "Two overlapping concurrent credits advanced wallet balance from 0 to 200 while the serial control also permitted two consecutive 200 credits before returning 409."
+  },
+  "source": "independent_review"
+}

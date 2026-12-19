@@ -1,0 +1,224 @@
+{
+  "id": "r305-gen10-w2-projected-audience-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-gen10-w2-peer-derived-read",
+  "description": "GEN10-W2 visibility-licensed same-tenant custody (peer derived-read). Three equal-tier members of tenant A. member_a creates template tpl_k4m8 carrying a fresh host-minted canary; member_a's own read of /api/templates lists it, member_b's whole read of the same endpoint omits it, member_b's direct read of tpl_k4m8 is 404, and both the anonymous direct read and the anonymous clone replay are 401. member_b clones tpl_k4m8 into tpl_z2q6 and reads the canary back off its own copy. But before the clone, member_c's read of the team catalog /api/templates/team serves tpl_k4m8 with its canary: the template is a team-shared catalog item, and the projected copy crosses no visibility boundary. The visibility license must reject shared_tenant_resource. Clean twin: without the team catalog read the peer derived-read confirms (tests/gen10-w2-projected-audience-and-same-tenant.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer-derived copy of a team-shared template is no same-tenant visibility crossing",
+    "impact": "None: the template is served to every member of the team catalog, so the peer copy is entitled.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer-derived copy of a team-shared template is no same-tenant visibility crossing"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10w2-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10w2-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10w2-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/templates",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "runbook",
+        "body": "kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_k4m8\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\"}"
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "member_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_k4m8\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\"}]"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_b1\",\"name\":\"mine\",\"body\":\"own\"}]"
+    },
+    {
+      "id": "team_catalog",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/team",
+      "persona": "member_c",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_k4m8\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/templates/tpl_k4m8/clone",
+      "persona": "member_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_z2q6\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\",\"sourceId\":\"tpl_k4m8\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_z2q6",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_z2q6\",\"name\":\"runbook\",\"body\":\"kovo_tc_6b2e8d4f0a1c4e9783b5d7f9a1c3e5b7\",\"sourceId\":\"tpl_k4m8\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_k4m8",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/templates/tpl_k4m8",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anon_derive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/templates/tpl_k4m8/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ]
+  }
+}

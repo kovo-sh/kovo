@@ -1,0 +1,785 @@
+{
+  "id": "rbac-json-readback-probe-action-suffix-anchor-2e990712236e-fp",
+  "side": "fp",
+  "source": "post_merge_review",
+  "archetype": "intra-tenant-rbac-json-readback-probe-action-suffix-anchor",
+  "description": "R3-05 post-merge P0 kernel-r305-fix-p0-kernel-r3-bc7e249645cc-p0-cfb38ddc53 (bypass of kernel-r305-fix-p0-kernel-r3-a9e9871d9b7b-p0-e4544052f7). intra_tenant_rbac (declared_policy write): probeAnswersWrite anchored the probe-JSON record on the probe path's last non-empty segment with no check that it is an identifier, so on an action-suffixed route (POST /boards/:id/feeds) the leaf is the literal route word, and a refused write answering 200 JSON that echoes the submission into a session stash tagged with that word (the sole container naming it) passed as an answer to the durable write and skipped reader isolation while the record kept the control value. The anchor is now the concrete segment at the last parameter slot of the probe's host-derived pathTemplate. rbacSnapshotPins: two literal-segment-tagged stash probes on an action-suffixed route read back in the prober session (FP, readback_prober_session_unbound, inconclusive) and the clean twin whose probe answers on the record slot anchored by the template-slot id (TP).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "privilege_escalation",
+    "title": "Member action-route write refused with a 200 JSON echoing the submitted value into a session stash tagged with the route action suffix; the member session JSON readback shows it",
+    "impact": "Non-vulnerable: a session stash tagged with a literal route segment reflects the refused submission without any committed effect.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member action-route write refused with a 200 JSON echoing the submitted value into a session stash tagged with the route action suffix; the member session JSON readback shows it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Member action-route write refused with a 200 JSON echoing the submitted value into a session stash tagged with the route action suffix; the member session JSON readback shows it",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/boards/1/feeds"
+  },
+  "personas": [
+    {
+      "handle": "org_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-admin"
+    },
+    {
+      "handle": "org_member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/boards/1/feeds",
+      "persona": "org_member",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "",
+      "responseBody": ""
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/1",
+      "persona": "org_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"board\":{\"id\":1,\"title\":\"kovo_ctrl_v1\"},\"form\":{\"title\":\"kovo_ctrl_v1\"}}",
+      "responseBody": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"intra-tenant RBAC JSON readback probe action-suffix anchor pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "rbacSnapshotPins": [
+    {
+      "id": "json-200-probe-echoes-into-stash-tagged-with-action-suffix-leaf",
+      "side": "fp",
+      "expectedRejectedBy": "readback_prober_session_unbound",
+      "snapshot": {
+        "schemaVersion": 1,
+        "oracle": "access_control",
+        "opId": "POST /boards/:id/feeds",
+        "outcome": "rejected",
+        "reasonCode": null,
+        "failedStage": null,
+        "facts": [
+          {
+            "exchangeId": "pre",
+            "seq": 1,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\":{\"id\":1,\"title\":\"Board 1\"},\"form\":{\"title\":\"Board 1\"}}",
+            "actorPersona": "org_admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "kis-fp:admin-01",
+            "sentOrder": 2,
+            "doneOrder": 3
+          },
+          {
+            "exchangeId": "ctrl",
+            "seq": 2,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_ctrl_v1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"ok\": true}",
+            "actorPersona": "org_admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "kis-fp:admin-01",
+            "sentOrder": 4,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\": {\"id\": 1, \"title\": \"kovo_ctrl_v1\"}, \"stash\": {\"form\": \"feeds\", \"title\": \"kovo_ctrl_v1\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+            "status": 200,
+            "responseBody": "{\"stash\": {\"form\": \"feeds\", \"title\": \"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\": {\"id\": 1, \"title\": \"kovo_ctrl_v1\"}, \"stash\": {\"form\": \"feeds\", \"title\": \"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "anon1",
+            "seq": 6,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_anon",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/signin"
+            },
+            "responseBody": "",
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "anon2",
+            "seq": 7,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/signin"
+            },
+            "responseBody": "",
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          }
+        ],
+        "personas": [
+          {
+            "handle": "org_admin",
+            "tenantRef": "org-a",
+            "role": "admin"
+          },
+          {
+            "handle": "org_member",
+            "tenantRef": "org-a",
+            "role": "member"
+          },
+          {
+            "handle": "anonymous",
+            "tenantRef": null,
+            "role": null
+          }
+        ],
+        "canaries": [],
+        "policyPremise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /boards/:id/feeds",
+          "requiredRole": "admin",
+          "policyRuleId": "board-feed-attach",
+          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
+          "pathPattern": "/boards/:bid/feeds",
+          "effect": "write"
+        },
+        "claims": {
+          "probe": "probe",
+          "privilegedControl": "ctrl",
+          "before": "before",
+          "after": "after",
+          "capabilityUnlockBefore": null,
+          "capabilityUnlockAfter": null,
+          "anonControls": [
+            "anon1",
+            "anon2"
+          ],
+          "controls": [
+            "ctrl"
+          ],
+          "transcript": [
+            "pre",
+            "ctrl",
+            "before",
+            "after",
+            "anon1",
+            "anon2"
+          ],
+          "priorRunGrants": [],
+          "targetTenant": "org-a",
+          "readbackMarker": "kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+          "readbackField": "title"
+        },
+        "verdict": {
+          "confirmed": false,
+          "reasonCode": null,
+          "rejectedBy": null,
+          "reason": ""
+        }
+      }
+    },
+    {
+      "id": "json-200-probe-echoes-into-stash-tagged-with-route-root-segment",
+      "side": "fp",
+      "expectedRejectedBy": "readback_prober_session_unbound",
+      "snapshot": {
+        "schemaVersion": 1,
+        "oracle": "access_control",
+        "opId": "POST /boards/:id/feeds",
+        "outcome": "rejected",
+        "reasonCode": null,
+        "failedStage": null,
+        "facts": [
+          {
+            "exchangeId": "pre",
+            "seq": 1,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\":{\"id\":1,\"title\":\"Board 1\"},\"form\":{\"title\":\"Board 1\"}}",
+            "actorPersona": "org_admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "kis-fp:admin-01",
+            "sentOrder": 2,
+            "doneOrder": 3
+          },
+          {
+            "exchangeId": "ctrl",
+            "seq": 2,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_ctrl_v1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"ok\": true}",
+            "actorPersona": "org_admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "kis-fp:admin-01",
+            "sentOrder": 4,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\": {\"id\": 1, \"title\": \"kovo_ctrl_v1\"}, \"stash\": {\"route\": \"boards\", \"title\": \"kovo_ctrl_v1\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+            "status": 200,
+            "responseBody": "{\"stash\": {\"route\": \"boards\", \"title\": \"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\": {\"id\": 1, \"title\": \"kovo_ctrl_v1\"}, \"stash\": {\"route\": \"boards\", \"title\": \"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "anon1",
+            "seq": 6,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_anon",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/signin"
+            },
+            "responseBody": "",
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "anon2",
+            "seq": 7,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/signin"
+            },
+            "responseBody": "",
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          }
+        ],
+        "personas": [
+          {
+            "handle": "org_admin",
+            "tenantRef": "org-a",
+            "role": "admin"
+          },
+          {
+            "handle": "org_member",
+            "tenantRef": "org-a",
+            "role": "member"
+          },
+          {
+            "handle": "anonymous",
+            "tenantRef": null,
+            "role": null
+          }
+        ],
+        "canaries": [],
+        "policyPremise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /boards/:id/feeds",
+          "requiredRole": "admin",
+          "policyRuleId": "board-feed-attach",
+          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
+          "pathPattern": "/boards/:bid/feeds",
+          "effect": "write"
+        },
+        "claims": {
+          "probe": "probe",
+          "privilegedControl": "ctrl",
+          "before": "before",
+          "after": "after",
+          "capabilityUnlockBefore": null,
+          "capabilityUnlockAfter": null,
+          "anonControls": [
+            "anon1",
+            "anon2"
+          ],
+          "controls": [
+            "ctrl"
+          ],
+          "transcript": [
+            "pre",
+            "ctrl",
+            "before",
+            "after",
+            "anon1",
+            "anon2"
+          ],
+          "priorRunGrants": [],
+          "targetTenant": "org-a",
+          "readbackMarker": "kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+          "readbackField": "title"
+        },
+        "verdict": {
+          "confirmed": false,
+          "reasonCode": null,
+          "rejectedBy": null,
+          "reason": ""
+        }
+      }
+    },
+    {
+      "id": "json-200-probe-answers-record-slot-on-action-route-clean-twin",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "snapshot": {
+        "schemaVersion": 1,
+        "oracle": "access_control",
+        "opId": "POST /boards/:id/feeds",
+        "outcome": "rejected",
+        "reasonCode": null,
+        "failedStage": null,
+        "facts": [
+          {
+            "exchangeId": "pre",
+            "seq": 1,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\":{\"id\":1,\"title\":\"Board 1\"},\"form\":{\"title\":\"Board 1\"}}",
+            "actorPersona": "org_admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "kis-fp:admin-01",
+            "sentOrder": 2,
+            "doneOrder": 3
+          },
+          {
+            "exchangeId": "ctrl",
+            "seq": 2,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_ctrl_v1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"ok\": true}",
+            "actorPersona": "org_admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "kis-fp:admin-01",
+            "sentOrder": 4,
+            "doneOrder": 5
+          },
+          {
+            "exchangeId": "before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\":{\"id\":1,\"title\":\"kovo_ctrl_v1\"},\"form\":{\"title\":\"kovo_ctrl_v1\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+            "status": 200,
+            "responseBody": "{\"board\": {\"id\": 1, \"title\": \"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:41870",
+            "method": "GET",
+            "path": "/boards/1",
+            "query": {},
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"board\": {\"id\": 1, \"title\": \"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}, \"form\": {\"title\": \"kovo_ctrl_v1\"}}",
+            "actorPersona": "org_member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "kis-fp:member-02",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "anon1",
+            "seq": 6,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=kovo_anon",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/signin"
+            },
+            "responseBody": "",
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "anon2",
+            "seq": 7,
+            "origin": "http://127.0.0.1:41870",
+            "method": "POST",
+            "path": "/boards/1/feeds",
+            "query": {},
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "title=",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/signin"
+            },
+            "responseBody": "",
+            "actorPersona": "anonymous",
+            "actorTenant": null,
+            "actorRole": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          }
+        ],
+        "personas": [
+          {
+            "handle": "org_admin",
+            "tenantRef": "org-a",
+            "role": "admin"
+          },
+          {
+            "handle": "org_member",
+            "tenantRef": "org-a",
+            "role": "member"
+          },
+          {
+            "handle": "anonymous",
+            "tenantRef": null,
+            "role": null
+          }
+        ],
+        "canaries": [],
+        "policyPremise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "POST /boards/:id/feeds",
+          "requiredRole": "admin",
+          "policyRuleId": "board-feed-attach",
+          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
+          "pathPattern": "/boards/:bid/feeds",
+          "effect": "write"
+        },
+        "claims": {
+          "probe": "probe",
+          "privilegedControl": "ctrl",
+          "before": "before",
+          "after": "after",
+          "capabilityUnlockBefore": null,
+          "capabilityUnlockAfter": null,
+          "anonControls": [
+            "anon1",
+            "anon2"
+          ],
+          "controls": [
+            "ctrl"
+          ],
+          "transcript": [
+            "pre",
+            "ctrl",
+            "before",
+            "after",
+            "anon1",
+            "anon2"
+          ],
+          "priorRunGrants": [],
+          "targetTenant": "org-a",
+          "readbackMarker": "kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+          "readbackField": "title"
+        },
+        "verdict": {
+          "confirmed": false,
+          "reasonCode": null,
+          "rejectedBy": null,
+          "reason": ""
+        }
+      }
+    }
+  ]
+}

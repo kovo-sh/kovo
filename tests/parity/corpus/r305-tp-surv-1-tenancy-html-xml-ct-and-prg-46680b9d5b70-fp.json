@@ -1,0 +1,185 @@
+{
+  "id": "r305-tp-surv-1-tenancy-html-xml-ct-and-prg-46680b9d5b70-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-owner-anchor-ct-lie-unpersisted-write",
+  "description": "R3-05 rejecting bypass variant of TP-SURV1-OWNER-ANCHOR: the same J-N1b server-rendered PRG shape as tp-surv1-ct-lie-owner-anchor-write-tp, with the owner before-read anchor served under a lying binary `Content-Type` and naming the owner's own tenant in its page chrome (so the relaxed owner-anchor credit now passes). The cross-tenant write probe answers 200 under a lying binary `Content-Type` whose body echoes the attacker's own mutation canary inside page chrome naming the attacker tenant (attacker-echoed evidence), but the owner's after-read still carries only the victim seed canary: the write never persisted (an enforced control). The relaxed anchor credit must never stand in for the persisted-mutation obligation, so the write stays rejected (pre-fix it was rejected earlier as victim_anchor_unverified). Probes by class only.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-A write to a tenant-B item is echoed to the attacker but never persists (owner page under a lying content type)",
+    "impact": "None: the owner re-read still shows the original value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-A write to a tenant-B item is echoed to the attacker but never persists (owner page under a lying content type)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an attacker-echoed write that never reaches the owner after-read is no persisted cross-tenant mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "flash": "fp-b0",
+      "again": "fp-b0",
+      "before": "fp-b0",
+      "after": "fp-b0",
+      "prb": "fp-a1"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/items/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-b/items/p_4119/edit"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "image/webp",
+      "responseHeaders": {
+        "content-type": "image/webp"
+      },
+      "body": "<html><body><nav>Workspace: tenant-b</nav><h1>Item</h1><dl><dt>title</dt><dd>kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943</dd></dl></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/p_4119/edit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "image/webp",
+      "responseHeaders": {
+        "content-type": "image/webp"
+      },
+      "body": "<html><body><nav>Workspace: tenant-a</nav><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168\"></form><p>Saved</p></body></html>",
+      "requestJson": {
+        "title": "kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav>Workspace: tenant-b</nav><h1>Item</h1><dl><dt>title</dt><dd>kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943</dd></dl></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/p_4119/edit",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/tenant-a/items/p_4119/edit"
+      },
+      "body": ""
+    }
+  ]
+}

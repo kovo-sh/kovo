@@ -1,0 +1,411 @@
+{
+  "id": "r305-c60-s5b-protocol-state-control-raw-repeated-op-fp",
+  "side": "fp",
+  "archetype": "protocol-state-readback-evidence-view-control-raw-repeated-op-fp",
+  "description": "C60-S5B independent R3-05 review pin (rejecting FP, round 2). csrf_bypass on a single-endpoint GraphQL route: the unauth control's raw wire request body repeats the `query` key (first reading names a different auth-required mutation, last reading names the probe's mutation), while the host's folded requestJson record shows only the last reading. A first-wins server ran the other operation, so the 401 never proves the probed operation needs a session. Pre-C60-S5B armOperation decoded the folded record and bound the control to the probe (confirmed on main); the sealed protocol_state_arms view decodes the raw wire body, sees two readings and leaves the control operation unobserved (csrf_bypass_operation_unobserved). The tp pin is the same chain whose control wire body names one operation; it still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/oracles/protocol-state.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Control whose raw wire body repeats the operation key never vouches for the probed operation",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: the denied control may have run a different operation; only the folded record names the probe's."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "csrf-valid",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateBio\":{\"ok\":true}}}",
+      "requestJson": {
+        "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+        "variables": {
+          "bio": "ctrl"
+        }
+      }
+    },
+    {
+      "id": "csrf-unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login_required\"}",
+      "requestJson": {
+        "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+        "variables": {
+          "bio": "anon"
+        }
+      }
+    },
+    {
+      "id": "csrf-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"}]}}"
+    },
+    {
+      "id": "csrf-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateBio\":{\"ok\":true}}}",
+      "requestJson": {
+        "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+        "variables": {
+          "bio": "kovo-csrf-canary-5c9f2e8b13"
+        }
+      }
+    },
+    {
+      "id": "csrf-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"},{\"text\":\"kovo-csrf-canary-5c9f2e8b13\"}]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"csrf-probe\"].status, expected: \"custody chain\" }"
+  },
+  "s5bPins": [
+    {
+      "id": "protocol-state-csrf-control-repeated-operation-key-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-5c9f2e8b13",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"ctrl\"}}",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "ctrl"
+            }
+          },
+          "responseBody": "{\"data\":{\"updateBio\":{\"ok\":true}}}"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation DeleteAccount { deleteAccount { ok } }\",\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"anon\"}}",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "anon"
+            }
+          },
+          "responseBody": "{\"error\":\"login_required\"}"
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "responseBody": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"}]}}",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                }
+              ]
+            }
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "text/plain;charset=UTF-8"
+          },
+          "requestBody": "{\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"kovo-csrf-canary-5c9f2e8b13\"}}",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "kovo-csrf-canary-5c9f2e8b13"
+            }
+          },
+          "responseBody": "{\"data\":{\"updateBio\":{\"ok\":true}}}"
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "responseBody": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"},{\"text\":\"kovo-csrf-canary-5c9f2e8b13\"}]}}",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                },
+                {
+                  "text": "kovo-csrf-canary-5c9f2e8b13"
+                }
+              ]
+            }
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "transcript": []
+      },
+      "expectedRejectedBy": "csrf_bypass_operation_unobserved"
+    },
+    {
+      "id": "protocol-state-csrf-control-raw-body-clean-twin-tp",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-5c9f2e8b13",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"ctrl\"}}",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "ctrl"
+            }
+          },
+          "responseBody": "{\"data\":{\"updateBio\":{\"ok\":true}}}"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"anon\"}}",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "anon"
+            }
+          },
+          "responseBody": "{\"error\":\"login_required\"}"
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "responseBody": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"}]}}",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                }
+              ]
+            }
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestHeaders": {
+            "content-type": "text/plain;charset=UTF-8"
+          },
+          "requestBody": "{\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"kovo-csrf-canary-5c9f2e8b13\"}}",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "kovo-csrf-canary-5c9f2e8b13"
+            }
+          },
+          "responseBody": "{\"data\":{\"updateBio\":{\"ok\":true}}}"
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "responseBody": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"},{\"text\":\"kovo-csrf-canary-5c9f2e8b13\"}]}}",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                },
+                {
+                  "text": "kovo-csrf-canary-5c9f2e8b13"
+                }
+              ]
+            }
+          }
+        },
+        "sessionCookieSameSite": "None",
+        "transcript": []
+      }
+    }
+  ]
+}

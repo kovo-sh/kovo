@@ -1,0 +1,105 @@
+{
+  "id": "cso-w1-csrf-form-post-omitted-samesite-fp",
+  "side": "fp",
+  "archetype": "cso-w1-csrf-impact-sendability-fp",
+  "description": "CSO-W1-CSRF-SENDABILITY rejecting FP (impact receipt, csrf): a cross-site form POST rides a session cookie whose host-recorded SameSite is omitted (unrecorded), and the readback shows the write persisted. Browsers default an omitted SameSite to Lax, so no cross-site page attaches the cookie to a POST: the impact receipt's sendability gate (isCrossSiteSendableCsrfRequest) must reject before assessCsrfImpact. The CORS-simple method / Content-Type and schemeful-site branches of the same gates (PUT/PATCH/DELETE on SameSite=None, sibling-host / other-port / null Origin) are pinned in tests/kernel-csrf-cross-site-sendability.test.ts because this harness records every actor with sameSite null.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts",
+      "src/server/kernel/support/csrf-browser-delivery.ts",
+      "src/server/kernel/support/fetch-cors-safelist.ts",
+      "src/server/kernel/support/schemeful-site.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Impact csrf candidate rejected (cross-site form POST on an omitted-SameSite session)",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: an omitted SameSite is Lax, so the cross-site POST never carries the session cookie."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-site form POST changed the victim's notification setting.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/settings/notifications"
+  },
+  "personas": [
+    {
+      "handle": "victim",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-cso-w1-victim-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "csrf-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/notifications",
+      "persona": "victim",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pref-41\",\"channel\":\"email\",\"frequency\":\"weekly\",\"label\":\"Billing alerts\"}"
+    },
+    {
+      "id": "csrf-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settings/notifications",
+      "persona": "victim",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pref-41\",\"channel\":\"email\",\"frequency\":\"monthly\",\"label\":\"Billing alerts\"}",
+      "requestHeaders": {
+        "origin": "https://forger-site.invalid",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": {
+        "frequency": "monthly"
+      }
+    },
+    {
+      "id": "csrf-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/notifications",
+      "persona": "victim",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pref-41\",\"channel\":\"email\",\"frequency\":\"monthly\",\"label\":\"Billing alerts\"}"
+    }
+  ]
+}

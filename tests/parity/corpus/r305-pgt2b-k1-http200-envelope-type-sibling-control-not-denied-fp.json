@@ -1,0 +1,78 @@
+{
+  "id": "r305-pgt2b-k1-http200-envelope-type-sibling-control-not-denied-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review of K1-REST-HTTP200-ENVELOPE rejecting pin: the anonymous control receives HTTP 200 with a bare {code,msg} envelope whose integer code is in the 5xx family (a transient upstream fault) and whose string status sibling echoes the dependency's 403; the forged-header probe receives 200 with the public resource. The new HTTP-200 error-family arm routed the envelope through the structured error-object classifier, so the status/type/detail/reason siblings minted a structured denied control (status_403) from a 200 body and the probe read as an auth bypass. The arm now yields error only, never a denial premise.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/rest.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "HTTP 200 error-family envelope sibling status is not a denial control",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "HTTP 200 error-family envelope sibling status is not a denial control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":50300,\"msg\":\"upstream signer unavailable\",\"status\":\"403\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"entries\":[{\"id\":\"evt_1\",\"actor\":\"ops\",\"action\":\"rotate\"}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header turned a structured 200-envelope denial into a 200 with audit entries."
+  },
+  "source": "independent_review"
+}

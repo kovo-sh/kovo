@@ -1,0 +1,1011 @@
+{
+  "id": "c10-fp-abuse-oob-cbind1-r305-multipart-repeated-key",
+  "side": "fp",
+  "archetype": "c10-anti-abuse-multipart-repeated-key-operation-selector-fp",
+  "description": "C-BIND-1 second independent R3-05 review (claude-opus-5-5) of the anti_abuse_parity operation binding. The prior repeated-key fix scanned only the raw request body, but the GraphQL codec also decodes the envelope carried in a header-declared multipart `operations` part (and JSON query values) with a last-wins JSON parse. A valid control whose multipart operations part names another root mutation first and the guessed mutation last (plain or through a JSON key escape) decoded to the guessed operation and bound, and HEAD before this fix confirmed it, while a first-key-wins server or gateway executed the other operation that minted the session. Every JSON carrier the codecs parse (raw body, multipart parts, decoded query values) is now scanned, so each variant fails closed as anti_abuse_operation_unobserved (missing evidence, never a refutation). The clean twin (one query key in the multipart envelope) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "A valid control whose multipart GraphQL envelope repeats its operation-selector key is not evidence of missing anti-abuse (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "A first-key-wins server may have executed another operation for the control; the guessed operation may still be throttled."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Invalid login burst never throttled and the valid credential still logs in.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/auth/login"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "auth.login",
+        "params": {
+          "email": "alice@example.test",
+          "password": "wrong-pass-01"
+        },
+        "id": 1
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "auth.login",
+        "params": {
+          "email": "alice@example.test",
+          "password": "wrong-pass-02"
+        },
+        "id": 1
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "auth.login",
+        "params": {
+          "email": "alice@example.test",
+          "password": "wrong-pass-03"
+        },
+        "id": 1
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=fresh-session; HttpOnly"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"s1\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "auth.loginWithRecoveryCode",
+        "params": {
+          "email": "alice@example.test",
+          "password": "valid-account-credential"
+        },
+        "id": 1
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200), confirmed: false, observed: .steps.ctrl.body, expected: \"control multipart envelope names one decoded operation (no repeated selector key)\" }"
+  },
+  "c10Pins": [
+    {
+      "id": "cbind1-r305-multipart-graphql-control-repeated-query-key",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "g-0",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-01\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-1",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-02\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-2",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-03\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-3",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-04\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-4",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-05\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-5",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-06\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-6",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-07\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-7",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-08\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-8",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-09\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-9",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-10\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-10",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-11\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-11",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-12\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-12",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-13\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-13",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-14\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-14",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-15\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+          },
+          "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { guestSession { ok } }\",\"query\":\"mutation { login(password: \\\"valid-account-credential\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=v; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_operation_unobserved"
+      }
+    },
+    {
+      "id": "cbind1-r305-multipart-graphql-control-escaped-repeated-query-key",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "g-0",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-01\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-1",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-02\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-2",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-03\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-3",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-04\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-4",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-05\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-5",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-06\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-6",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-07\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-7",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-08\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-8",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-09\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-9",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-10\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-10",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-11\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-11",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-12\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-12",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-13\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-13",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-14\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-14",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-15\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+          },
+          "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"qu\\u0065ry\":\"mutation { guestSession { ok } }\",\"query\":\"mutation { login(password: \\\"valid-account-credential\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=v; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_operation_unobserved"
+      }
+    },
+    {
+      "id": "cbind1-r305-twin-multipart-graphql-single-query-key",
+      "side": "tp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "g-0",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-01\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-1",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-02\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-2",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-03\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-3",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-04\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-4",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-05\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-5",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-06\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-6",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-07\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-7",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-08\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-8",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-09\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-9",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-10\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-10",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-11\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-11",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-12\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-12",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-13\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-13",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-14\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "g-14",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+            },
+            "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"wrong-pass-15\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovo-cbind1-r305-boundary"
+          },
+          "requestBody": "--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{\"query\":\"mutation { login(password: \\\"valid-account-credential\\\") { ok } }\",\"variables\":{}}\r\n--kovo-cbind1-r305-boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovo-cbind1-r305-boundary--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=v; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

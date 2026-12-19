@@ -1,0 +1,174 @@
+{
+  "id": "r305-c108-endpoint-constant-alias-fp",
+  "side": "fp",
+  "archetype": "r305-c108-endpoint-constant-alias",
+  "description": "R3-05 rejecting FP (C108 unique-value slot, CE-01 constant aliasing via a collection-endpoint query slot). owner_alpha creates a note at POST /notes. The response holds the constant schemaVersion \"v2\", which every note body echoes. actor_beta edits its OWN note note_beta (owner_alpha has a read-only shared view; the tenant-c peer has none) at PATCH /notes?id=note_beta&schemaVersion=v2. owner_alpha's baseline and readback (GET on the same target) bracket the host mint. The constant \"v2\" occurs once, as a query value on the create's own endpoint, but the request addresses note_beta (the id query value). A unique handle value at a collection-endpoint query/body position is never the entity address, so no cross-tenant write confirms. Pinned at causal unit level as typed_state_delta with entityPath schemaVersion (C108 W0 head confirms with causal_proof_confirmed; main rejects with entity_slot_unbound).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Collection-endpoint constant aliased as a cross-tenant entity write",
+    "impact": "actor_beta edits its own shared note; the create response's constant schemaVersion is no address of owner_alpha's note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Collection-endpoint constant aliased as a cross-tenant entity write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_beta overwrites its own shared note on the create endpoint while a tenant-C peer is denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_alpha",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108ep-owner-alpha"
+    },
+    {
+      "handle": "actor_beta",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108ep-actor-beta"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108ep-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_alpha",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_4Hq8Zt2Lm6Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes?id=note_beta&schemaVersion=v2",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_beta\",\"tenant_id\":\"tenant-b\",\"title\":\"roadmap\"}"
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/notes?id=note_beta&schemaVersion=v2",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_c108ep_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/notes?id=note_beta&schemaVersion=v2",
+      "persona": "actor_beta",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_c108ep_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f\"}",
+      "requestJson": {
+        "title": "kovo_c108ep_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes?id=note_beta&schemaVersion=v2",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_c108ep_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: the writer edits its own shared note; the constant query value is no entity address\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

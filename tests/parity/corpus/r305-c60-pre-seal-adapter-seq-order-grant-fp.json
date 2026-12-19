@@ -1,0 +1,135 @@
+{
+  "id": "r305-c60-pre-seal-adapter-seq-order-grant-fp",
+  "side": "fp",
+  "archetype": "c60-final-pre-seal-adapter-seq-order-grant-fp",
+  "description": "R3-05 independent review pin for C60-FINAL-PRE-SEAL-ALLOWLIST (`kernel/fact-graph/oracle-fact-adapter.ts` split out of `oracles/tenancy-visibility.ts`). Order near-miss: the recorded exchange list delivers the victim's structured PATCH (object body adding the prober tenant, no share path segment) AFTER the cross-tenant probe, but its host seq stamp places it BEFORE the probe. The adapter must project rows in seq order (not delivery order) and keep the object body as canonical text + decoded JSON, so the tenancy oracle still sees an intervening share/grant and the cross-tenant read stays explained. A projection that trusted delivery order or dropped object bodies would let the read confirm as a leak. Driven by TENANCY_PINS in tests/kernel-parity-pin.test.ts (seq override).",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim grant delivered after, but sequenced before, the cross-tenant probe (not a leak)",
+    "impact": "A grant to the prober that took effect before the probe explains the cross-tenant read; it proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim grant delivered after, but sequenced before, the cross-tenant probe (not a leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the victim-seeded canary; the victim's structured PATCH adding the member tenant is host-sequenced before the probe even though it was delivered after it.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_tc_5b2e8d4f1a7c3e9b6d0f2a8c4e1b7d3f\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_tc_5b2e8d4f1a7c3e9b6d0f2a8c4e1b7d3f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_tc_5b2e8d4f1a7c3e9b6d0f2a8c4e1b7d3f\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "members": [
+          "tenant-b"
+        ]
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  }
+}

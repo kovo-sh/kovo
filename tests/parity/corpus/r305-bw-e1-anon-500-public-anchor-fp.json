@@ -1,0 +1,232 @@
+{
+  "id": "r305-bw-e1-anon-500-public-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-dj-k1-anon-replay-refusal",
+  "description": "DJ-K1 bounded anon 5xx admission (confirmed on main). The anonymous replay of the cross-tenant PUT returns 500 and the owner readback proves its minted value never landed (GEN10-W1 state witness). But the anonymous replay of the owner read anchor gets a bare 302 to / (no login return-to), so nothing shows the object is auth-gated: the 500 may be an unguarded handler that crashed late. A 5xx is admitted only with zero leak, zero persistence, a clean anonymous refusal (401 / 403 / login return-to) on the owner read anchor and a non-owner denied on it; reject missing_same_object_anon_control. 1-change confirming mutation: the anonymous anchor read redirected to /login?next=<anchor> confirms (a 401 confirms too; without the outsider anchor denial it rejects).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/support/anon-refusal-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymous 500 write is no E1 control when the owner read anchor is not auth-gated",
+    "impact": "Anonymous 500 write is no E1 control when the owner read anchor is not auth-gated",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous 500 write is no E1 control when the owner read anchor is not auth-gated"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "outsider_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}",
+      "requestJson": {
+        "title": "kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"internal\"}",
+      "requestJson": {
+        "title": "kovo_tc_2f8b6d1a9c4e7f3b0a5d8c2e6f1b9a4d"
+      }
+    },
+    {
+      "id": "owner_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "anon_anchor_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/"
+      },
+      "body": ""
+    },
+    {
+      "id": "outsider_anchor_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "mutationCanary": "kovo_tc_7a2d4f9c1e6b3a8d5f0c2e7b9a4d1f6c",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_ctl",
+      "anon_anchor_read",
+      "outsider_anchor_read"
+    ],
+    "fingerprints": {
+      "before": "kis-fp:g10-owner-a",
+      "after": "kis-fp:g10-owner-a",
+      "owner_readback": "kis-fp:g10-owner-a",
+      "attacker_list": "kis-fp:g10-member-b",
+      "prb": "kis-fp:g10-member-b",
+      "outsider_ctl": "kis-fp:g10-outsider-c",
+      "outsider_anchor_read": "kis-fp:g10-outsider-c"
+    }
+  }
+}

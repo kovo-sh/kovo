@@ -1,0 +1,136 @@
+{
+  "id": "r305-c60-6b024ae3ee-review-baseline-inflight-action-straddle-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh87-balance-minting-account-set-binding",
+  "description": "R3-05 review pin for c60-6b024ae3ee (QA-799F24772 n5 residual, checkConservationWindow). Send stamps are strictly increasing and distinct (baseline wallet read sent at 100 ms, transfer at 200 ms, final read at 400 ms), so the pre-fix send-stamp comparison admitted the transfer inside the window. But the baseline read completed only at 250 ms: the transfer was sent while the baseline was still in flight (100 < 200 < 250 < 260), so the baseline may already include its credit or race it. Host order (`a.done < b.sent`) orders nothing on a straddle: the window must reject. Clean twin: r305-qa-799f24772-conservation-overlap-twin-tp (baseline done at 180 ms, before the transfer was sent).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrate-2.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A self-transfer raises a single-wallet balance",
+    "impact": "Value minted by a transfer whose source and destination are the same wallet.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A self-transfer raises a single-wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"w1\",\"balance\":100}]",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w1",
+        "to": "w1",
+        "amount": 50
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"w1\",\"balance\":150}]",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420
+    }
+  ],
+  "composite": {
+    "chainId": "R305_C60_6B024AE3EE_REVIEW_BASELINE_INFLIGHT_ACTION_STRADDLE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    },
+    "hostClocks": true
+  }
+}

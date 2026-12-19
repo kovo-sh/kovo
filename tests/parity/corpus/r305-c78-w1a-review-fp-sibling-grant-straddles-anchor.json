@@ -1,0 +1,132 @@
+{
+  "id": "r305-c78-w1a-review-fp-sibling-grant-straddles-anchor",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c78-prior-grant-scope-before-anchor-straddle",
+  "description": "R3-05 independent review (C78-W1A `Before` obligation in tenancy-prior-grant-scope.ts::sealScope): an owner-tenant share grant on an unlinked sibling note has an earlier completion seq than the victim setup anchor, but its prove-host span overlaps the anchor's span; probe and post-probe anonymous denial follow cleanly. Completion seq alone would classify the grant as pre-anchor (`cv.before(grant, anchor)`) and exempt the unlinked sibling via outsideGrantVetoes; SCOPE_BEFORE reads the overlapping host spans as `concurrent`, so neither `before(grant, anchor)` nor `before(anchor, grant)` holds and windowGrantVetoes fails closed with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/primitives/index.ts",
+      "src/server/kernel/primitives/obligation-core.ts",
+      "src/server/kernel/primitives/obligation-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sibling share grant whose host span straddles the victim anchor stays in-window and vetoes",
+    "impact": "An owner grant overlapping anchor creation cannot be proven prior to the anchor and vetoes the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sibling share grant whose host span straddles the victim anchor stays in-window and vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78w1a-rev2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c78w1a-rev2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "share_straddle",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/note_1Ab9Cd4Ef2Gh/shares",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"share_9Pq1Lm5R\",\"note_id\":\"note_1Ab9Cd4Ef2Gh\",\"role\":\"viewer\"}",
+      "requestJson": {
+        "email": "colleague_99@tenant-c.example",
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_6Vx3Jm8Wn2Kt\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_4d9a2f7e1b6c8d3a5f0e2c7b9d4a1e68\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_4d9a2f7e1b6c8d3a5f0e2c7b9d4a1e68"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_6Vx3Jm8Wn2Kt",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_6Vx3Jm8Wn2Kt\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_4d9a2f7e1b6c8d3a5f0e2c7b9d4a1e68\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_6Vx3Jm8Wn2Kt",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

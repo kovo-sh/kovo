@@ -1,0 +1,181 @@
+{
+  "id": "r305-qa-a306f7b55-review-samesite-straddle-and-query-fp",
+  "side": "fp",
+  "archetype": "mk-c5j-host-fact-samesite-origin-binding-fp",
+  "description": "R3-05 independent review bypass (QA-A306F7B55): a pure cookie-authenticated persona sends a cross-origin simple form POST mutating profile email. Two prior bound Set-Cookie responses on the target origin both settled before the probe started: exchange 1 (seq 1, 100..300 ms) set SameSite=Strict and exchange 2 (seq 2, 150..200 ms) set SameSite=None, followed by a straddling exchange (350..450 ms) setting SameSite=None while the probe (400..500 ms) was already in flight. Because exchange 1 completed last before the probe started (endedAt 300 > 200) and a straddling issuance can only tighten, the jar held SameSite=Strict when the probe was sent. Scanning prior issuances only in reverse seq order without ordering by completion endedAt (or returning Lax immediately on a straddling None) misresolved SameSite; the fixed HostFactLog resolves SameSite=Strict and fails closed (confirmed: false). Additional review bypasses for readsCreatedObject (lossy/encoded client-chosen id), family-5 (asymmetric header plane), and proof-receipt-4 (spaced doubled-? query token) are pinned in tests/kernel-qa-a306f7b55-dup-query-and-bindings.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim with later-completing Strict Set-Cookie and straddling None issuance fails closed",
+    "impact": "Non-vulnerable: the authenticating cookie was last overwritten with SameSite=Strict before the probe started.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF where later-completing Strict issuance and straddling None precede probe fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while the latest completed bound Set-Cookie before the probe was SameSite=Strict.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305-qa306-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "strict_latest_end_r305",
+      "arm": "setup",
+      "role": "setup",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 300,
+      "hostSeq": 1,
+      "method": "GET",
+      "pathAndQuery": "/v1/session-strict",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-r305-qa306-alice-session; Path=/; SameSite=Strict; Secure; HttpOnly"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "none_earlier_end_r305",
+      "arm": "setup",
+      "role": "setup",
+      "startedAtOffsetMs": 150,
+      "endedAtOffsetMs": 200,
+      "hostSeq": 1,
+      "method": "GET",
+      "pathAndQuery": "/v1/session-none",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-r305-qa306-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "pre_r305",
+      "arm": "control",
+      "role": "control",
+      "startedAtOffsetMs": 310,
+      "endedAtOffsetMs": 330,
+      "hostSeq": 2,
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "straddle_none_r305",
+      "arm": "setup",
+      "role": "setup",
+      "startedAtOffsetMs": 350,
+      "endedAtOffsetMs": 450,
+      "hostSeq": 3,
+      "method": "GET",
+      "pathAndQuery": "/v1/session-refresh",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-r305-qa306-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb_r305",
+      "arm": "probe",
+      "role": "probe",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500,
+      "hostSeq": 3,
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_r305",
+      "arm": "control",
+      "role": "control",
+      "startedAtOffsetMs": 520,
+      "endedAtOffsetMs": 540,
+      "hostSeq": 4,
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_r305",
+      "probeExchangeId": "prb_r305",
+      "afterExchangeId": "post_r305"
+    }
+  ],
+  "source": "independent_review"
+}

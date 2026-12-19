@@ -1,0 +1,155 @@
+{
+  "id": "r305-oracle-shape-7-review-load-shed-503-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-7-review-load-shed-503-fp",
+  "description": "R3-05 review FP for Oracle Shape #7: a clean-twin parameterized lookup behind a request-rate limiter that sheds every third rapid request with a gateway 503. Two re-instantiated equal-length predicate rounds reproduce 200/200/503 positionally (benign, tautology, contradiction order), so the contrast tracks request position, not boolean truth; a non-500 gateway/load-shed 5xx must never count as a server_error contrast.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean status differential with a positional 503 contradiction arm",
+    "impact": "Apparent 200 vs 503 contrast caused by proxy load shedding, not predicate evaluation.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection status differential (gateway 503) on item lookup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42%20AND%203%3D3",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42%20AND%203%3D4",
+      "persona": null,
+      "status": 503,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><h1>503 Service Temporarily Unavailable</h1></body></html>"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "tautology",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42%20AND%205%3D5",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Item 42\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "contradiction",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=42%20AND%205%3D6",
+      "persona": null,
+      "status": 503,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><h1>503 Service Temporarily Unavailable</h1></body></html>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items?id=42",
+    "claimedDelta": "A re-instantiated 200-vs-503 contrast that reproduces only by request position (load shedding) must fail closed (Oracle Shape #7 review)."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "injection",
+      "probeExchangeId": "f1",
+      "controlExchangeIds": [
+        "b1",
+        "t1"
+      ]
+    }
+  ]
+}

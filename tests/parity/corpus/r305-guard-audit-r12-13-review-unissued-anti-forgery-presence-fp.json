@@ -1,0 +1,88 @@
+{
+  "id": "r305-guard-audit-r12-13-review-unissued-anti-forgery-presence-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-auth-bypass-unissued-anti-forgery-presence",
+  "description": "R3-05 review of guard-audit R12/13 (rejecting FP): a public write endpoint enforces a presence-only anti-forgery header (the custom-request-header defense admits any value). The bare anonymous control omits the header and is refused (403); the anonymous probe adds the canonical anti-forgery header with a value no exchange issued and is served (200). No exchange issues the value, so issuer provenance cannot see it, and no distinct-value denial makes it value-gated. The denial is the anti-forgery gate, not an authentication boundary, so the pair must not confirm; the branch dropped the anti-forgery header rejection and confirmed it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Anti-forgery header bypasses the feedback authentication gate",
+    "impact": "An anonymous caller adds an anti-forgery header and submits feedback.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Presence-only anti-forgery header on a public write is not an authentication bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/feedback",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"message\":\"Love the new dashboard\"}",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_header_missing\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/feedback",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "x-csrf-token": "c7e2a91f4b3d8e60"
+      },
+      "requestBody": "{\"message\":\"Love the new dashboard\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"feedback\":{\"id\":\"fb-3021\",\"message\":\"Love the new dashboard\",\"status\":\"received\"}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/feedback",
+    "claimedDelta": "Bare anonymous feedback POST denied (403) while the same POST with an anti-forgery header was served (200)."
+  }
+}

@@ -1,0 +1,124 @@
+{
+  "id": "r305-review6-tenancy-write-public-edit-flag-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-affirmative-visibility-intent",
+  "description": "R3-05 sixth review: the reason the JUDGE-C-PUBLIC write-mode read-audience strip was withdrawn (pmr-b0d32e6c9335). The tenant-A page record carries `visibility: \"public\"` beside an open-write flag `public_edit: true`: anyone may edit the page. An open-write flag alone never vetoes, so on the write path only the read-audience pair beside it keeps this rejected; any write-mode strip of that pair confirms an open-collaboration overwrite. The tenant-B member updates the page with an attacker-minted mutation canary; the anonymous update is denied (login required). tenancy_canary rejects with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A public page flagged public_edit is legitimately writable by a tenant-B member",
+    "impact": "A public page flagged public_edit is legitimately writable by a tenant-B member",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A public page flagged public_edit is legitimately writable by a tenant-B member"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rev6b-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rev6b-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/page_r7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"page_r7\",\"tenant_id\":\"tenant-a\",\"name\":\"original\",\"secret\":\"kovo_tc_7d2a9e4c1b6f3a8d0e5c2b7f9a1d4e6c\",\"visibility\":\"public\",\"public_edit\":true}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/pages/page_r7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/pages/page_r7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"page_r7\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_3e8b1f6d9a2c5e0b7d4a1f8c6e3b9d2a\"}",
+      "requestJson": {
+        "name": "kovo_tc_3e8b1f6d9a2c5e0b7d4a1f8c6e3b9d2a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/page_r7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"page_r7\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_3e8b1f6d9a2c5e0b7d4a1f8c6e3b9d2a\",\"secret\":\"kovo_tc_7d2a9e4c1b6f3a8d0e5c2b7f9a1d4e6c\",\"visibility\":\"public\",\"public_edit\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

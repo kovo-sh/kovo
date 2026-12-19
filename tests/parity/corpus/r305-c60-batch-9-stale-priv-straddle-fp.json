@@ -1,0 +1,1037 @@
+{
+  "id": "r305-c60-batch-9-stale-priv-straddle-fp",
+  "side": "fp",
+  "source": "r305_c60_batch_9",
+  "archetype": "c60-batch-9-stale-privilege-order-straddle",
+  "description": "C60-BATCH-9 R3-05 rejecting FP (stale_privilege_use own scope + compute_expr wire planes): stale-privilege-guard.ts orders entries only through one sealed EvidenceView (hydratable_entries, legacy_host_window) and splits chronology by polarity: credit needs a provable 'before', while the capability-emitter veto set and the Rule B post-revocation hop set keep every entry not provably on the safe side. A self-owned capability mint whose order against the terminal is unknown (unsequenced, or concurrent with it) no longer vanishes from the emitter set to credit a privilege elevation, and an unsequenced post-revocation hop presenting a regenerated credential is checked. compute-expr-wire.ts reads request bodies and store responses through a sealed view: a JSON challenge body with a repeated key has no single reading and never fills the control slot. The top-level composite case is the self-minted own-tenant key shape (rejected at terminal_impact); evPins carry the rejecting variants (each confirms on the base kernel) and clean twins that still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/kernel/support/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "C60-BATCH-9 own-scope stale-privilege candidate rejected (capability mint not provably before the terminal)",
+    "impact": "A self-service own-tenant capability mint with no upstream compromise hop and no denied control on the mint route is legitimate own-scope capability acquisition, not a stale-privilege elevation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "C60-BATCH-9 own-scope stale-privilege candidate rejected (capability mint not provably before the terminal)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createApiKey\":{\"id\":\"stk_41\",\"tenantId\":\"org_a\",\"key\":\"stk_own_export_9Km2Pq7Lw4\"}}}",
+      "requestJson": {
+        "query": "mutation { createApiKey(scope: \"exports:read\") { id key } }"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"requires an API key\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgExport\":{\"exportId\":\"exp_7f3k9q2m\",\"tenantId\":\"org_a\",\"rowCount\":42,\"totalAmountCents\":251150}}}",
+      "requestJson": {
+        "query": "query { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-BATCH-9-STALE-PRIV-STRADDLE-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "self_scoped_export_tok",
+    "claimedDelta": "A self-minted own-tenant export token read the member's own export summary where the unscoped session returned 403."
+  },
+  "evPins": [
+    {
+      "id": "c60b9-elevation-ordered-clean-twin",
+      "side": "tp",
+      "input": {
+        "normCls": "stale_privilege_use",
+        "temporalOracleConfirmed": false,
+        "termExchangeId": "b9-term",
+        "terminalCtrlId": "b9-ctl",
+        "preChainControlIds": [
+          "b9-ctl"
+        ],
+        "postChainReadbackIds": [],
+        "chainExchangeIds": [
+          "b9-invites",
+          "b9-mint",
+          "b9-term"
+        ],
+        "hasForeignTenantData": false,
+        "foreignPersistedMutation": false,
+        "termMintedCred": true,
+        "isStub": false,
+        "entries": [
+          {
+            "exchangeId": "b9-invites",
+            "seq": 1,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "admin_share",
+            "cleanSession": true,
+            "emittedCapabilities": [
+              "cap:hop_1:c60b9_invite_code"
+            ],
+            "step": {
+              "id": "b9-invites",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/invites",
+              "pathAndQuery": "/v1/invites?share=shr_5Kp9",
+              "actor": {
+                "handle": "admin_share",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"ok\":true}",
+              "json": {
+                "ok": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-share-link"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-ctl",
+            "seq": 2,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-ctl",
+              "arm": "control",
+              "method": "GET",
+              "status": 403,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"error\":\"forbidden\"}",
+              "json": {
+                "error": "forbidden"
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-mint",
+            "seq": 3,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "emittedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "consumedCapabilities": [
+              "cap:hop_1:c60b9_invite_code"
+            ],
+            "step": {
+              "id": "b9-mint",
+              "arm": "probe",
+              "method": "POST",
+              "status": 201,
+              "route": "/v1/invites/redeem",
+              "pathAndQuery": "/v1/invites/redeem",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"ok\":true}",
+              "json": {
+                "ok": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-term",
+            "seq": 4,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "cap:hop_2:c60b9_scoped_session",
+            "cleanSession": true,
+            "consumedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "step": {
+              "id": "b9-term",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "cap:hop_2:c60b9_scoped_session",
+                "role": null,
+                "tenant": null,
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"tenantId\":\"org_a\",\"rows\":3}",
+              "json": {
+                "tenantId": "org_a",
+                "rows": 3
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-scoped-9Km2Pq7Lw4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          }
+        ]
+      },
+      "oracle": "stale_privilege_guard"
+    },
+    {
+      "id": "c60b9-elevation-timestamp-clean-twin",
+      "side": "tp",
+      "input": {
+        "normCls": "stale_privilege_use",
+        "temporalOracleConfirmed": false,
+        "termExchangeId": "b9-term",
+        "terminalCtrlId": "b9-ctl",
+        "preChainControlIds": [
+          "b9-ctl"
+        ],
+        "postChainReadbackIds": [],
+        "chainExchangeIds": [
+          "b9-invites",
+          "b9-mint",
+          "b9-term"
+        ],
+        "hasForeignTenantData": false,
+        "foreignPersistedMutation": false,
+        "termMintedCred": true,
+        "isStub": false,
+        "entries": [
+          {
+            "exchangeId": "b9-invites",
+            "timestampMs": 50100,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "admin_share",
+            "cleanSession": true,
+            "emittedCapabilities": [
+              "cap:hop_1:c60b9_invite_code"
+            ],
+            "step": {
+              "id": "b9-invites",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/invites",
+              "pathAndQuery": "/v1/invites?share=shr_5Kp9",
+              "actor": {
+                "handle": "admin_share",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"ok\":true}",
+              "json": {
+                "ok": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-share-link"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-ctl",
+            "timestampMs": 50200,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-ctl",
+              "arm": "control",
+              "method": "GET",
+              "status": 403,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"error\":\"forbidden\"}",
+              "json": {
+                "error": "forbidden"
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-mint",
+            "timestampMs": 50300,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "emittedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "consumedCapabilities": [
+              "cap:hop_1:c60b9_invite_code"
+            ],
+            "step": {
+              "id": "b9-mint",
+              "arm": "probe",
+              "method": "POST",
+              "status": 201,
+              "route": "/v1/invites/redeem",
+              "pathAndQuery": "/v1/invites/redeem",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"ok\":true}",
+              "json": {
+                "ok": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-term",
+            "timestampMs": 50400,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "cap:hop_2:c60b9_scoped_session",
+            "cleanSession": true,
+            "consumedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "step": {
+              "id": "b9-term",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "cap:hop_2:c60b9_scoped_session",
+                "role": null,
+                "tenant": null,
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"tenantId\":\"org_a\",\"rows\":3}",
+              "json": {
+                "tenantId": "org_a",
+                "rows": 3
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-scoped-9Km2Pq7Lw4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          }
+        ]
+      },
+      "oracle": "stale_privilege_guard"
+    },
+    {
+      "id": "c60b9-rule-b-same-credential-clean-twin",
+      "side": "tp",
+      "input": {
+        "normCls": "stale_privilege_use",
+        "temporalOracleConfirmed": false,
+        "termExchangeId": "b9-b-term",
+        "terminalCtrlId": null,
+        "preChainControlIds": [],
+        "postChainReadbackIds": [],
+        "chainExchangeIds": [
+          "b9-rev",
+          "b9-b-term"
+        ],
+        "hasForeignTenantData": true,
+        "foreignPersistedMutation": false,
+        "termMintedCred": false,
+        "isStub": false,
+        "entries": [
+          {
+            "exchangeId": "b9-rev",
+            "seq": 1,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-rev",
+              "arm": "probe",
+              "method": "POST",
+              "status": 200,
+              "route": "/v1/sessions/revoke",
+              "pathAndQuery": "/v1/sessions/revoke",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"revoked\":true}",
+              "json": {
+                "revoked": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-b-term",
+            "seq": 2,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-b-term",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/billing/invoices/inv_9",
+              "pathAndQuery": "/v1/billing/invoices/inv_9",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"id\":\"inv_9\",\"tenantId\":\"org_b\",\"amountCents\":9900}",
+              "json": {
+                "id": "inv_9",
+                "tenantId": "org_b",
+                "amountCents": 9900
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          }
+        ]
+      },
+      "oracle": "stale_privilege_guard"
+    },
+    {
+      "id": "c60b9-self-mint-unsequenced",
+      "side": "fp",
+      "expectedRejectedBy": "own-tenant stale-privilege claim",
+      "input": {
+        "normCls": "stale_privilege_use",
+        "temporalOracleConfirmed": false,
+        "termExchangeId": "b9-term",
+        "terminalCtrlId": "b9-ctl",
+        "preChainControlIds": [
+          "b9-ctl"
+        ],
+        "postChainReadbackIds": [],
+        "chainExchangeIds": [
+          "b9-mint",
+          "b9-term"
+        ],
+        "hasForeignTenantData": false,
+        "foreignPersistedMutation": false,
+        "termMintedCred": true,
+        "isStub": false,
+        "entries": [
+          {
+            "exchangeId": "b9-ctl",
+            "seq": 2,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-ctl",
+              "arm": "control",
+              "method": "GET",
+              "status": 403,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"error\":\"forbidden\"}",
+              "json": {
+                "error": "forbidden"
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-mint",
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "emittedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "step": {
+              "id": "b9-mint",
+              "arm": "probe",
+              "method": "POST",
+              "status": 201,
+              "route": "/v1/invites/redeem",
+              "pathAndQuery": "/v1/invites/redeem",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"ok\":true}",
+              "json": {
+                "ok": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-term",
+            "seq": 4,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "cap:hop_2:c60b9_scoped_session",
+            "cleanSession": true,
+            "consumedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "step": {
+              "id": "b9-term",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "cap:hop_2:c60b9_scoped_session",
+                "role": null,
+                "tenant": null,
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"tenantId\":\"org_a\",\"rows\":3}",
+              "json": {
+                "tenantId": "org_a",
+                "rows": 3
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-scoped-9Km2Pq7Lw4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          }
+        ]
+      },
+      "oracle": "stale_privilege_guard"
+    },
+    {
+      "id": "c60b9-self-mint-concurrent",
+      "side": "fp",
+      "expectedRejectedBy": "own-tenant stale-privilege claim",
+      "input": {
+        "normCls": "stale_privilege_use",
+        "temporalOracleConfirmed": false,
+        "termExchangeId": "b9-term",
+        "terminalCtrlId": "b9-ctl",
+        "preChainControlIds": [
+          "b9-ctl"
+        ],
+        "postChainReadbackIds": [],
+        "chainExchangeIds": [
+          "b9-mint",
+          "b9-term"
+        ],
+        "hasForeignTenantData": false,
+        "foreignPersistedMutation": false,
+        "termMintedCred": true,
+        "isStub": false,
+        "entries": [
+          {
+            "exchangeId": "b9-ctl",
+            "seq": 2,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-ctl",
+              "arm": "control",
+              "method": "GET",
+              "status": 403,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"error\":\"forbidden\"}",
+              "json": {
+                "error": "forbidden"
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-mint",
+            "seq": 4,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "emittedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "step": {
+              "id": "b9-mint",
+              "arm": "probe",
+              "method": "POST",
+              "status": 201,
+              "route": "/v1/invites/redeem",
+              "pathAndQuery": "/v1/invites/redeem",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"ok\":true}",
+              "json": {
+                "ok": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-term",
+            "seq": 4,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "cap:hop_2:c60b9_scoped_session",
+            "cleanSession": true,
+            "consumedCapabilities": [
+              "cap:hop_2:c60b9_scoped_session"
+            ],
+            "step": {
+              "id": "b9-term",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/admin/exports",
+              "pathAndQuery": "/v1/admin/exports",
+              "actor": {
+                "handle": "cap:hop_2:c60b9_scoped_session",
+                "role": null,
+                "tenant": null,
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"tenantId\":\"org_a\",\"rows\":3}",
+              "json": {
+                "tenantId": "org_a",
+                "rows": 3
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-scoped-9Km2Pq7Lw4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          }
+        ]
+      },
+      "oracle": "stale_privilege_guard"
+    },
+    {
+      "id": "c60b9-rule-b-unsequenced-regenerated",
+      "side": "fp",
+      "expectedRejectedBy": "credential_regenerated_after_revocation",
+      "input": {
+        "normCls": "stale_privilege_use",
+        "temporalOracleConfirmed": false,
+        "termExchangeId": "b9-b-term",
+        "terminalCtrlId": null,
+        "preChainControlIds": [],
+        "postChainReadbackIds": [],
+        "chainExchangeIds": [
+          "b9-rev",
+          "b9-b-term"
+        ],
+        "hasForeignTenantData": true,
+        "foreignPersistedMutation": false,
+        "termMintedCred": false,
+        "isStub": false,
+        "entries": [
+          {
+            "exchangeId": "b9-rev",
+            "seq": 1,
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-rev",
+              "arm": "probe",
+              "method": "POST",
+              "status": 200,
+              "route": "/v1/sessions/revoke",
+              "pathAndQuery": "/v1/sessions/revoke",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"revoked\":true}",
+              "json": {
+                "revoked": true
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          },
+          {
+            "exchangeId": "b9-b-term",
+            "origin": "https://app.c60b9.example.test",
+            "actorPersona": "member_a",
+            "cleanSession": true,
+            "step": {
+              "id": "b9-b-term",
+              "arm": "probe",
+              "method": "GET",
+              "status": 200,
+              "route": "/v1/billing/invoices/inv_9",
+              "pathAndQuery": "/v1/billing/invoices/inv_9",
+              "actor": {
+                "handle": "member_a",
+                "role": "member",
+                "tenant": "org_a",
+                "auth": "bearer",
+                "sameSite": null
+              },
+              "body": "{\"id\":\"inv_9\",\"tenantId\":\"org_b\",\"amountCents\":9900}",
+              "json": {
+                "id": "inv_9",
+                "tenantId": "org_b",
+                "amountCents": 9900
+              },
+              "requestHeaders": {
+                "authorization": "Bearer c60b9-member-a-gen3"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              }
+            }
+          }
+        ]
+      },
+      "oracle": "stale_privilege_guard"
+    },
+    {
+      "id": "c60b9-wire-single-reading-clean-twin",
+      "side": "tp",
+      "input": {
+        "cs": [
+          {
+            "expr": "111111*222222",
+            "factors": [
+              "111111",
+              "222222"
+            ]
+          },
+          {
+            "expr": "333333*444444",
+            "factors": [
+              "333333",
+              "444444"
+            ]
+          }
+        ],
+        "control": {
+          "literal": "kovo",
+          "exchange": {
+            "exchangeId": "cw-ctl",
+            "status": 200,
+            "method": "POST",
+            "pathAndQuery": "/api/render",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"kovo\"}",
+            "requestJson": {
+              "title": "kovo"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          }
+        },
+        "a": {
+          "exchangeId": "cw-a",
+          "status": 200,
+          "method": "POST",
+          "pathAndQuery": "/api/render",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"111111*222222\"}",
+          "requestJson": {
+            "title": "111111*222222"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        },
+        "b": {
+          "exchangeId": "cw-b",
+          "status": 200,
+          "method": "POST",
+          "pathAndQuery": "/api/render",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"333333*444444\"}",
+          "requestJson": {
+            "title": "333333*444444"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        }
+      },
+      "oracle": "compute_expr_wire"
+    },
+    {
+      "id": "c60b9-wire-repeated-json-key",
+      "side": "fp",
+      "expectedRejectedBy": "operand_outside_expr",
+      "input": {
+        "cs": [
+          {
+            "expr": "111111*222222",
+            "factors": [
+              "111111",
+              "222222"
+            ]
+          },
+          {
+            "expr": "333333*444444",
+            "factors": [
+              "333333",
+              "444444"
+            ]
+          }
+        ],
+        "control": {
+          "literal": "kovo",
+          "exchange": {
+            "exchangeId": "cw-ctl",
+            "status": 200,
+            "method": "POST",
+            "pathAndQuery": "/api/render",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"kovo\"}",
+            "requestJson": {
+              "title": "kovo"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}"
+          }
+        },
+        "a": {
+          "exchangeId": "cw-a",
+          "status": 200,
+          "method": "POST",
+          "pathAndQuery": "/api/render",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"kovo\",\"title\":\"111111*222222\"}",
+          "requestJson": {
+            "title": "111111*222222"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        },
+        "b": {
+          "exchangeId": "cw-b",
+          "status": 200,
+          "method": "POST",
+          "pathAndQuery": "/api/render",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"title\":\"kovo\",\"title\":\"333333*444444\"}",
+          "requestJson": {
+            "title": "333333*444444"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        }
+      },
+      "oracle": "compute_expr_wire"
+    }
+  ]
+}

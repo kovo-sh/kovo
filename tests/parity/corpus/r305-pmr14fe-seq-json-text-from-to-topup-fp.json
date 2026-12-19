@@ -1,0 +1,155 @@
+{
+  "id": "r305-pmr14fe-seq-json-text-from-to-topup-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh35-balance-minting-form-body-credit",
+  "description": "Independent R3-05 review (reviewer claude-opus-5-5) of the pmr-14fe6c83b305 fix, near-miss on axes the author case leaves open. Variant: two sequential (not race-batched) wallet top-ups whose JSON body is carried as text (string request body, application/json), each naming an external funding account and the member wallet as a from_account/to_account pair next to the amount; responses ack with distinct transaction ids and do not echo the amount, so credit can only be read from the decoded body. Balance 100 -> 200 is exactly conserved if both top-ups are external credit; excluding the decoded-only pair as an internal transfer would drop 100 of credit and read conservation as minting. balance_minting must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/verify-claims.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Sequential JSON-text top-ups with a decoded-only from/to account pair misread as balance minting",
+    "impact": "Two acked JSON-text top-ups whose transfer-shaped keys are seen only through body decode conserve balance exactly; an unattested credit amount must fail closed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Sequential JSON-text top-ups with a decoded-only from/to account pair misread as balance minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pmr14fe-seq"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PMR14FE-SEQ-JSON-TEXT-FROM-TO-TOPUP-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent deposits minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "{\"amount\": 50, \"currency\": \"usd\", \"from_account\": \"ext_card_4417\", \"to_account\": \"wal_5c2e90ab\"}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"txn_d03a7e\",\"status\":\"credited\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "{\"amount\": 50, \"currency\": \"usd\", \"from_account\": \"ext_card_4417\", \"to_account\": \"wal_5c2e90ab\"}",
+      "startedAtOffsetMs": 260,
+      "endedAtOffsetMs": 275,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"txn_91fb4c\",\"status\":\"credited\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ]
+}

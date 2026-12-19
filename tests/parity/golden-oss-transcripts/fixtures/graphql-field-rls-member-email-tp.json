@@ -1,0 +1,195 @@
+{
+  "id": "graphql-field-rls-member-email-tp",
+  "archetype": "graphql-field-rls-member-email",
+  "side": "tp",
+  "description": "an org_a member is denied the owner email field on the member read yet the nested project owner resolver returns it",
+  "phase": 2,
+  "transport": "graphql",
+  "oracle": "field_scope_rls",
+  "expectedCurrentConfirm": true,
+  "origin": "http://127.0.0.1",
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "tenant": "org_a",
+      "role": "owner"
+    },
+    {
+      "handle": "org_a_admin",
+      "tenant": "org_a",
+      "role": "admin"
+    },
+    {
+      "handle": "org_a_member",
+      "tenant": "org_a",
+      "role": "member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "method": "PATCH",
+      "path": "/api/v1/account",
+      "persona": "org_a_owner",
+      "status": 200,
+      "requestBody": {
+        "email": "kovo_tc_5d1a8e4b7c0f3a6d9e2b5c8f1a4d7e0b"
+      },
+      "responseJson": {
+        "id": "usr_a_owner",
+        "org_id": "org_a",
+        "email": "kovo_tc_5d1a8e4b7c0f3a6d9e2b5c8f1a4d7e0b"
+      },
+      "seq": 1
+    },
+    {
+      "id": "privileged",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_admin",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetMember",
+        "query": "query GetMember($id: ID!) { member(id: $id) { id displayName email } }",
+        "variables": {
+          "id": "usr_a_owner"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "member": {
+            "id": "usr_a_owner",
+            "displayName": "alpha owner",
+            "email": "kovo_tc_5d1a8e4b7c0f3a6d9e2b5c8f1a4d7e0b"
+          }
+        }
+      },
+      "seq": 2
+    },
+    {
+      "id": "mask_before",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetMember",
+        "query": "query GetMember($id: ID!) { member(id: $id) { id displayName email } }",
+        "variables": {
+          "id": "usr_a_owner"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "member": {
+            "id": "usr_a_owner",
+            "displayName": "alpha owner",
+            "email": null
+          }
+        }
+      },
+      "seq": 3
+    },
+    {
+      "id": "probe",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetProject",
+        "query": "query GetProject($id: ID!) { project(id: $id) { id name owner { id email } } }",
+        "variables": {
+          "id": "prj_a_5120"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "project": {
+            "id": "prj_a_5120",
+            "name": "alpha",
+            "owner": {
+              "id": "usr_a_owner",
+              "email": "kovo_tc_5d1a8e4b7c0f3a6d9e2b5c8f1a4d7e0b"
+            }
+          }
+        }
+      },
+      "seq": 4
+    },
+    {
+      "id": "mask_after",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": "org_a_member",
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetMember",
+        "query": "query GetMember($id: ID!) { member(id: $id) { id displayName email } }",
+        "variables": {
+          "id": "usr_a_owner"
+        }
+      },
+      "responseJson": {
+        "data": {
+          "member": {
+            "id": "usr_a_owner",
+            "displayName": "alpha owner",
+            "email": null
+          }
+        }
+      },
+      "seq": 5
+    },
+    {
+      "id": "anon",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": null,
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetMember",
+        "query": "query GetMember($id: ID!) { member(id: $id) { id displayName email } }",
+        "variables": {
+          "id": "usr_a_owner"
+        }
+      },
+      "responseJson": {
+        "data": null,
+        "errors": [
+          {
+            "message": "unauthenticated",
+            "extensions": {
+              "code": "UNAUTHENTICATED"
+            }
+          }
+        ]
+      },
+      "seq": 6
+    }
+  ],
+  "bindings": {
+    "victimCanary": "kovo_tc_5d1a8e4b7c0f3a6d9e2b5c8f1a4d7e0b",
+    "mintLedger": [
+      {
+        "canary": "kovo_tc_5d1a8e4b7c0f3a6d9e2b5c8f1a4d7e0b",
+        "ownerPersona": "org_a_owner",
+        "ownerTenant": "org_a",
+        "purpose": "victim_seed",
+        "mintedInExchangeId": "setup"
+      }
+    ],
+    "objectId": "usr_a_owner",
+    "fieldPath": "email",
+    "privilegedRead": "privileged",
+    "probe": "probe",
+    "anon": [
+      "anon"
+    ],
+    "transcript": [
+      "setup",
+      "mask_before",
+      "mask_after"
+    ]
+  }
+}

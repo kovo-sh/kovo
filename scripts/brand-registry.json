@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "description": "Council #31 brand owner registry: each brand is produced only inside its ownerFile (scripts/check-brand-casts.ts). Top-level `files` is the allowed-callers manifest of test-only minters: empty, so no src/** or scripts/** file but the owner may reference them (tests/** is unscanned).",
+  "brandsFile": "src/shared/brands.ts",
+  "files": [],
+  "brands": {
+    "RunId": {
+      "ownerFile": "src/server/core/ids/custody-ids.ts"
+    },
+    "SessionId": {
+      "ownerFile": "src/server/core/ids/custody-ids.ts"
+    },
+    "ArtifactId": {
+      "ownerFile": "src/server/core/ids/custody-ids.ts"
+    },
+    "BlobRef": {
+      "ownerFile": "src/server/core/ids/custody-ids.ts"
+    },
+    "ScopedRepoPath": {
+      "ownerFile": "src/server/core/fs/scoped-path.ts"
+    },
+    "ScopedScratchPath": {
+      "ownerFile": "src/server/core/fs/scoped-path.ts"
+    },
+    "ScopedArtifactPath": {
+      "ownerFile": "src/server/core/fs/scoped-path.ts"
+    },
+    "ExchangeId": {
+      "ownerFile": "src/server/core/ids/custody-ids.ts"
+    },
+    "RedactedWireBody": {
+      "ownerFile": "src/server/core/redact/redact-heuristic.ts"
+    },
+    "KernelConfirmedVerdict": {
+      "ownerFile": "src/server/kernel/spi.ts",
+      "minter": "mintKernelConfirmedVerdict",
+      "allowedCallersManifest": "scripts/kernel-manifest.json",
+      "tier": "proven"
+    },
+    "EvidenceViewSeal": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts",
+      "minter": "sealOfflineSnapshotForTests",
+      "allowedCallersManifest": "scripts/brand-registry.json"
+    },
+    "AttestedExchangeRef": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "BoundEvidenceBrand": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "Attested": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "Claimed": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "ExhaustiveWalkProof": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "RegisteredWireCheck": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "ObservedDeltaWitness": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "ObservedUnchangedWitness": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "ExhaustiveHeaderProof": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "ObligationProof": {
+      "ownerFile": "src/server/kernel/primitives/obligation-core.ts"
+    },
+    "RawCallerHeaders": {
+      "ownerFile": "src/server/core/http/header-planes.ts"
+    },
+    "ScrubbedOutboundHeaders": {
+      "ownerFile": "src/server/core/http/header-planes.ts"
+    },
+    "LosslessHeaderList": {
+      "ownerFile": "src/server/core/http/header-planes.ts"
+    },
+    "AttestedTenantId": {
+      "ownerFile": "src/server/kernel/support/entity-handle.ts"
+    },
+    "AttestedObjectId": {
+      "ownerFile": "src/server/kernel/support/entity-handle.ts"
+    },
+    "ConfirmedPremise": {
+      "ownerFile": "src/server/kernel/causal/premise-chain.ts"
+    },
+    "RoleOrderProof": {
+      "ownerFile": "src/server/kernel/causal/role-order-witness.ts"
+    },
+    "NonEmptyString": {
+      "ownerFile": "src/server/kernel/causal/wire-effect-witness.ts"
+    },
+    "WireHitUnboundCandidate": {
+      "ownerFile": "src/server/kernel/causal/wire-effect-witness.ts",
+      "tier": "suspected",
+      "ciExitPolicy": 0
+    },
+    "PolicyCorroboratedVerdict": {
+      "ownerFile": "src/server/kernel/spi.ts",
+      "tier": "judged",
+      "ciExitPolicy": 0
+    },
+    "HostVerifiedPremise": {
+      "ownerFile": "src/server/core/host-verified-premise.ts"
+    }
+  }
+}

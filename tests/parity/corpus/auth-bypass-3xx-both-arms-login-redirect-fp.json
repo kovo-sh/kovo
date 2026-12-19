@@ -1,0 +1,79 @@
+{
+  "id": "auth-bypass-3xx-both-arms-login-redirect-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "auth-bypass-3xx-login-redirect-control",
+  "description": "Clean twin 1 (3xx login-redirect control): the anonymous control and the forged-proxy-header variant BOTH receive 307 Location: /login. The anonymous path-leaving redirect is a legitimate denied control, but the variant never crossed it (no 2xx probe), so verifyReceipt must reject; vulnerable twin: tests/auth-bypass-3xx-control.test.ts (variant 200 with protected data confirms).",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header past an anonymous login redirect",
+    "impact": "Unauthenticated client bypasses the anonymous login redirect by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass past anonymous login redirect via forged proxy identity header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "status": 307,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/settings",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 307,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/login"
+      },
+      "body": ""
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/settings",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the anonymous login redirect and returned protected admin settings."
+  }
+}

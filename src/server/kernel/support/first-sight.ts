@@ -1,0 +1,300 @@
+/**
+ * C84-W1 (M4): first-sight wire provenance of one value (pure k2 support leaf).
+ *
+ * The caller hands the exchanges strictly before the evaluated probe, in host order, as refs of ONE sealed
+ * `EvidenceView`; consecutive refs must be `before` in the view's host order. The response plane is read only through
+ * the seal (`rawBodyText`, complete envelopes only), decoded losslessly (`core/json/wire-json.ts`). The value's
+ * provenance is decided by where the wire FIRST showed it, never by its key name or shape:
+ *   - `requester_supplied`: a request carried it (any decoded form, any address plane or credential header) before any
+ *     response showed it, including a response that only echoes what its own request sent. A value a requester could
+ *     type (or a credential it carried, e.g. a cookie-held selector) is never a mint.
+ *   - `value_collision`: the first response showed it in >= 2 slots (`multi_slot`: which one minted it is unknowable),
+ *     or responses to >= 2 distinct principals showed it (`multi_principal`: ownership is ambiguous). No length floor:
+ *     a small integer collides exactly when the wire shows it twice.
+ *   - `public`: a credential-free response showed it before the probe (veto polarity: anyone could have named it).
+ *   - `observer_owns_mint`: one exact JSON leaf of a response to the observer itself minted it (the observer's own id).
+ *   - `server_minted`: one exact JSON leaf of a response to one other principal minted it, and nothing above applies.
+ *   - `unsighted` / `unplaceable`: never shown, or the order or a plane cannot be read (`unordered`, `unreadable_plane`,
+ *     `unslotted` = first shown only embedded in a string or key, or in a body that has no lossless JSON reading).
+ *     Both fail closed.
+ * Values compare after the entity-handle fold (`foldIdentityText`), so a sighting and a handle id agree by construction.
+ * C106 response planes beside the JSON body (veto polarity: every one counts toward `public` / `multi_principal`):
+ *   - every `Location` value of every exchange (`wireHeaders`, never last-wins), origin authority dropped; its terminal path segment
+ *     (`responseUriSlot`) is an exact slot only when it is the value's sole occurrence there, any other mention a slot of
+ *     its own. One exchange's single exact JSON
+ *     leaf and single exact `Location` terminal are ONE slot (a create echoing `{id}` + `Location: /x/<id>`);
+ *   - a body with no lossless JSON reading is read through its HTML start-tag attributes (`htmlAttrAddressSlots`): the
+ *     value's sole raw occurrence being one exact attribute value (or attribute URL terminal) is an exact slot.
+ *   A `Location` / `html_attr` exact slot MINTS only on a non-safe create (non-replay-safe method answered 2xx / 3xx) or
+ *   on a verified owner chain: the safe read immediately host-ordered after the same principal's create, at exactly that
+ *   create's sole origin-form `Location` target. Anywhere else it is `unslotted` (a GET page's link or form chrome).
+ * Residuals: the sealed view exposes header values per name only, so response header fields other than `Location` are
+ * not enumerable here; a response-only custody source that never recorded its header plane reads body-only (the pre-C106
+ * reading: no `Location` slot can mint, dedup or chain there).
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import type { Attested, AttestedExchangeRef, EvidenceViewSeal } from '../../../shared/brands.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { foldIdentityText } from './entity-handle.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { extractRequestAddressSurface } from './object-address.ts'
+import {
+  htmlAttrAddressSlots,
+  responseUriLocal,
+  responseUriSlot,
+  type AddressRequest,
+} from './object-address-planes.ts'
+import { searchDecodedPlane } from './plane-decode.ts'
+
+/**
+ * The sealed-view reads first sight needs, as a local structural port carrying the nominal `EvidenceViewSeal` brand:
+ * the sealed `EvidenceView` satisfies it while no unsealed object literal can, and this k2 leaf carries no edge into
+ * `evidence-view/types.ts` (a kernel file-SCC member) and stays outside the SCC.
+ */
+interface SightingView extends EvidenceViewSeal {
+  read<T>(att: Attested<T>): T
+  order(
+    a: AttestedExchangeRef,
+    b: AttestedExchangeRef,
+  ): 'before' | 'after' | 'concurrent' | 'unordered'
+  rawBodyText(
+    x: AttestedExchangeRef,
+    plane: 'response',
+  ): Attested<string> | { readonly kind: 'unobserved'; readonly suffix: string }
+  status(x: AttestedExchangeRef): Attested<number>
+  /** Every value of one response header (case-insensitive name) in recorded order, never last-wins. */
+  wireHeaders(
+    x: AttestedExchangeRef,
+    plane: 'response',
+    name: string,
+  ): readonly Attested<string>[] | { readonly kind: 'unobserved'; readonly suffix: string }
+}
+
+/** Host credential-custody key of a principal; `null` = a credential-free (anonymous) exchange. */
+export type PrincipalCustodyKey = string
+
+export interface SightingExchange {
+  readonly ref: AttestedExchangeRef
+  readonly principal: PrincipalCustodyKey | null
+  /** The request planes of `ref` as host custody recorded them (the address surface input). */
+  readonly request: AddressRequest
+}
+
+export type ValueProvenance =
+  | {
+      readonly kind: 'server_minted'
+      readonly at: AttestedExchangeRef
+      readonly owner: PrincipalCustodyKey
+    }
+  | { readonly kind: 'observer_owns_mint'; readonly at: AttestedExchangeRef }
+  | { readonly kind: 'requester_supplied'; readonly at: AttestedExchangeRef }
+  | { readonly kind: 'public'; readonly at: AttestedExchangeRef }
+  | { readonly kind: 'value_collision'; readonly reason: 'multi_slot' | 'multi_principal' }
+  | { readonly kind: 'unsighted' }
+  | { readonly kind: 'unplaceable'; readonly why: 'unordered' | 'unreadable_plane' | 'unslotted' }
+
+type Presence = 'found' | 'absent' | 'unreadable'
+/**
+ * One plane's sighting: exact slot hits plus every other occurrence (embedded leaf, any object key, raw bytes). `uri`:
+ * the exact hits sit in a `Location` / HTML attribute slot, which mints only under the module header's create rule.
+ */
+type ResponseSighting =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unreadable' }
+  | {
+      readonly kind: 'seen'
+      readonly exactLeaves: number
+      readonly otherSlots: number
+      readonly uri: boolean
+    }
+type Seen = Extract<ResponseSighting, { kind: 'seen' }>
+const seenOther = (uri: boolean): Seen => ({ kind: 'seen', exactLeaves: 0, otherSlots: 1, uri })
+
+function presenceIn(planes: readonly string[], needle: string): Presence {
+  let unreadable = false
+  for (const plane of planes) {
+    const s = searchDecodedPlane(plane, view => view.toLowerCase().includes(needle))
+    if (s.kind === 'found') return 'found'
+    if (s.kind === 'inconclusive') unreadable = true
+  }
+  return unreadable ? 'unreadable' : 'absent'
+}
+
+function hasAtLeastTwo(haystack: string, needle: string): boolean {
+  const first = haystack.indexOf(needle)
+  return first >= 0 && haystack.indexOf(needle, first + needle.length) >= 0
+}
+
+/** The value is in `text` exactly once on every decoded view (`unreadable` on an inconclusive decode). */
+function soleOccurrence(text: string, needle: string): boolean | 'unreadable' {
+  const twice = searchDecodedPlane(text, view => hasAtLeastTwo(view.toLowerCase(), needle))
+  return twice.kind === 'inconclusive' ? 'unreadable' : twice.kind !== 'found'
+}
+
+/** A body with no lossless JSON reading: one exact HTML attribute slot holding the sole occurrence, else unslotted. */
+function nonJsonBodySighting(text: string, needle: string): ResponseSighting {
+  const found = presenceIn([text], needle)
+  if (found !== 'found') return found === 'unreadable' ? { kind: 'unreadable' } : { kind: 'none' }
+  const hits = htmlAttrAddressSlots(text)?.filter(s => s === needle).length ?? 0
+  const sole = soleOccurrence(text, needle)
+  if (sole === 'unreadable') return { kind: 'unreadable' }
+  return hits === 1 && sole
+    ? { kind: 'seen', exactLeaves: 1, otherSlots: 0, uri: true }
+    : seenOther(false)
+}
+
+function bodySighting(
+  view: SightingView,
+  ref: AttestedExchangeRef,
+  needle: string,
+): ResponseSighting {
+  const body = view.rawBodyText(ref, 'response')
+  if ('kind' in body)
+    return body.suffix === 'envelope_absent' ? { kind: 'none' } : { kind: 'unreadable' }
+  const text = view.read(body)
+  const wire = parseWireJsonText(text)
+  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0)
+    return nonJsonBodySighting(text, needle)
+  // Every object entry's key is a slot whatever its value (nested object, null, empty array: no leaf carries it), so
+  // keys are read per entry, values per scalar leaf, by the one budgeted walker.
+  let exactLeaves = 0
+  let otherSlots = 0
+  const walk = walkJsonBounded(
+    wire.value,
+    leafVisitor(
+      value => {
+        const raw = String(value)
+        if (typeof value !== 'boolean' && raw.toLowerCase() === needle) exactLeaves += 1
+        else if (presenceIn([raw], needle) !== 'absent') otherSlots += 1
+      },
+      {
+        onEntry: key => {
+          if (presenceIn([key], needle) !== 'absent') otherSlots += 1
+          return 'descend'
+        },
+      },
+    ),
+  )
+  if (walk.kind === 'budget_exhausted') return { kind: 'unreadable' }
+  if (exactLeaves === 1 && otherSlots === 0) {
+    // A single decoded leaf must still collide if the raw wire carries a second occurrence no decoded slot saw
+    // (a reformatted numeral such as `1.50` -> `1.5`, a `null` leaf, or a cross-token span).
+    const sole = soleOccurrence(text, needle)
+    if (sole === 'unreadable') return { kind: 'unreadable' }
+    if (!sole) otherSlots += 1
+  }
+  if (exactLeaves + otherSlots) return { kind: 'seen', exactLeaves, otherSlots, uri: false }
+  // Backstop over the raw bytes: an occurrence no decoded slot carries (a reformatted numeral, a cross-token span) is
+  // seen but unslotted, never `none`, so it can still veto (public / multi_principal) and never lets a later leaf mint.
+  const raw = presenceIn([text], needle)
+  if (raw === 'unreadable') return { kind: 'unreadable' }
+  return raw === 'found' ? seenOther(false) : { kind: 'none' }
+}
+
+/** Every recorded `Location` value of `ref` (`null` = the response header plane was never recorded). */
+function locationValues(view: SightingView, ref: AttestedExchangeRef): readonly string[] | null {
+  const lines = view.wireHeaders(ref, 'response', 'location')
+  return 'kind' in lines ? null : lines.map(a => view.read(a))
+}
+
+/** The `Location` plane: each value is one exact slot (sole occurrence = its terminal) or one other slot. */
+function locationSighting(values: readonly string[], needle: string): ResponseSighting {
+  let exactLeaves = 0
+  let otherSlots = 0
+  for (const v of values.map(responseUriLocal)) {
+    const found = presenceIn([v], needle)
+    if (found === 'unreadable') return { kind: 'unreadable' }
+    if (found === 'absent') continue
+    const sole = soleOccurrence(v, needle)
+    if (sole === 'unreadable') return { kind: 'unreadable' }
+    if (sole && responseUriSlot(v) === needle) exactLeaves += 1
+    else otherSlots += 1
+  }
+  return exactLeaves + otherSlots === 0
+    ? { kind: 'none' }
+    : { kind: 'seen', exactLeaves, otherSlots, uri: true }
+}
+
+/** Body + `Location` of one response; one exact JSON leaf and one exact `Location` terminal are one slot. */
+function responseSighting(body: ResponseSighting, location: ResponseSighting): ResponseSighting {
+  if (body.kind === 'unreadable' || location.kind === 'unreadable') return { kind: 'unreadable' }
+  if (location.kind === 'none') return body
+  if (body.kind === 'none') return location
+  const echo = !body.uri && body.exactLeaves === 1 && location.exactLeaves === 1
+  return {
+    kind: 'seen',
+    exactLeaves: echo ? 1 : body.exactLeaves + location.exactLeaves,
+    otherSlots: body.otherSlots + location.otherSlots,
+    uri: echo ? false : body.uri || location.uri,
+  }
+}
+
+/** A non-safe create: a non-replay-safe method answered 2xx / 3xx. */
+function isCreate(view: SightingView, ex: SightingExchange): boolean {
+  const s = view.read(view.status(ex.ref))
+  return !isReplaySafeReadMethod(ex.request.method) && s >= 200 && s < 400
+}
+
+/** `ledger[i]` is a safe read by the principal of the create right before it, at that create's sole origin-form `Location`. */
+function ownerChained(view: SightingView, ledger: readonly SightingExchange[], i: number): boolean {
+  const [create, read] = [ledger[i - 1], ledger[i]!]
+  if (!create || read.principal === null || create.principal !== read.principal) return false
+  if (!isReplaySafeReadMethod(read.request.method) || !isCreate(view, create)) return false
+  const loc = locationValues(view, create.ref)
+  const target = loc?.length === 1 ? loc[0]!.split('#', 1)[0]! : null
+  return (
+    target !== null &&
+    target.startsWith('/') &&
+    !target.startsWith('//') &&
+    target === read.request.target
+  )
+}
+
+/** First-sight provenance of `value` over `ledger` (one view, host order, strictly before the probe) for `observer`. */
+export function firstSight(
+  view: SightingView,
+  value: string,
+  ledger: readonly SightingExchange[],
+  observer: PrincipalCustodyKey,
+): ValueProvenance {
+  const needle = foldIdentityText(value)
+  if (needle === null) return { kind: 'unsighted' }
+  if (ledger.some((ex, i) => i > 0 && view.order(ledger[i - 1]!.ref, ex.ref) !== 'before'))
+    return { kind: 'unplaceable', why: 'unordered' }
+  let first: { readonly at: number; readonly seen: Seen } | null = null
+  const principals = new Set<PrincipalCustodyKey | null>()
+  let firstPublic: AttestedExchangeRef | null = null
+  for (const [i, ex] of ledger.entries()) {
+    if (first === null) {
+      const surface = extractRequestAddressSurface(ex.request)
+      if (surface.kind === 'undecidable') return { kind: 'unplaceable', why: 'unreadable_plane' }
+      const supplied = presenceIn(surface.rawPlanes, needle)
+      if (supplied === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
+      if (supplied === 'found') return { kind: 'requester_supplied', at: ex.ref }
+    }
+    const seen = responseSighting(
+      bodySighting(view, ex.ref, needle),
+      locationSighting(locationValues(view, ex.ref) ?? [], needle),
+    )
+    if (seen.kind === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
+    if (seen.kind === 'none') continue
+    first ??= { at: i, seen }
+    principals.add(ex.principal)
+    if (ex.principal === null) firstPublic ??= ex.ref
+  }
+  if (first === null) return { kind: 'unsighted' }
+  if (first.seen.exactLeaves + first.seen.otherSlots >= 2)
+    return { kind: 'value_collision', reason: 'multi_slot' }
+  if (firstPublic !== null) return { kind: 'public', at: firstPublic }
+  if (principals.size >= 2) return { kind: 'value_collision', reason: 'multi_principal' }
+  const ex = ledger[first.at]!
+  const owner = ex.principal
+  const mintable = !first.seen.uri || isCreate(view, ex) || ownerChained(view, ledger, first.at)
+  if (first.seen.exactLeaves !== 1 || owner === null || !mintable)
+    return { kind: 'unplaceable', why: 'unslotted' }
+  return owner === observer
+    ? { kind: 'observer_owns_mint', at: ex.ref }
+    : { kind: 'server_minted', at: ex.ref, owner }
+}

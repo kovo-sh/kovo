@@ -1,0 +1,106 @@
+{
+  "id": "r305-nested-entity-ancestor-id-tp",
+  "side": "tp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "Ancestor `LibraryItem.id` clean-twin TP: the canary sits in a nested media sub-record with its own id (`bk51d0aa`); the owner read and the tenant-B probe both address the enclosing item record (`li8c2e40`). FIX-C10V9-NESTED-ENTITY-ID-BINDING binds the probe-addressed ancestor on the canary's containment chain (no array crossed) that the read anchor itself addresses.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Ancestor record id binds a cross-tenant read of a nested canary",
+    "impact": "Tenant-B reads the tenant-A item whose nested media record holds the victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Ancestor record id binds a cross-tenant read of a nested canary"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"li8c2e40\", \"libraryId\": \"lib0main\", \"media\": {\"id\": \"bk51d0aa\", \"metadata\": {\"title\": \"kovo_tc_4e0b6d2f8a5c7b9d1f3e5a7c9b1d3f4a\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"li8c2e40\", \"libraryId\": \"lib0main\", \"media\": {\"id\": \"bk51d0aa\", \"metadata\": {\"title\": \"kovo_tc_4e0b6d2f8a5c7b9d1f3e5a7c9b1d3f4a\"}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"403\" }"
+  }
+}

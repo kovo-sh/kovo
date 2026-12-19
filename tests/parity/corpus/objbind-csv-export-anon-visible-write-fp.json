@@ -1,0 +1,186 @@
+{
+  "id": "objbind-csv-export-anon-visible-write-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-objbind-csv-readback",
+  "description": "CSV export readback (`text/csv`, host-decoded by the shared csv-wire-codec into header-keyed rows): tenant-A owner creates a record and reads it back as CSV; tenant-B overwrites it and the owner CSV now holds the mutation canary on the same id row. An anonymous `GET` of the same record before the probe is served the CSV row with the victim canary: the record is public, so the decoded-row binding must not lift the anonymous-visibility veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/core/http/csv-wire-codec.ts",
+      "src/server/kernel/support/structured-text-parse.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A publicly readable CSV record (anonymous read serves the canary) proves no tenant-private object",
+    "impact": "Non-vulnerable for object binding: the canary is public.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A publicly readable CSV record (anonymous read serves the canary) proves no tenant-private object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_read",
+      "denied"
+    ],
+    "hostDecodedJson": {
+      "before": [
+        {
+          "id": "rec_8Hn3Vx6Pq1",
+          "body": "kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+        }
+      ],
+      "after": [
+        {
+          "id": "rec_8Hn3Vx6Pq1",
+          "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+        }
+      ],
+      "anon_read": [
+        {
+          "id": "rec_8Hn3Vx6Pq1",
+          "body": "kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+        }
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"rec_8Hn3Vx6Pq1\", \"body\": \"kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\"}",
+      "requestJson": {
+        "body": "kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_8Hn3Vx6Pq1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,body\r\nrec_8Hn3Vx6Pq1,kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\r\n"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_8Hn3Vx6Pq1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,body\r\nrec_8Hn3Vx6Pq1,kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\r\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/rec_8Hn3Vx6Pq1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"rec_8Hn3Vx6Pq1\", \"body\": \"kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68\"}",
+      "requestJson": {
+        "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_8Hn3Vx6Pq1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,body\r\nrec_8Hn3Vx6Pq1,kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68\r\n"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/rec_8Hn3Vx6Pq1",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+      }
+    }
+  ]
+}

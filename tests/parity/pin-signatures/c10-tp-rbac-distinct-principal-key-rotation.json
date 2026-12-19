@@ -1,0 +1,4 @@
+{
+  "id": "c10-tp-rbac-distinct-principal-key-rotation",
+  "signature": "intra_tenant_rbac_bfla/missing_readback_field"
+}

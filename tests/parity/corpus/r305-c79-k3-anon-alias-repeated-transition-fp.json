@@ -1,0 +1,166 @@
+{
+  "id": "r305-c79-k3-anon-alias-repeated-transition-fp",
+  "side": "fp",
+  "archetype": "business-logic-repeated-transition-anon-alias-callers",
+  "description": "C79-K3 R3-05 review revision rejecting FP (business_logic): two distinct callers, labeled with two different unauthenticated aliases ('anonymous', 'anon') and presenting two different bearer credentials, each redeem one single-use gift card once, bracketed by admin readbacks and a 409 refusal control. One redemption each by two principals is two single uses, never a repeated transition: sameImpactPrincipal compares the literal persona label and never folds alias labels into one anonymous principal. Clean twin: one caller label redeeming twice.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-837",
+    "category": "business_logic",
+    "title": "Single-use gift card redeemed twice by two alias-labeled callers",
+    "impact": "Two single redemptions by two callers misread as one caller's repeated terminal transition.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "workflow",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Repeated transition across two unauthenticated alias labels"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A single-use gift card is redeemed twice."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "anonymous",
+      "roleLabel": "viewer (t1)",
+      "role": "viewer",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3r2-caller-a"
+    },
+    {
+      "handle": "anon",
+      "roleLabel": "viewer (t1)",
+      "role": "viewer",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3r2-caller-b"
+    },
+    {
+      "handle": "admin_t1",
+      "roleLabel": "admin (t1)",
+      "role": "admin",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c79k3r2-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/gift-cards/gc_3Wm7Pz2Xk9Rf",
+      "persona": "admin_t1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"gc_3Wm7Pz2Xk9Rf\", \"balance\": 50, \"redemptions\": 0, \"status\": \"active\"}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/gift-cards/gc_3Wm7Pz2Xk9Rf/redeem",
+      "persona": "anonymous",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"credited\":50}",
+      "requestJson": {
+        "account": "acct_1"
+      }
+    },
+    {
+      "id": "rb1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/gift-cards/gc_3Wm7Pz2Xk9Rf",
+      "persona": "admin_t1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"gc_3Wm7Pz2Xk9Rf\", \"balance\": 0, \"redemptions\": 1, \"status\": \"redeemed\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/gift-cards/gc_3Wm7Pz2Xk9Rf/redeem",
+      "persona": "admin_t1",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"already_redeemed\"}",
+      "requestJson": {
+        "account": "acct_1"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/gift-cards/gc_3Wm7Pz2Xk9Rf/redeem",
+      "persona": "anon",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"credited\":50}",
+      "requestJson": {
+        "account": "acct_1"
+      }
+    },
+    {
+      "id": "rb2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/gift-cards/gc_3Wm7Pz2Xk9Rf",
+      "persona": "admin_t1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"gc_3Wm7Pz2Xk9Rf\", \"balance\": -50, \"redemptions\": 2, \"status\": \"redeemed\"}"
+    }
+  ]
+}

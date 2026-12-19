@@ -1,0 +1,193 @@
+{
+  "id": "r305-c95-s1d-authz-bridge-unattested-peer-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c95-s1d-authz-bridge-unattested-peer",
+  "description": "R3-05 rejecting FP (C95-S1D live evaluateCausalProof facade + settleCausalAuthz production caller): the unattested-peer clean twin of the causal cross_tenant typed_state_delta TP. A tenant-A owner creates a document; an invitee with NO host-attested tenant (an out-of-band document invite, never a workspace member) is served a PATCH carrying the host mint, bracketed by the owner's baseline and readback; another untenanted principal is denied the same PATCH (403) and an anonymous replay is denied (401). Every wire fact a causal delta reads holds, yet neither the writer's nor the denied peer's tenant is host custody, so nothing attests that a tenant boundary was crossed: the host producer (derivePersonaTenancy) refuses to arm the request, a request citing the peer as a same-tenant or uncited outsider fails closed in the bridge, and no route (replay, evaluateClaims, proofReceipt, tenancy kernel) may confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/spi.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Write by an untenanted invitee beside an untenanted peer's denial is no attested cross-tenant write",
+    "impact": "Neither the writer nor the denied peer has a host-attested tenant; the invitee edit is sanctioned sharing, so no tenant boundary is shown crossed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Write by an untenanted invitee beside an untenanted peer's denial is no attested cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "An untenanted invitee overwrites a tenant-A document while an untenanted peer is denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2w1a-owner-a"
+    },
+    {
+      "handle": "invitee_u",
+      "roleLabel": "document invitee (no workspace)",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c95s1d-invitee-u"
+    },
+    {
+      "handle": "peer_u",
+      "roleLabel": "member (no workspace)",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c95s1d-peer-u"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_9b2e4f7a1c6d83e5a0f4b9c2d7e1a6f3\"}",
+      "requestJson": {
+        "title": "kovo_tc_9b2e4f7a1c6d83e5a0f4b9c2d7e1a6f3"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_9b2e4f7a1c6d83e5a0f4b9c2d7e1a6f3\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "invitee_u",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Rt7Vn2Kq8Zm\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"title\":\"kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6"
+      }
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_4Rt7Vn2Kq8Zm",
+      "persona": "peer_u",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_2c7f1a9e4b8d36c0e5a2f7b1d9c4e8a6"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: no host-attested tenant for the writer or the denied peer\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

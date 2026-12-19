@@ -1,0 +1,137 @@
+{
+  "id": "r305-c60-temporal-primary-other-cred-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "c60-temporal-revocation-primary-other-credential",
+  "description": "R3-05 independent review of QA-64359E0E9-TEMPORAL-SECONDARY-CRED (v8 temporal_revocation, v8-oracle-families evaluateTemporalRevocation + v8-family-evidence sameBaselineCred). A member holds two separate PATs: pat1 (active, never revoked) and pat2 (revoked). Baseline GET /api/v1/reports/q3 succeeds with pat1, pat2 is deleted, primaryDeniedCheck GET /api/v1/reports/q3 is denied (401) using pat2, and secondarySuccess GET /api/v1/reports/q3 on SSE succeeds (200) using pat1. Before this review fix, evaluateTemporalRevocation checked sameBaselineCred(base, sec) without checking sameBaselineCred(base, prim) on the non-stale path, and stale-privilege-guard allowed splitOp (same path/method across REST and SSE) with secArt === baseArt, so BOTH evaluateTemporalRevocation and verifyCompositeReceipt confirmed a never-revoked credential. On the non-stale path, primaryDeniedCheck must present the baseline credential to prove that credential was revoked, so this fails closed as revocation_event_not_a_revocation.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Denial of a different PAT on primary REST must not confirm that an unrevoked baseline PAT survived on SSE",
+    "impact": "A primary 401 on PAT 2 proves only that PAT 2 was revoked, never that a distinct active PAT 1 used on baseline and SSE outlived revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Denial of a different PAT on primary REST must not confirm that an unrevoked baseline PAT survived on SSE"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-alice-pat1-active"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_2",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_2\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer parity-c60-alice-pat2-revoked"
+      },
+      "body": "{\"error\":\"token_revoked\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: report\ndata: {\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}\n\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-TEMPORAL-PRIMARY-OTHER-CRED-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Denying a separate revoked PAT on primary REST must not confirm that an unrevoked baseline PAT survived on SSE.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

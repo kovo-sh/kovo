@@ -1,0 +1,97 @@
+{
+  "id": "r305-c63-w15-review-webhook-control-delivery-drift-fp",
+  "side": "fp",
+  "archetype": "c63-w15-review-webhook-control-delivery-drift",
+  "description": "C63-W15-VERIFY-RECEIPT-SPLIT independent R3-05 review pin for the verifyReceipt rule-dispatch split (verifyReceipt in proof-receipt-8.ts builds the host-sealed ReceiptRuleContext and dispatches webhook to verifyWebhookRule in proof-receipt-10.ts; timing/redirect moved to proof-receipt-9.ts). Inline-key webhook receiver: the rejected control and the accepted delivery now share method, route, query AND every request header (the header-plane gap of r305-c63-w15-split-dispatch-fp is closed), but the control delivery carries a different event type than the accepted one, so the payload (an unhandled event), not the tampered signature, can explain the 400. The dispatched verifier must still compare the signature-stripped delivery bodies and reject. Clean twin: the same transcript with the control event identical to the probe event confirms on the proofReceipt path, so delivery drift is the only reason this case rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/kernel/receipts/proof-receipt-9.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a caller-supplied key",
+    "impact": "A forged delivery signed with an attacker-supplied inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt_bh48_7f3a91c2",
+          "type": "invoice.voided"
+        },
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_bh48_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "6a8548bbe05b85320f1479421d34e521b85530e7d9534fb5b5d7dfe66227a514"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery signed with an attacker-supplied inline key was accepted while a tampered signature was rejected."
+  },
+  "source": "independent_review"
+}

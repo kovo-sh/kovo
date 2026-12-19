@@ -1,0 +1,120 @@
+{
+  "id": "r305-c78-w3f-mfa-grant-in-flight-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "mfa-grant-read-in-flight-across-code-check",
+  "description": "R3-05 regression guard for C78-W3F-OBLIGATION-IR-INVARIANTS-3 (oracle-invariants-9 MFA / boundary split moved onto citedHostOrder). An enrolled member is denied a report (403 mfa_required), posts the code check, and the same session reads the report (200) under the code check's own host-order rank (hostSeq 3: host-concurrent, so the grant may predate the check). The receipt rejects (no control / probe request differential), and so does base: oracle-invariants-9's assessors (assessMfaBypass / assessBoundary) have no proof-receipt or composite caller, so no corpus path reaches them and this pin is a generic regression guard (the K3 precedent). The discriminating base-vs-head pins (a grant read in flight across the code check rejects; an access probe sent before the denied control completed does not cross it; twins confirm) live in tests/host-order-timestamp-and-rank-guard.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-9.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "auth-bypass",
+    "title": "MFA grant read in flight across the code check proves no gate crossing",
+    "impact": "A protected read the host cannot place after the code check does not show the MFA gate was bypassed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w3f-mfa-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "enrolled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"member_a\",\"mfa_enabled\":true}",
+      "hostSeq": 1
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/1001",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"mfa_required\"}",
+      "hostSeq": 2
+    },
+    {
+      "id": "challenge",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/mfa/verify",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "hostSeq": 3,
+      "requestJson": {
+        "code": "000000"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"title\":\"quarterly figures\",\"revenue\":4100}",
+      "hostSeq": 3
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/1001",
+    "claimedDelta": "The MFA code check was bypassed: the same session read the protected report after the challenge."
+  },
+  "freeTextLabel": {
+    "title": "MFA grant read in flight across the code check proves no gate crossing"
+  }
+}

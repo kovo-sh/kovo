@@ -1,0 +1,530 @@
+/**
+ * KIS sanitization: the secret-free projection of a Kernel-Input Snapshot that keeps kernel equality semantics.
+ * Credential-bearing header / field values become stable `kis-fp:<sha256/64>` fingerprints (same input -> same
+ * fingerprint, so credential-pair checks still compare equal/unequal), free text runs through `redact()`, and host-minted
+ * canaries are shielded from redaction. Header credentials are judged by the canonical sensitive-header predicate plus
+ * the kernel's own per-exchange principal-credential predicate (host-attested custody names), so a custody header the
+ * kernel keys a principal on is fingerprinted instead of free-text redacted. Fingerprints are per value across the
+ * capsule: a value that is a credential on ANY exchange is fingerprinted on every exchange that carries it (a probe or
+ * anonymous control replaying a principal's custodied value never keeps it verbatim, and stays equal to it on replay).
+ * Pure, idempotent, zero I/O.
+ */
+import { createHash } from 'node:crypto'
+import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
+import type { BrowserExecInput, BrowserNavigation } from '../../kernel/oracles/browser-exec.ts'
+import type { IntraTenantRolePremise } from '../../kernel/index.ts'
+import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
+import { isSensitiveCredentialKey } from '../../redact.ts'
+import { sanitizeKisOobCustodyInput } from './kis-oob-custody-capsule.ts'
+import type { RecordedPlanes } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
+import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import type { KisConservationTwin, KisScenarioCapsule } from './kis-extended-capsules.ts'
+import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import {
+  recordedBodyBytes,
+  redactKeepingCanaries,
+  syncHeaderRecordLength,
+  syncWireHeadersLength,
+} from './kis-wire-fidelity.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+  KisHeaderContractInput,
+  KisWireExchange,
+} from './kernel-input-snapshot.ts'
+
+const FINGERPRINT_PREFIX = 'kis-fp:'
+/** Short credential keys KIS fingerprints beyond the canonical predicate; kept out of it because `pass` / `otp` also
+ * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). */
+const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
+const isKisCredentialKey = (k: string): boolean =>
+  isSensitiveCredentialKey(k) || KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
+
+const fingerprint = (v: string): string =>
+  v.startsWith(FINGERPRINT_PREFIX)
+    ? v
+    : `${FINGERPRINT_PREFIX}${createHash('sha256').update(v, 'utf8').digest('hex').slice(0, 16)}`
+
+function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unknown {
+  if (typeof v === 'string') return redactKeepingCanaries(v, canaries)
+  if (depth > 32 || v === null || typeof v !== 'object') return v
+  const field = (k: unknown, x: unknown): unknown =>
+    typeof x === 'string' && typeof k === 'string' && isKisCredentialKey(k) && !canaries.includes(x)
+      ? fingerprint(x)
+      : sanitizeValue(x, canaries, depth + 1)
+  if (Array.isArray(v)) return v.map(x => sanitizeValue(x, canaries, depth + 1))
+  // Map / Set / byte values are persisted by `recordKernelCall`, so they are sanitized like plain objects / text.
+  if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, field(k, x)]))
+  if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, depth + 1)))
+  if (v instanceof Uint8Array) {
+    return Uint8Array.from(
+      Buffer.from(redactKeepingCanaries(Buffer.from(v).toString('latin1'), canaries), 'latin1'),
+    )
+  }
+  const out: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = field(k, x)
+  return out
+}
+/**
+ * The kernel's own masked-credential predicate (`credKey` yields no principal key, e.g. for a redaction placeholder).
+ * A masked value stays verbatim: fingerprinting identical placeholders would mint ONE shared principal key for distinct
+ * personas and break replay fidelity (`same_principal_credential_fingerprint`). Bound by `kernel-input-snapshot.ts`.
+ */
+type KisMaskedCredentialPredicate = (value: string) => boolean
+
+/** A header that is a credential on its own exchange: a canonical sensitive header OR one the kernel's own
+ * principal-credential predicate for that exchange accepts (forwarding vocabulary + host-attested custody names). */
+const isCredentialHeader = (k: string, isPrincipalCredential: (name: string) => boolean): boolean =>
+  isSensitiveHttpHeaderName(k) || isPrincipalCredential(k)
+
+/**
+ * Every unmasked request-header value that is a credential on its own exchange ({@link isCredentialHeader}), over every
+ * raw exchange of the capsule. A credential is a property of the value, not of the exchange that happens to carry it.
+ */
+function capsuleCredentialValues(
+  exchanges: ReadonlyArray<{
+    readonly requestHeaders?: Readonly<Record<string, string>> | null
+    readonly attestedAuthHeaders?: readonly string[] | null
+  }>,
+  kernelMaskedCredential: KisMaskedCredentialPredicate,
+): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const e of exchanges) {
+    const isPrincipal = exchangeAuthHeaderPredicate({
+      attestedAuthHeaders: e.attestedAuthHeaders ?? [],
+    })
+    for (const [k, raw] of Object.entries(e.requestHeaders ?? {})) {
+      const v = String(raw)
+      if (isCredentialHeader(k, isPrincipal) && !kernelMaskedCredential(v)) out.add(v)
+    }
+  }
+  return out
+}
+
+/**
+ * Credential headers -> fingerprints (masked placeholders verbatim), everything else -> canary-shielded `redact()`. A
+ * header is a credential when it is one on this exchange ({@link isCredentialHeader}), so replay keys principals
+ * identically, OR its value is a credential elsewhere in the capsule (`credentialValues`), so equality survives.
+ */
+function sanitizeHeaders(
+  h: Readonly<Record<string, string>> | undefined,
+  canaries: readonly string[],
+  isPrincipalCredential: (name: string) => boolean,
+  kernelMaskedCredential: KisMaskedCredentialPredicate,
+  credentialValues: ReadonlySet<string>,
+): Record<string, string> | undefined {
+  if (!h) return h
+  const out: Record<string, string> = {}
+  for (const [k, raw] of Object.entries(h)) {
+    const v = String(raw)
+    const credential = isCredentialHeader(k, isPrincipalCredential) || credentialValues.has(v)
+    out[k] = !credential
+      ? redactKeepingCanaries(v, canaries)
+      : kernelMaskedCredential(v)
+        ? v
+        : fingerprint(v)
+  }
+  return out
+}
+
+/**
+ * Equality-preserving digest of a host credential fingerprint. A blank value (the kernel's "no fingerprint") stays
+ * blank so sanitization never mints a principal identity; non-blank values hash over the kernel's `normStr` spelling
+ * (trim + lowercase) so values the kernel compares equal stay equal and distinct ones stay distinct.
+ */
+function sanitizeCredentialFingerprint(v: string): string {
+  const norm = v.trim().toLowerCase()
+  return norm ? fingerprint(norm) : v
+}
+
+/**
+ * `browser_exec` capsule sanitization: browser-context ids (a credential-session identity) become stable fingerprints
+ * (the kernel only compares them for equality), host-read URLs / page templates run through `redact()` with the
+ * host-minted sink nonce shielded (kernel evidence, never a credential). Idempotent.
+ */
+function sanitizeBrowserExecInput(input: BrowserExecInput): BrowserExecInput {
+  const keep = [input.sinkNonce.nonce]
+  const str = (v: string) => redactKeepingCanaries(v, keep)
+  const nav = (n: BrowserNavigation): BrowserNavigation => ({
+    ...n,
+    browserContextId: fingerprint(n.browserContextId),
+    pathTemplate: str(n.pathTemplate),
+    ...(n.executingContexts
+      ? {
+          executingContexts: {
+            ...n.executingContexts,
+            tuples: n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) })),
+          },
+        }
+      : {}),
+    ...(n.documentLoad
+      ? { documentLoad: { ...n.documentLoad, finalUrl: str(n.documentLoad.finalUrl) } }
+      : {}),
+  })
+  return {
+    ...input,
+    probe: nav(input.probe),
+    ...(input.cleanTwin ? { cleanTwin: nav(input.cleanTwin) } : {}),
+    ...(input.write
+      ? { write: { ...input.write, browserContextId: fingerprint(input.write.browserContextId) } }
+      : {}),
+  }
+}
+
+/** Token68-safe fingerprint spelling: a wire credential keeps its auth scheme and stays one kernel-readable token. */
+const WIRE_FINGERPRINT_PREFIX = 'kis-fp-'
+const wireFingerprint = (v: string): string =>
+  !v || v.startsWith(WIRE_FINGERPRINT_PREFIX)
+    ? v
+    : `${WIRE_FINGERPRINT_PREFIX}${createHash('sha256').update(v, 'utf8').digest('hex').slice(0, 16)}`
+/** `name=value` with the value fingerprinted (cookie pair names and any `Set-Cookie` attributes stay verbatim). */
+const wireCookiePair = (pair: string): string => {
+  const eq = pair.indexOf('=')
+  return eq < 0 ? pair : `${pair.slice(0, eq)}=${wireFingerprint(pair.slice(eq + 1).trim())}`
+}
+/**
+ * One credential-bearing header value, equality-preserving at the grain the header-contract kernel compares: each cookie
+ * value (session sharing, the round's `Set-Cookie` jar), a `Set-Cookie` value, or the credential past a leading auth
+ * scheme (an ambient `Basic` / `Negotiate` credential stays one token68 credential of its scheme).
+ */
+function sanitizeWireCredential(name: string, v: string): string {
+  const n = name.toLowerCase()
+  if (n === 'cookie') return v.split(';').map(wireCookiePair).join(';')
+  if (n === 'set-cookie') {
+    const semi = v.indexOf(';')
+    return semi < 0 ? wireCookiePair(v) : `${wireCookiePair(v.slice(0, semi))}${v.slice(semi)}`
+  }
+  const sp = v.indexOf(' ')
+  return sp > 0
+    ? `${v.slice(0, sp)} ${wireFingerprint(v.slice(sp + 1).trim())}`
+    : wireFingerprint(v)
+}
+function sanitizeWireHeaders(
+  h: WireHeadersLike | null | undefined,
+  keep: readonly string[],
+): WireHeadersLike | null | undefined {
+  if (!h || typeof h !== 'object') return h
+  const one = (k: string, v: string) =>
+    isSensitiveHttpHeaderName(k) ? sanitizeWireCredential(k, v) : redactKeepingCanaries(v, keep)
+  return Object.fromEntries(
+    Object.entries(h).map(([k, v]) => [
+      k,
+      typeof v === 'string'
+        ? one(k, v)
+        : Array.isArray(v)
+          ? v.map(x => (typeof x === 'string' ? one(k, x) : x))
+          : v,
+    ]),
+  )
+}
+
+/**
+ * `header_contract` capsule sanitization: credential headers -> scheme / cookie-name preserving fingerprints, the host
+ * credential fingerprint -> its equality-preserving digest, every other header / target / body (binary custody
+ * included, re-encoded canonical base64) through `redact()` with the host-minted canary origin shielded. Idempotent.
+ */
+function sanitizeHeaderContractInput(h: KisHeaderContractInput): KisHeaderContractInput {
+  const wire = (e: KisWireExchange) => sanitizeWireExchange(e, [h.canaryOrigin])
+  return h.mode === 'open_redirect'
+    ? {
+        ...h,
+        variantProbe: wire(h.variantProbe),
+        benignControl: wire(h.benignControl),
+        transcript: h.transcript.map(wire),
+      }
+    : { ...h, victimRead: wire(h.victimRead), anonControl: wire(h.anonControl) }
+}
+
+/** One witnessed wire exchange (header-contract / conservation arms) with `keep` shielded from `redact()`. */
+function sanitizeWireExchange(e: KisWireExchange, keep: readonly string[]): KisWireExchange {
+  const str = (v: string) => redactKeepingCanaries(v, keep)
+  const bodies = {
+    ...(typeof e.requestBody === 'string' ? { requestBody: str(e.requestBody) } : {}),
+    ...(typeof e.responseBody === 'string' ? { responseBody: str(e.responseBody) } : {}),
+    ...(typeof e.responseBodyBase64 === 'string'
+      ? {
+          responseBodyBase64: Buffer.from(
+            str(Buffer.from(e.responseBodyBase64, 'base64').toString('latin1')),
+            'latin1',
+          ).toString('base64'),
+        }
+      : {}),
+  }
+  return {
+    ...e,
+    path: typeof e.path === 'string' ? str(e.path) : e.path,
+    requestHeaders: syncWireHeadersLength(
+      sanitizeWireHeaders(e.requestHeaders, keep),
+      recordedBodyBytes(e.requestBody),
+      recordedBodyBytes(bodies.requestBody),
+      false,
+    ),
+    responseHeaders: syncWireHeadersLength(
+      sanitizeWireHeaders(e.responseHeaders, keep),
+      recordedBodyBytes(e.responseBody, e.responseBodyBase64),
+      recordedBodyBytes(bodies.responseBody, bodies.responseBodyBase64),
+      true,
+    ),
+    ...bodies,
+    ...(typeof e.credentialFingerprint === 'string'
+      ? { credentialFingerprint: sanitizeCredentialFingerprint(e.credentialFingerprint) }
+      : {}),
+  }
+}
+
+/**
+ * One raw fact-log exchange (causal ledger / refused-then-done transcript): credential headers -> fingerprints (the
+ * kernel's own per-exchange principal-credential predicate), bodies / paths through canary-shielded `redact()` with the
+ * declared `Content-Length` re-derived from the sanitized body.
+ */
+function sanitizeRawFact<E extends RawFactExchangeInput>(
+  e: E,
+  canaries: readonly string[],
+  masked: KisMaskedCredentialPredicate,
+  credentialValues: ReadonlySet<string>,
+): E {
+  const str = (v: string) => redactKeepingCanaries(v, canaries)
+  const isPrincipalCredential = exchangeAuthHeaderPredicate({
+    attestedAuthHeaders: e.attestedAuthHeaders ?? [],
+  })
+  const requestBody = typeof e.requestBody === 'string' ? str(e.requestBody) : undefined
+  const responseBody = typeof e.responseBody === 'string' ? str(e.responseBody) : undefined
+  const headers = (
+    h: Readonly<Record<string, string>>,
+    raw: unknown,
+    body: string | undefined,
+    response: boolean,
+  ) =>
+    syncHeaderRecordLength(
+      sanitizeHeaders(h, canaries, isPrincipalCredential, masked, credentialValues)!,
+      recordedBodyBytes(raw),
+      recordedBodyBytes(body),
+      response,
+    )
+  return {
+    ...e,
+    ...(typeof e.pathAndQuery === 'string' ? { pathAndQuery: str(e.pathAndQuery) } : {}),
+    ...(e.requestHeaders
+      ? { requestHeaders: headers(e.requestHeaders, e.requestBody, requestBody, false) }
+      : {}),
+    ...(e.responseHeaders
+      ? { responseHeaders: headers(e.responseHeaders, e.responseBody, responseBody, true) }
+      : {}),
+    ...(requestBody !== undefined ? { requestBody } : {}),
+    ...(responseBody !== undefined ? { responseBody } : {}),
+    ...(e.requestJson !== undefined ? { requestJson: sanitizeValue(e.requestJson, canaries) } : {}),
+    ...(e.responseJson !== undefined
+      ? { responseJson: sanitizeValue(e.responseJson, canaries) }
+      : {}),
+  }
+}
+
+type CausalExchange = KisCausalProofInput['ledger'][number]
+
+/**
+ * `causal_authz` capsule sanitization: every ledger exchange's (and every run-wide prior exchange's) credential headers
+ * -> fingerprints (the kernel's own per-exchange principal-credential predicate, so principal equality survives), bodies
+ * / paths through canary-shielded `redact()` (host delta mints shielded, so the typed-state delta still reads). Cited
+ * ids and codec paths are verbatim.
+ */
+function sanitizeCausalInput(
+  c: KisCausalProofInput,
+  canaries: readonly string[],
+  kernelMaskedCredential: KisMaskedCredentialPredicate,
+  credentialValues: ReadonlySet<string>,
+): KisCausalProofInput {
+  const str = (v: string) => redactKeepingCanaries(v, canaries)
+  // A host-forged credential line is host evidence the kernel compares verbatim (never an issued credential).
+  const forged = forgedCredentialLine(c)
+  const masked: KisMaskedCredentialPredicate = v =>
+    kernelMaskedCredential(v) || (forged !== null && v.trim() === forged)
+  const exchange = (e: CausalExchange) => sanitizeRawFact(e, canaries, masked, credentialValues)
+  const ledger = c.ledger.map(exchange)
+  if (c.family !== 'blind_exec') {
+    if (!('runWide' in c) || c.runWide === undefined) return { ...c, ledger }
+    // Run-wide prior exchanges are the same raw fact rows (every persona, every sibling worker): one sanitizer for both.
+    const priorRunExchanges = c.runWide.priorRunExchanges.map(exchange)
+    return { ...c, ledger, runWide: { ...c.runWide, priorRunExchanges } }
+  }
+  // The leaf's recorded request planes are copies of sealed planes: map each through its exchange's sanitized plane.
+  const sealed = new Map<string, string>()
+  c.ledger.forEach((e, i) => {
+    const s = ledger[i]!
+    const pairs: [string | undefined | null, string | undefined | null][] = [
+      [e.pathAndQuery, s.pathAndQuery],
+      [e.requestBody, s.requestBody],
+      ...Object.entries(e.requestHeaders ?? {}).map(([k, v]): [string, string | undefined] => [
+        v,
+        s.requestHeaders?.[k],
+      ]),
+    ]
+    for (const [raw, out] of pairs)
+      if (typeof raw === 'string' && typeof out === 'string' && !sealed.has(raw))
+        sealed.set(raw, out)
+  })
+  const planes = (r: RecordedPlanes): RecordedPlanes =>
+    r.kind === 'whole' ? { kind: 'whole', planes: r.planes.map(x => sealed.get(x) ?? str(x)) } : r
+  const ctl = c.exec.control
+  const exec = {
+    ...c.exec,
+    probe: { ...c.exec.probe, request: planes(c.exec.probe.request) },
+    control: ctl.kind === 'observed' ? { ...ctl, request: planes(ctl.request) } : ctl,
+  }
+  return { ...c, ledger, exec }
+}
+
+/**
+ * C103-W0-D scenario capsules: a refused-then-done transcript is raw fact rows (one sanitizer with the causal ledger),
+ * conservation twin arms are witnessed wire exchanges (one sanitizer with header-contract arms); envelope canaries
+ * (the refused write's host-minted effect canaries) stay verbatim. Leaf paths and claim ids are verbatim.
+ */
+function sanitizeScenario(
+  c: KisScenarioCapsule,
+  canaries: readonly string[],
+  masked: KisMaskedCredentialPredicate,
+  credentialValues: ReadonlySet<string>,
+): KisScenarioCapsule {
+  if (c.family === 'same_tenant_refused_then_done') {
+    const transcript = c.input.transcript.map(e =>
+      sanitizeRawFact(e, canaries, masked, credentialValues),
+    )
+    return { ...c, input: { ...c.input, transcript } }
+  }
+  const twin = <T extends KisConservationTwin>(t: T): T => ({
+    ...t,
+    before: sanitizeWireExchange(t.before, canaries),
+    mutations: t.mutations.map(e => sanitizeWireExchange(e, canaries)),
+    after: sanitizeWireExchange(t.after, canaries),
+  })
+  const { serialTwin, concurrentBurst } = c.input
+  return {
+    ...c,
+    input: { ...c.input, serialTwin: twin(serialTwin), concurrentBurst: twin(concurrentBurst) },
+  }
+}
+
+/** The exact credential header value of a host-forged jwt bypass probe (`null`: no host forgery). */
+function forgedCredentialLine(c: KisCausalProofInput): string | null {
+  if (c.family !== 'jwt_oauth_bypass' || c.forgery.kind !== 'host_forged') return null
+  const token = c.forgery.token
+  return c.carrier.kind === 'authorization_bearer'
+    ? `Bearer ${token}`
+    : `${c.carrier.name}=${token}`
+}
+
+/**
+ * Secret-free copy: sensitive headers/fields -> stable fingerprints (equality-preserving), every other string through
+ * `redact()` (bearer/JWT/known-credential/key=value shapes), canaries + markers preserved verbatim. Idempotent.
+ */
+export function sanitizeKernelInputSnapshotWith(
+  kernelMaskedCredential: KisMaskedCredentialPredicate,
+  s: KernelInputSnapshotV1,
+): KernelInputSnapshotV1 {
+  const canaries = [
+    ...new Set(
+      [
+        ...s.canaries.map(c => c.value),
+        s.claims.victimCanary,
+        s.claims.mutationCanary,
+        s.claims.readbackMarker,
+      ].filter((x): x is string => typeof x === 'string' && x.length > 0),
+    ),
+  ]
+  const str = (v: string) => redactKeepingCanaries(v, canaries)
+  const credentialValues = capsuleCredentialValues(
+    [
+      ...s.facts,
+      ...(s.causal ? s.causal.ledger : []),
+      ...(s.causal && s.causal.family !== 'blind_exec' && 'runWide' in s.causal && s.causal.runWide
+        ? s.causal.runWide.priorRunExchanges
+        : []),
+      ...(s.scenario?.family === 'same_tenant_refused_then_done'
+        ? s.scenario.input.transcript
+        : []),
+    ],
+    kernelMaskedCredential,
+  )
+  const clean = (f: KisFact): KisFact => {
+    const isPrincipalCredential = exchangeAuthHeaderPredicate({
+      attestedAuthHeaders: f.attestedAuthHeaders ?? [],
+    })
+    const requestBody =
+      f.requestBody !== undefined ? sanitizeValue(f.requestBody, canaries) : undefined
+    const responseBody = f.responseBody !== undefined ? str(f.responseBody) : undefined
+    // Declared `Content-Length` re-derived from the sanitized body: the seal's complete / cut reading never moves.
+    const headers = (
+      h: Readonly<Record<string, string>>,
+      raw: unknown,
+      body: unknown,
+      response: boolean,
+    ) =>
+      syncHeaderRecordLength(
+        sanitizeHeaders(
+          h,
+          canaries,
+          isPrincipalCredential,
+          kernelMaskedCredential,
+          credentialValues,
+        )!,
+        recordedBodyBytes(raw),
+        recordedBodyBytes(body),
+        response,
+      )
+    return {
+      ...f,
+      path: str(f.path),
+      ...(f.query ? { query: sanitizeValue(f.query, canaries) as Record<string, string> } : {}),
+      ...(f.requestHeaders
+        ? { requestHeaders: headers(f.requestHeaders, f.requestBody, requestBody, false) }
+        : {}),
+      ...(f.responseHeaders
+        ? { responseHeaders: headers(f.responseHeaders, f.responseBody, responseBody, true) }
+        : {}),
+      ...(requestBody !== undefined ? { requestBody } : {}),
+      ...(responseBody !== undefined ? { responseBody } : {}),
+      ...(f.responseJson !== undefined
+        ? { responseJson: sanitizeValue(f.responseJson, canaries) }
+        : {}),
+      // Byte-level redaction like wire custody: a redacted export fails its CRC and never credits on replay.
+      ...(f.responseBinary
+        ? {
+            responseBinary: {
+              truncated: f.responseBinary.truncated,
+              bodyBase64: Buffer.from(
+                str(Buffer.from(f.responseBinary.bodyBase64, 'base64').toString('latin1')),
+                'latin1',
+              ).toString('base64'),
+            },
+          }
+        : {}),
+      ...(typeof f.credentialFingerprint === 'string'
+        ? { credentialFingerprint: sanitizeCredentialFingerprint(f.credentialFingerprint) }
+        : {}),
+    }
+  }
+  const envelope = {
+    facts: s.facts.map(clean),
+    policyPremise: s.policyPremise
+      ? (sanitizeValue(s.policyPremise, canaries) as IntraTenantRolePremise)
+      : null,
+    verdict: { ...s.verdict, reason: str(s.verdict.reason) },
+  }
+  if (s.browserExec !== undefined)
+    return { ...s, ...envelope, browserExec: sanitizeBrowserExecInput(s.browserExec) }
+  if (s.headerContract !== undefined)
+    return { ...s, ...envelope, headerContract: sanitizeHeaderContractInput(s.headerContract) }
+  if (s.oobCustody !== undefined)
+    return { ...s, ...envelope, oobCustody: sanitizeKisOobCustodyInput(s.oobCustody, str) }
+  if (s.causal !== undefined) {
+    const causal = sanitizeCausalInput(s.causal, canaries, kernelMaskedCredential, credentialValues)
+    return { ...s, ...envelope, causal }
+  }
+  if (s.scenario !== undefined)
+    return {
+      ...s,
+      ...envelope,
+      scenario: sanitizeScenario(s.scenario, canaries, kernelMaskedCredential, credentialValues),
+    }
+  return { ...s, ...envelope }
+}

@@ -1,0 +1,506 @@
+{
+  "version": 1,
+  "description": "Single authoritative layer schema (Wave 0 W0-C). Enforced by scripts/check-layer-boundaries.ts; seams by scripts/check-extension-footprint.ts. Resolution order: exact legacyAssign path > layer globs > legacyAssign globs (longest first).",
+  "layers": {
+    "ui": {
+      "rank": 11,
+      "globs": [
+        "src/routes/**",
+        "src/components/**",
+        "src/lib/**",
+        "src/styles/**"
+      ],
+      "description": "React routes/components (browser + SSR)."
+    },
+    "actions": {
+      "rank": 10,
+      "globs": [
+        "src/actions/**",
+        "src/actions.ts",
+        "src/actions-*.ts"
+      ],
+      "description": "TanStack server functions; target state imports only app/rpc."
+    },
+    "shared": {
+      "rank": 0,
+      "globs": [
+        "src/shared/**"
+      ],
+      "forbidNodeBuiltins": true,
+      "description": "Isomorphic pure types/helpers shared by UI and server."
+    },
+    "core": {
+      "rank": 1,
+      "globs": [
+        "src/server/core/**",
+        "src/server/protocol/**"
+      ],
+      "fileAcyclic": true,
+      "fileAcyclicGlobs": ["src/server/protocol/**"],
+      "description": "Pure server primitives (scope, dedupe, codecs, PSL, safety predicates)."
+    },
+    "kernel": {
+      "rank": 2,
+      "globs": [
+        "src/server/kernel/**"
+      ],
+      "purity": "strict",
+      "fileAcyclic": true,
+      "forbidDeclareModule": ["src/server/kernel/**", "src/server/host-fact-log.ts"],
+      "sublayers": {
+        "k0": {
+          "rank": 0,
+          "globs": ["src/server/kernel/ir/**", "src/server/oracle-spec.ts"]
+        },
+        "k1": {
+          "rank": 1,
+          "globs": [
+            "src/server/kernel/{custody,evidence-view}/**",
+            "src/server/kernel/{wire-body-dispatch,wire-event-leaves,wire-html-leaves,wire-leaves}.ts",
+            "src/server/{evidence-provenance,host-fact-evidence-view,host-fact-log,nonce-ledger}.ts"
+          ]
+        },
+        "k2": {
+          "rank": 2,
+          "globs": [
+            "src/server/kernel/{causal,fact-graph,invariants,primitives,support}/**",
+            "src/server/proof-kernel/**",
+            "src/server/{oracle-invariants,retest-health,retry-governor,v8-oracle-hydrate}.ts"
+          ]
+        },
+        "k3": {
+          "rank": 3,
+          "globs": [
+            "src/server/kernel/oracles/**",
+            "src/server/{proof-receipt,v8-oracle-families,verify-claims}.ts"
+          ],
+          "forbidPeerOracleImports": true
+        },
+        "k4": {
+          "rank": 4,
+          "globs": [
+            "src/server/kernel/{composite,receipts}/**",
+            "src/server/{composite-receipt,composite-terminal}.ts"
+          ]
+        },
+        "k5": {
+          "rank": 5,
+          "globs": [
+            "src/server/kernel/{index,spi}.ts",
+            "src/server/kernel/facade/**",
+            "src/server/terminal-oracle-registry.ts"
+          ]
+        }
+      },
+      "description": "R3-05 confirmation kernel (D1=A: hydrators, receipt builders, host-fact-log signing stay inside)."
+    },
+    "storage": {
+      "rank": 3,
+      "globs": [
+        "src/server/storage/**"
+      ],
+      "dbWriter": true,
+      "description": "SQLite schema, stores, relays, retention."
+    },
+    "boundary": {
+      "rank": 3,
+      "globs": [
+        "src/server/boundary/**"
+      ],
+      "description": "Egress, broker, personas/custody, transport, browser sessions."
+    },
+    "discovery": {
+      "rank": 4,
+      "globs": [
+        "src/server/discovery/**"
+      ],
+      "description": "Recon, probes, program/world graph, deterministic engine."
+    },
+    "runtime": {
+      "rank": 4,
+      "globs": [
+        "src/server/runtime/**"
+      ],
+      "description": "LLM providers, agent sessions, sandbox/worker backends, tools."
+    },
+    "verify": {
+      "rank": 5,
+      "globs": [
+        "src/server/verify/**"
+      ],
+      "description": "I/O halves of verification (D6=B ObservationPort runners)."
+    },
+    "remediation": {
+      "rank": 6,
+      "globs": [
+        "src/server/remediation/**"
+      ],
+      "description": "Patch workflow and GitHub connectors."
+    },
+    "engine": {
+      "rank": 7,
+      "globs": [
+        "src/server/engine/**"
+      ],
+      "description": "Engine primitives, formerly the v9 layer (proxy grid, negative knowledge, auth xray, TCP race, autocompiler, circuit breaker, browser bridge, persistent investigators)."
+    },
+    "orchestration": {
+      "rank": 8,
+      "globs": [
+        "src/server/orchestration/**"
+      ],
+      "description": "Execution, dispatch, run actors, schedulers."
+    },
+    "app": {
+      "rank": 9,
+      "globs": [
+        "src/server/app/**"
+      ],
+      "description": "Composition root (AppRuntime, lifecycle, RPC, exports)."
+    },
+    "worker": {
+      "globs": [
+        "worker/**"
+      ],
+      "isolated": true,
+      "description": "Sandboxed worker image; zero src/ imports."
+    }
+  },
+  "allow": {
+    "ui": {
+      "value": [
+        "ui",
+        "actions",
+        "shared"
+      ],
+      "typeOnly": []
+    },
+    "actions": {
+      "value": [
+        "actions",
+        "shared",
+        "app"
+      ],
+      "typeOnly": []
+    },
+    "shared": {
+      "value": [
+        "shared"
+      ],
+      "typeOnly": []
+    },
+    "core": {
+      "value": [
+        "shared",
+        "core"
+      ],
+      "typeOnly": []
+    },
+    "kernel": {
+      "value": [
+        "shared",
+        "core",
+        "kernel"
+      ],
+      "typeOnly": []
+    },
+    "storage": {
+      "value": [
+        "shared",
+        "core",
+        "storage"
+      ],
+      "typeOnly": [
+        "kernel"
+      ]
+    },
+    "boundary": {
+      "value": [
+        "shared",
+        "core",
+        "boundary"
+      ],
+      "typeOnly": []
+    },
+    "discovery": {
+      "value": [
+        "shared",
+        "core",
+        "boundary",
+        "discovery"
+      ],
+      "typeOnly": [
+        "storage"
+      ]
+    },
+    "runtime": {
+      "value": [
+        "shared",
+        "core",
+        "boundary",
+        "runtime"
+      ],
+      "typeOnly": [
+        "kernel",
+        "storage"
+      ]
+    },
+    "verify": {
+      "value": [
+        "shared",
+        "core",
+        "kernel",
+        "storage",
+        "boundary",
+        "runtime",
+        "verify"
+      ],
+      "typeOnly": []
+    },
+    "remediation": {
+      "value": [
+        "shared",
+        "core",
+        "storage",
+        "boundary",
+        "discovery",
+        "runtime",
+        "verify",
+        "remediation"
+      ],
+      "typeOnly": [
+        "kernel"
+      ]
+    },
+    "engine": {
+      "value": [
+        "shared",
+        "core",
+        "storage",
+        "boundary",
+        "discovery",
+        "runtime",
+        "verify",
+        "remediation",
+        "engine"
+      ],
+      "typeOnly": [
+        "kernel"
+      ]
+    },
+    "orchestration": {
+      "value": [
+        "shared",
+        "core",
+        "storage",
+        "boundary",
+        "discovery",
+        "runtime",
+        "verify",
+        "remediation",
+        "engine",
+        "orchestration"
+      ],
+      "typeOnly": [
+        "kernel"
+      ]
+    },
+    "app": {
+      "value": [
+        "shared",
+        "core",
+        "kernel",
+        "storage",
+        "boundary",
+        "discovery",
+        "runtime",
+        "verify",
+        "remediation",
+        "engine",
+        "orchestration",
+        "app"
+      ],
+      "typeOnly": []
+    },
+    "worker": {
+      "value": [
+        "worker"
+      ],
+      "typeOnly": []
+    }
+  },
+  "workerProtocol": {
+    "file": "worker/protocol.ts",
+    "typeOnlyImporters": [
+      "src/server/runtime/sandbox/**"
+    ]
+  },
+  "legacyAssign": {
+    "src/access-intent-review.ts": "shared",
+    "src/access-policy.ts": "shared",
+    "src/domain.ts": "shared",
+    "src/domain/**": "shared",
+    "src/finding-keys.ts": "shared",
+    "src/lead.ts": "shared",
+    "src/findings-view.ts": "shared",
+    "src/model-pool-presets.ts": "shared",
+    "src/replay-spec.ts": "shared",
+    "src/report-summary.ts": "shared",
+    "src/secret-redaction.ts": "shared",
+    "src/routeTree.gen.ts": "ui",
+    "src/router.tsx": "ui",
+    "src/server.ts": "app",
+    "src/server/access-policy-checks.ts": "verify",
+    "src/server/app-runtime.ts": "app",
+    "src/server/approval-pattern.ts": "core",
+    "src/server/assignment-claim.ts": "orchestration",
+    "src/server/board-tools.ts": "runtime",
+    "src/server/broker-session-isolation.ts": "boundary",
+    "src/server/capability-ledger.ts": "storage",
+    "src/server/compose-parse.ts": "core",
+    "src/server/composite-receipt.ts": "kernel",
+    "src/server/composite-terminal.ts": "kernel",
+    "src/server/coverage-category.ts": "core",
+    "src/server/evidence-checks.ts": "verify",
+    "src/server/evidence-citations.ts": "storage",
+    "src/server/evidence-provenance.ts": "kernel",
+    "src/server/execution.ts": "orchestration",
+    "src/server/github-auth.ts": "remediation",
+    "src/server/host-fact-evidence-view.ts": "kernel",
+    "src/server/host-fact-hmac.ts": "core",
+    "src/server/host-fact-log.ts": "kernel",
+    "src/server/host-wire-event-log.ts": "boundary",
+    "src/server/kill-switch.ts": "core",
+    "src/server/lab-proxy.ts": "runtime",
+    "src/server/lab-runner.ts": "runtime",
+    "src/server/lifecycle.ts": "app",
+    "src/server/nonce-ledger.ts": "kernel",
+    "src/server/oracle-invariants.ts": "kernel",
+    "src/server/oracle-spec.ts": "kernel",
+    "src/server/parser-worker-entry.ts": "runtime",
+    "src/server/persona-privilege.ts": "boundary",
+    "src/server/probes/**": "discovery",
+    "src/server/proof-kernel/auth-bypass-carrier-proof.ts": "kernel",
+    "src/server/proof-kernel/boolean-baseline-exactness.ts": "kernel",
+    "src/server/proof-kernel/boolean-differential.ts": "kernel",
+    "src/server/proof-kernel/control-extra-key-custody.ts": "kernel",
+    "src/server/proof-kernel/control-legitimacy.ts": "kernel",
+    "src/server/proof-kernel/control-route-template.ts": "kernel",
+    "src/server/proof-kernel/html-char-refs.ts": "kernel",
+    "src/server/proof-kernel/index.ts": "kernel",
+    "src/server/proof-kernel/json-leaf-path.ts": "kernel",
+    "src/server/proof-kernel/owner-binding.ts": "kernel",
+    "src/server/proof-kernel/publicness.ts": "kernel",
+    "src/server/proof-kernel/reflection.ts": "kernel",
+    "src/server/proof-receipt.ts": "kernel",
+    "src/server/provider-runtime-policy.ts": "runtime",
+    "src/server/public-suffix-list.ts": "core",
+    "src/server/public-suffix.ts": "core",
+    "src/server/qa-anomalies.ts": "core",
+    "src/server/receipt-export.ts": "app",
+    "src/server/redact.ts": "core",
+    "src/server/replay-feedback.ts": "verify",
+    "src/server/report-evidence.ts": "app",
+    "src/server/report-export.ts": "app",
+    "src/server/resource-harvest.ts": "core",
+    "src/server/response-checks.ts": "verify",
+    "src/server/retest-health.ts": "kernel",
+    "src/server/retry-governor.ts": "kernel",
+    "src/server/review-plan.ts": "core",
+    "src/server/run-actor.ts": "orchestration",
+    "src/server/run-context.ts": "core",
+    "src/server/run-disposers.ts": "core",
+    "src/server/run-safety-budgets.ts": "core",
+    "src/server/run-snapshot.ts": "storage",
+    "src/server/run-status.ts": "shared",
+    "src/server/safe-regex.ts": "core",
+    "src/server/safety-primitives.ts": "core",
+    "src/server/sarif-export.ts": "app",
+    "src/server/session-isolation.ts": "boundary",
+    "src/server/static-workspace-snapshot.ts": "discovery",
+    "src/server/store.ts": "storage",
+    "src/server/target-load-policy.ts": "core",
+    "src/server/terminal-oracle-registry.ts": "kernel",
+    "src/server/tier3-approval.ts": "boundary",
+    "src/server/unified-diff.ts": "core",
+    "src/server/v8-oracle-families.ts": "kernel",
+    "src/server/v8-oracle-hydrate.ts": "kernel",
+    "src/server/engine/coding-swarm/builtin-command-parser.ts": "runtime",
+    "src/server/engine/provider-circuit-breaker.ts": "runtime",
+    "src/server/verify-claims.ts": "kernel",
+    "src/server/worker-session-reader.ts": "runtime",
+    "src/step-status.ts": "shared",
+    "src/templates/**": "discovery",
+    "src/vuln-taxonomy.ts": "shared"
+  },
+  "entrypoints": [
+    "src/server/app/**",
+    "src/actions/**",
+    "src/routes/**",
+    "worker/**",
+    "scripts/**"
+  ],
+  "seams": {
+    "auth": {
+      "files": [
+        "src/server/boundary/auth/adapters/*.ts",
+        "tests/auth-adapter-*.test.ts"
+      ],
+      "registry": "src/server/boundary/auth/registry.ts",
+      "maxRegistryLines": 2,
+      "description": "New auth adapter = adapter file + test + <=2 registry lines."
+    },
+    "discovery": {
+      "files": [
+        "src/server/discovery/providers/*.ts",
+        "src/server/discovery/detectors/*.ts",
+        "tests/discovery-provider-*.test.ts",
+        "tests/detector-*.test.ts"
+      ],
+      "registry": "src/server/discovery/spi.ts",
+      "maxRegistryLines": 4,
+      "description": "New discovery provider/detector behind the discovery SPI."
+    },
+    "verification": {
+      "files": [
+        "src/server/kernel/primitives/*.ts",
+        "src/server/kernel/oracles/*.ts",
+        "tests/parity/corpus/*.json",
+        "tests/verify-primitive-*.test.ts"
+      ],
+      "registry": "src/server/kernel/primitives/index.ts",
+      "maxRegistryLines": 4,
+      "description": "New verification primitive/oracle + parity corpus (kernel review lane still applies)."
+    },
+    "sandbox": {
+      "files": [
+        "src/server/runtime/sandbox/runtimes/*.ts",
+        "src/server/runtime/tools/packs/*.ts",
+        "tests/sandbox-runtime-*.test.ts"
+      ],
+      "registry": "src/server/runtime/sandbox/runtimes/index.ts",
+      "maxRegistryLines": 4,
+      "description": "New sandbox runtime / tool pack."
+    },
+    "provider": {
+      "files": [
+        "src/server/runtime/llm/protocols/*.ts",
+        "src/server/runtime/llm/middleware/*.ts",
+        "src/model-pool-presets.ts",
+        "tests/fixtures/llm/**",
+        "tests/llm-protocol-*.test.ts"
+      ],
+      "registry": "src/server/runtime/llm/protocols/index.ts",
+      "maxRegistryLines": 4,
+      "description": "New LLM wire protocol / middleware / preset."
+    }
+  },
+  "fileCaps": {
+    "default": 2000,
+    "data": [
+      "src/server/core/psl/**",
+      "src/server/public-suffix-list.ts"
+    ]
+  },
+  "maxFlatServerFiles": 83
+}

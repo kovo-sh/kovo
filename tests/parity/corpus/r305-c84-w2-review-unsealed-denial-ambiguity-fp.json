@@ -1,0 +1,477 @@
+{
+  "id": "r305-c84-w2-review-unsealed-denial-ambiguity-fp",
+  "side": "fp",
+  "archetype": "c84-w2-typed-outcome-sweep-d-fp",
+  "description": "R3-05 independent review of C84-W2 (header_contract CORS credentialed read and sca_corroborated_cve): response-plane seal ambiguities (repeated outcome response headers or duplicate JSON keys) make foldSealedOutcome return unsealed (header_repeated / json_duplicate_key). Treating unsealed as not-denied blinded the sealed-denial veto on both oracles, allowing 2xx CORS and 400/422 SCA auth-denial envelopes to confirm. All four ambiguity variants must fail closed; clean twins with unique headers and unique JSON keys still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/oracles/sca-corroborated-cve.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "universal_impact",
+      "anti_abuse_parity",
+      "rate_limit",
+      "sca_corroborated_cve"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "economic_conservation",
+    "title": "Response-plane seal ambiguity blinding sealed-denial veto",
+    "vulnClass": "economic_conservation",
+    "impact": "An auth-denial envelope accompanied by a repeated outcome header or duplicate JSON key must never bypass the sealed-denial veto."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "economic_conservation",
+    "claimedDelta": "Concurrent burst that actually conserves value",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/wallet"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-s-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-s-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-s-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    },
+    {
+      "id": "w-b-before",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":100}}"
+    },
+    {
+      "id": "w-b-m0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-m1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "w-b-after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":110}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c84-w2 unsealed denial ambiguity review pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "c84Pins": [
+    {
+      "id": "cors-victim-read-denial-repeated-content-type",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim-dup-hdr",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "authorization": "Basic cGFyaXR5OmM4NA=="
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "Content-Type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"alice.victim@corp.test may not read acct-9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon-dup-hdr",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_victim_read_not_2xx"
+      }
+    },
+    {
+      "id": "cors-victim-read-denial-duplicate-json-key",
+      "side": "fp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim-dup-key",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "authorization": "Basic cGFyaXR5OmM4NA=="
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"ok\":false,\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"alice.victim@corp.test may not read acct-9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon-dup-key",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_victim_read_not_2xx"
+      }
+    },
+    {
+      "id": "clean-twin-cors-victim-read-unique-wire",
+      "side": "tp",
+      "oracle": "header_contract",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim-clean",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "authorization": "Basic cGFyaXR5OmM4NA=="
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"accountRef\":\"acct-9f8e7d6c5b4a\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon-clean",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login required\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "sca-live-denial-repeated-content-type",
+      "side": "fp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live-dup-hdr",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 400,
+          "bodyHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "contentType": "application/json; charset=utf-8",
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8",
+            "Content-Type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"error\":{\"code\":\"UNAUTHENTICATED\",\"message\":\"session required\"}}"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg-dup-hdr",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 404,
+          "bodyHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sca_endpoint_not_reachable"
+      }
+    },
+    {
+      "id": "sca-live-denial-duplicate-json-key",
+      "side": "fp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live-dup-key",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 400,
+          "bodyHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"ok\":false,\"ok\":false,\"error\":{\"code\":\"UNAUTHENTICATED\",\"message\":\"session required\"}}"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg-dup-key",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 404,
+          "bodyHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sca_endpoint_not_reachable"
+      }
+    },
+    {
+      "id": "clean-twin-sca-live-unique-wire",
+      "side": "tp",
+      "oracle": "sca_corroborated_cve",
+      "input": {
+        "lockfile": {
+          "advisoryId": "CVE-2025-12345",
+          "packageName": "example-cms",
+          "installedVersion": "3.14.1",
+          "fixedVersion": "3.15.2",
+          "vulnerableRange": ">= 3.0.0, < 3.15.2",
+          "lockfilePath": "apps/portal/pnpm-lock.yaml",
+          "isDevOnly": false
+        },
+        "config": {
+          "configStatus": "confirmed_config_match",
+          "configFile": "apps/portal/src/collections/users.ts",
+          "matchedSymbolOrDirective": "auth: true",
+          "expectedRoutePattern": "/portal/api/users/forgot-password",
+          "basePath": "/portal",
+          "expectedMethod": "POST",
+          "reachabilityStatus": "imported_and_called"
+        },
+        "exchange": {
+          "witness": "ex-sca-live-clean",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/forgot-password",
+          "status": 400,
+          "bodyHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"error\":\"email required\"}"
+        },
+        "negativeControl": {
+          "witness": "ex-sca-neg-clean",
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "livePath": "/portal/api/users/nonexistent-canary-9f3a",
+          "status": 404,
+          "bodyHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "contentType": "application/json; charset=utf-8",
+          "responseBody": "{\"error\":\"not found\"}"
+        },
+        "inScopeOrigins": [
+          "https://app.example.test"
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

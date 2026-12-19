@@ -1,0 +1,189 @@
+{
+  "id": "r305-c60-sca-review3-identity-list-coded-overlong-body-fp",
+  "side": "fp",
+  "archetype": "sca-corroborated-cve-identity-list-coded-overlong-body-fp",
+  "description": "R3-05 review-3 near-miss for C60 sca_corroborated_cve: the live exchange declares a Content-Encoding list made only of identity tokens (no real content coding) and a Content-Length shorter than the recorded body. A coding list with no real coding must not exempt the declared-length comparison any more than a bare identity coding does, so the recorded body is not provably the whole wire body; it never clears the HTML catch-all veto and the kernel fails closed with sca_missing_content_type_and_body.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/oracles/sca-corroborated-cve.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "sca_corroborated_cve"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1395",
+    "category": "vulnerable_component",
+    "title": "Corroborated SCA live exchange with an identity-only Content-Encoding list and a short Content-Length",
+    "vulnClass": "sca_corroborated_cve"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "sca_missing_content_type_and_body"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "sca_corroborated_cve",
+      "advisoryId": "CVE-2026-99001",
+      "packageName": "payload",
+      "expectedRoutePattern": "/cms/api/graphql",
+      "liveExchangeId": "live1",
+      "negativeControlExchangeId": "neg1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "precomputedScaResults": [
+      {
+        "appRelPath": "acme-cms",
+        "basePath": "/cms",
+        "surfaces": [
+          {
+            "kind": "graphql",
+            "evidence": [
+              {
+                "file": "acme-cms/src/collections/Users.ts",
+                "line": 6,
+                "detail": "auth enabled"
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "confirmed": 1,
+          "plausible": 0,
+          "dependencyOnly": 0
+        },
+        "filesInspected": 2,
+        "truncated": false,
+        "scan": {
+          "appRelPath": "acme-cms",
+          "repoRoot": "/tmp",
+          "lockfiles": [
+            "acme-cms/package-lock.json"
+          ],
+          "appManifests": [
+            "acme-cms/package.json"
+          ],
+          "dependencies": [],
+          "vulnerabilities": [
+            {
+              "ecosystem": "npm",
+              "packageName": "payload",
+              "installedVersion": "3.1.0",
+              "fixedVersion": "3.9.0",
+              "advisoryId": "CVE-2026-99001",
+              "cveIds": [
+                "CVE-2026-99001"
+              ],
+              "severity": "high",
+              "vulnClass": "password_recovery",
+              "title": "Identity-coded length mismatch fixture",
+              "lockfile": "acme-cms/package-lock.json",
+              "dev": false,
+              "direct": true,
+              "source": "trivy"
+            }
+          ],
+          "trivy": {
+            "status": "disabled",
+            "runs": []
+          },
+          "warnings": []
+        },
+        "leads": [
+          {
+            "id": "lead-c60-review3-identity-list-1",
+            "advisoryId": "CVE-2026-99001",
+            "cveIds": [
+              "CVE-2026-99001"
+            ],
+            "ecosystem": "npm",
+            "packageName": "payload",
+            "installedVersion": "3.1.0",
+            "fixedVersion": "3.9.0",
+            "severity": "high",
+            "vulnClass": "password_recovery",
+            "advisoryTitle": "Identity-coded length mismatch fixture",
+            "source": "trivy",
+            "matchStrength": "confirmed_config_match",
+            "reachabilityStatus": "imported_and_called",
+            "requiredSurfaces": [
+              "graphql"
+            ],
+            "missingSurfaces": [],
+            "configEvidence": [
+              {
+                "file": "acme-cms/package-lock.json",
+                "line": 1,
+                "detail": "pins payload@3.1.0"
+              },
+              {
+                "file": "acme-cms/src/collections/Users.ts",
+                "line": 6,
+                "detail": "auth enabled"
+              }
+            ],
+            "candidateRoutes": [
+              {
+                "method": "POST",
+                "path": "/cms/api/graphql",
+                "purpose": "graphql enabled"
+              }
+            ],
+            "requiredAuthState": "anon",
+            "verificationHint": "verify",
+            "priority": 100
+          }
+        ]
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "live1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/cms/api/graphql",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-encoding": "identity, identity",
+        "content-length": "8"
+      },
+      "body": "{\"data\":{\"__typename\":\"Query\"}}"
+    },
+    {
+      "id": "neg1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/cms/api/disabled-feature",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "defect": "missing-role-gate",
+  "family": "intra_rbac",
+  "pk": "slug",
+  "roles": "member-admin",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "json-rest",
+  "twins": [
+    "deny-403",
+    "role-gate"
+  ],
+  "v": 2,
+  "wire": {
+    "denialShape": "status-403",
+    "idLocation": "nested-tenant"
+  }
+}

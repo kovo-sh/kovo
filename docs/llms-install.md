@@ -1,0 +1,287 @@
+# Install Kovo (guide for coding agents)
+
+You are a coding agent. The user asked you to install Kovo. Follow these steps in order.
+
+Kovo is an open-source, self-hosted defensive security testing tool. It tests apps the user owns, inside a
+sandboxed local lab. The user does not need Node, Docker or any other tool installed first.
+
+Kovo always installs into `~/.kovo` in the user's home folder, whatever your working directory is. It needs no
+admin rights for that (Windows asks once later, only to turn on WSL).
+
+## Source
+
+This guide installs the **onboarding prototype** from `main`, not the kovo.sh release. Use exactly these values;
+you do not need the user to tell you anything else:
+
+- `<base>` = `https://raw.githubusercontent.com/kovo-sh/kovo/main`
+- `KOVO_INSTALL_REF` = `main`
+
+<!-- Release: change <base> to https://kovo.sh and drop KOVO_INSTALL_REF here and in the step 1 commands. -->
+
+## Ground rules
+
+- Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
+- Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.
+- Branch on the envelope `status` (or the exit code; they always agree). `message` text is advisory.
+- When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written.
+- Never put secrets on argv, and never ask the user to paste a key into the chat. Kovo handles sign-in itself.
+- Every `kovo setup --json` call returns quickly. Kovo never blocks a call waiting for the user (the OpenRouter
+  sign-in and the Windows permission prompt run in the background), so call it again whenever it asks you to check
+  back.
+- Only one `kovo setup` runs at a time. If you started one and lost it (for example your tool call was killed),
+  do not start another blindly: run `kovo status --json` first.
+- Only test apps the user owns or is authorized to test.
+
+## Step 1: run the installer
+
+Use `<base>` and `KOVO_INSTALL_REF` from the Source section above.
+
+macOS or Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.sh \
+  | KOVO_INSTALL_REF=main sh -s -- --no-setup
+```
+
+Windows (PowerShell):
+
+```powershell
+$oldKovoNoSetup = $env:KOVO_INSTALL_NO_SETUP
+$oldKovoRef = $env:KOVO_INSTALL_REF
+try {
+  $env:KOVO_INSTALL_NO_SETUP = '1'
+  $env:KOVO_INSTALL_REF = 'main'
+  irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex
+} finally {
+  $env:KOVO_INSTALL_NO_SETUP = $oldKovoNoSetup
+  $env:KOVO_INSTALL_REF = $oldKovoRef
+}
+```
+
+Kovo uses the installed Node 20.11+ when there is one, or else downloads its own pinned copy into `~/.kovo`, with
+no admin rights either way. The installer also puts the Kovo CLI into `~/.kovo/cli` and a `kovo` command on PATH.
+Every download is pinned and checked against a SHA-256 hash.
+
+The PATH change only applies to new shells. **In this session, call Kovo by its absolute path:**
+
+- macOS or Linux: `~/.kovo/bin/kovo` (for example `~/.kovo/bin/kovo setup --json`)
+- Windows: `$HOME\.kovo\bin\kovo.cmd` (for example `& "$HOME\.kovo\bin\kovo.cmd" setup --json`)
+
+Every `kovo …` command below means that absolute path in this session.
+
+**What the user will see:** a few lines of download progress, then "installed Kovo CLI". No prompts.
+
+## Step 2: run `kovo setup --json` until it says `ok`
+
+```sh
+kovo setup --json
+```
+
+Setup is a resumable step machine. It runs these steps in order, and skips the ones already done:
+
+`preflight` → `runtime` → `start` → `model_key` → `app` → `lab_boot` → `ready`
+
+Each run moves as far as it can, then stops with one status. Read the status, act, and run `kovo setup --json`
+again. Repeat until the status is `ok` and `data.complete` is `true`.
+
+| Exit | `status`          | What to do                                                                                |
+| ---- | ----------------- | ----------------------------------------------------------------------------------------- |
+| `0`  | `ok`              | `data.complete` is `true`: setup is done, go to step 5. Otherwise: still working (below). |
+| `3`  | `needs_human`     | Tell the user the one action in plain words. Re-run `kovo setup --json` (below).          |
+| `4`  | `env_missing`     | Run `remediation[].command`. Re-run `kovo setup`.                                         |
+| `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
+| `8`  | `usage`           | You typed the command wrong. Fix it and re-run.                                           |
+| `1`  | `error`           | Show the user `message` and `remediation`. Re-run once. If it fails again, stop.          |
+
+### Work in progress: `ok` with `data.job.kind` = `running`
+
+Preparing the Windows sandbox, starting Kovo and booting the lab can take several minutes. That work runs in the background, so no
+`kovo setup --json` or `kovo lab boot --json` call blocks for longer than about 30 seconds. While it is still
+working, the call returns status `ok` (exit `0`) with `data.job.kind` = `running` and `data.complete` = `false`. The
+message says what it is doing, for example "Starting the app in the lab: building web (step 2 of 6)".
+`data.job.progress` holds the same `label`, `step` and `total`, and `data.next.kind` is `running`. This is not
+`needs_human`: do not ask the user anything. Wait about 30 seconds and run the same command again (it is in
+`remediation[].command`). Each run reports the latest progress and, once the work is finished, the final result
+(`ok`, or `lab_boot_failed` with logs). Only one boot of a lab runs at a time. `kovo setup` and `kovo lab boot`
+share it, so running either one again only checks on the boot that is already running.
+
+### `needs_human`: what to tell the user
+
+Say one short sentence. Do not explain internals. The common cases:
+
+- **Admin dialog (Windows).** "Windows will ask for admin permission once, to turn on WSL. Please click Yes within
+  about 2 minutes; the dialog closes by itself after that." The call returns at once while the dialog is open: `message` says "Waiting for you to approve the Windows
+  permission prompt", `data.job.kind` is `running` and `data.next.kind` is `running`. The rest of the step runs in
+  the background after the user clicks Yes. Wait about 30 seconds and run `kovo setup --json` again (`kovo status
+  --json` shows the same progress).
+- **OpenRouter sign-in.** "A browser window opened to sign in to OpenRouter. Please sign in and approve Kovo."
+  The envelope's `message` and `data.signInUrl` carry the live sign-in link; if no browser opened, give the user
+  that link. The link stays valid for 15 minutes. Wait about 20 seconds, then run `kovo setup --json` again: it
+  answers "Waiting for the OpenRouter sign-in" (still `needs_human`, same link) until the user has approved Kovo,
+  and then continues by itself. Keep checking back; you do not need to ask the user to tell you when they are done.
+  If the link expired, the next run returns a fresh one.
+- **OpenRouter rejected the key.** "OpenRouter rejected that key. Please sign in again, or paste a different key."
+  Run `kovo setup --json` for a fresh sign-in link. If the user has a key, they can pipe it in themselves:
+  `kovo setup --json --key-stdin` reads it from stdin (never put it on argv or in the chat).
+- **OpenRouter has no credit for the key.** Kovo keeps the key (no new sign-in) and setup goes on to the app and
+  the lab; only a scan needs credit. Every envelope then carries a `model_credit_low` warning, and `data.modelCredit`
+  holds `cause`, `amountUsd` and the `url` that fixes it. Tell the user the warning text. `cause` is `balance` or
+  `free_tier` ("Add credit on OpenRouter", https://openrouter.ai/settings/credits) or `key_limit` (the key's
+  spending limit chosen when approving Kovo is too low: raise it at https://openrouter.ai/settings/keys, or run
+  `kovo setup --json --model-key` and pick a higher limit). The next `kovo setup --json`, `kovo status --json` or
+  `kovo scan` checks again and clears the warning once the key can pay; `kovo scan` stops with the same message
+  until then.
+- **The user wants to add the key later.** Run `kovo setup --json --skip-model-key`. The other steps still run.
+  `kovo status --json` then shows `model_key` as `skipped` with the command that finishes it
+  (`kovo setup --json --model-key`). The user can also add the key in the dashboard.
+- **Setup is already running.** `data.setupRun.kind` is `already_running`, with the step it is on. Do not start
+  another one. Wait a few seconds and run `kovo status --json` until it no longer says setup is running, then
+  continue with `kovo setup --json`.
+- **Restart now or later.** "Your computer needs a restart to finish setup. Restart now, or later; Kovo will pick up
+  where it left off." If they restart later, keep going with other work, and resume after the restart (step 3).
+- **Virtualization is off in BIOS/UEFI.** "Hardware virtualization is turned off. Please turn it on in your
+  computer's BIOS/UEFI settings, then restart." Kovo cannot do this for the user.
+
+Use the envelope's `message` if it describes a case not listed here.
+
+**What the user will see:** at most one admin dialog (Windows only), one browser sign-in page, and maybe a restart
+prompt. Nothing else asks them for input.
+
+### What each step does
+
+- `preflight`: checks the OS, disk space and virtualization support.
+- `runtime`: sets up the sandbox runtime. Linux starts a small Kovo-owned VM (QEMU and an Alpine guest with Docker,
+  in `~/.kovo`); on a desktop session it needs no password. The first download and boot run in the background.
+  Windows creates a hidden Kovo-owned WSL2 distro named `kovo`. macOS installs Colima/Lima into `~/.kovo`.
+- Linux without usable KVM (no `/dev/kvm`, or an ssh-only login): Kovo falls back to Docker on this machine (it
+  reuses a working Docker, or installs rootless Docker, which may need one root step) and `message` says why.
+  `kovo setup --runtime native --json` picks that path on purpose; `kovo setup --runtime vm --json` switches back.
+  After a reboot, the next `kovo setup --json` or `kovo up` restarts the VM.
+- `start`: starts the Kovo server in containers.
+- `model_key`: one-click OpenRouter sign-in. The default model is OpenRouter `deepseek/deepseek-v4.1-flash-1017`.
+  The sign-in continues in the background; `--skip-model-key` moves on without a key. A key without credit is
+  saved with a `model_credit_low` warning and setup continues.
+- `app`: picks the app to test (step 4).
+- `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code
+  (step 4).
+- `ready`: opens the dashboard, already signed in.
+
+## Step 3: after a restart, or in a new session
+
+Always check progress first:
+
+```sh
+kovo status --json
+```
+
+It reports the current step and what it is waiting for. Then continue with `kovo setup --json` (step 2). Never start
+over, and never re-run the installer just to resume.
+
+After a restart, Kovo's sandbox engine, server and the app's lab are stopped even though earlier steps are done.
+`kovo status --json` checks that they actually answer. If Kovo does not, `data.live.kind` is `down`. If Kovo
+answers but the lab app does not, `data.live.kind` is `lab_down`. In both cases `next.command` is
+`kovo setup --json`. Run it: setup starts the engine and Kovo again and restarts the recorded lab, checking that the
+app answers from Kovo's network before it reports ready. Then it continues where it stopped. The restart runs in the
+background, so you may get "work in progress" answers first (step 2). If the lab cannot be restored, setup returns
+`lab_boot_failed`: run `kovo lab boot --json` as in step 4. `kovo up` also starts Kovo's managed engine by itself.
+
+If `kovo status --json` says setup is running (`next.kind` is `running`), another `kovo setup` is still working.
+Wait a few seconds and check again.
+
+**What the user will see:** nothing. Setup continues where it stopped.
+
+## Step 4: choose the app and boot the lab
+
+When setup reaches the `app` step, it stops with `needs_human` and asks which app to test. The user's prompt does
+not name the app; you find it with them:
+
+1. If your working directory is inside a git repo, offer that repo first: "Should Kovo test this repo,
+   `<repo name>`?"
+2. If there is no git repo, or the user says no, ask for one of:
+   - a folder on this computer,
+   - a GitHub URL (Kovo clones it into `~/.kovo/apps/`),
+   - the URL of an app that is already running.
+3. Always confirm the final choice with the user before you boot it ("Kovo will test `<app>`. OK?"). Never pick an
+   app and boot it without that yes.
+
+Pass the user's choice back to `kovo setup --json` using `--app-current`, `--app-folder <path>`,
+`--app-github <url>`, or `--app-url <url>`.
+
+If the app needs a lab file, write `<repo>/.kovo/lab.compose.yml`: a Docker Compose file that starts the app and
+its dependencies (database, cache). Read the repo's README, Dockerfile and existing compose files to write it.
+Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).
+
+Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
+repo root; `.env` wins). Kovo never passes the host's environment to the lab, so a variable that is not in those
+files is empty. Put lab-only values directly in the lab file instead of asking the user to export them.
+
+Kovo checks the file before it starts anything, and refuses:
+
+- `privileged`, `cap_add`, `devices`, and `network_mode`, `pid` or `ipc` set to `host`;
+- any mount of the Docker socket (`docker.sock`);
+- bind mounts, build contexts and env files outside the repo;
+- `external` volumes or networks (the lab gets its own);
+- published ports bound to anything but `127.0.0.1` (write `"127.0.0.1:3000:3000"`, not `"3000:3000"`). Kovo
+  reaches the app over the lab network, so the app does not need a published port at all; `expose` is enough.
+  On the Linux Kovo VM, Kovo forwards each `127.0.0.1` port from this computer's `127.0.0.1`, so
+  `http://127.0.0.1:3000` opens the app as with a local engine. `data.hostPorts` lists the forwarded ports.
+
+Then boot it:
+
+```sh
+kovo lab boot --json
+```
+
+Kovo builds and starts the lab in the sandbox and connects the Kovo server to the lab network. It gives the app's
+entry service a lab-unique name (for example `http://shop-0123abcd-web:3000` for service `web`), checks that the
+app answers HTTP from Kovo's network under that name,
+registers it as a Kovo project and copies the code to Kovo
+(files git tracks, plus untracked files `.gitignore` does not exclude; never `.git` or ignored build output).
+The first boot also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` consent) and
+restarts it once; later boots skip that.
+
+The boot runs in the background. Until it finishes, each call returns status `ok` with `data.job.kind` =
+`running` and the current stage. Wait about 30 seconds and run `kovo lab boot --json` again (step 2,
+"Work in progress"). Do not edit the lab file while a boot is still running. The next call reports the final result.
+
+Loop until it returns `ok` without `data.job`:
+
+1. Read `data.stage` (`validate`, `build`, `start`, `health` or `register`), `data.fixBy`, `message`, and
+   `data.logs` in the envelope. On `validate`, `message` names the line of the lab file to change.
+2. If `data.fixBy` is `compose_file`, fix `<repo>/.kovo/lab.compose.yml` (wrong port, missing env var, missing
+   service, failed migration, an app listening on `127.0.0.1` instead of `0.0.0.0`) and run `kovo lab boot --json`
+   again. If it is `kovo`, the problem is in Kovo itself: run the `remediation[].command`, or show the user
+   `message`. When the app does not answer, `message` says which address the lab name resolves to inside Kovo and
+   which address the app's container has. If they match, the app is not listening on that port. If they differ,
+   it is a Kovo networking problem (`fixBy` is `kovo`), not your lab file.
+3. If the status is `needs_human`, several services publish ports and Kovo does not know which one is the app.
+   Pick the right one from `data.candidates` and run that `remediation[].command`
+   (`kovo lab boot --json --service <name> --port <n>`). Ask the user only if you cannot tell.
+
+The lab always runs inside Kovo's sandbox, never directly on the host. Do not run the app's code on the host
+yourself. `kovo lab down --json` stops the lab and removes its containers, network and volumes.
+
+When `kovo lab boot --json` returns `ok` (with `data.health` and no `data.job`), run `kovo setup --json` again.
+
+**What the user will see:** one question about which app to test. Then you working on the lab file, if needed. The
+app starts empty: Kovo does not add test data to it yet (that comes in a later version).
+
+## Step 5: done
+
+When `kovo setup --json` returns `ok`, the Kovo dashboard is open in the browser, already signed in. Tell the user:
+"Kovo is installed and your app is running in its lab. The dashboard is open."
+
+Next, the user can start a scan from the dashboard. To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
+this coding agent; it lists findings and re-checks each fix.
+
+**What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.
+
+## Uninstall
+
+```sh
+kovo uninstall --json
+```
+
+This removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data. Use `kovo uninstall --purge --json` to
+also remove Kovo data and its managed sandbox (on Linux, the Kovo VM and its disk). An existing Docker installation
+is kept.

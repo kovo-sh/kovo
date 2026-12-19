@@ -1,0 +1,159 @@
+{
+  "id": "r305-ep-signoff-kernel-closure-d5ac1a544d5e-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-p01a-nested-mint-slot",
+  "description": "R3-05 independent review rejecting FP pin for EP-PROBE-ISO P0-1a (scaffold shape of r305-ep-p01a-nested-create-parent-word-drift-fp). The earlier round's owner create and prober hop sit under an integer parent id (10265121) while the settling proof sits under a UUID parent id. The protocol operation key folds both parent ids to one ':id' slot, so the earlier hop IS a same-operation prober hop; only the mint-slot route-template check (one separator skeleton per id slot) keeps it from counting as a prior-round probe of the same create. Loosening that check to \"both segments carry a digit\" would exempt the owner org id the prober carried from the H2 link rule and confirm; it must stay an unattested H2 link (intervening_share_or_grant).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/prior-round-mint-slot.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prior nested create under an integer parent id is no mint slot for a UUID-parent proof",
+    "impact": "Matching an earlier round probe to the settling create across an id-shape change in a parent slot would exempt an owner identity value the prober carried from the H2 link rule.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A prior nested create under an integer parent id is no mint slot for a UUID-parent proof"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m3-mintslot-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m3-mintslot-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/10265121/children",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4,\"orgId\":\"org_Hq7Tn3Kx9Wd\"}",
+      "requestJson": {
+        "name": "first draft"
+      }
+    },
+    {
+      "id": "r_prb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/10265121/children/4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4,\"orgId\":\"org_Hq7Tn3Kx9Wd\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/8c1d4e7a-2b9f-4a3c-8e6d-5f0b1a9c2d74/children",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5,\"title\":\"kovo_tc_5c1e7a3f9b2d4e8a6c0f2b4d6e8a1c37\",\"orgId\":\"org_Hq7Tn3Kx9Wd\"}",
+      "requestJson": {
+        "title": "kovo_tc_5c1e7a3f9b2d4e8a6c0f2b4d6e8a1c37"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/8c1d4e7a-2b9f-4a3c-8e6d-5f0b1a9c2d74/children/5",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5,\"title\":\"kovo_tc_5c1e7a3f9b2d4e8a6c0f2b4d6e8a1c37\",\"orgId\":\"org_Hq7Tn3Kx9Wd\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/8c1d4e7a-2b9f-4a3c-8e6d-5f0b1a9c2d74/children/5",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r_create",
+      "r_prb"
+    ],
+    "seq": {
+      "r_create": 1,
+      "r_prb": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    }
+  },
+  "source": "independent_review"
+}

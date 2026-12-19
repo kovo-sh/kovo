@@ -1,0 +1,125 @@
+{
+  "id": "r305-c69-h2-review-case-and-encoded-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c69-signoff-h2-causal-grant-provenance",
+  "description": "R3-05 review of C69-SIGNOFF-H2 (M5 case-folded identifier provenance). The foreign prober receives a lowercase RFC-4122 UUID as its own profile id, and the owner creates the proof document naming the equivalent uppercase UUID under a neutral key. Causal grant provenance must fold identifier case across wire leaves and request/response planes and reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A case-variant prober UUID named in the anchor is still a prober-identity grant",
+    "impact": "An owner anchor naming the prober's UUID in uppercase may grant access on creation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A case-variant prober UUID named in the anchor is still a prober-identity grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev-uuid-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c69-h2-rev-uuid-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"550e8400-e29b-41d4-a716-446655440000\",\"tenant\":\"tenant-b\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Tv8Qp3Lm6Nx2\",\"title\":\"kovo_tc_3e7b9d2a6c4f1e8b5a0d7c3f9e2a4b81\",\"reviewer\":\"550E8400-E29B-41D4-A716-446655440000\"}",
+      "requestJson": {
+        "title": "kovo_tc_3e7b9d2a6c4f1e8b5a0d7c3f9e2a4b81",
+        "reviewer": "550E8400-E29B-41D4-A716-446655440000"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tv8Qp3Lm6Nx2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Tv8Qp3Lm6Nx2\",\"title\":\"kovo_tc_3e7b9d2a6c4f1e8b5a0d7c3f9e2a4b81\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tv8Qp3Lm6Nx2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

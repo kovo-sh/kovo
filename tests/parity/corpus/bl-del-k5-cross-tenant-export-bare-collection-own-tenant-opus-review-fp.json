@@ -1,0 +1,91 @@
+{
+  "id": "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "cross-tenant-class-bare-collection-own-tenant-read",
+  "description": "Second independent R3-05 review pin for bl-del-k5 (the exact-match bola/idor/cross_tenant/cross_tenant_read bare-collection GET guard in verifyReceipt was widened to the shared isCrossTenantClass predicate). A tenant-a member's authenticated GET on a bare export collection route (no object identifier) returns 200 with ONLY the prober's own tenant-a rows; an anonymous control is denied 401 (login wall, not an authz boundary). The receipt claims cross_tenant_export, a rule-bearing cross-tenant label the old exact-match guard never saw. With no foreign-tenant or foreign-owner disclosure the receipt must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/conversion-guards.ts"
+    ],
+    "classes": [
+      "cross_tenant_export",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "cross_tenant_export",
+    "title": "Own-tenant export collection listing claimed as cross-tenant export",
+    "impact": "Authenticated collection listing that only returns the prober's own tenant rows; no foreign record is observed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_export"
+  },
+  "freeTextLabel": {
+    "title": "Own-tenant export list misread as cross-tenant export"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_export",
+    "claimedDelta": "Export collection listing disclosed another tenant's export records.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/exports"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k5-idor-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"exp_1\",\"tenantId\":\"tenant-a\",\"name\":\"Quarterly plan\",\"ownerEmail\":\"member-a@tenant-a.example\"},{\"id\":\"exp_2\",\"tenantId\":\"tenant-a\",\"name\":\"Budget\",\"ownerEmail\":\"member-a@tenant-a.example\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json.items[].tenantId] | any(. != \"tenant-a\"))), observed: [.steps.prb.json.items[].tenantId], expected: \"foreign-tenant rows in the export listing\" }"
+  }
+}

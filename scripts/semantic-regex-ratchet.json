@@ -1,0 +1,469 @@
+{
+  "version": 1,
+  "description": "Per-file semantic-regex / semantic-wordlist counts for src/server (scripts/check-no-semantic-regex.ts). Counts only move down: lower with --update-baseline; new files must be 0. Tombstones are retired identifiers that may never return.",
+  "tombstones": [
+    {
+      "identifier": "CONSENT_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "CONSENT2_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "ACTION_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "BINDING_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "isConsentShaped",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "isRecon",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "PROSE_FAMILY_RE",
+      "reason": "verify-claims injection-family prose fallback retired (BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE): inferInjectionFamily reads typed signals only (explicit family, CWE, claim vulnClass, category); worker-authored title/description prose never selects a family; do not resurrect"
+    },
+    {
+      "identifier": "TEMPORAL_REV_SEG_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "TEMPORAL_CRED_SEG_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "TEMPORAL_GRANT_SEG_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "isRevShaped",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "CRED_HEADER_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "sessionCookieNameRegex",
+      "reason": "name-regex session-cookie classification retired (identity cookies are classified structurally); do not resurrect the name-based shortcut"
+    },
+    {
+      "identifier": "resolveEffectiveLoadPolicy",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getRunStateCounts",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getTransportSummary",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "revokeOrigin",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "relayStatus",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "executeCleanupHttp",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getPersonaScopeMismatches",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "RunAsyncPollBudgetLedger",
+      "reason": "zero-caller dead path retired (bl-w3-2): the per-run async-poll ledger had no production constructor; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "RunAsyncPollBudgetLedgerBase",
+      "reason": "zero-caller dead path retired (bl-w3-2): the per-run async-poll ledger had no production constructor; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "buildResponseEvidence",
+      "reason": "zero-caller dead path retired (bl-w3-2): the response-evidence late port had no runtime reader; responseReview is the one response-check projection; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "registerResponseEvidenceBuilder",
+      "reason": "zero-caller dead path retired (bl-w3-2): the response-evidence late port had no runtime reader; responseReview is the one response-check projection; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "DifferentialProbeClass",
+      "reason": "zero-caller dead path retired (bl-w3-2): the probe-class union in core/ports/floor-and-load.ts had no reader; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "CodeAuditorUsdCeiling",
+      "reason": "zero-caller dead path retired (bl-w3-2): the Code Auditor USD ceiling shape had no producer or reader; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "formatHumanTime",
+      "reason": "ambient-locale duplicate date formatters retired (bl-w7-3): UI timestamps use formatRelativeTime/formatFullDateTime (pinned en-US, no SSR hydration drift); do not resurrect"
+    },
+    {
+      "identifier": "formatIsoDay",
+      "reason": "ambient-locale duplicate date formatters retired (bl-w7-3): UI timestamps use formatRelativeTime/formatFullDateTime (pinned en-US, no SSR hydration drift); do not resurrect"
+    },
+    {
+      "identifier": "classifyPersonaTestError",
+      "reason": "persona sign-in message-regex pill classifier retired (bl-w7-3): the pill maps the server's typed PersonaAuthTestOutcome through an exhaustive Record in persona-test-status.ts; do not resurrect"
+    },
+    {
+      "identifier": "evaluatePolicyJudge",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "policyJudge",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "policyJudgeEvaluator",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "policyJudgeDecision",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "withConfinedPolicyJudgeRepoLoader",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "compileFixPredicate",
+      "reason": "0-LLM compiled Verify Fix predicate deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): no compileFixPredicate producer existed; Verify Fix retests via retestReplaySpec only; do not resurrect"
+    },
+    {
+      "identifier": "compileVerifyFixPredicate",
+      "reason": "0-LLM compiled Verify Fix predicate deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): no compileFixPredicate producer existed; Verify Fix retests via retestReplaySpec only; do not resurrect"
+    },
+    {
+      "identifier": "compiledPredicate",
+      "reason": "0-LLM compiled Verify Fix predicate deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): no compileFixPredicate producer existed; Verify Fix retests via retestReplaySpec only; do not resurrect"
+    },
+    {
+      "identifier": "buildAgentScriptRetestInputs",
+      "reason": "agent-script retest classifiers deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production callers; patch retests settle through assessRetestHealth only; do not resurrect"
+    },
+    {
+      "identifier": "autoDagAugmenter",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "augmentCompositeReceiptWithAutoDag",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "compileCausalChainFromTranscript",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "enforceAutoDagEdgesOnly",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "classifyAgentScriptOracleFailure",
+      "reason": "agent-script retest classifiers deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production callers; patch retests settle through assessRetestHealth only; do not resurrect"
+    },
+    {
+      "identifier": "evaluateOwnOrgTerminalGuard",
+      "reason": "own-org-terminal-guard re-export shim deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): import the universal primitives from v8-oracle-families / v8-oracle-hydrate directly; do not resurrect"
+    },
+    {
+      "identifier": "withPolicySyntax",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "withPhpSyntax",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "scanCsharpFiles",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "phpDispatchAt",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpDispatchServes",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpSessionTraced",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpSessionVars",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpBodyAlwaysExits",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpBodyReadsSession",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpDeclarations",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "LEFT_DISPATCH_RE",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "RIGHT_DISPATCH_RE",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "REDIRECT_HEADER_Y",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "LEAVE_STMT_RE",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpStructureOf",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "phpGuardAtLine",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "PHP_NEGATED_IF_RE",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "phpPrincipalGuardPart",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "maskPhp",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "maskCsharp",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "parseAttrGroup",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "customAuthorizeArgs",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "ADD_POLICY_RE",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "maskGoSource",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "RECV_TYPE_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "RECV_VAR_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "WITH_HEAD_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "STRUCT_FIELD_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "PATH_ANNOTATION_RE",
+      "reason": "JAX-RS path-annotation regex retired (C61-POLYGLOT-TREESITTER-EXEC): resource paths read the polyglot syntax IR in policy-java-routes; do not resurrect"
+    },
+    {
+      "identifier": "GUARD_NAME_RE",
+      "reason": "GUARD_NAME_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "IDENTITY_WORD_RE",
+      "reason": "IDENTITY_WORD_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "IDENTITY_CAMEL_RE",
+      "reason": "IDENTITY_CAMEL_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "FALSY_IF_BARE_RE",
+      "reason": "FALSY_IF_BARE_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "EXIT_STMT_RE",
+      "reason": "EXIT_STMT_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "HOISTED_FN_RE",
+      "reason": "HOISTED_FN_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "BUCKET_PROPS",
+      "reason": "BUCKET_PROPS name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "BUCKET_CALLS",
+      "reason": "BUCKET_CALLS name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "CROSS_TENANT_NON_ID_TOKENS",
+      "reason": "CROSS_TENANT_NON_ID_TOKENS name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "MULTI_TENANT_ALIAS_RE",
+      "reason": "MULTI_TENANT_ALIAS_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "TENANT_PREFIXED_HANDLE_RE",
+      "reason": "TENANT_PREFIXED_HANDLE_RE name-matching heuristic retired (Council c81 Bitter-Lesson deletions): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "TIMEOUT_DETAIL_RE",
+      "reason": "TIMEOUT_DETAIL_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "TRIVIAL_AUTOBIND_VALUES",
+      "reason": "TRIVIAL_AUTOBIND_VALUES name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "PROTOCOL_AND_GENERIC_WORDS",
+      "reason": "PROTOCOL_AND_GENERIC_WORDS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "PROVIDER_PROTOCOL_EVENT_RE",
+      "reason": "PROVIDER_PROTOCOL_EVENT_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "MUTATION_VERB_PREFIX_RE",
+      "reason": "MUTATION_VERB_PREFIX_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "GENERIC_PATH_SEGMENTS",
+      "reason": "GENERIC_PATH_SEGMENTS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "WRAPPER_KEYS",
+      "reason": "WRAPPER_KEYS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "TENANT_HEADER_IGNORED_VALUES",
+      "reason": "TENANT_HEADER_IGNORED_VALUES name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "TENANT_HEADER_SECRET_VAL_RE",
+      "reason": "TENANT_HEADER_SECRET_VAL_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "MONGO_ID_SEGMENT",
+      "reason": "MONGO_ID_SEGMENT name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "STRIPPED_BASELINE_HEADERS",
+      "reason": "STRIPPED_BASELINE_HEADERS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "PERSONA_AUTH_HEADERS",
+      "reason": "PERSONA_AUTH_HEADERS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "TRANSPORT_SKIP_HEADERS",
+      "reason": "TRANSPORT_SKIP_HEADERS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "ANON_CRED_KEYS",
+      "reason": "ANON_CRED_KEYS name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "API_KEY_SECRET_RE",
+      "reason": "API_KEY_SECRET_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "JWT_SECRET_RE",
+      "reason": "JWT_SECRET_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "BEARER_SECRET_RE",
+      "reason": "BEARER_SECRET_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "PEM_SECRET_RE",
+      "reason": "PEM_SECRET_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "WIRE_BEARER_HEADER_RE",
+      "reason": "WIRE_BEARER_HEADER_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "WIRE_SESSION_HEADER_RE",
+      "reason": "WIRE_SESSION_HEADER_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "forbiddenBrowserForwardHeaders",
+      "reason": "forbiddenBrowserForwardHeaders name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "SESSION_END_ONE_RE",
+      "reason": "SESSION_END_ONE_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "SESSION_RESOURCE_ONE_RE",
+      "reason": "SESSION_RESOURCE_ONE_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    }
+  ],
+  "files": {
+    "approval-pattern.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "composite-receipt.ts": {"NO-SEMANTIC-REGEX": 4},
+    "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 4},
+    "core/http/next-flight.ts": {"NO-SEMANTIC-REGEX": 3},
+    "discovery/audit/data-access-obligations.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "discovery/audit/policy-callee-guards.ts": {"NO-SEMANTIC-REGEX": 3},
+    "discovery/audit/policy-model-extractor.ts": {"NO-SEMANTIC-REGEX": 20, "NO-SEMANTIC-WORDLIST-MATCHER": 4},
+    "host-fact-log.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "kernel/fact-graph/predicates.ts": {"NO-SEMANTIC-REGEX": 1},
+    "kernel/invariants/baseline-disclosure.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
+    "kernel/invariants/credential-provenance.ts": {"NO-SEMANTIC-REGEX": 4},
+    "kernel/invariants/state-witness.ts": {"NO-SEMANTIC-REGEX": 1},
+    "kernel/invariants/victim-setup-idor.ts": {"NO-SEMANTIC-REGEX": 6},
+    "kernel/oracles/effect-typing.ts": {"NO-SEMANTIC-REGEX": 7},
+    "kernel/oracles/intra-tenant-rbac-helpers.ts": {"NO-SEMANTIC-REGEX": 2},
+    "kernel/oracles/intra-tenant-rbac.ts": {"NO-SEMANTIC-REGEX": 2},
+    "kernel/oracles/tenancy-canary.ts": {"NO-SEMANTIC-REGEX": 1},
+    "kernel/oracles/tenancy-secondary-fk.ts": {"NO-SEMANTIC-REGEX": 1},
+    "kernel/oracles/tenancy-visibility.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "kernel/support/conversion-guards.ts": {"NO-SEMANTIC-REGEX": 3},
+    "kernel/support/stale-privilege-guard.ts": {"NO-SEMANTIC-REGEX": 1},
+    "oracle-invariants.ts": {"NO-SEMANTIC-REGEX": 12},
+    "oracle-spec.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "persona-privilege.ts": {"NO-SEMANTIC-REGEX": 5, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "proof-kernel/control-legitimacy.ts": {"NO-SEMANTIC-REGEX": 1},
+    "proof-kernel/publicness.ts": {"NO-SEMANTIC-REGEX": 1},
+    "proof-kernel/reflection.ts": {"NO-SEMANTIC-REGEX": 1},
+    "proof-receipt.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "protocol/codecs/rest.ts": {"NO-SEMANTIC-REGEX": 1},
+    "redact.ts": {"NO-SEMANTIC-REGEX": 2},
+    "resource-harvest.ts": {"NO-SEMANTIC-REGEX": 1},
+    "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 4},
+    "v8-oracle-hydrate.ts": {"NO-SEMANTIC-REGEX": 12}
+  }
+}

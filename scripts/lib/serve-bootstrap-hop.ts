@@ -1,0 +1,74 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { bootstrapParam } from './serve-local-session.ts'
+import { isAllowedSecFetchSite } from './serve-http-guards.ts'
+
+/**
+ * Content-Security-Policy of the bootstrap hop page: no scripts, styles, subresources, forms, frames or `<base>`.
+ * The page only carries a `<meta http-equiv="refresh">` (not governed by CSP) and a plain fallback link.
+ */
+const bootstrapHopCsp =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+const escapeAttribute = (text: string): string =>
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+
+/**
+ * Same-origin post-handshake target: the requested path and query with every bootstrap param removed. Leading slash
+ * runs collapse to one so the target can never read as a scheme-relative `//host` URL.
+ */
+function bootstrapHandoffPath(requested: URL): string {
+  const target = new URL(requested.href)
+  target.searchParams.delete(bootstrapParam)
+  return `/${target.pathname.replace(/^\/+/, '')}${target.search}`
+}
+
+/** Minimal Kovo document whose refresh starts a fresh, same-origin navigation to `origin + path`. */
+function bootstrapHopPage(origin: string, path: string): string {
+  const href = escapeAttribute(`${origin}${path}`)
+  return (
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
+    `<meta http-equiv="refresh" content="0;url=${href}"><title>Opening Kovo</title></head>` +
+    `<body><p><a href="${href}">Open Kovo</a></p></body></html>`
+  )
+}
+
+/**
+ * Answer a GET whose single-use bootstrap/pairing token was just accepted: set the session cookie, then hand the
+ * browser to the token-free target.
+ *
+ * Browsers compute `Sec-Fetch-Site` (and SameSite cookie eligibility) over the whole redirect chain, so a token link
+ * opened from another site (a local `file://` launcher page, another loopback host) would carry `cross-site` on a
+ * 303 follow-up, which `isAllowedSecFetchSite` rejects for every non-token request. In that case the answer is a
+ * tiny Kovo document that refreshes to the target: that navigation is initiated by a Kovo page, so it carries
+ * `Sec-Fetch-Site: same-origin` and the SameSite=Strict cookie. Direct opens (`none`, `same-origin`, or no header)
+ * keep the plain 303.
+ */
+export function sendBootstrapHandoff(
+  req: IncomingMessage,
+  res: ServerResponse,
+  requested: URL,
+  origin: string,
+  cookie: string,
+): void {
+  const path = bootstrapHandoffPath(requested)
+  res.setHeader('set-cookie', cookie)
+  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) {
+    res.writeHead(303, { location: path })
+    res.end()
+    return
+  }
+  const body = bootstrapHopPage(origin, path)
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'content-security-policy': bootstrapHopCsp,
+    'referrer-policy': 'no-referrer',
+    'cache-control': 'no-store',
+  })
+  res.end(body)
+}

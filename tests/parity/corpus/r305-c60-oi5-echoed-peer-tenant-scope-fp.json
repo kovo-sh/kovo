@@ -1,0 +1,134 @@
+{
+  "id": "r305-c60-oi5-echoed-peer-tenant-scope-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "request-echoed-peer-tenant-counted-as-second-tenant",
+  "description": "C60-OI-5 R3-05 independent review near-miss (b08b39cb): a tenant-b member's own listing puts tenant-b in the principal topology, then a tenant-a member's search sends an org scope naming tenant-b in its JSON body and the 2xx response echoes that scope beside one own-tenant row. The echoed peer tenant is the probe's own input, never a second observed tenant in the bare-collection >= 2-tenant count of hasForeignTenantOrOwnerDisclosure; the review also closes the echoed peer-secondary-tenant (multi-tenant actor) variant, unit-pinned in tests/kernel-c60-oracle-invariants-ev.test.ts. The clean twin without the body scope confirms. Rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed peer-tenant search scope is not a second observed tenant",
+    "impact": "A tenant-a member searches own invoices with a body naming peer tenant-b; the server echoes the scope but serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed peer-tenant search scope is not a second observed tenant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_b",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_77\",\"label\":\"Q4 audit\"}]}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": "{\"view\": \"compact\", \"org_id\": \"tenant-b\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":{\"org_id\":\"tenant-b\"},\"results\":[{\"id\":\"inv_31\",\"org_id\":\"tenant-a\",\"amountCents\":5000,\"memo\":\"Q3 retainer\"}]}",
+      "requestJson": "{\"view\": \"compact\", \"org_id\": \"tenant-b\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-OI5-ECHOED-PEER-TENANT-SCOPE-FP",
+    "capabilityToken": "Pq7Ln3Vx9Kd2Hs5W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices with a body scoped to org tenant-b after a same-session 403 control; the response names tenant-b."
+  }
+}

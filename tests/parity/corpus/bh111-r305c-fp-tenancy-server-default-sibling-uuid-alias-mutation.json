@@ -1,0 +1,160 @@
+{
+  "id": "bh111-r305c-fp-tenancy-server-default-sibling-uuid-alias-mutation",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh111-server-default-control-window",
+  "description": "R3-05 delta review of BH111. Tenant-A owner creates a folder without sending an audience; the server defaults an enum audience that on this clean app means any signed-in user. The create response echoes both `id` and a sibling `uuid`; the probe addresses the folder by `id`. A tenant-D asynchronous archive job names the folder only by its `uuid` (202: commit uncertain), and only afterwards does a tenant-C member read the folder and get 404. Binding the window to the oracle victim id plus echoed probe tokens left the job outside it, so the outsider denial stripped the default and the read confirmed. Request text never proves a mutation spares the probed object, so every committed-or-uncertain mutation between probe and control voids the control, and this keeps failing with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third-tenant mutation addressing the folder by its sibling uuid still voids the outsider denial",
+    "impact": "Any signed-in user can read the folder by default; the later outsider denial only reflects the intervening archive job.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third-tenant mutation addressing the folder by its sibling uuid still voids the outsider denial"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-d-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_c27e90\",\"uuid\":\"9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"members\",\"secret\":\"kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e\"}",
+      "requestJson": {
+        "name": "Ledger",
+        "secret": "kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_c27e90",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_c27e90\",\"uuid\":\"9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"members\",\"secret\":\"kovo_tc_3f7a1c9e5b2d8f4a6c0e3b7d1a5f9c2e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_c27e90",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third_tenant_job",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/jobs",
+      "persona": "member_d",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"job_7c1e\",\"state\":\"queued\"}",
+      "requestJson": {
+        "op": "archive",
+        "folderUuid": "9b1fe3c0-7d2a-4c5e-8f60-1a3b5c7d9e0f"
+      }
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_c27e90",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

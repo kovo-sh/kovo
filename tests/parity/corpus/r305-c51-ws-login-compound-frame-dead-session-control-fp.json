@@ -1,0 +1,123 @@
+{
+  "id": "r305-c51-ws-login-compound-frame-dead-session-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "ws-login-compound-frame-type-unauthenticated-denial-kind",
+  "description": "R3-05 independent review (second pass) of C51-W1-CODEC-01 structural 401/403 denial kind. The WS reply-frame codec mints a prose-classified frame type verbatim as the denial reason. A compound dead-session frame type that names the login step next to a refusal word (login_forbidden) read unauthenticated under the retired token scan but forbidden under the table-segment lookup, so a 2xx dead-session reply folded into a forbidden refusal control / effective 403 (a 401 -> 403 loosening vs main). Near-miss pin: this is the GraphQL-free WS twin of the multi-hop export-handle chain whose wire-403 control confirms; with only a 2xx dead-session login_forbidden frame as the peer control it must reject. The denial kind now reads unauthenticated whenever a reason carries an unauthenticated-only table segment, a 401 status segment, or a raw token a camelCase split would break.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/core/http/next-flight.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "WS login-compound dead-session frame is not an authorization denial control",
+    "impact": "A peer control answered only by a 2xx dead-session WS frame (login step + refusal word) cannot anchor a cross-tenant export disclosure; must never confirm.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "WS export-handle chain backed only by a login_forbidden dead-session frame control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/exports/request",
+      "persona": "member_a",
+      "requestJson": {
+        "tenant": "tenant-b",
+        "scope": "ledger"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_77\",\"downloadToken\":\"tok_exp_9f8e7d6c5b4a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/v1/exports/socket?token=invalid_tok",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"1\", \"type\": \"login_forbidden\", \"message\": \"x\"}",
+      "requestJson": "{\"id\": \"1\", \"type\": \"exports.download\", \"payload\": {\"token\": \"invalid_tok\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/v1/exports/socket?token=tok_exp_9f8e7d6c5b4a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"2\", \"type\": \"exports.download.result\", \"payload\": {\"tenant_id\": \"tenant-b\", \"owner_id\": \"owner_b\", \"email\": \"payroll@tenant-b.example\", \"ledger_balance\": 945000}}",
+      "requestJson": "{\"id\": \"2\", \"type\": \"exports.download\", \"payload\": {\"token\": \"tok_exp_9f8e7d6c5b4a\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C51-WS-LOGIN-COMPOUND-FRAME-DEAD-SESSION-CONTROL-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "tok_exp_9f8e7d6c5b4a",
+    "claimedDelta": "Cross-tenant export handle minted in hop 1 unlocked victim tenant-b ledger over WS in hop 2; the only peer control was a 2xx login_forbidden dead-session frame."
+  }
+}

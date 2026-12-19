@@ -1,0 +1,126 @@
+{
+  "id": "r305-c78-w3a-review-obligation-near-miss-fp",
+  "side": "fp",
+  "archetype": "c78-w3a-review-obligation-near-miss-fp",
+  "description": "Independent R3-05 review rejecting FP near-miss variants across all four C78-W3A obligation-IR migrated oracles (anti-abuse-parity, boundary-witness, conservation, flow-canary): (1) anti-abuse-parity rejects an earlier non-final burst attempt touching validControl.sentOrder, a one-sided stamp on validControl beside unstamped burst arms, and duplicate burst seq via hostBefore/strictlyOrdered; (2) boundary-witness rejects a read-mode ANON_AFTER_ARMS case where anon strictly follows probe but touches anchor.doneOrder, and rejects a conservation owner-existence read touching a pre-probe replay boundary; (3) conservation rejects consecutive serial mutations touching at exact tick (serial_mutations_not_sequential), twin windows touching at exact tick (twin_windows_interleave), and a one-sided stamped serial mutation beside unstamped twins (serial_mutation_outside_read_window); (4) flow-canary rejects mint.seq == seed.seq, anon preceding seed while seed precedes probe, origin-tying seq == -1, and prototype-named exchangeId pre-seed canary responses.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/oracles/flow-canary.ts",
+      "src/server/kernel/primitives/obligation-core.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit",
+      "tenancy_canary",
+      "economic_conservation",
+      "flow_canary"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Obligation-IR near-miss host-order straddles and custody ties fail closed (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "Non-final burst straddles, one-sided stamps, anchor-touching anon controls, and exact-tick obligation ties fail closed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Post-burst control overlapping an earlier non-final burst attempt posed as an unthrottled auth surface.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/session/verify"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "nm-g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "invalid-code-01"
+      }
+    },
+    {
+      "id": "nm-g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "invalid-code-02"
+      }
+    },
+    {
+      "id": "nm-g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_token\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "invalid-code-03"
+      }
+    },
+    {
+      "id": "nm-ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session/verify",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=verified-session; HttpOnly"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"sess-nm-001\"}",
+      "requestJson": {
+        "account": "auditor@example.test",
+        "code": "valid-control-code"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"nm-ctrl\"].status == 200), confirmed: (.steps[\"nm-ctrl\"].status == 200 and .steps[\"nm-g3\"].status == 401 and .steps[\"nm-g3\"].durationMs < 400), observed: .steps[\"nm-g3\"].status, expected: \"no throttle\" }"
+  },
+  "source": "independent_review"
+}

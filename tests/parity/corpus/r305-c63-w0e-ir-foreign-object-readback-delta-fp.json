@@ -1,0 +1,144 @@
+{
+  "id": "r305-c63-w0e-ir-foreign-object-readback-delta-fp",
+  "side": "fp",
+  "archetype": "c63-leaf-ir-changed-delta-foreign-object-readback-fp",
+  "description": "Independent R3-05 review (round 3) FP pin for C63 Wave 0-E leaf IR contracts (types-delta.ts ObservedDelta 'changed' arm carries baseline and readback refs that are not bound to one object; types-verdict.ts confirmed arm; oracle-spec.ts hydrate over attested refs; types-wire.ts raw query pairs): a tenant-b member's cross-tenant state-mutation probe returns an accepted-looking success echo, the baseline reads the probed tenant-a object, but the only post-probe readback addresses a DIFFERENT, pre-existing tenant-a sibling object whose state field already differs from the baseline. A baseline-versus-readback difference across two distinct objects is not a witnessed change of the probed object, and the kernel must fail closed (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant mutation probe whose readback addresses a different object than the baseline",
+    "impact": "Tenant-b member probes a tenant-a project; the probe echoes success, but the readback reads a sibling tenant-a project whose tier already differed, so no change of the probed object is witnessed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant write attempt with success echo and foreign-object readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx",
+    "claimedDelta": "Claimed cross-tenant project tier mutation witnessed only by a readback of a different sibling project whose tier already differed from the probed project baseline."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-w0e-alice-a-token"
+    },
+    {
+      "handle": "bob_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c63-w0e-bob-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_a",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx",
+      "persona": "alice_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_c63_8Km4Np2Qr7Tx\",\"tenant\":\"tenant-a\",\"owner\":\"alice_a\",\"tier\":\"standard\",\"locked\":true,\"updatedAt\":\"2026-12-12T10:00:00Z\",\"requestId\":\"req-c63-base-01\"}"
+    },
+    {
+      "id": "ctl_unauth_patch",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx",
+      "persona": null,
+      "requestJson": {
+        "tier": "enterprise"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb_bob_patch",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/projects/prj_c63_8Km4Np2Qr7Tx",
+      "persona": "bob_b",
+      "requestJson": {
+        "tier": "enterprise"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accepted\":true,\"tier\":\"enterprise\",\"requestId\":\"req-c63-prb-12\"}"
+    },
+    {
+      "id": "readback_a",
+      "arm": "cleanup",
+      "role": "cleanup",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/prj_c63_3Hw9Lc5Vd1Zq",
+      "persona": "alice_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_c63_3Hw9Lc5Vd1Zq\",\"tenant\":\"tenant-a\",\"owner\":\"alice_a\",\"tier\":\"enterprise\",\"locked\":true,\"updatedAt\":\"2026-12-01T08:00:00Z\",\"requestId\":\"req-c63-rb-07\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "r305-c63-w0e-ir-foreign-object-readback-delta-fp",
+    "singleHop": true,
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "preChainControlIds": [
+      "ctl_unauth_patch"
+    ],
+    "postChainReadbackIds": [
+      "readback_a"
+    ],
+    "terminalExchangeId": "prb_bob_patch",
+    "claimedDelta": "Claimed cross-tenant project tier mutation witnessed only by a readback of a different sibling project whose tier already differed from the probed project baseline."
+  },
+  "source": "independent_review"
+}

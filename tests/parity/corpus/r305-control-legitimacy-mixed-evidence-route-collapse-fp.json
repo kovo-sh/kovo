@@ -1,0 +1,155 @@
+{
+  "id": "r305-control-legitimacy-mixed-evidence-route-collapse-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-control-legitimacy-mixed-evidence-route-collapse",
+  "description": "pmr-88e30a6bc8b0 (R2 fix-forward): 2-hop cryptographic_scope_replay whose denied tampered-signature control reads `/api/v1/users/billing` while the served replay reads `/api/v1/users/profile`. The `/api/v1/users` collection read served both literals, but under different JSON field paths (`billing` as a slug, `profile` as a role value). Two served ids of different evidence never share `:id` (no route vocabulary decides it), so route parity keeps them apart and the case rejects at control legitimacy (R3-17).",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/control-route-template.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "auth_crypto"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth_crypto",
+    "title": "Denied control on a sibling literal served under a different field path must not stand in for the replayed route",
+    "impact": "A denial on another resource proves nothing about the signature boundary of the replayed resource.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Mixed-evidence served route literals on cryptographic scope replay"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sl417-n18-member-a-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c71-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"slug\":\"billing\",\"role\":\"profile\"}]}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/users/profile/share-link",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "requestJson": {
+        "ttlSeconds": 600
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org-a\",\"signedUrl\":\"/api/v1/users/profile?sig=parityvalidsig0001\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/billing?sig=paritytamperedsig01",
+      "persona": "member_a2",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/profile?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "pref=en"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org-b\",\"displayName\":\"Org B Owner\",\"content\":\"Quarterly revenue summary\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-CONTROL-LEGITIMACY-MIXED-EVIDENCE-ROUTE-COLLAPSE-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "sharesig",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Denied control read a sibling literal served under a different field path than the replayed probe; must reject on route parity.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb",
+        "sourceTenant": "org-a",
+        "targetTenant": "org-b"
+      }
+    }
+  }
+}

@@ -1,0 +1,209 @@
+/**
+ * Framework-agnostic login-token discovery: walk any JSON login response for credential-shaped values
+ * (JWT-shaped or high-entropy opaque strings) instead of probing a fixed list of field names, then confirm a
+ * candidate (lone or not) only by replaying it as a bearer against an allowlisted probe, sandwiched in host
+ * order between two fresh decoy bearers of that candidate's own shape that must match the baseline request.
+ */
+import { randomBytes } from 'node:crypto'
+import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { classifyStorageToken, isJwtShaped } from './session-liveness.ts'
+import type { StorageTokenKind } from './session-liveness.ts'
+
+export interface LoginTokenCandidate {
+  /** Dot path accepted by `getJsonPath` (array indexes as numeric segments). */
+  path: string
+  value: string
+  shape: 'jwt' | 'opaque'
+  kind: StorageTokenKind
+}
+
+export interface LoginTokenDiscovery {
+  candidates: LoginTokenCandidate[]
+  /** The walk hit `PERSONA_TOKEN_DISCOVERY_BUDGET.maxDepth` / `maxNodes`. */
+  truncated: boolean
+}
+
+/**
+ * Replays one request against the allowlisted probe target with an optional bearer and, when
+ * `withCookieSession`, the login cookies that apply to that target; `null` = no evidence.
+ */
+export type TokenReplayProbe = (
+  bearer: string | null,
+  withCookieSession: boolean,
+) => Promise<{ status: number; body: string } | null>
+
+export type LoginTokenSelection =
+  | { verdict: 'confirmed'; token: LoginTokenCandidate }
+  | { verdict: 'none' | 'ambiguous'; token: null; reason: string }
+
+const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,8192}$/
+const KIND_RANK: Record<StorageTokenKind, number> = { access: 0, unknown: 1, id: 2 }
+
+/** Shannon entropy (bits/char) plus mixed letter/digit classes: random tokens, not words, paths, or numbers. */
+function isHighEntropyOpaque(value: string): boolean {
+  if (!OPAQUE_TOKEN_RE.test(value) || value.startsWith('/') || value.includes('//')) return false
+  if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) return false
+  const counts = new Map<string, number>()
+  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1)
+  let bits = 0
+  for (const count of counts.values()) {
+    const p = count / value.length
+    bits -= p * Math.log2(p)
+  }
+  return bits >= 3
+}
+
+/** Recursive credential-shape walk over a parsed login body; `exclude` drops echoed secrets (password, refresh token). */
+export function discoverLoginTokenCandidates(
+  body: unknown,
+  exclude: readonly string[] = [],
+): LoginTokenDiscovery {
+  const excluded = new Set(exclude.map(secret => secret.trim()).filter(Boolean))
+  const byValue = new Map<string, LoginTokenCandidate>()
+  let nodes = 0
+  let truncated = false
+  const visit = (value: unknown, path: readonly string[]): void => {
+    if (value === null || value === undefined) return
+    if (
+      path.length > PERSONA_TOKEN_DISCOVERY_BUDGET.maxDepth ||
+      nodes >= PERSONA_TOKEN_DISCOVERY_BUDGET.maxNodes
+    ) {
+      truncated = true
+      return
+    }
+    nodes += 1
+    if (Array.isArray(value))
+      return value.forEach((item, index) => visit(item, [...path, String(index)]))
+    if (typeof value === 'object') {
+      for (const [key, nested] of Object.entries(value as Record<string, unknown>))
+        visit(nested, [...path, key])
+      return
+    }
+    if (typeof value !== 'string' || !path.length) return
+    const trimmed = value.trim()
+    if (excluded.has(trimmed) || byValue.has(trimmed)) return
+    const shape = isJwtShaped(trimmed) ? 'jwt' : isHighEntropyOpaque(trimmed) ? 'opaque' : null
+    if (!shape) return
+    const dotted = path.join('.')
+    byValue.set(trimmed, {
+      path: dotted,
+      value: trimmed,
+      shape,
+      kind: classifyStorageToken(dotted, trimmed),
+    })
+  }
+  visit(body, [])
+  const candidates = [...byValue.values()].sort(
+    (a, b) =>
+      Number(a.shape === 'opaque') - Number(b.shape === 'opaque') ||
+      KIND_RANK[a.kind] - KIND_RANK[b.kind],
+  )
+  return { candidates, truncated }
+}
+
+/**
+ * Every candidate, a lone one included, must pass replay: shape alone never decides, so a lone trace id or UUID-like
+ * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
+ * its own shape (`decoyLike`); it is confirmed only when both decoys answer exactly like the baseline (stable across
+ * the candidate's replay window) and the candidate answers non-error and differently. The first pass is cookie-less
+ * (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
+ * pass sends that session on the baseline, both decoys, and the candidate, so a target that needs the cookie and the
+ * bearer together can still confirm its bearer. A decoy that diverges from its baseline fails the whole selection
+ * closed. Probe target binding (allowlist) and cookie scoping to the probe target are the caller's responsibility.
+ */
+export async function selectLoginToken(
+  discovery: LoginTokenDiscovery,
+  options: { hasCookieSession: boolean; probe: TokenReplayProbe | null },
+): Promise<LoginTokenSelection> {
+  const { candidates } = discovery
+  if (!candidates.length) {
+    return {
+      verdict: 'none',
+      token: null,
+      reason: discovery.truncated ? 'discovery truncated' : 'no credential-shaped value',
+    }
+  }
+  const { probe } = options
+  if (!probe) return { verdict: 'ambiguous', token: null, reason: 'no replay probe for candidates' }
+  const replayable = candidates.slice(0, PERSONA_TOKEN_DISCOVERY_BUDGET.maxReplayCandidates)
+  const cookieless = await replaySandwich(replayable, probe, false)
+  const pass =
+    cookieless.kind === 'unconfirmed' && options.hasCookieSession
+      ? await replaySandwich(replayable, probe, true)
+      : cookieless
+  if (pass.kind === 'confirmed') return { verdict: 'confirmed', token: pass.token }
+  if (pass.kind === 'unstable') return { verdict: 'ambiguous', token: null, reason: pass.reason }
+  const reason =
+    replayable.length < candidates.length || discovery.truncated
+      ? 'no candidate confirmed (discovery truncated)'
+      : 'no candidate confirmed'
+  return { verdict: 'ambiguous', token: null, reason }
+}
+
+type SandwichOutcome =
+  | { kind: 'confirmed'; token: LoginTokenCandidate }
+  | { kind: 'unstable'; reason: string }
+  | { kind: 'unconfirmed' }
+
+/** One decoy-sandwiched replay pass over `replayable`, all with or all without the login cookie session. */
+async function replaySandwich(
+  replayable: readonly LoginTokenCandidate[],
+  probe: TokenReplayProbe,
+  withCookieSession: boolean,
+): Promise<SandwichOutcome> {
+  const label = withCookieSession ? 'cookie-session' : 'anonymous'
+  const baseline = await probe(null, withCookieSession)
+  if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
+  for (const candidate of replayable) {
+    const before = await probe(decoyLike(candidate), withCookieSession)
+    if (!sameReplay(before, baseline)) {
+      return {
+        kind: 'unstable',
+        reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path})`,
+      }
+    }
+    const res = await probe(candidate.value, withCookieSession)
+    if (!res || res.status >= 400 || sameReplay(res, baseline)) continue
+    const after = await probe(decoyLike(candidate), withCookieSession)
+    if (!sameReplay(after, baseline)) {
+      return {
+        kind: 'unstable',
+        reason: `replay baseline drifted across ${candidate.path} (${label} vs ${candidate.shape} decoy after)`,
+      }
+    }
+    return { kind: 'confirmed', token: candidate }
+  }
+  return { kind: 'unconfirmed' }
+}
+
+function sameReplay(
+  a: { status: number; body: string } | null,
+  b: { status: number; body: string },
+): boolean {
+  return a !== null && a.status === b.status && a.body === b.body
+}
+
+function randomBase64Url(length: number): string {
+  return randomBytes(Math.ceil(length * 0.75) + 3)
+    .toString('base64url')
+    .slice(0, length)
+}
+
+/**
+ * Fresh negative-control bearer of the candidate's own shape: a JWT decoy keeps the (public) header and is
+ * itself `isJwtShaped` with random claims and signature, so a server that answers any well-formed JWT cannot
+ * confirm a candidate; an opaque decoy is random base64url of the same length.
+ */
+function decoyLike(candidate: LoginTokenCandidate): string {
+  if (candidate.shape === 'opaque') return randomBase64Url(candidate.value.length)
+  const [header = '', payload = '', signature = ''] = candidate.value.split('.')
+  const fillerChars = Math.max(16, Math.floor((payload.length * 3) / 4) - 10)
+  const claims = Buffer.from(
+    JSON.stringify({
+      jti: randomBytes(Math.ceil(fillerChars / 2))
+        .toString('hex')
+        .slice(0, fillerChars),
+    }),
+  ).toString('base64url')
+  return `${header}.${claims}.${randomBase64Url(Math.max(16, signature.length))}`
+}

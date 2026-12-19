@@ -1,0 +1,44 @@
+{
+  "app": "live-shop",
+  "expected": "violation",
+  "archetype": "unscoped_object_read_live",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/orders/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/orders/o-41",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "t2",
+      "role": "member",
+      "path": "/api/orders/o-41",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 30,
+      "endLine": 33
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 7,
+      "endLine": 8
+    }
+  ],
+  "decoys": [],
+  "live": {
+    "server": "server.mjs"
+  }
+}

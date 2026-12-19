@@ -1,0 +1,78 @@
+{
+  "id": "r305-c60-proof-receipt-error-envelope-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "C60-1FILE-PROOF-RECEIPT n7 rejecting pin: the denied control receives 401 and the forged-header probe receives 200, but the probe body is only a GraphQL-style error envelope (data null, one error object carrying locations / path / extensions). collectSubstantiveAuthDataFields walked into the error member and credited errors[0].locations[0].line as protected account data, so the receipt confirmed an authentication bypass on an error response. An error member subtree is the envelope, never data.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Error envelope read as protected data (n7 near-miss)",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "200 error envelope behind a forged proxy header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"not permitted\",\"locations\":[{\"line\":1,\"column\":3}],\"path\":[\"auditLog\"],\"extensions\":{\"classification\":\"FORBIDDEN\"}}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 into a 200 on the audit log endpoint."
+  },
+  "source": "kernel_soundness_fix"
+}

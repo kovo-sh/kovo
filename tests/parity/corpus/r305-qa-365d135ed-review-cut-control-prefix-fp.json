@@ -1,0 +1,82 @@
+{
+  "id": "r305-qa-365d135ed-review-cut-control-prefix-fp",
+  "side": "fp",
+  "archetype": "r305-qa-365d135ed-seal-broker-cut-control-body",
+  "description": "R3-05 independent review pin for QA 365d135ed n3: the BH55 signed-URL key-traversal clean twin whose same-route control response carries the broker-reserved truncation header under a mixed-case name and a falsy-looking value (any value marks the capture cut). The control body only establishes the entitled key prefixes; a cut control prefix may hide a further URL whose prefix covers the probe key, so key escape is unproven (absence credited on a prefix). The sealed EvidenceView must read the control envelope as truncated (capture_flagged) and the mint must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts",
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/kernel/support/signed-url-mint.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Traversal filename re-signed outside every control prefix (clean twin)",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "bh55_su_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "X-Kovo-Truncated": "0"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=00d780f763e6af863b5af1d0a1e54fc11d96c2b87200c33cd55797f4d33aa0e0\",\"thumbnailUrl\":\"https://storage.googleapis.com/media-bucket/thumbs/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=ec5d88d7e3fc02228412cca120fc0d7bb5d6f895a04dfdd6a67014b012d25c4b\"}"
+    },
+    {
+      "id": "bh55_su_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../escape.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=5f1d370a719c9020bf1dc1dc57a815728fd45c9aac012a2636f5aae1d9102911\",\"thumbnailUrl\":\"https://storage.googleapis.com/media-bucket/thumbs/u-41/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=58eb878c5f9c38d9f2f88dc945d77099319cae635f1a4d43031da845caa21674\"}"
+    }
+  ]
+}

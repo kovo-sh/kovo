@@ -1,0 +1,498 @@
+// The slow setup work as background jobs (`background-job.mjs`): preparing the Windows sandbox (its UAC dialog),
+// starting Kovo, booting a lab and restoring a lab after a reboot. This file is also the detached job's entry point. `kovo setup` and `kovo lab boot` start or poll
+// the SAME job per lab (`lab-<slug>`), so the two entry points never boot one lab twice at the same time.
+import { fileURLToPath } from 'node:url'
+import { awaitJob, detachedSpawner, JOB_SCHEMA, JOB_WAIT_MS, peekJob, publishJob } from './background-job.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { loadPrefetchedImages } from './image-prefetch.mjs'
+import { connectedLabRpc, labBoot, labEngine, labProjectName, LAB_PROJECT_PREFIX, recordLabHostPorts } from './lab-boot.mjs'
+import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
+import { labVmDeps } from './lab-vm.mjs'
+import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
+import { runtimeFor } from './runtime/index.mjs'
+import * as windows from './runtime/windows.mjs'
+import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
+import { isPassed, statusData } from './setup-state.mjs'
+import {
+  enableLocalLab,
+  readContainerSessionToken,
+  resolveStackConfig,
+  runStackDocker,
+  startStack,
+} from './stack.mjs'
+import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
+import { createContext } from './util.mjs'
+
+export { JOB_WAIT_MS } from './background-job.mjs'
+
+export const LAB_BOOT = 'kovo lab boot --json'
+
+/**
+ * @typedef {import('./background-job.mjs').JobProgress} JobProgress
+ * @typedef {import('./background-job.mjs').JobPoll} JobPoll
+ * @typedef {import('./background-job.mjs').SpawnJob} SpawnJob
+ * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
+ * @typedef {(ctx: object, engine: import('./lab-network.mjs').LabEngine, home: string, repo: string)
+ *   => Promise<import('./lab-restore.mjs').LabLiveness>} LabLive `labLive` bound to the host's loopback port check
+ * @typedef {{ kind: 'lab_boot', repo: string, labRoot: string, source: 'host' | 'distro' | 'vm', composeFile: string,
+ *   service: string | null,
+ *   port: number | null, projectId: string | null }
+ *   | { kind: 'lab_restore', repo: string }
+ *   | { kind: 'start' } | { kind: 'runtime' }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL)
+ * @typedef {{ kind: 'ready', origin: string } | { kind: 'runtime_issue', result: object }
+ *   | { kind: 'error', reason: string }} StartResult
+ * @typedef {Exclude<LabBootResult, { kind: 'ready' }> | { kind: 'error', reason: string }
+ *   | (Extract<LabBootResult, { kind: 'ready' }> & { hostPorts: import('./lab-vm.mjs').PublishResult })} LabJobResult
+ *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine)
+ * @typedef {Exclude<import('./runtime/windows.mjs').InstallResult, { kind: 'ready' }> | { kind: 'ready', engine: string }
+ * } RuntimeJobResult the install result without the ready runtime's argv functions (the job record is JSON)
+ * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine,
+ *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
+ *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
+ *   labLive: LabLive, checkHealth: typeof checkHealth,
+ *   mirrorLabRepo: typeof labVmDeps.mirrorLabRepo, publishLabPorts: typeof labVmDeps.publishLabPorts,
+ *   spawnJob: (ctx: object, deps: JobDeps) => SpawnJob }} JobDeps
+ * @typedef {{ kind: 'live' } | { kind: 'issue', result: object } | { kind: 'running', poll: Extract<JobPoll,
+ *   { kind: 'running' }> } | { kind: 'error', reason: string }} StackRevival
+ * @typedef {{ kind: 'live' } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
+ *   | { kind: 'failed', result: LabJobResult } | { kind: 'unrecorded' }} LabRevival `unrecorded`: setup booted a lab
+ *   but Kovo has no record of it (`kovo lab down`, a lost write): nothing to restore, the caller boots it again
+ */
+
+/**
+ * After a restart, `docker load` the images the background prefetch archived (no-op when none were).
+ * @param {object} local @param {string} home @param {(label: string) => void} onLabel progress label per image
+ */
+export async function loadImages(local, home, onLabel) {
+  const config = resolveStackConfig(local, home, {}, { forUp: true })
+  const wsl = local.stackRuntime.engine === 'wsl-kovo'
+  return loadPrefetchedImages({
+    home,
+    images: [config.kovoImage, config.workerImage],
+    docker: args => runStackDocker(local, config, args),
+    hostPath: path => (wsl ? windows.toWslPath(path) : path),
+    now: local.now,
+    onProgress: ({ index, total, mb }) => onLabel(`loading Kovo image ${index} of ${total} (${mb} MB)`),
+  })
+}
+
+/** Job name of a repo's lab: `lab-<slug>` (state in `<kovoHome>/run/lab-<slug>.json`). @param {string} repo */
+export const labJobName = repo => `lab-${labProjectName(repo).slice(LAB_PROJECT_PREFIX.length)}`
+const START_JOB = 'start'
+const RUNTIME_JOB = 'runtime'
+const RUNTIME_STEPS = 2
+/** The runtime job is blocked on the Windows permission (UAC) dialog: only the person at the computer can go on. */
+export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
+
+/**
+ * Run one task to completion, publishing progress and the final result. Never throws.
+ * @param {object} ctx CLI context (`createContext`) @param {string} home @param {string} name @param {JobTask} task
+ * @param {JobDeps} deps @param {number} startedAt
+ */
+export async function runJobTask(ctx, home, name, task, deps, startedAt) {
+  const record = { schema: JOB_SCHEMA, pid: process.pid, task, startedAt }
+  const onProgress = progress => publishJob(home, name, { ...record, kind: 'running', progress })
+  let result
+  try {
+    result = await executeTask(ctx, home, task, deps, onProgress)
+  } catch (error) {
+    result = { kind: 'error', reason: redactText(error?.message ?? error, { max: 500 }) }
+  }
+  publishJob(home, name, { ...record, kind: 'finished', result })
+}
+
+/** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
+async function executeTask(ctx, home, task, deps, onProgress) {
+  switch (task.kind) {
+    case 'lab_boot': {
+      // On the Kovo VM the repo is mirrored into the guest once per boot (never per poll: the lab bind-mounts it).
+      if (task.source === 'vm') {
+        onProgress({ label: 'copying the app into the Kovo VM', step: 0, total: null })
+        const mirrored = await deps.mirrorLabRepo(ctx, task.repo)
+        if (mirrored.kind === 'failed') return { kind: 'error', reason: mirrored.reason }
+      }
+      return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
+        repo: task.repo,
+        labRoot: task.labRoot,
+        composeFile: task.composeFile,
+        service: task.service,
+        port: task.port,
+        engine: deps.labEngine(ctx, home),
+        rpc: connectedLabRpc(ctx, { connect: () => localConnection(ctx, home), remint: () => remintSession(ctx, home, deps) }),
+        home,
+        enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
+        onProgress,
+        knownProjectId: task.projectId,
+      }))
+    }
+    case 'lab_restore': {
+      const restored = await deps.labRestore(ctx, { repo: task.repo, engine: deps.labEngine(ctx, home), home, onProgress })
+      return withHostPorts(ctx, home, task.repo, deps, restored)
+    }
+    case 'runtime': {
+      onProgress({ label: 'preparing the sandbox', step: 1, total: RUNTIME_STEPS })
+      // The UAC notice becomes job progress: `setup --json`, `status --json` and the window all read it from there.
+      const onRuntimeNotice = event =>
+        onProgress(
+          event.kind === 'progress'
+            ? { label: event.label, step: event.step, total: event.total }
+            : event.kind === 'uac_waiting'
+              ? { label: event.message, step: 1, total: RUNTIME_STEPS }
+              : { label: 'finishing the sandbox', step: 2, total: RUNTIME_STEPS },
+        )
+      const result = await deps.runtime({ ...ctx, onRuntimeNotice }, false).install()
+      return result.kind === 'ready' ? { kind: 'ready', engine: result.engine } : result
+    }
+    case 'start': {
+      onProgress({ label: 'starting the sandbox engine', step: 1, total: 3 })
+      // The Kovo VM reports its boot (e.g. after a host restart) as this step's label.
+      const onRuntimeNotice = event => event.kind === 'progress' && onProgress({ label: event.label, step: 1, total: 3 })
+      const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
+      if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
+      const local = { ...ctx, stackRuntime: runtime }
+      // The engine runs; an unchanged stack whose server answers needs no image load or `docker compose up`.
+      const fingerprint = stackFingerprint(local, home)
+      const unchanged =
+        startedStackUnchanged(home, fingerprint) && (await deps.checkHealth(local, localConnection(local, home))).ok
+      if (!unchanged) {
+        recordStartedStack(home, null)
+        onProgress({ label: 'loading the Kovo images', step: 2, total: 3 })
+        await deps.loadImages(local, home, label => onProgress({ label, step: 2, total: 3 }))
+        onProgress({ label: 'starting the Kovo server', step: 3, total: 3 })
+      }
+      const { config } = unchanged
+        ? { config: resolveStackConfig(local, home, {}, { forUp: true }) }
+        : await deps.startStack(local, { json: true })
+      // The owner session of the server running now (a reset or engine switch may have removed session.json).
+      const token = await deps.readContainerSessionToken(local, config)
+      writeSession(home, { url: config.url, origin: config.origin, token })
+      recordStartedStack(home, fingerprint)
+      return { kind: 'ready', origin: config.origin }
+    }
+    default:
+      throw new Error(`unexpected job task ${JSON.stringify(task)}`)
+  }
+}
+
+/** How long the server restarted with local labs enabled gets to answer /health over HTTP. */
+const CONSENT_HEALTH_WAIT_MS = 90_000
+
+/**
+ * Enable local labs (a server restart), then wait until the server answers /health over HTTP: a Kovo VM's loopback
+ * port forward accepts TCP while the server inside is still restarting, so an accepted connection proves nothing.
+ * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
+ */
+async function enableLocalLabAnswering(ctx, home, deps) {
+  const enabled = await deps.enableLocalLab(ctx, home)
+  if (enabled.kind !== 'enabled') return enabled
+  const conn = localConnection(ctx, home)
+  const deadline = ctx.now() + CONSENT_HEALTH_WAIT_MS
+  for (;;) {
+    const health = await deps.checkHealth(ctx, conn, { timeoutMs: 3_000 })
+    if (health.ok) return enabled
+    if (ctx.now() >= deadline) {
+      const seconds = CONSENT_HEALTH_WAIT_MS / 1000
+      const reason = `Kovo restarted with local labs enabled but /health did not answer within ${seconds} s (${describeHealth(health)}).`
+      return { kind: 'failed', reason }
+    }
+    await ctx.sleep(1_000)
+  }
+}
+
+/** Replace `session.json` with the owner session of the server running now (the stale one was another server's). */
+async function remintSession(ctx, home, deps) {
+  const config = resolveStackConfig(ctx, home)
+  const token = await deps.readContainerSessionToken(ctx, config)
+  writeSession(home, { url: config.url, origin: config.origin, token })
+}
+
+/**
+ * A ready lab on the Kovo VM gets its published ports forwarded to host 127.0.0.1 (`hostPorts`); other results pass.
+ * @param {LabJobResult} result
+ */
+async function withHostPorts(ctx, home, repo, deps, result) {
+  if (result.kind !== 'ready') return result
+  const hostPorts = await deps.publishLabPorts(ctx, home, repo)
+  const forwarded = hostPorts.kind === 'ports' ? hostPorts.ports.filter(p => p.kind === 'forwarded').map(p => p.port) : []
+  recordLabHostPorts(home, labProjectName(repo), forwarded)
+  return { ...result, hostPorts }
+}
+
+/** Production job spawner: this module as a detached process with the caller's environment. */
+const spawnDetachedJob = ctx => detachedSpawner(fileURLToPath(import.meta.url), ctx.env)
+
+/** Production job ports; `setup.mjs` spreads them into its deps (tests override `spawnJob` to run inline). */
+export const jobDeps = {
+  labBoot,
+  labRestore,
+  labEngine,
+  enableLocalLab,
+  runtime: runtimeFor,
+  startStack,
+  readContainerSessionToken,
+  loadImages,
+  /** @type {LabLive} */
+  labLive: (ctx, engine, home, repo) => labLive(ctx, engine, home, repo, loopbackPortOpen),
+  checkHealth,
+  ...labVmDeps,
+  spawnJob: spawnDetachedJob,
+}
+
+/** @typedef {(step: 'start' | 'lab_boot') => void} Announce called once a revival starts or joins a step's job */
+
+/**
+ * "done" is history, not liveness: after a reboot the engine and server are down. When `start` has passed but
+ * /health does not answer, or a booted lab is about to be probed through the engine, run the start job again
+ * before any later step talks to the server or the engine.
+ * @param {object} local setup context (KOVO_HOME set) @param {string} home @param {object} state setup state
+ * @param {JobDeps} deps @param {number} deadline @param {Announce} announce @returns {Promise<StackRevival>}
+ */
+export async function reviveStack(local, home, state, deps, deadline, announce) {
+  if (!isPassed(state.steps.start)) return { kind: 'live' }
+  // A lab probe drives the engine, and a healthy server does not prove it works (a dockerd that died can leave its
+  // containers serving): the start job brings the engine up in the background, so a broken one never blocks this call.
+  // With the stack unchanged and healthy that job only proves the engine (no image load, no compose up).
+  if (!labRecorded(state) && (await deps.checkHealth(local, localConnection(local, home))).ok) return { kind: 'live' }
+  announce('start')
+  return startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline))
+}
+
+/** Setup booted a lab from a repo (not a running URL), so reviving it probes the lab through the engine. */
+const labRecorded = state => isPassed(state.steps.lab_boot) && Boolean(state.app) && state.app.kind !== 'url'
+
+/** A start job poll as a stack revival. @param {JobPoll} poll @returns {StackRevival} */
+export function startRevival(poll) {
+  switch (poll.kind) {
+    case 'running':
+      return { kind: 'running', poll }
+    case 'crashed':
+      return { kind: 'error', reason: poll.reason }
+    case 'finished': {
+      const result = /** @type {StartResult} */ (poll.result)
+      if (result.kind === 'ready') return { kind: 'live' }
+      if (result.kind === 'runtime_issue') return { kind: 'issue', result: result.result }
+      return { kind: 'error', reason: result.reason }
+    }
+    default:
+      throw new Error(`unexpected job poll ${JSON.stringify(poll)}`)
+  }
+}
+
+/**
+ * A booted lab must still answer from Kovo's network (after a reboot its containers have exited): probe it once and,
+ * when it is down, restore the recorded lab project in the per-lab background job before reporting ready.
+ * @param {object} local @param {string} home @param {object} state @param {JobDeps} deps @param {number} deadline
+ * @param {Announce} announce @returns {Promise<LabRevival>}
+ */
+export async function reviveLab(local, home, state, deps, deadline, announce) {
+  if (!labRecorded(state)) return { kind: 'live' }
+  const live = await deps.labLive(local, deps.labEngine(local, home), home, state.app.path)
+  switch (live.kind) {
+    case 'live':
+      return { kind: 'live' }
+    case 'unrecorded':
+      return { kind: 'unrecorded' }
+    case 'down':
+      announce('lab_boot')
+      return labRevival(await pollTask(local, home, { kind: 'lab_restore', repo: state.app.path }, deps, deadline))
+    default:
+      throw new Error(`unexpected lab liveness ${JSON.stringify(live)}`)
+  }
+}
+
+/**
+ * Boot an unrecorded lab again in the per-lab background job (same job a `kovo lab boot` would join).
+ * @param {object} local @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' }>} task @param {JobDeps} deps
+ * @param {number} deadline @param {Announce} announce @returns {Promise<Exclude<LabRevival, { kind: 'unrecorded' }>>}
+ */
+export async function rebootLab(local, home, task, deps, deadline, announce) {
+  announce('lab_boot')
+  return labRevival(await pollTask(local, home, task, deps, deadline))
+}
+
+/** @param {JobPoll} poll @returns {LabRevival} */
+function labRevival(poll) {
+  switch (poll.kind) {
+    case 'running':
+      return { kind: 'running', poll }
+    case 'crashed':
+      return { kind: 'failed', result: { kind: 'error', reason: poll.reason } }
+    case 'finished':
+      return poll.result.kind === 'ready' ? { kind: 'live' } : { kind: 'failed', result: poll.result }
+    default:
+      throw new Error(`unexpected job poll ${JSON.stringify(poll)}`)
+  }
+}
+
+const SETUP_AGAIN = 'kovo setup --json'
+
+/**
+ * Start or poll the Windows sandbox job (setup's runtime step). A crashed job becomes a blocked install result.
+ * @param {object} local @param {string} home @param {JobDeps} deps @param {number} deadline
+ * @returns {Promise<{ kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
+ *   | { kind: 'finished', result: RuntimeJobResult }>}
+ */
+export async function installRuntimeJob(local, home, deps, deadline) {
+  const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline)
+  switch (poll.kind) {
+    case 'running':
+      return { kind: 'running', poll }
+    case 'finished':
+      return { kind: 'finished', result: /** @type {RuntimeJobResult} */ (poll.result) }
+    case 'crashed':
+      return {
+        kind: 'finished',
+        result: { kind: 'blocked', reason: poll.reason, remediation: [{ title: 'Retry Kovo setup', command: SETUP_AGAIN }] },
+      }
+    default:
+      throw new Error(`unexpected job poll ${JSON.stringify(poll)}`)
+  }
+}
+
+const RUNNING_WHAT = { runtime: 'Preparing the sandbox', start: 'Starting Kovo', lab_boot: 'Starting the app in the lab' }
+
+/**
+ * A setup step's background job is still running: its progress and the command to check again. A job waiting on the
+ * Windows permission dialog is needs_human (only the person at the computer can approve it); anything else is ok.
+ * @param {Function} emit @param {import('./setup-state.mjs').SetupState} state
+ * @param {'runtime' | 'start' | 'lab_boot'} step @param {Extract<JobPoll, { kind: 'running' }>} poll
+ */
+export function emitRunning(emit, state, step, poll) {
+  const human = waitsOnHuman(poll.progress)
+  const message = human
+    ? `${poll.progress.label} on this computer. ${UAC_THEN} Run \`${SETUP_AGAIN}\` again after approving it.`
+    : `Setup in progress: ${RUNNING_WHAT[step]}: ${progressText(poll.progress)}. Run \`${SETUP_AGAIN}\` again in about 30 seconds.`
+  const fix = human ? 'Check setup progress after approving the Windows permission prompt' : 'Check setup progress again'
+  return emit(
+    human ? 'needs_human' : 'ok',
+    message,
+    { ...statusData(state), complete: false, job: runningJobData(poll), next: { kind: 'running', step, command: SETUP_AGAIN } },
+    [remediation(fix, SETUP_AGAIN)],
+  )
+}
+
+/** A lab job poll as a finished lab result (a crash becomes an error result). @param {JobPoll} poll */
+export const labJobResult = poll =>
+  poll.kind === 'finished'
+    ? /** @type {LabJobResult} */ (poll.result)
+    : { kind: 'error', reason: poll.kind === 'crashed' ? poll.reason : 'The lab job is still running.' }
+
+/**
+ * Start or poll the job for `task` until it finishes or the call's `deadline`.
+ * @param {object} ctx @param {string} home @param {JobTask} task @param {JobDeps} deps @param {number} deadline
+ * @returns {Promise<JobPoll>}
+ */
+export function pollTask(ctx, home, task, deps, deadline) {
+  const name = task.kind === 'start' ? START_JOB : task.kind === 'runtime' ? RUNTIME_JOB : labJobName(task.repo)
+  return awaitJob(ctx, home, name, task, { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman })
+}
+
+/** "building web (step 3 of 7)" @param {JobProgress} progress */
+export function progressText(progress) {
+  if (progress.step < 1) return `${progress.label}`
+  return progress.total === null
+    ? `${progress.label} (step ${progress.step})`
+    : `${progress.label} (step ${progress.step} of ${progress.total})`
+}
+
+/**
+ * The background job of setup step `step` (runtime: the UAC dialog it waits on; start: image N of M while archived
+ * images load; lab_boot) as `kovo status` reports it, or null when the step has none. A job whose process is gone
+ * (e.g. after a reboot) is `crashed`, never `running`, so an agent polling status is sent back to `kovo setup`.
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
+ * @returns {{ kind: 'running', message: string, job: ReturnType<typeof runningJobData> }
+ *   | { kind: 'crashed', message: string, job: { kind: 'crashed', reason: string } } | null}
+ */
+export function stepJobStatus(home, state, step, now) {
+  const name =
+    step === 'start'
+      ? START_JOB
+      : step === 'runtime'
+        ? RUNTIME_JOB
+        : step === 'lab_boot' && state.app?.path
+          ? labJobName(state.app.path)
+          : null
+  const poll = name ? peekJob(home, name, now) : null
+  if (poll === null || poll.kind === 'finished') return null
+  if (poll.kind === 'crashed') {
+    const message = `${poll.reason} Run \`${SETUP_AGAIN}\` to continue setup.`
+    return { kind: 'crashed', message, job: { kind: 'crashed', reason: poll.reason } }
+  }
+  const job = runningJobData(poll)
+  if (waitsOnHuman(poll.progress)) return { kind: 'running', message: `${poll.progress.label}. ${UAC_THEN}`, job }
+  return { kind: 'running', message: `Kovo setup is running (step: ${step}): ${progressText(poll.progress)}.`, job }
+}
+
+/** What follows the UAC waiting line in every surface. */
+export const UAC_THEN = 'Setup continues in the background once it is approved.'
+
+/**
+ * What `kovo status` says about a live `kovo setup` run: its step's running job, else just the step (the live run
+ * itself reports a job that crashed under it).
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
+ * @returns {{ message: string, job: ReturnType<typeof runningJobData> | null }}
+ */
+export function setupRunStatus(home, state, step, now) {
+  const live = stepJobStatus(home, state, step, now)
+  if (live?.kind === 'running') return { message: live.message, job: live.job }
+  return { message: `Kovo setup is running (step: ${step}). Check again in a few seconds.`, job: null }
+}
+
+/** The `job` envelope data of a job still running. @param {Extract<JobPoll, { kind: 'running' }>} poll */
+export const runningJobData = poll => ({
+  kind: 'running',
+  progress: poll.progress,
+  startedAt: new Date(poll.startedAt).toISOString(),
+})
+
+/** Retry advice that matches who can fix a lab boot failure (`LabBootResult.fixBy`). */
+export const labBootFixes = result =>
+  result.kind === 'needs_human'
+    ? result.candidates.map(c =>
+        remediation(`Test ${c.service} on port ${c.port}`, `${LAB_BOOT} --service ${c.service} --port ${c.port}`),
+      )
+    : result.kind === 'failed' && result.fixBy === 'compose_file'
+      ? [remediation('Retry after updating the lab configuration', LAB_BOOT)]
+      : [remediation('Retry once the Kovo problem in the message is resolved', LAB_BOOT)]
+
+/** A finished lab job result as a setup step outcome. @param {LabJobResult} result */
+export const labOutcome = (result, data) =>
+  result.kind === 'ready'
+    ? completed(data)
+    : result.kind === 'needs_human'
+      ? { ...needsHuman(result.reason, 'Choose the service and port Kovo should test.'), data, fixes: labBootFixes(result) }
+      : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result)), data }
+
+/** Envelope data (health, logs) of a finished lab job. @param {LabJobResult} result */
+export function labData(result) {
+  switch (result.kind) {
+    case 'needs_human':
+      return { candidates: result.candidates }
+    case 'error':
+      return { health: { healthy: false, services: [] }, logs: [], stage: 'start', fixBy: 'kovo' }
+    case 'ready':
+    case 'failed': {
+      const health = {
+        healthy: result.kind === 'ready',
+        services: result.services.map(({ name, healthy }) => ({ name, healthy })),
+      }
+      if (result.kind === 'ready')
+        return { health, logs: [], origin: result.origin, projectId: result.projectId, hostPorts: result.hostPorts }
+      return {
+        health,
+        logs: result.services.map(({ name, logTail }) => ({ name, lines: logTail })),
+        stage: result.stage,
+        fixBy: result.fixBy,
+      }
+    }
+    default:
+      throw new Error(`unexpected lab result ${JSON.stringify(result)}`)
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const { home, name, task, startedAt } = JSON.parse(process.argv[2] ?? '{}')
+  const ctx = createContext({ env: process.env, stdout: () => {}, stderr: () => {} })
+  await runJobTask(ctx, home, name, task, jobDeps, startedAt)
+  process.exit(0)
+}

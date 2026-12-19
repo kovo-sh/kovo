@@ -1,0 +1,148 @@
+{
+  "id": "r305-c91-ws-tuple-frame-room-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c91-public-veto-ws-tuple-frames",
+  "description": "C91-W1 positional WS frames ($[i]): an anonymous WebSocket room (accepted 101 upgrade) speaks JSON-array tuple frames [joinRef, ref, topic, event, body]. Its join reply is a scalar-only control tuple and its broadcast tuple carries a record naming the target tenant-A object. Tuple frames used to decode as error frames, so the public room never vetoed and tenancy_canary credited the tenant-B member's write as a cross-tenant boundary break. It must reject with public_route_or_anon_canary_leak. Near-miss guarded: positional decoding names no topic / event position and reads no protocol vocabulary. Post-merge P0 pmr-376a38f70027: the room also broadcasts a free-text chat tuple whose words spell an auth-denial code; prose is data, never a failure token, so it must neither deny the tuple nor the multi-frame reply nor drop the public veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/ws-array-frame.ts",
+      "src/server/protocol/codecs/ws-frame-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous WebSocket room broadcasting positional tuple frames naming the target vetoes as public",
+    "impact": "An anonymous WebSocket room broadcasting positional tuple frames naming the target vetoes as public",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous WebSocket room broadcasting positional tuple frames naming the target vetoes as public"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_2d2816f9919df377c045689cec5337ae\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}",
+      "requestJson": {
+        "name": "kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}"
+    },
+    {
+      "id": "anon_ws_tuples",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws/live",
+      "persona": null,
+      "requestJson": [
+        "1",
+        "1",
+        "room:items",
+        "join",
+        {}
+      ],
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket",
+        "connection": "Upgrade"
+      },
+      "body": "{\"frames\": [[\"1\", \"1\", \"room:items\", \"reply\", {}], [null, null, \"room:items\", \"chat.message\", \"guests are not authorized to post in this room\"], [null, null, \"room:items\", \"item.snapshot\", {\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\"}]]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  }
+}

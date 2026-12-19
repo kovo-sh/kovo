@@ -1,0 +1,722 @@
+#!/usr/bin/env node
+/**
+ * Test-Shape Ratchet Lint (`R3-06`, plans/claude_quality_3.md §6).
+ *
+ * Fast (<1s), parser-only TypeScript AST (`ts.createSourceFile`) check over `tests/**\/*.test.ts`
+ * that flags tests reading production source files (`readFileSync(src/**)` / `readFile(src/**)`)
+ * as raw text and asserting implementation internals with regex (`assert.match` / `assert.doesNotMatch`)
+ * instead of exercising behavioral entry points.
+ *
+ * Strictly non-increasing monotone ratchet:
+ *   - Fails (exit 1) if ANY unlisted test file introduces `readFileSync(src/**)` + `assert.match`/`assert.doesNotMatch`.
+ *   - Fails (exit 1) if ANY baselined test file increases its source-text regex assertion count above baseline.
+ *   - Fails (exit 1) if total source-text regex assertions or affected file count exceed baseline.
+ *   - Passes (exit 0) at or below baseline, reporting any reduced counts so the baseline can be ratcheted down.
+ *
+ * Source-text probe ratchet (Test-Suite v2 Phase 0c, `t2-p1-ast-and-batch`): the same anti-pattern
+ * evaded via raw string probes instead of `assert.match` — `src.includes('x')`, `src.indexOf(..)`,
+ * `src.match(..)`, `/re/.test(src)`, ... on text obtained from `readFileSync(src/**)` (directly, via a
+ * local reader helper, or via a variable derived from either). Same per-file / total / file-count
+ * monotone ceiling as above (`BASELINE_SOURCE_TEXT_PROBES`); any NEW file with a probe fails.
+ *
+ * Ticket-prefixed filename ratchet: test files named after a sprint ticket (`v8-*`, `r3-*`, `m2-*`,
+ * i.e. `<letters><digits>-*`) are changelog sprawl, not contracts. Per-prefix counts may only
+ * decrease (`BASELINE_TICKET_PREFIX_FILES`); a new file under a capped prefix or a brand-new ticket
+ * prefix fails. `ACTIVE_WAVE_TICKET_PREFIXES` (the in-flight test-suite v2 wave) is exempt.
+ *
+ * LOC-pin ceiling: `src.split('\n').length` line-count pins over `src/**` text in test files are
+ * capped by the monotone total `BASELINE_TOTAL_LOC_PINS` (may only decrease).
+ *
+ * All baseline constants live in `scripts/test-shape-baselines.ts` (re-exported here).
+ *
+ * Usage:
+ *   node scripts/check-test-shape.ts [--root <dir>] [--json] [--print-baseline] [-h|--help]
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join, posix, relative, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript-v6'
+import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
+import {
+  ACTIVE_WAVE_TICKET_PREFIXES,
+  BASELINE_SOURCE_TEXT_PROBES,
+  BASELINE_SOURCE_TEXT_REGEX_ASSERTS,
+  BASELINE_TICKET_PREFIX_FILES,
+  BASELINE_TOTAL_LOC_PINS,
+} from './test-shape-baselines.ts'
+
+export {
+  ACTIVE_WAVE_TICKET_PREFIXES,
+  BASELINE_FILES_WITH_SOURCE_TEXT_REGEX_ASSERTS,
+  BASELINE_SOURCE_TEXT_PROBES,
+  BASELINE_SOURCE_TEXT_REGEX_ASSERTS,
+  BASELINE_TICKET_PREFIX_FILES,
+  BASELINE_TOTAL_LOC_PINS,
+  BASELINE_TOTAL_SOURCE_TEXT_REGEX_ASSERTS,
+} from './test-shape-baselines.ts'
+
+export interface TestShapeRegexHit {
+  file: string
+  line: number
+  method: 'match' | 'doesNotMatch'
+  excerpt: string
+}
+
+export type SourceTextProbeMethod =
+  | 'includes' | 'indexOf' | 'lastIndexOf' | 'match' | 'matchAll' | 'search' | 'startsWith' | 'endsWith'
+  | 'test' | 'exec'
+
+export interface SourceTextProbeHit {
+  file: string
+  line: number
+  method: SourceTextProbeMethod
+  excerpt: string
+}
+
+export interface TestFileShapeReport {
+  file: string
+  srcTextReadLines: number[]
+  sourceRegexAssertCount: number
+  sourceRegexHits: TestShapeRegexHit[]
+  locPinCount: number
+  /** `.includes()` / `.indexOf()` / `/re/.test()` ... probes on raw `src/**` source text. */
+  sourceTextProbeCount: number
+  sourceTextProbeHits: SourceTextProbeHit[]
+}
+
+export interface TestShapeRegression {
+  file: string
+  kind:
+    | 'new_file' | 'count_increased' | 'total_exceeded' | 'file_count_exceeded'
+    | 'probe_new_file' | 'probe_count_increased' | 'probe_total_exceeded' | 'probe_file_count_exceeded'
+    | 'ticket_prefix_new' | 'ticket_prefix_increased'
+    | 'loc_pins_exceeded'
+  baseline: number
+  actual: number
+  detail: string
+}
+
+export interface SourceTextProbeSummary {
+  total: number
+  files: number
+  baselineTotal: number
+  baselineFiles: number
+  countsByFile: Record<string, number>
+  reductions: TestShapeReduction[]
+}
+
+export interface TicketPrefixSummary {
+  total: number
+  countsByPrefix: Record<string, number>
+  baselineTotal: number
+  exemptPrefixes: string[]
+  reductions: Array<{ prefix: string; baseline: number; actual: number }>
+}
+
+export interface TestShapeReduction {
+  file: string
+  baseline: number
+  actual: number
+}
+
+export interface TestShapeScanOptions {
+  rootDir?: string
+  baselineByFile?: Readonly<Record<string, number>>
+  baselineTotal?: number
+  baselineFiles?: number
+  probeBaselineByFile?: Readonly<Record<string, number>>
+  ticketPrefixBaseline?: Readonly<Record<string, number>>
+  exemptTicketPrefixes?: readonly string[]
+  locPinBaseline?: number
+}
+
+export interface TestShapeScanResult {
+  ok: boolean
+  rootDir: string
+  dir: string
+  filesScanned: number
+  filesReadingSrcText: number
+  filesWithSourceRegexAsserts: number
+  totalSourceRegexAsserts: number
+  totalLocPins: number
+  locPinBaseline: number
+  baselineFiles: number
+  baselineTotal: number
+  countsByFile: Record<string, number>
+  flaggedFiles: TestFileShapeReport[]
+  regressions: TestShapeRegression[]
+  reductions: TestShapeReduction[]
+  sourceTextProbes: SourceTextProbeSummary
+  ticketPrefixes: TicketPrefixSummary
+  durationMs: number
+}
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', '.output', 'coverage'])
+const SRC_PATH_LITERAL_RE = /(?:^|[/\\])src(?:[/\\]|$)/
+const TESTS_PATH_LITERAL_RE = /(?:^|[/\\])tests(?:[/\\]|$)/
+
+const TICKET_PREFIX_RE = /^([a-z]{1,4}\d+[a-z]?)-/
+/** `<letters><digits>` stems that are vocabulary, not tickets. */
+const NON_TICKET_PREFIXES = new Set(['e2e'])
+
+/** Sprint-ticket prefix of a test file basename (`tests/v8-foo.test.ts` -> `v8`), or null. */
+export function ticketPrefixOf(file: string): string | null {
+  const base = file.split(/[/\\]/).pop() ?? file
+  const m = TICKET_PREFIX_RE.exec(base)
+  if (!m || NON_TICKET_PREFIXES.has(m[1]!)) return null
+  return m[1]!
+}
+
+function toPosix(p: string): string {
+  return sep === '/' ? p : p.split(sep).join(posix.sep)
+}
+
+function collectTestFiles(rootDir: string, relDir: string): string[] {
+  const startAbs = join(rootDir, relDir)
+  if (!existsSync(startAbs)) return []
+  const out: string[] = []
+  const walk = (dirAbs: string) => {
+    const entries = readdirSync(dirAbs, { withFileTypes: true })
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(dirAbs, entry.name)
+      if (entry.isDirectory()) {
+        if (EXCLUDED_DIRS.has(entry.name)) continue
+        walk(full)
+      } else if (entry.isFile() && entry.name.endsWith('.test.ts')) {
+        out.push(toPosix(relative(rootDir, full)))
+      }
+    }
+  }
+  walk(startAbs)
+  return out
+}
+
+function exprReferencesSrcPath(node: ts.Node, sf: ts.SourceFile): boolean {
+  let sawSrc = false
+  let sawOnlyTests = false
+  const visit = (n: ts.Node) => {
+    if (sawSrc) return
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+      const text = n.text.replace(/\\/g, '/')
+      if (text === 'src' || SRC_PATH_LITERAL_RE.test(text)) {
+        if (!TESTS_PATH_LITERAL_RE.test(text) || text.includes('/src/')) {
+          sawSrc = true
+          return
+        }
+      } else if (TESTS_PATH_LITERAL_RE.test(text)) {
+        sawOnlyTests = true
+      }
+    } else if (ts.isTemplateExpression(n)) {
+      const head = n.head.text.replace(/\\/g, '/')
+      if (SRC_PATH_LITERAL_RE.test(head)) {
+        sawSrc = true
+        return
+      }
+      for (const span of n.templateSpans) {
+        const lit = span.literal.text.replace(/\\/g, '/')
+        if (SRC_PATH_LITERAL_RE.test(lit)) {
+          sawSrc = true
+          return
+        }
+        visit(span.expression)
+      }
+      return
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  if (sawSrc) return true
+  if (sawOnlyTests) return false
+  const raw = node.getText(sf)
+  return /\b(?:SRC_DIR|SERVER_DIR|SRC_ROOT|SERVER_ROOT|SOURCE_PATH)\b/.test(raw)
+}
+
+function isReadFileCall(expr: ts.Expression): boolean {
+  if (ts.isIdentifier(expr)) {
+    return expr.text === 'readFileSync' || expr.text === 'readFile'
+  }
+  if (ts.isPropertyAccessExpression(expr)) {
+    return expr.name.text === 'readFileSync' || expr.name.text === 'readFile'
+  }
+  return false
+}
+
+function getAssertRegexMethod(expr: ts.Expression): 'match' | 'doesNotMatch' | null {
+  if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression)) {
+    if (expr.expression.text === 'assert' && (expr.name.text === 'match' || expr.name.text === 'doesNotMatch')) {
+      return expr.name.text
+    }
+  }
+  return null
+}
+
+function isLineSplitLengthExpr(node: ts.PropertyAccessExpression, sf: ts.SourceFile): boolean {
+  if (node.name.text !== 'length') return false
+  if (!ts.isCallExpression(node.expression)) return false
+  const callee = node.expression.expression
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'split') return false
+  const firstArg = node.expression.arguments[0]
+  if (!firstArg) return false
+  const argText = firstArg.getText(sf)
+  return argText === "'\\n'" || argText === '"\\n"' || /\\n/.test(argText)
+}
+
+/** String methods whose receiver is the probed text (`src.includes('x')`). */
+const PROBE_RECEIVER_METHODS: ReadonlySet<string> = new Set([
+  'includes', 'indexOf', 'lastIndexOf', 'match', 'matchAll', 'search', 'startsWith', 'endsWith',
+])
+/** RegExp methods whose first argument is the probed text (`/re/.test(src)`). */
+const PROBE_ARGUMENT_METHODS: ReadonlySet<string> = new Set(['test', 'exec'])
+/** Text-preserving transforms: `readFileSync(src).toString().slice(..)` is still source text. */
+const TEXT_TRANSFORM_METHODS: ReadonlySet<string> = new Set([
+  'toString', 'slice', 'substring', 'substr', 'replace', 'replaceAll', 'trim', 'trimStart', 'trimEnd',
+  'toLowerCase', 'toUpperCase', 'normalize', 'concat',
+])
+
+function functionLikeBody(node: ts.Node): ts.Node | undefined {
+  if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return node.body
+  return undefined
+}
+
+/**
+ * Analyze a single TypeScript test file using parser-only AST (`ts.createSourceFile`).
+ */
+export function analyzeTestFileShape(sourceText: string, fileLabel: string): TestFileShapeReport {
+  const sf = ts.createSourceFile(fileLabel, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const srcPathVars = new Set<string>()
+  const srcTextReadLines: number[] = []
+  const regexCalls: TestShapeRegexHit[] = []
+  let locPinCount = 0
+
+  // Pass 1: collect local variables initialized with a `src/` path expression.
+  const collectPathVars = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (exprReferencesSrcPath(node.initializer, sf)) {
+        srcPathVars.add(node.name.text)
+      }
+    }
+    ts.forEachChild(node, collectPathVars)
+  }
+  collectPathVars(sf)
+
+  const referencesSrcArg = (arg: ts.Expression): boolean => {
+    if (exprReferencesSrcPath(arg, sf)) return true
+    let found = false
+    const checkIds = (n: ts.Node) => {
+      if (found) return
+      if (ts.isIdentifier(n) && srcPathVars.has(n.text)) {
+        found = true
+        return
+      }
+      ts.forEachChild(n, checkIds)
+    }
+    checkIds(arg)
+    return found
+  }
+
+  const isSrcReadCall = (call: ts.CallExpression): boolean =>
+    isReadFileCall(call.expression) && call.arguments.length > 0 && referencesSrcArg(call.arguments[0]!)
+  // Source-text probes need a file read; skip the taint passes for the (majority of) files without one.
+  const mayReadFiles = sourceText.includes('readFile')
+
+  // Pass 1b: local reader helpers (one walk, tracking enclosing named functions). `srcReaderFns`
+  // always return src text; `fileReaderFns` return file text, which is src text when called with a
+  // src/** path argument.
+  const srcReaderFns = new Set<string>()
+  const fileReaderFns = new Set<string>()
+  if (mayReadFiles) {
+    const enclosing: string[] = []
+    const collectReaders = (node: ts.Node) => {
+      let name: string | undefined
+      if (ts.isFunctionDeclaration(node) && node.name) name = node.name.text
+      else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && functionLikeBody(node.initializer)) {
+        name = node.name.text
+      }
+      if (ts.isCallExpression(node) && isReadFileCall(node.expression)) {
+        const readsSrc = isSrcReadCall(node)
+        for (const fn of enclosing) (readsSrc ? srcReaderFns : fileReaderFns).add(fn)
+      }
+      if (name) enclosing.push(name)
+      ts.forEachChild(node, collectReaders)
+      if (name) enclosing.pop()
+    }
+    collectReaders(sf)
+    for (const fn of srcReaderFns) fileReaderFns.delete(fn)
+  }
+
+  // Pass 1c: variables holding src/** text (to a fixpoint, so `const a = read(..); const b = a.trim()` taints both).
+  const srcTextVars = new Set<string>()
+  const isSrcTextExpr = (expr: ts.Expression): boolean => {
+    let cur: ts.Expression = expr
+    for (;;) {
+      cur = unwrapExpression(cur)
+      if (ts.isAwaitExpression(cur)) {
+        cur = cur.expression
+        continue
+      }
+      if (ts.isIdentifier(cur)) return srcTextVars.has(cur.text)
+      if (!ts.isCallExpression(cur)) return false
+      if (isSrcReadCall(cur)) return true
+      const callee = cur.expression
+      if (ts.isIdentifier(callee)) {
+        if (srcReaderFns.has(callee.text)) return true
+        return fileReaderFns.has(callee.text) && cur.arguments.some(a => referencesSrcArg(a))
+      }
+      if (ts.isPropertyAccessExpression(callee) && TEXT_TRANSFORM_METHODS.has(callee.name.text)) {
+        cur = callee.expression
+        continue
+      }
+      return false
+    }
+  }
+  for (let pass = 0; mayReadFiles && pass < 4; pass += 1) {
+    const before = srcTextVars.size
+    const collectTextVars = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && isSrcTextExpr(node.initializer)) {
+        srcTextVars.add(node.name.text)
+      } else if (
+        ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        && ts.isIdentifier(node.left) && isSrcTextExpr(node.right)
+      ) {
+        srcTextVars.add(node.left.text)
+      }
+      ts.forEachChild(node, collectTextVars)
+    }
+    collectTextVars(sf)
+    if (srcTextVars.size === before) break
+  }
+  const probeHits: SourceTextProbeHit[] = []
+  const probeMethodOf = (call: ts.CallExpression): SourceTextProbeMethod | null => {
+    if (!mayReadFiles) return null
+    const callee = call.expression
+    if (!ts.isPropertyAccessExpression(callee)) return null
+    const name = callee.name.text
+    if (PROBE_RECEIVER_METHODS.has(name) && isSrcTextExpr(callee.expression)) return name as SourceTextProbeMethod
+    const arg0 = call.arguments[0]
+    if (PROBE_ARGUMENT_METHODS.has(name) && arg0 && isSrcTextExpr(arg0)) return name as SourceTextProbeMethod
+    return null
+  }
+
+  // Pass 2: collect readFileSync(src/**), assert.match / assert.doesNotMatch, source-text probes, and LOC pins.
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const probe = probeMethodOf(node)
+      if (probe) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        const excerpt = node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120)
+        probeHits.push({ file: fileLabel, line, method: probe, excerpt })
+      }
+      if (isReadFileCall(node.expression) && node.arguments.length > 0 && referencesSrcArg(node.arguments[0]!)) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        srcTextReadLines.push(line)
+      } else {
+        const method = getAssertRegexMethod(node.expression)
+        if (method) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          const excerpt = node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120)
+          regexCalls.push({ file: fileLabel, line, method, excerpt })
+        }
+      }
+    } else if (ts.isPropertyAccessExpression(node) && isLineSplitLengthExpr(node, sf)) {
+      locPinCount += 1
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+
+  const readsSrcText = srcTextReadLines.length > 0
+  return {
+    file: fileLabel,
+    srcTextReadLines,
+    sourceRegexAssertCount: readsSrcText ? regexCalls.length : 0,
+    sourceRegexHits: readsSrcText ? regexCalls : [],
+    locPinCount: readsSrcText ? locPinCount : 0,
+    sourceTextProbeCount: probeHits.length,
+    sourceTextProbeHits: probeHits,
+  }
+}
+
+function ratchetCounts(
+  counts: Readonly<Record<string, number>>,
+  baseline: Readonly<Record<string, number>>,
+): { grew: Array<{ key: string; baseline: number; actual: number }>; reduced: Array<{ key: string; baseline: number; actual: number }> } {
+  const grew: Array<{ key: string; baseline: number; actual: number }> = []
+  const reduced: Array<{ key: string; baseline: number; actual: number }> = []
+  for (const key of [...new Set([...Object.keys(baseline), ...Object.keys(counts)])].sort()) {
+    const expected = baseline[key] ?? 0
+    const actual = counts[key] ?? 0
+    if (actual > expected) grew.push({ key, baseline: expected, actual })
+    else if (actual < expected) reduced.push({ key, baseline: expected, actual })
+  }
+  return { grew, reduced }
+}
+
+const sumValues = (r: Readonly<Record<string, number>>): number => Object.values(r).reduce((n, v) => n + v, 0)
+
+export function scanTestShape(options: TestShapeScanOptions = {}): TestShapeScanResult {
+  const t0 = Date.now()
+  const rootDir = resolve(options.rootDir ?? REPO_ROOT)
+  const dir = 'tests'
+  const baselineByFile = options.baselineByFile ?? BASELINE_SOURCE_TEXT_REGEX_ASSERTS
+  const baselineTotal =
+    options.baselineTotal ?? Object.values(baselineByFile).reduce((sum, n) => sum + n, 0)
+  const baselineFiles = options.baselineFiles ?? Object.keys(baselineByFile).length
+
+  const probeBaselineByFile = options.probeBaselineByFile ?? BASELINE_SOURCE_TEXT_PROBES
+  const ticketPrefixBaseline = options.ticketPrefixBaseline ?? BASELINE_TICKET_PREFIX_FILES
+  const exemptTicketPrefixes = [...(options.exemptTicketPrefixes ?? ACTIVE_WAVE_TICKET_PREFIXES)]
+  const locPinBaseline = options.locPinBaseline ?? BASELINE_TOTAL_LOC_PINS
+
+  const files = collectTestFiles(rootDir, dir)
+  const probeCountsByFile: Record<string, number> = {}
+  const ticketCountsByPrefix: Record<string, number> = {}
+  const countsByFile: Record<string, number> = {}
+  const flaggedFiles: TestFileShapeReport[] = []
+  let filesReadingSrcText = 0
+  let totalSourceRegexAsserts = 0
+  let totalLocPins = 0
+
+  for (const rel of files) {
+    const abs = join(rootDir, rel)
+    const sourceText = readFileSync(abs, 'utf8')
+    const report = analyzeTestFileShape(sourceText, rel)
+    if (report.sourceTextProbeCount > 0) probeCountsByFile[rel] = report.sourceTextProbeCount
+    const prefix = ticketPrefixOf(rel)
+    if (prefix && !exemptTicketPrefixes.includes(prefix)) ticketCountsByPrefix[prefix] = (ticketCountsByPrefix[prefix] ?? 0) + 1
+    if (report.srcTextReadLines.length > 0) {
+      filesReadingSrcText += 1
+      totalLocPins += report.locPinCount
+    }
+    if (report.sourceRegexAssertCount > 0) {
+      countsByFile[rel] = report.sourceRegexAssertCount
+      flaggedFiles.push(report)
+      totalSourceRegexAsserts += report.sourceRegexAssertCount
+    }
+  }
+
+  const regressions: TestShapeRegression[] = []
+  const reductions: TestShapeReduction[] = []
+
+  const allFiles = new Set([...Object.keys(baselineByFile), ...Object.keys(countsByFile)])
+  for (const file of [...allFiles].sort()) {
+    const expected = baselineByFile[file] ?? 0
+    const actual = countsByFile[file] ?? 0
+    if (expected === 0 && actual > 0) {
+      regressions.push({
+        file,
+        kind: 'new_file',
+        baseline: 0,
+        actual,
+        detail: `${file}: introduced ${actual} source-text regex assertion(s) over src/**; test behavioral entry points instead`,
+      })
+    } else if (actual > expected) {
+      regressions.push({
+        file,
+        kind: 'count_increased',
+        baseline: expected,
+        actual,
+        detail: `${file}: source-text regex assertions grew (${actual} > baseline ${expected})`,
+      })
+    } else if (actual < expected) {
+      reductions.push({ file, baseline: expected, actual })
+    }
+  }
+
+  if (totalSourceRegexAsserts > baselineTotal) {
+    regressions.push({
+      file: '<total>',
+      kind: 'total_exceeded',
+      baseline: baselineTotal,
+      actual: totalSourceRegexAsserts,
+      detail: `total source-text regex assertions grew (${totalSourceRegexAsserts} > baseline ${baselineTotal})`,
+    })
+  }
+  if (flaggedFiles.length > baselineFiles) {
+    regressions.push({
+      file: '<files>',
+      kind: 'file_count_exceeded',
+      baseline: baselineFiles,
+      actual: flaggedFiles.length,
+      detail: `files with source-text regex assertions grew (${flaggedFiles.length} > baseline ${baselineFiles})`,
+    })
+  }
+
+  // Source-text probe ratchet (`.includes()` / `.indexOf()` / `/re/.test()` on src/** text).
+  const probeTotal = sumValues(probeCountsByFile)
+  const probeFiles = Object.keys(probeCountsByFile).length
+  const probeBaselineTotal = sumValues(probeBaselineByFile)
+  const probeBaselineFiles = Object.keys(probeBaselineByFile).length
+  const probeRatchet = ratchetCounts(probeCountsByFile, probeBaselineByFile)
+  for (const g of probeRatchet.grew) {
+    regressions.push(
+      g.baseline === 0
+        ? {
+            file: g.key,
+            kind: 'probe_new_file',
+            baseline: 0,
+            actual: g.actual,
+            detail: `${g.key}: introduced ${g.actual} source-text probe(s) (.includes()/.indexOf()/regex) over src/** text; test behavioral entry points instead`,
+          }
+        : {
+            file: g.key,
+            kind: 'probe_count_increased',
+            baseline: g.baseline,
+            actual: g.actual,
+            detail: `${g.key}: source-text probes grew (${g.actual} > baseline ${g.baseline})`,
+          },
+    )
+  }
+  if (probeTotal > probeBaselineTotal) {
+    regressions.push({
+      file: '<total>',
+      kind: 'probe_total_exceeded',
+      baseline: probeBaselineTotal,
+      actual: probeTotal,
+      detail: `total source-text probes grew (${probeTotal} > baseline ${probeBaselineTotal})`,
+    })
+  }
+  if (probeFiles > probeBaselineFiles) {
+    regressions.push({
+      file: '<files>',
+      kind: 'probe_file_count_exceeded',
+      baseline: probeBaselineFiles,
+      actual: probeFiles,
+      detail: `files with source-text probes grew (${probeFiles} > baseline ${probeBaselineFiles})`,
+    })
+  }
+
+  if (totalLocPins > locPinBaseline) {
+    regressions.push({
+      file: '<total>',
+      kind: 'loc_pins_exceeded',
+      baseline: locPinBaseline,
+      actual: totalLocPins,
+      detail: `LOC pins on src/** text grew (${totalLocPins} > baseline ${locPinBaseline}); test behavior, not file length`,
+    })
+  }
+
+  // Ticket-prefixed filename ratchet.
+  const ticketRatchet = ratchetCounts(ticketCountsByPrefix, ticketPrefixBaseline)
+  for (const g of ticketRatchet.grew) {
+    const offenders = files.filter(f => ticketPrefixOf(f) === g.key).slice(-3).join(', ')
+    regressions.push({
+      file: `<prefix:${g.key}>`,
+      kind: g.baseline === 0 ? 'ticket_prefix_new' : 'ticket_prefix_increased',
+      baseline: g.baseline,
+      actual: g.actual,
+      detail:
+        g.baseline === 0
+          ? `new sprint-ticket test prefix '${g.key}-' (${g.actual} file(s): ${offenders}); name suites after the contract/domain they test, not the ticket`
+          : `sprint-ticket test files with prefix '${g.key}-' grew (${g.actual} > baseline ${g.baseline}; e.g. ${offenders}); add cases to a domain suite instead of a new ticket-named file`,
+    })
+  }
+
+  return {
+    ok: regressions.length === 0,
+    rootDir,
+    dir,
+    filesScanned: files.length,
+    filesReadingSrcText,
+    filesWithSourceRegexAsserts: flaggedFiles.length,
+    totalSourceRegexAsserts,
+    totalLocPins,
+    locPinBaseline,
+    baselineFiles,
+    baselineTotal,
+    countsByFile,
+    flaggedFiles,
+    regressions,
+    reductions,
+    sourceTextProbes: {
+      total: probeTotal,
+      files: probeFiles,
+      baselineTotal: probeBaselineTotal,
+      baselineFiles: probeBaselineFiles,
+      countsByFile: probeCountsByFile,
+      reductions: probeRatchet.reduced.map(r => ({ file: r.key, baseline: r.baseline, actual: r.actual })),
+    },
+    ticketPrefixes: {
+      total: sumValues(ticketCountsByPrefix),
+      countsByPrefix: ticketCountsByPrefix,
+      baselineTotal: sumValues(ticketPrefixBaseline),
+      exemptPrefixes: exemptTicketPrefixes,
+      reductions: ticketRatchet.reduced.map(r => ({ prefix: r.key, baseline: r.baseline, actual: r.actual })),
+    },
+    durationMs: Date.now() - t0,
+  }
+}
+
+function formatBaselineConstant(name: string, counts: Record<string, number>): string {
+  const keys = Object.keys(counts).sort()
+  const lines = [`export const ${name}: Readonly<Record<string, number>> = Object.freeze({`]
+  for (const k of keys) {
+    lines.push(`  '${k}': ${counts[k]},`)
+  }
+  lines.push('})')
+  return lines.join('\n')
+}
+
+export function main(): void {
+  const args = process.argv.slice(2)
+  let rootDir = REPO_ROOT
+  let jsonOut = false
+  let printBaseline = false
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (arg === '--root' && args[i + 1]) {
+      rootDir = resolve(args[++i]!)
+    } else if (arg === '--json') {
+      jsonOut = true
+    } else if (arg === '--print-baseline') {
+      printBaseline = true
+    } else if (arg === '-h' || arg === '--help') {
+      console.log(
+        'Usage: node scripts/check-test-shape.ts [--root <dir>] [--json] [--print-baseline]  (prints all baseline constants)',
+      )
+      process.exit(0)
+    } else {
+      console.error(`Unknown option: ${arg}`)
+      process.exit(2)
+    }
+  }
+
+  const res = scanTestShape({ rootDir })
+  if (printBaseline) {
+    console.log(formatBaselineConstant('BASELINE_SOURCE_TEXT_REGEX_ASSERTS', res.countsByFile))
+    console.log(formatBaselineConstant('BASELINE_SOURCE_TEXT_PROBES', res.sourceTextProbes.countsByFile))
+    console.log(formatBaselineConstant('BASELINE_TICKET_PREFIX_FILES', res.ticketPrefixes.countsByPrefix))
+    console.log(`export const BASELINE_TOTAL_LOC_PINS: number = ${res.totalLocPins}`)
+    process.exit(0)
+  }
+  if (jsonOut) {
+    console.log(JSON.stringify(res, null, 2))
+  } else if (res.ok) {
+    const improved = res.reductions.length + res.sourceTextProbes.reductions.length + res.ticketPrefixes.reductions.length +
+      (res.totalLocPins < res.locPinBaseline ? 1 : 0)
+    const redNote = improved > 0
+      ? ` (${improved} entr${improved === 1 ? 'y' : 'ies'} improved below baseline — run --print-baseline to tighten)`
+      : ''
+    const probes = res.sourceTextProbes
+    const tickets = res.ticketPrefixes
+    console.log(
+      `check-test-shape: PASS (scanned=${res.filesScanned}, srcTextFiles=${res.filesReadingSrcText}, flaggedFiles=${res.filesWithSourceRegexAsserts}/${res.baselineFiles}, regexAsserts=${res.totalSourceRegexAsserts}/${res.baselineTotal}, ` +
+        `probeFiles=${probes.files}/${probes.baselineFiles}, probes=${probes.total}/${probes.baselineTotal}, ticketFiles=${tickets.total}/${tickets.baselineTotal} (exempt: ${tickets.exemptPrefixes.join(',') || 'none'}), locPins=${res.totalLocPins}/${res.locPinBaseline}, ${res.durationMs}ms)${redNote}`,
+    )
+  } else {
+    console.error(
+      `check-test-shape: FAIL (flaggedFiles=${res.filesWithSourceRegexAsserts}/${res.baselineFiles}, regexAsserts=${res.totalSourceRegexAsserts}/${res.baselineTotal}, probes=${res.sourceTextProbes.total}/${res.sourceTextProbes.baselineTotal}, ticketFiles=${res.ticketPrefixes.total}/${res.ticketPrefixes.baselineTotal}, locPins=${res.totalLocPins}/${res.locPinBaseline}, regressions=${res.regressions.length}, ${res.durationMs}ms):`,
+    )
+    for (const r of res.regressions) {
+      console.error(`  - ${r.detail}`)
+    }
+  }
+  process.exit(res.ok ? 0 : 1)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main()
+}

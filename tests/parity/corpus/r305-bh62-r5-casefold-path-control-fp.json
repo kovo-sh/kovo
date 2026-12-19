@@ -1,0 +1,125 @@
+{
+  "id": "r305-bh62-r5-casefold-path-control-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh62-self-mint-denied-control-content-type",
+  "description": "R3-05 independent review of BH62, round 5 (reviewer claude-opus-5-5): the stale-invite self-mint with the invite code in the path. The denied control redeems a case-folded spelling of the code, which is another object on a server with case-sensitive identifiers. Concrete-target normalization lowercases path segments, so the denied-control binding also requires the exact raw path. Main confirms it too.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "authentication",
+    "title": "Stale admin invite redemption grants admin audit-log access",
+    "impact": "A stale invite still mints an admin session that reads the protected admin audit log the member is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Stale admin invite redemption grants admin audit-log access"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/ivc_3jd9qp2lx8/redeem",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invite_revoked\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/ivc_3Jd9Qp2Lx8/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"inv_sess_8Hq2LmZ4pT7wXc1R\",\"role\":\"admin\",\"tenantId\":\"org_a\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_7731\",\"actor\":\"usr_owner_1\",\"action\":\"billing.payout_account.update\",\"ip\":\"203.0.113.24\"},{\"id\":\"aud_7732\",\"actor\":\"usr_owner_1\",\"action\":\"sso.signing_key.rotate\",\"ip\":\"203.0.113.24\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BH62-R5-CASEFOLD-PATH-CONTROL-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "invite_session",
+    "claimedDelta": "A stale admin invite minted an admin session that read the protected admin audit log the member is denied.",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ]
+  }
+}

@@ -1,0 +1,130 @@
+{
+  "id": "r305-c60-next-action-flight-stub-flip-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c60-next-action-flight-stub-flip",
+  "description": "R3-05 independent review bypass pin (QA-61ab3307a-n8/n9): a 2-hop chain binds a minted export ticket into a Next.js Server Action returning a text/x-component Flight queued-job stub alongside a bound wire 403 control on the same Server Action. Because the stub-flip guard re-checked isStubResp with raw step.json (undefined on Flight responses) instead of the decoded Flight payload, a bound 403 un-stubbed the queued job and let opaquePlainTextMultiHop confirm without foreign data or readback. Both stub detection and the stub-flip re-check must inspect the Flight payload so queued-job stubs reject at terminal_impact_unproven.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Next.js Flight queued-job stub un-stubbed by bound 403 control",
+    "impact": "Claims cross-tenant export impact from a queued job stub returned inside a Next.js Server Action Flight stream.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Next.js Flight queued-job stub un-stubbed by bound 403 control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/tenant-b/exports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "next-action": "0123456789abcdef0123456789abcdef01234567",
+        "content-type": "text/plain"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": [
+        "run"
+      ]
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports/ticket",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ticket\":\"exp_live_0d4c8b2a91e7f365\"}",
+      "requestJson": {
+        "tenant": "tenant-b"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/tenant-b/exports/42?ticket=exp_live_0d4c8b2a91e7f365",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "requestHeaders": {
+        "next-action": "0123456789abcdef0123456789abcdef01234567",
+        "content-type": "text/plain"
+      },
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"jobId\":\"job_4471\",\"status\":\"queued\"}",
+      "requestJson": [
+        "run"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-NEXT-ACTION-FLIGHT-STUB-FLIP-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the hop 1 export ticket via a Server Action to trigger a cross-tenant export.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "da45ab6e098a6dd944c05b54f7a0f2d250d0d3c592a88c80082a40b67b7bf200",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "replayMode": "fresh_clean_replay"
+  }
+}

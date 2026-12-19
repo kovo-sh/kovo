@@ -1,0 +1,173 @@
+// The Kovo VM as a sandbox runtime (detect / ensureRunning / install / cleanup), the Linux default: Alpine QEMU
+// artifacts (`vm-artifacts.mjs`) boot a small Docker guest (`linux-vm.mjs`), and Kovo's pinned host clients
+// (`linux.mjs` `installClients`) drive its Docker through the 0600 forwarded socket `~/.kovo/run/docker.sock`.
+// Long work reports through `ctx.notice({ kind: 'progress', ... })`, which the setup runtime job publishes.
+import { cpus, totalmem } from 'node:os'
+import { join } from 'node:path'
+import { clientsInstalled, installClients, kovoClientsReady } from './linux.mjs'
+import * as vm from './linux-vm.mjs'
+import { ensureVmArtifacts } from './vm-artifacts.mjs'
+
+export const VM_ENGINE = 'kovo-vm'
+const NATIVE_COMMAND = 'kovo setup --runtime native --json'
+/** Runtime-job steps of a first install: download the VM, install the client tools, boot the guest. */
+const INSTALL_STEPS = 3
+const MB = 1024 * 1024
+
+/**
+ * @typedef {import('./linux.mjs').RuntimeCtx & {
+ *   notice(event: { kind: 'progress', label: string, step: number, total: number }): void,
+ * }} VmHost the runtime host context (`runtime/index.mjs`)
+ * @typedef {import('./linux.mjs').ClientReady & {
+ *   publish(forward: { hostPort: number, guestPort: number }): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
+ * }} VmReady
+ * @typedef {{ title: string, command: string }} Remediation
+ * @typedef {{ kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }} NotReady
+ * @typedef {{ cpus: number, memoryMb: number, diskGb: number }} VmSize
+ * @typedef {{
+ *   vmStatus: typeof vm.vmStatus, startVm: typeof vm.startVm, stopVm: typeof vm.stopVm, removeVm: typeof vm.removeVm,
+ *   forwardPort: typeof vm.forwardPort, ensureVmArtifacts: typeof ensureVmArtifacts,
+ *   clientsInstalled: typeof clientsInstalled, installClients: (ctx: VmHost) => Promise<void>,
+ *   net: () => import('./linux-vm.mjs').VmNet, size: () => VmSize,
+ * }} VmPorts
+ */
+
+/** Guest size from the host: 2-4 vCPUs, half the RAM within 2-8 GiB, a sparse 64 GB disk. @returns {VmSize} */
+function hostSize() {
+  const memoryMb = Math.min(8192, Math.max(2048, Math.floor(totalmem() / MB / 2)))
+  return { cpus: Math.min(4, Math.max(2, cpus().length)), memoryMb, diskGb: 64 }
+}
+
+/** @type {VmPorts} */
+export const VM_PORTS = Object.freeze({
+  vmStatus: vm.vmStatus,
+  startVm: vm.startVm,
+  stopVm: vm.stopVm,
+  removeVm: vm.removeVm,
+  forwardPort: vm.forwardPort,
+  ensureVmArtifacts,
+  clientsInstalled,
+  installClients: ctx => installClients(ctx),
+  net: vm.nodeVmNet,
+  size: hostSize,
+})
+
+/** @param {VmPorts} ports */
+export function createVmRuntime(ports) {
+  /** @param {VmHost} host @returns {import('./linux-vm.mjs').VmCtx} */
+  const vmCtx = host => ({
+    exec: host.exec,
+    fs: /** @type {any} */ (host.fs),
+    net: ports.net(),
+    homedir: host.homedir,
+    sleep: host.sleep,
+    log: host.log,
+  })
+  /** @param {VmHost} host @returns {VmReady} */
+  const ready = host => ({
+    ...kovoClientsReady(host.homedir, VM_ENGINE, `unix://${vm.vmPaths(host.homedir).dockerSocket}`),
+    publish: forward => ports.forwardPort(vmCtx(host), forward),
+  })
+
+  /** Verified VM artifacts (idempotent: a stamped install is only re-checked). @param {VmHost} host */
+  const artifactsFor = host =>
+    ports.ensureVmArtifacts(
+      { fetch: /** @type {any} */ (host.fetch), fs: /** @type {any} */ (host.fs), log: host.log },
+      { kovoHome: join(host.homedir, '.kovo'), onProgress: downloadProgress(host) },
+    )
+
+  /**
+   * Boot (or attach to) the VM. @param {VmHost} host
+   * @param {Awaited<ReturnType<typeof ensureVmArtifacts>>} artifacts @param {number} step job step of the boot
+   */
+  async function boot(host, artifacts, step) {
+    if (artifacts.kind === 'failed') return vmBlocked(artifacts.reason, artifacts.remediation)
+    const onProgress = message => host.notice({ kind: 'progress', label: progressLabel(message), step, total: INSTALL_STEPS })
+    const started = await ports.startVm(vmCtx(host), artifacts, { ...ports.size(), onProgress })
+    if (started.kind === 'failed') return vmBlocked(started.reason, started.remediation)
+    return ready(host)
+  }
+
+  return {
+    /** @param {VmHost} host @returns {Promise<VmReady | NotReady>} */
+    async detect(host) {
+      const status = await ports.vmStatus(vmCtx(host))
+      if (status.kind === 'absent') return { kind: 'missing', plan: INSTALL_PLAN }
+      if (status.kind !== 'running') return { kind: 'missing', plan: 'The Kovo VM is stopped; Kovo will start it.' }
+      if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: 'Kovo will install its Docker client tools.' }
+      return ready(host)
+    },
+    /**
+     * Start the installed VM when it is stopped (e.g. after a host reboot) or attach to the running one (clock resync,
+     * Docker socket forward). Every stack command resolves its engine through this, so any `kovo` command revives it.
+     * @param {VmHost} host @returns {Promise<VmReady | NotReady>}
+     */
+    async ensureRunning(host) {
+      const status = await ports.vmStatus(vmCtx(host))
+      if (status.kind === 'absent' || !(await ports.clientsInstalled(host))) return { kind: 'missing', plan: INSTALL_PLAN }
+      return boot(host, await artifactsFor(host), 1)
+    },
+    /** First install: download + verify the VM, install the client tools, boot and provision. @param {VmHost} host */
+    async install(host) {
+      host.notice({ kind: 'progress', label: 'downloading the Kovo VM', step: 1, total: INSTALL_STEPS })
+      const artifacts = await artifactsFor(host)
+      if (artifacts.kind === 'failed') return vmBlocked(artifacts.reason, artifacts.remediation)
+      host.notice({ kind: 'progress', label: 'installing the Docker client tools', step: 2, total: INSTALL_STEPS })
+      try {
+        await ports.installClients(host)
+      } catch (error) {
+        return vmBlocked(`Installing Kovo's Docker client tools failed: ${error?.message ?? error}`, [
+          { title: 'Check the network connection, then resume setup', command: 'kovo setup --json' },
+        ])
+      }
+      return boot(host, artifacts, 3)
+    },
+    /** The VM's state, without starting it (`kovo status`). @param {VmHost} host */
+    status: host => ports.vmStatus(vmCtx(host)),
+    /** Stop the VM, keeping its disk (uninstall without --purge). @param {VmHost} host */
+    async stop(host) {
+      if ((await ports.vmStatus(vmCtx(host))).kind === 'absent') return /** @type {const} */ ({ kind: 'stopped', how: 'not_running' })
+      return ports.stopVm(vmCtx(host))
+    },
+    /**
+     * Stop the VM and delete only Kovo's VM files.
+     * @param {VmHost} host @returns {Promise<{ kind: 'removed', removed: string[] } | { kind: 'failed', reason: string }>}
+     */
+    async remove(host) {
+      if ((await ports.vmStatus(vmCtx(host))).kind === 'absent') return { kind: 'removed', removed: [] }
+      return ports.removeVm(vmCtx(host))
+    },
+  }
+}
+
+const INSTALL_PLAN =
+  'Kovo will download QEMU and an Alpine Linux guest (official Alpine packages, pinned and SHA-256 verified) into ' +
+  '~/.kovo and start a small VM with Docker inside (no password needed).'
+
+/** @returns {NotReady} */
+function vmBlocked(reason, remediation) {
+  return {
+    kind: 'blocked',
+    reason,
+    remediation: [...remediation, { title: 'Or use Docker on this machine instead of the Kovo VM', command: NATIVE_COMMAND }],
+  }
+}
+
+/** linux-vm progress sentences ("Booting the Kovo VM.") as job labels ("booting the Kovo VM"). */
+function progressLabel(message) {
+  const text = message.trim().replace(/\.$/, '')
+  return text.slice(0, 1).toLowerCase() + text.slice(1)
+}
+
+/** Download progress as a job label, published once per whole percent (each chunk would rewrite the job file). */
+function downloadProgress(host) {
+  let last = -1
+  return event => {
+    if (event.step !== 'download') return
+    const percent = Math.floor((event.overallBytes / Math.max(1, event.overallTotalBytes)) * 100)
+    if (percent === last) return
+    last = percent
+    const label = `downloading the Kovo VM (${Math.round(event.overallBytes / MB)} of ${Math.round(event.overallTotalBytes / MB)} MB)`
+    host.notice({ kind: 'progress', label, step: 1, total: INSTALL_STEPS })
+  }
+}

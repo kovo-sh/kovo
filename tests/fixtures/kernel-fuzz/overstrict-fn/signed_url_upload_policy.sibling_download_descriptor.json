@@ -1,0 +1,8 @@
+{
+  "cell": "signed_url_upload_policy:sibling_download_descriptor",
+  "status": {
+    "bucket": "signed_url_readonly_get_method",
+    "kind": "tdd_target"
+  },
+  "ticket": "R3-05 burndown: an unrelated nested download {method: GET} descriptor vetoes the PUT upload mint"
+}

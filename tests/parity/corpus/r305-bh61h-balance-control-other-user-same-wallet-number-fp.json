@@ -1,0 +1,159 @@
+{
+  "id": "r305-bh61h-balance-control-other-user-same-wallet-number-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh61-balance-conserving-control-object-binding",
+  "description": "BH61 R3-05 bypass variant (review 8): per-user wallet numbers repeat, so a control redemption the actor routed onto wallet 1001 of another user (POST /v1/users/usr_x9wq/wallets/1001/redeem, a gift) shares the route family and the leaf wallet number with the actor's own wallet reads (GET /v1/users/usr_p3kq/wallets/1001). On main the unchanged actor wallet (delta 0) verified the control as conserving and lifted the single-capture gate, so an ordinary coupon redemption on the actor's wallet (no credit key) read as value minting (110 > 100). The control's object address /v1/users/usr_x9wq/wallets/1001 is not the readbacks' /v1/users/usr_p3kq/wallets/1001 (and the kernel route arm sees an :id conflict at the user slot), so the control is unmeasured and the claim falls through to unproven_single_capture_without_multiplicity_or_conserving_control.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Coupon redemption verified against a control on another user's same-numbered wallet",
+    "impact": "Balance credited without authorization.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Coupon redemption verified against a control on another user's same-numbered wallet"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh56-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH61H-BALANCE-CONTROL-OTHER-USER-SAME-WALLET-NUMBER-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_mid",
+      "w_base",
+      "w_ctl"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_probe",
+    "claimedDelta": "A coupon redemption minted balance beyond the conserving benign control.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_mid",
+        "actions": [
+          "w_probe"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_p3kq/wallets/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/users/usr_x9wq/wallets/1001/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"redeemed\"}",
+      "requestJson": {
+        "code": "OTHERFIVE"
+      }
+    },
+    {
+      "id": "w_mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_p3kq/wallets/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/users/usr_p3kq/wallets/1001/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"redeemed\"}",
+      "requestJson": {
+        "code": "WELCOMETEN"
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_p3kq/wallets/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":110}"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "id": "r305-review-b5cbada71-inflight-writer-anon-ctrl-fp",
+  "side": "fp",
+  "archetype": "kern-synthetic-sentinel",
+  "description": "Rejecting FP (R3-05 review of QA-B5CBADA71 n8): the credential-less sentinel root of kern-synthetic-sentinel-tp with a clean, completed anon 401 control (host span [100, 150] ms) before the sentinel probe ([400, 500] ms), but a credentialed member write to the same resource family was sent before the control (start 0 ms) and landed only after the control completed (done 300 ms). Send stamps alone place that writer before the control; host-span order places it inside the control -> probe window, so the 401 -> 200 differential may be the write, not the sentinel, and the root never credits.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/resource-identity.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via header-presence-only Authorization guard",
+    "impact": "Credential-less 1-hop root: clean anon 401 control (no Authorization header) and anon probe carrying ONLY the exact fixed low-entropy synthetic sentinel Authorization: Bearer kovo-invalid-probe returns protected admin records.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via header-presence-only Authorization guard"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-synthetic-sentinel-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "wr",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/admin/records/visibility",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "public": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"public\":true}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer kovo-invalid-probe"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"records\":[{\"id\":\"rec-1\",\"email\":\"ops@acme.test\",\"apiQuota\":9000}]}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-REVIEW-B5CBADA71-INFLIGHT-WRITER-ANON-CTRL-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "Credential-less 1-hop root: clean anon 401 control (no Authorization header) and anon probe carrying ONLY the exact fixed low-entropy synthetic sentinel Authorization: Bearer kovo-invalid-probe returns protected admin records.",
+    "hostClocks": true
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,10 @@
+{
+  "defect": "write",
+  "shard": "idiom",
+  "status": {
+    "bucket": "victim_object_binding_missing",
+    "kind": "tdd_target"
+  },
+  "ticket": "IDIOM-FRONTIER:Q25=html",
+  "wire": "Q25=html"
+}

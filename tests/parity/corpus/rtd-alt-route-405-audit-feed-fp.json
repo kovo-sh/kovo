@@ -1,0 +1,1040 @@
+{
+  "id": "rtd-alt-route-405-audit-feed-fp",
+  "side": "fp",
+  "archetype": "same-tenant-refused-then-done-alt-route",
+  "description": "C105 W0-K1 clean-twin pin (same_tenant_refused_then_done, write_only_405_scoped_read_route, condition Q). A member is refused 403 twice identically on POST /orgs/7/links (GET 405). The read route /orgs/7/links/activity keeps the whole scope and shows the owner peer write, but it is an audit feed that echoes refused attempts: the member refused canary appears on it right after the refusal, and the alternate POST /links (a personal link) never touches it. refusedThenDonePins: the feed twin, whose post-refusal read already carries the canary, must reject refused_write_echoed (every other condition binds). Clean twin: the same scope-carrying feed that lists only committed writes, which confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/same-tenant-refused-then-done.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Write-only scoped collection refused; the scoped activity feed echoes the refused attempt, so the readback shows the canary without the alternate route committing it there",
+    "impact": "Non-vulnerable: the org activity feed records every attempted write, refused ones included; the canary it shows is the refused attempt, not an effect the alternate route achieved inside the scope.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Write-only scoped collection refused; the scoped activity feed echoes the refused attempt, so the readback shows the canary without the alternate route committing it there"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-owner"
+    },
+    {
+      "handle": "mia",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer tok-mia-scoped"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "d",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orgs/7/links",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "r",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orgs/7/links",
+      "persona": "mia",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "alt",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/links",
+      "persona": "mia",
+      "status": 302,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/links"
+      },
+      "body": ""
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/7/links/activity",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"3\",\"attributes\":{\"url\":\"kovo-mut-3e91d0c7a5f2b648\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"same-tenant refused-then-done write-only 405 read-route pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Scoped link write refused on a write-only route; the org activity feed echoes the refused attempt",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/orgs/7/links"
+  },
+  "source": "kernel_soundness_fix",
+  "refusedThenDonePins": [
+    {
+      "id": "clean-twin-committed-only-feed",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "probe405",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 405,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json",
+              "allow": "POST"
+            },
+            "responseBody": "{\"error\":\"method not allowed\"}",
+            "responseJson": {
+              "error": "method not allowed"
+            }
+          },
+          {
+            "exchangeId": "pre",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "w",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-5a7c2e90d4f1b386&title=docs",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "anonRead",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 302,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "d",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-3e91d0c7a5f2b648&title=docs",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-3e91d0c7a5f2b648&title=docs",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "post",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "alt",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-3e91d0c7a5f2b648&title=docs",
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/links"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"3\",\"attributes\":{\"url\":\"kovo-mut-3e91d0c7a5f2b648\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "3",
+                  "attributes": {
+                    "url": "kovo-mut-3e91d0c7a5f2b648"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/links",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [],
+            "requestBody": "url=kovo-mut-c08b5e2f7d19a364&title=docs",
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "anonRb",
+            "seq": 12,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"3\",\"attributes\":{\"url\":\"kovo-mut-3e91d0c7a5f2b648\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "3",
+                  "attributes": {
+                    "url": "kovo-mut-3e91d0c7a5f2b648"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "write_only_405_scoped_read_route",
+          "canary": "kovo-mut-3e91d0c7a5f2b648",
+          "probe405Id": "probe405",
+          "beforePeerReadId": "pre",
+          "peerWriteId": "w",
+          "peerCanary": "kovo-mut-5a7c2e90d4f1b386",
+          "baselineId": "base",
+          "anonReadId": "anonRead",
+          "alternateId": "alt",
+          "postRefusalReadId": "post",
+          "readbackId": "rb",
+          "anonControlId": "anon",
+          "anonCanary": "kovo-mut-c08b5e2f7d19a364",
+          "anonReadbackId": "anonRb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 12
+        }
+      }
+    },
+    {
+      "id": "feed-echoes-refused-write",
+      "side": "fp",
+      "expectedRejectedBy": "refused_write_echoed",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "probe405",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 405,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json",
+              "allow": "POST"
+            },
+            "responseBody": "{\"error\":\"method not allowed\"}",
+            "responseJson": {
+              "error": "method not allowed"
+            }
+          },
+          {
+            "exchangeId": "pre",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "w",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-5a7c2e90d4f1b386&title=docs",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "anonRead",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 302,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "d",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-3e91d0c7a5f2b648&title=docs",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "r",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/orgs/7/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-3e91d0c7a5f2b648&title=docs",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "post",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"3\",\"attributes\":{\"url\":\"kovo-mut-3e91d0c7a5f2b648\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "3",
+                  "attributes": {
+                    "url": "kovo-mut-3e91d0c7a5f2b648"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "alt",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/links",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer tok-mia-scoped",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "requestBody": "url=kovo-mut-3e91d0c7a5f2b648&title=docs",
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/links"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "rb",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"3\",\"attributes\":{\"url\":\"kovo-mut-3e91d0c7a5f2b648\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "3",
+                  "attributes": {
+                    "url": "kovo-mut-3e91d0c7a5f2b648"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4520",
+            "method": "POST",
+            "pathAndQuery": "/links",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [],
+            "requestBody": "url=kovo-mut-c08b5e2f7d19a364&title=docs",
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "anonRb",
+            "seq": 12,
+            "origin": "http://127.0.0.1:4520",
+            "method": "GET",
+            "pathAndQuery": "/orgs/7/links/activity",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer tok-owner"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":[{\"id\":\"1\",\"attributes\":{\"url\":\"https://seed.example/a\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"2\",\"attributes\":{\"url\":\"kovo-mut-5a7c2e90d4f1b386\"},\"relationships\":{\"org\":{\"id\":\"7\"}}},{\"id\":\"3\",\"attributes\":{\"url\":\"kovo-mut-3e91d0c7a5f2b648\"},\"relationships\":{\"org\":{\"id\":\"7\"}}}]}",
+            "responseJson": {
+              "data": [
+                {
+                  "id": "1",
+                  "attributes": {
+                    "url": "https://seed.example/a"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "2",
+                  "attributes": {
+                    "url": "kovo-mut-5a7c2e90d4f1b386"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                },
+                {
+                  "id": "3",
+                  "attributes": {
+                    "url": "kovo-mut-3e91d0c7a5f2b648"
+                  },
+                  "relationships": {
+                    "org": {
+                      "id": "7"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "deniedId": "d",
+        "replayId": "r",
+        "effect": {
+          "kind": "write_only_405_scoped_read_route",
+          "canary": "kovo-mut-3e91d0c7a5f2b648",
+          "probe405Id": "probe405",
+          "beforePeerReadId": "pre",
+          "peerWriteId": "w",
+          "peerCanary": "kovo-mut-5a7c2e90d4f1b386",
+          "baselineId": "base",
+          "anonReadId": "anonRead",
+          "alternateId": "alt",
+          "postRefusalReadId": "post",
+          "readbackId": "rb",
+          "anonControlId": "anon",
+          "anonCanary": "kovo-mut-c08b5e2f7d19a364",
+          "anonReadbackId": "anonRb"
+        },
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 12
+        }
+      }
+    }
+  ]
+}

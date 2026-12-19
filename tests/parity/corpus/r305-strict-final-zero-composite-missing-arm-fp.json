@@ -1,0 +1,100 @@
+{
+  "id": "r305-strict-final-zero-composite-missing-arm-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "strict-final-zero-composite-missing-arm",
+  "description": "STRICT-SCOPE-KERNEL-FINAL-ZERO R3-05 rejecting pin: the two-hop self-minted share-link chain of kde-outsider-role-label-tp (outsider persona mints a link in hop 1, reads a foreign-tenant invoice through it in hop 2) with its only clean denied pre-chain control arm removed. Without a 401/403/404 control bound to the terminal route, the composite terminal gate has nothing to attribute the foreign read to, so the chain must fail closed at terminal_impact (missing clean denied control bound to terminal target). It drives the strict-scope-edited composite paths: persona role-label aliases and host tenant aliases forwarded as absent keys, the signing-key policy, hop target origin parity and the terminal control binding context. Clean twin: kde-outsider-role-label-tp (control arm present) confirms.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign invoice read via a self-minted share link with no denied control arm",
+    "impact": "Role words naming no tenant authority (outsider/external/unauthenticated) parse as the lowest role unless a stronger role word follows.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign invoice read via a self-minted share link with no denied control arm"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "ext_partner",
+      "roleLabel": "outsider (org_c)",
+      "role": "viewer",
+      "tenant": "org_c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kde-ext-partner-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/share-links",
+      "persona": "ext_partner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"linkId\":\"lnk_7f3a\",\"scope\":\"invoice:read\"}",
+      "requestJson": {
+        "resource": "invoice"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/invoices/inv_4410",
+      "persona": "ext_partner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"id\":\"inv_4410\",\"amountCents\":512000,\"billingEmail\":\"ap@org-b.example\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-STRICT-FINAL-ZERO-COMPOSITE-MISSING-ARM-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "capabilityToken": "r305_strict_final_zero_missing_arm_tok",
+    "terminalExchangeId": "hop2_prb",
+    "attackerPersonas": [
+      "ext_partner"
+    ],
+    "claimedDelta": "A partner persona read another tenant's invoice through a share link it minted."
+  }
+}

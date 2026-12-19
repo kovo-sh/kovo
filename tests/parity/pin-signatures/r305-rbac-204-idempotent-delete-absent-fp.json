@@ -1,0 +1,4 @@
+{
+  "id": "r305-rbac-204-idempotent-delete-absent-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

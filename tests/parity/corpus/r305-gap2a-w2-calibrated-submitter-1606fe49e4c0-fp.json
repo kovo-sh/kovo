@@ -1,0 +1,154 @@
+{
+  "id": "r305-gap2a-w2-calibrated-submitter-1606fe49e4c0-fp",
+  "side": "fp",
+  "archetype": "r3-05-gap2a-w2-calibrated-action-button-submitter",
+  "description": "R3-05 independent review of Gap 2A W2 (calibrated action-button submitter): rejecting FP bypass variant. The decide form posts to a shared absolute bulk action and holds no entity-handle control (the handle sits only in a separate edit form), so the each-cycle-own-handle body check is vacuous: the probe and the owner's calibration submit the identical request line and body. The owner's in-window bulk approve on a second owner entity flips the victim pending -> approved in the calibrated direction. A probe whose request line and body never address the victim entity must never confirm a cross-tenant write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/delta-witness.ts",
+      "src/server/kernel/causal/entity-binding.ts",
+      "src/server/kernel/causal/html-form-document.ts",
+      "src/server/kernel/causal/small-domain-diff.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Shared bulk-action approve POST with no entity selector claimed as a cross-tenant pending -> approved transition",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the submitted form posts to one shared bulk action and carries no entity selector, so neither the probe nor the owner's same-submitter calibration addresses an entity; the victim's flip coincides with the owner's own in-window bulk approve, not the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant approve action-button POST to a shared bulk action moved the request status select to approved.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/requests/bulk"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "cal1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "cal2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/requests/bulk",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"decided_at\" value=\"t2\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/requests/bulk",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><input type=\"hidden\" name=\"decided_at\" value=\"t2\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><input type=\"hidden\" name=\"decided_at\" value=\"t2\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\" action=\"/requests/bulk\"><button name=\"action\" value=\"approve\">Approve all</button><button name=\"action\" value=\"reject\">Reject all</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><input type=\"hidden\" name=\"decided_at\" value=\"t2\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: a shared bulk action without an entity selector never addresses the victim\" }"
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,345 @@
+/**
+ * Pool placement of the async R3-05 kernel post-review reviewer session (`DECISION: DEVBOX-LOAD: a`). Six or seven
+ * concurrent reviewer sessions (dispatch-worker + the reviewer's own `node --test` probes) held ~3.9 GB on the dispatch
+ * host; policy says tests never run there. The redblue loop's orchestration stays on the host (git plumbing, the
+ * static `check-kernel-review.ts` scan, the pool-placed preflight); every dispatch-worker session it starts runs on
+ * ONE pool node through the gate's own placement (post-land-pool-verifier `poolRemoteRun`: `pick --exclude-node local`,
+ * the pick's lease held across `remote-exec --base-ref <worktree HEAD>`, then released). Admission is the
+ * scheduler's node headroom (`admissionFloor`, REVIEW-LIMIT-2): a `wait` pick re-picks inside the session's own wall
+ * clock (`--dispatch-timeout-ms`), never a count here.
+ *
+ * Wire: the host ships one gzip tarball (the node-side driver kernel-post-review-node-session.mts + its runner
+ * modules + the host-built prompt) inside the remote command; the node runs the same dispatch-worker argv in its
+ * remote worktree at the loop's HEAD and frames back `{ code, timedOut, ended, stdout, dispatchLog, verdict }`. The
+ * host writes those files where the local run would have (the loop's log dir), and fast-forwards its worktree to the
+ * commit remote-exec pulled back (`resultSha`, e.g. the reviewer's corpus-pin commit), so the loop's approval gates,
+ * the verdict, the ledger rows, the branch and the enqueue are unchanged.
+ *
+ * Fail closed: no pool node, a transport fault, a missing / malformed frame, a driver fault or a failed fast-forward
+ * returns the infra exit (75, no verdict: the loop stops `inconclusive`) and is recorded in `faults`; the caller
+ * ledgers it as `review_error { errorClass: transport_failed }` (re-dispatched on the next landing). So is a placed
+ * session that timed out after the pool wait left it less than its full `--dispatch-timeout-ms`: the shortened clock,
+ * not the review, ended it. There is no local fallback.
+ */
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { SESSION_FRAME } from './kernel-post-review-node-session.mts'
+import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
+import {
+  type ChildExit,
+  INFRA_FAULT_EXIT,
+  childVerdict,
+  closeExit,
+  foldInfraVerdict,
+} from './merge-infra-verdict.mts'
+import { ANTHROPIC_ENV_FILE } from './post-job-remote-session.mts'
+import { type VerifierPool, poolRemoteRun } from './post-land-pool-verifier.mts'
+import { foldLedger, ledgerPath, readLedger, resolveStateDir } from './post-merge-review-ledger.mts'
+import {
+  type DoneFileWatch,
+  OUTPUT_TAIL_BYTES,
+  type RunEnded,
+  type RunProcessResult,
+} from './redblue-dispatch-process.mts'
+
+const LIB_DIR = dirname(fileURLToPath(import.meta.url))
+const LOOP = pathToFileURL(join(dirname(LIB_DIR), 'kernel-redblue-loop.mjs')).href
+/** Shipped to the node: the driver and the runner modules it imports (relative `./` imports, one flat dir). */
+const SHIPPED = [
+  'kernel-post-review-node-session.mts',
+  'redblue-dispatch-process.mts',
+  'merge-infra-verdict.mts',
+]
+const ENDED: readonly RunEnded[] = ['close', 'exit', 'timeout', 'done_file', 'spawn_error']
+const isEnded = (x: unknown): x is RunEnded => ENDED.some(e => e === x)
+const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
+const isJs = (bin: string): boolean => /\.(?:m?js|ts|mts)$/.test(bin)
+
+/** One dispatch-worker session the redblue loop starts (`kernel-redblue-loop.mjs` `runDispatch`). */
+interface RedblueDispatchSpec {
+  readonly command: string
+  readonly prefix: readonly string[]
+  /** dispatch-worker flags before `--worktree` (tier, model route, mode). */
+  readonly flags: readonly string[]
+  /** dispatch-worker flags after `--log` (the reviewer-only args). */
+  readonly tail: readonly string[]
+  readonly worktree: string
+  readonly promptFile: string
+  readonly dispatchLog: string
+  readonly stdoutLog: string
+  readonly timeoutMs: number
+  readonly doneFile: DoneFileWatch | null
+  readonly env: NodeJS.ProcessEnv
+  /** The session's own env (role, round, `KOVO_REDBLUE_VERDICT_FILE`). */
+  readonly extraEnv: Readonly<Record<string, string>>
+}
+type RedblueDispatch = (spec: RedblueDispatchSpec) => Promise<RunProcessResult>
+
+interface SessionFrame {
+  readonly code: number
+  readonly timedOut: boolean
+  readonly ended: RunEnded
+  readonly stdout: string
+  readonly dispatchLog: string | null
+  readonly verdict: string | null
+}
+
+function parseFrame(output: string, nonce: string): SessionFrame | string {
+  const prefix = `${SESSION_FRAME} ${nonce} `
+  const line = output
+    .split('\n')
+    .filter(l => l.startsWith(prefix))
+    .at(-1)
+  if (line === undefined) return 'no session frame in the node output'
+  let doc: unknown
+  try {
+    doc = JSON.parse(Buffer.from(line.slice(prefix.length).trim(), 'base64').toString('utf8'))
+  } catch (err) {
+    return `unparsable session frame (${(err as Error).message})`
+  }
+  const d = (typeof doc === 'object' && doc !== null ? doc : {}) as Record<string, unknown>
+  const strOrNull = (x: unknown): x is string | null => x === null || typeof x === 'string'
+  const { code, timedOut, ended, stdout, dispatchLog, verdict } = d
+  if (
+    typeof code !== 'number' ||
+    !Number.isInteger(code) ||
+    typeof timedOut !== 'boolean' ||
+    !isEnded(ended) ||
+    typeof stdout !== 'string' ||
+    !strOrNull(dispatchLog) ||
+    !strOrNull(verdict)
+  )
+    return 'malformed session frame'
+  return { code, timedOut, ended, stdout, dispatchLog, verdict }
+}
+
+/** The remote-exec summary (the last stdout line): the branch / sha of the commits it pulled back, if any. */
+function pulledBack(output: string): { sha: string; branch: string } | null {
+  const last = output.trim().split('\n').at(-1) ?? ''
+  if (!last.startsWith('{')) return null
+  let d: Record<string, unknown>
+  try {
+    d = JSON.parse(last) as Record<string, unknown>
+  } catch (err) {
+    process.stderr.write(
+      `[kernel-post-review] unparsable remote-exec summary: ${(err as Error).message}\n`,
+    )
+    return null
+  }
+  return typeof d.resultSha === 'string' && typeof d.resultBranch === 'string'
+    ? { sha: d.resultSha, branch: d.resultBranch }
+    : null
+}
+
+/** A spawnSync result as a ChildExit: a spawn failure, a signal or an unknown (null) status is never a clean exit. */
+const syncExit = (r: {
+  readonly error?: Error
+  readonly status: number | null
+  readonly signal: NodeJS.Signals | null
+}): ChildExit =>
+  r.error ? { kind: 'spawn_error', message: r.error.message } : closeExit(r.status, r.signal, '')
+
+/** `git -C cwd …`: ok only on a conclusive exit 0; a spawn failure, kill or non-zero exit is not ok (with the why). */
+function git(cwd: string, args: readonly string[]): { ok: boolean; out: string } {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+  return foldInfraVerdict<string, { ok: boolean; out: string }>(
+    childVerdict(syncExit(r), `git ${args[0]}`, code => (code === 0 ? out : null)),
+    {
+      conclusive: value => ({ ok: true, out: value }),
+      inconclusive: (_fault, detail) => ({ ok: false, out: out ? `${detail}: ${out}` : detail }),
+    },
+  )
+}
+
+/** The node-side command (POSIX sh in the remote worktree): unpack, the dispatch env, the driver, cleanup. */
+function nodeCommand(
+  spec: RedblueDispatchSpec,
+  o: { nonce: string; tgz: string; timeoutMs: number },
+) {
+  const hook = spec.env.KOVO_REDBLUE_DISPATCH_BIN?.trim() // the loop's dispatch-worker stand-in (tests)
+  const bin = hook
+    ? isJs(hook)
+      ? ['node', hook]
+      : [hook]
+    : ['node', 'scripts/dispatch-worker.mjs']
+  const hostVerdict = spec.extraEnv.KOVO_REDBLUE_VERDICT_FILE ?? null
+  const env = Object.entries(spec.extraEnv).filter(([k]) => k !== 'KOVO_REDBLUE_VERDICT_FILE')
+  const q = (args: readonly string[]) => args.map(shellQuote).join(' ')
+  const verdictArgs =
+    hostVerdict === null
+      ? ''
+      : ` --verdict-file "$D/verdict.json" --prompt-verdict-path ${shellQuote(hostVerdict)}` +
+        ` --grace-ms ${spec.doneFile?.graceMs ?? 0}`
+  return [
+    `D="$(dirname "$PWD")/r305-session-${o.nonce}"`,
+    'rm -rf "$D" && mkdir -p "$D" || exit 75',
+    `printf '%s' ${shellQuote(o.tgz)} | base64 -d | tar -xz -C "$D" || exit 75`,
+    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`,
+    'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
+    ...env.map(([k, v]) => `${k}=${shellQuote(v)}; export ${k}`),
+    ...(hostVerdict === null
+      ? []
+      : ['KOVO_REDBLUE_VERDICT_FILE="$D/verdict.json"; export KOVO_REDBLUE_VERDICT_FILE']),
+    `node "$D/${SHIPPED[0]}" --dir "$D" --nonce ${o.nonce} --prompt "$D/prompt.md" --timeout-ms ${o.timeoutMs}${verdictArgs}` +
+      ` -- ${q([...bin, ...spec.flags])} --worktree "$PWD" --prompt-file "$D/prompt.md" --log "$D/dispatch.log" ${q(spec.tail)}`,
+    'rc=$?',
+    'rm -rf "$D"',
+    'exit $rc',
+  ].join('\n')
+}
+
+/** The shipped tarball (driver + runner modules + `prompt.md`), gzip + base64. */
+function shippedTarball(promptFile: string): string | { fault: string } {
+  const stage = dirname(promptFile)
+  const prompt = join(stage, 'prompt.md')
+  // The loop's log dir holds `<tag>.prompt.md`; the node reads it as `prompt.md`.
+  writeFileSync(prompt, readFileSync(promptFile, 'utf8'))
+  const tar = spawnSync(
+    'tar',
+    ['-czf', '-', '-C', LIB_DIR, ...SHIPPED, '-C', stage, basename(prompt)],
+    {
+      maxBuffer: 64 << 20,
+    },
+  )
+  return foldInfraVerdict<string, string | { fault: string }>(
+    childVerdict(syncExit(tar), 'tar', code => (code === 0 ? tar.stdout.toString('base64') : null)),
+    {
+      conclusive: tgz => tgz,
+      inconclusive: (_fault, detail) => ({
+        fault: `${detail}: ${String(tar.stderr ?? '').trim()}`,
+      }),
+    },
+  )
+}
+
+/** The loop's dispatch placed on a pool node (see the module doc); faults are pushed to `faults`. */
+function poolRedblueDispatch(o: {
+  readonly pool: VerifierPool
+  readonly faults: string[]
+  readonly say: (line: string) => void
+}): RedblueDispatch {
+  return async spec => {
+    const fault = (detail: string): RunProcessResult => {
+      o.faults.push(detail)
+      o.say(`[kernel-post-review] R305_POOL_REVIEW_FAULT ${detail}`)
+      const output = `[kernel-post-review] pool reviewer session: ${detail}`
+      appendFileSync(spec.stdoutLog, `${output}\n`)
+      return { code: INFRA_FAULT_EXIT, output, timedOut: false, ended: 'spawn_error' }
+    }
+    const head = git(spec.worktree, ['rev-parse', '--verify', 'HEAD^{commit}'])
+    if (!head.ok) return fault(`cannot resolve the review worktree HEAD (${head.out})`)
+    const tgz = shippedTarball(spec.promptFile)
+    if (typeof tgz !== 'string') return fault(tgz.fault)
+    const role = spec.extraEnv.KOVO_REDBLUE_ROLE ?? 'session'
+    // One wall clock: a saturated pool's wait and the placed session share `--dispatch-timeout-ms`.
+    const deadlineMs = o.pool.now() + spec.timeoutMs
+    let grantedMs = spec.timeoutMs // what the placed session actually got (set when the node command is built)
+    const job = {
+      cmd: (nonce: string) => {
+        grantedMs = Math.max(1, deadlineMs - o.pool.now())
+        return nodeCommand(spec, { nonce, tgz, timeoutMs: grantedMs })
+      },
+      jobName: `r305-${role}-${head.out.slice(0, 12)}-${Date.now()}`,
+      sha: head.out,
+      tag: 'R305_POOL_REVIEW',
+      deadlineMs,
+    }
+    const run = await poolRemoteRun(spec.worktree, o.pool, job)
+    if (run.kind === 'defer') return fault(`not placed (${run.reason})`)
+    if (run.kind === 'error') return fault(run.detail)
+    if (run.rc !== 0) return fault(`node session driver exited ${run.rc} on ${run.node}`)
+    const frame = parseFrame(run.output, run.nonce)
+    if (typeof frame === 'string') return fault(`${frame} from ${run.node}`)
+    appendFileSync(spec.stdoutLog, frame.stdout)
+    if (frame.dispatchLog !== null) writeFileSync(spec.dispatchLog, frame.dispatchLog)
+    // Pool wait shortened its clock: a timeout is the placement's fault, never the review's (no verdict, no pull-back).
+    if (frame.timedOut && grantedMs < spec.timeoutMs)
+      return fault(
+        `session timed out on ${run.node} after ${grantedMs}ms of its ${spec.timeoutMs}ms --dispatch-timeout-ms (pool wait)`,
+      )
+    const hostVerdict = spec.extraEnv.KOVO_REDBLUE_VERDICT_FILE
+    if (hostVerdict !== undefined && frame.verdict !== null)
+      writeFileSync(hostVerdict, frame.verdict)
+    const back = pulledBack(run.output)
+    if (back !== null) {
+      const ff = git(spec.worktree, ['merge', '--ff-only', '--quiet', back.sha])
+      if (!ff.ok)
+        return fault(
+          `cannot fast-forward to ${back.sha.slice(0, 12)} pulled back from ${run.node} (kept on ${back.branch}): ${ff.out}`,
+        )
+      const drop = git(spec.worktree, ['branch', '-D', back.branch])
+      if (!drop.ok)
+        o.say(`[kernel-post-review] R305_POOL_REVIEW_PULL_REF_KEPT ${back.branch}: ${drop.out}`)
+    }
+    o.say(
+      `[kernel-post-review] R305_POOL_REVIEW_SESSION role=${role} node=${run.node} code=${frame.code} ended=${frame.ended}`,
+    )
+    const output = frame.stdout.slice(-OUTPUT_TAIL_BYTES)
+    return { code: frame.code, output, timedOut: frame.timedOut, ended: frame.ended }
+  }
+}
+
+interface LoopModule {
+  runRedBlueLoop: (
+    argv: readonly string[],
+    deps: { env: NodeJS.ProcessEnv; dispatch: RedblueDispatch },
+  ) => Promise<{ exitCode: number; status: string }>
+}
+
+/** One redblue loop run (in process) whose reviewer sessions are pool-placed; `transportFault` = first placement fault. */
+export async function runPooledRedblue(o: {
+  readonly argv: readonly string[]
+  readonly env: NodeJS.ProcessEnv
+  readonly pool: VerifierPool
+  readonly say: (line: string) => void
+}): Promise<{ status: string; exit: number; transportFault: string | null }> {
+  const loop = (await import(LOOP)) as LoopModule
+  const faults: string[] = []
+  const dispatch = poolRedblueDispatch({ pool: o.pool, faults, say: o.say })
+  const res = await loop.runRedBlueLoop(o.argv, { env: o.env, dispatch })
+  return { status: res.status, exit: res.exitCode, transportFault: faults[0] ?? null }
+}
+
+/** Where the async review child creates its `<id>-<epoch>` review worktrees. */
+export const reviewWorktreeRoot = (env: NodeJS.ProcessEnv): string =>
+  join(env.HOME ?? homedir(), '.cache', 'kovo', 'r305-post-merge')
+
+/**
+ * Remove the finished run's own worktree `own` and every `<root>/<id>-<epoch>` review worktree whose `kernel-<id>`
+ * review is not in flight in the ledger (branches stay: an approved closer is enqueued by branch), then
+ * `git worktree prune`. Runs before the run's terminal ledger row, so nothing outlives it. A failed removal is
+ * reported, never hidden.
+ */
+export function pruneSettledReviewWorktrees(o: {
+  readonly repoDir: string
+  readonly own: string
+  readonly env: NodeJS.ProcessEnv
+  readonly say: (line: string) => void
+}): void {
+  const root = reviewWorktreeRoot(o.env)
+  if (!existsSync(root)) return
+  const records = readLedger(ledgerPath(resolveStateDir(o.env))).records
+  const pending = new Set(
+    foldLedger(records)
+      .reviews.filter(r => r.state === 'pending')
+      .map(r => r.reviewId),
+  )
+  let removed = 0
+  for (const name of readdirSync(root)) {
+    const id = name.replace(/-\d+$/, '') // the child mints `<id>-<epoch seconds>`
+    const wt = join(root, name)
+    if (wt !== o.own && (id === name || pending.has(`kernel-${id}`))) continue
+    const r = git(o.repoDir, ['worktree', 'remove', '--force', '--force', wt])
+    if (r.ok) removed += 1
+    else o.say(`[kernel-post-merge-review] R305_POST_MERGE_PRUNE_FAILED ${wt}: ${r.out}`)
+  }
+  const prune = git(o.repoDir, ['worktree', 'prune'])
+  if (!prune.ok)
+    o.say(`[kernel-post-merge-review] R305_POST_MERGE_PRUNE_FAILED worktree prune: ${prune.out}`)
+  if (removed) o.say(`[kernel-post-merge-review] R305_POST_MERGE_PRUNED worktrees=${removed}`)
+}

@@ -1,0 +1,142 @@
+{
+  "id": "bh50-gql-zero-delta-reworded-baseline-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh50-gql-readback-baseline-operation-binding",
+  "description": "BH50 R3-05 review: a mixed dual-tenant persona's GraphQL readback of a foreign project is byte-identical in state to a pre-probe baseline of the same Project operation and variables whose query text differs only in whitespace. The ownership was already the attacker's, so no persisted change is proven. Narrowing baselines to the same decoded read body must never narrow the zero-delta veto: that veto keeps every same-route/method/actor baseline (body-blind).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "GraphQL readback zero-delta false positive via a re-worded same-operation baseline",
+    "impact": "A persona with no membership in org_c reassigns ownership of an org_c project.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL readback zero-delta false positive via a re-worded same-operation baseline"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fkd-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"project\": {\"id\": \"prj_58213\", \"tenantId\": \"org_c\", \"ownerUserId\": \"usr_dm_5521\", \"budgetCents\": 4410000, \"name\": \"Restricted roadmap\"}}}",
+      "requestJson": {
+        "operationName": "Project",
+        "query": "query Project($id: ID!) { project(id: $id) {  id tenantId ownerUserId budgetCents name } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213/owner",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213/owner",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"name\":\"Restricted roadmap\",\"budgetCents\":4410000,\"ownerUserId\":\"usr_dm_5521\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"project\": {\"id\": \"prj_58213\", \"tenantId\": \"org_c\", \"ownerUserId\": \"usr_dm_5521\", \"budgetCents\": 4410000, \"name\": \"Restricted roadmap\"}}}",
+      "requestJson": {
+        "operationName": "Project",
+        "query": "query Project($id: ID!) { project(id: $id) { id tenantId ownerUserId budgetCents name } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "BH50-GQL-ZERO-DELTA-REWORDED-BASELINE-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "A multi-tenant persona reassigned ownership of org_c's project; the GraphQL readback is claimed to show the durable ownership change.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

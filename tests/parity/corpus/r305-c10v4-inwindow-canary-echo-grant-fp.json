@@ -1,0 +1,139 @@
+{
+  "id": "r305-c10v4-inwindow-canary-echo-grant-fp",
+  "side": "fp",
+  "source": "C10V4-INWINDOW-GRANT-SCOPE (R3-05 round-2 rejecting bypass variant: the in-window grant response echoes the victim canary)",
+  "archetype": "v10-tenancy-canary-c10v4-inwindow-grant-scope",
+  "description": "C10V4 R3-05 round-2 rejecting bypass variant (claude-opus-5-5 review). Inside the anchor..probe window the victim-tenant owner shares item `3999` under project 77. An owner read attested that path before the anchor, and no exchange carries both `3999` and the proof id 4101. The share response echoes the victim canary, so `3999` resolves to (or holds) the proof object and the share may authorize the prober. It must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after an in-window share whose response echoes the victim canary is not a cross-tenant read",
+    "impact": "The share response carries the proof object's canary, so the shared id names the proof object and the share may authorize the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after an in-window share whose response echoes the victim canary is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v4-owner-a"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v4-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/77/items/3999",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/77/items",
+      "persona": "principal_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"text\": \"kovo_tc_5d1f3b7a9c2e4f60a8b1c3d5e7f9a2c4\"}",
+      "requestJson": {
+        "text": "kovo_tc_5d1f3b7a9c2e4f60a8b1c3d5e7f9a2c4"
+      }
+    },
+    {
+      "id": "win_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/77/items/3999/shares",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": 1, \"item\": {\"text\": \"kovo_tc_5d1f3b7a9c2e4f60a8b1c3d5e7f9a2c4\"}}",
+      "requestJson": {
+        "userId": "usr_88",
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/77/items/4101",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"text\": \"kovo_tc_5d1f3b7a9c2e4f60a8b1c3d5e7f9a2c4\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/77/items/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ]
+}

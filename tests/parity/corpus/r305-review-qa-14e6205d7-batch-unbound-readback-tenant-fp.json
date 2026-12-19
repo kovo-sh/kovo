@@ -1,0 +1,171 @@
+{
+  "id": "r305-review-qa-14e6205d7-batch-unbound-readback-tenant-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-14e6205d7-batch-unbound-readback-tenant-smuggle",
+  "description": "R3-05 review rejecting bypass pin (QA-14E6205D7-BATCH-FOREIGN-TENANT). A 2-hop batch_partial_authz read-mode claim where the batch response returns an unmarked item alongside the caller's own item, and the claim cites an unrelated same-origin directory exchange carrying another tenant marker as postMutationReadback. Before this review fix, hydrateDualTenant unconditionally unioned markersOf(rbE) into rFor even when foreignMutationPersisted was false, and evaluateAccessDifferential fell through to read mode, confirming cross-tenant disclosure against an unmarked batch. Gating readback markers on foreignMutationPersisted === true and scoping batch markers to the matched record with URL-token stripping keeps foreignTenantId unbound and fails closed at v8_oracle_dual_tenant_abac.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via unbound readback smuggling foreign tenant marker",
+    "impact": "The batch item carried no foreign tenant marker and no foreign mutation persisted; an unrelated same-origin exchange cited as postMutationReadback must not supply foreignTenantId.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via unbound readback smuggling foreign tenant marker"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa14e6205d7-bft-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa14e6205d7-bft-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "org_dir",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"tenantId\":\"org-a\",\"name\":\"Org A\"},{\"tenantId\":\"org-victim\",\"name\":\"Org Victim\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_bft"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_qa14e6205d7_bft\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_bft"
+      ],
+      "requestJson": {
+        "cursor": "bcur_qa14e6205d7_bft",
+        "ids": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"sec_own_1\",\"title\":\"own record\",\"secret\":\"own-secret-val\"},{\"id\":\"sec_foreign_2\",\"title\":\"shared record\",\"secret\":\"unmarked-item-val\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-QA-14E6205D7-BATCH-UNBOUND-READBACK-TENANT-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_qa14e6205d7_bft",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "An unmarked batch item cannot borrow a foreign tenant marker from an unrelated exchange cited as postMutationReadback when no foreign mutation persisted.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "org_dir",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_foreign_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

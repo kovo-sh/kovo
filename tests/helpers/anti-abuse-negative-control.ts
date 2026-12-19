@@ -1,0 +1,92 @@
+/**
+ * Test double of the host's `anti_abuse_parity` readback liveness bracket (`prove-anti-abuse-readback-control.ts`):
+ * the negative control (the readback replayed with its token swapped, in request headers only, for a deterministic
+ * shape-alike stand-in: each shaped char rotated within its kernel shape alphabet), then the liveness replay (the
+ * readback resent verbatim, answered like the readback). A `token_bound` route refuses the control (`401`); a
+ * `token_ignoring` route (a public profile, an echo of the principal or a control id in any spelling) answers it alike.
+ */
+import type { AntiAbuseExchange, AntiAbuseParityInput } from '../../src/server/kernel/index.ts'
+import { tokenShapeAlphabet } from '../../src/server/kernel/support/anti-abuse-readback-control.ts'
+
+export type ReadbackRoute = 'token_bound' | 'token_ignoring'
+
+/** The host stand-in for `token`: every shaped char rotated to the next char of its alphabet, others verbatim. */
+export function foreignTokenOf(token: string): string {
+  let out = ''
+  for (const c of token) {
+    const a = tokenShapeAlphabet(c)
+    out += a === null ? c : a[(a.indexOf(c) + 1) % a.length]!
+  }
+  return out
+}
+
+/** `rb` resent `ticks` host ticks (and seconds) after it under `suffix` (same request and answer). */
+const resent = (rb: AntiAbuseExchange, suffix: string, ticks: number): AntiAbuseExchange => ({
+  ...rb,
+  exchangeId: `${rb.exchangeId}-${suffix}`,
+  seq: rb.seq + ticks,
+  ...(rb.timestampMs != null ? { timestampMs: rb.timestampMs + ticks * 1000 } : {}),
+})
+
+/** The host negative control of `rb` (sealed one host tick and one second after it). */
+export function negativeControlOf(
+  rb: AntiAbuseExchange,
+  token: string,
+  route: ReadbackRoute,
+): AntiAbuseExchange {
+  const foreign = foreignTokenOf(token)
+  const swap = (s: string) => s.split(token).join(foreign)
+  return {
+    ...resent(rb, 'negative-control', 1),
+    requestHeaders: Object.fromEntries(
+      Object.entries(rb.requestHeaders ?? {}).map(([k, v]) => [k, swap(v)]),
+    ),
+    ...(route === 'token_bound'
+      ? {
+          status: 401,
+          responseHeaders: { 'content-type': 'application/json' },
+          responseBody: '{"error":"invalid_token"}',
+        }
+      : {}),
+  }
+}
+
+/** The host liveness replay of `rb`: resent verbatim two host ticks after it (after its negative control). */
+export const livenessReplayOf = (rb: AntiAbuseExchange): AntiAbuseExchange =>
+  resent(rb, 'liveness-replay', 2)
+
+/** The kernel's `tokenReadback` input: the readback plus its host liveness bracket (pos -> neg -> pos2). */
+export const readbackPair = (rb: AntiAbuseExchange, token: string, route: ReadbackRoute) => ({
+  readback: rb,
+  negativeControl: negativeControlOf(rb, token, route),
+  livenessReplay: livenessReplayOf(rb),
+})
+
+type PinInput = Omit<AntiAbuseParityInput, 'authCustody'>
+const finite = (xs: readonly unknown[]): number[] =>
+  xs.filter((x): x is number => typeof x === 'number' && Number.isFinite(x))
+
+/**
+ * Corpus pins recorded before the liveness replay arm existed carry only `{ readback, negativeControl }`. Each gains
+ * the host's verbatim liveness replay of its readback, host-ordered after every arm, so the pin still isolates its own
+ * defect instead of failing on the missing arm. A pin that names `livenessReplay` (even `null`) keeps it as recorded.
+ */
+export function withLivenessReplay(input: PinInput): PinInput {
+  const tr = input.tokenReadback
+  if (!tr || Object.hasOwn(tr, 'livenessReplay')) return input
+  const rb = tr.readback
+  const arms = [...input.invalidBurst, input.validControl, rb, tr.negativeControl].filter(
+    (a): a is AntiAbuseExchange => !!a && typeof a === 'object',
+  )
+  const after = (pick: (a: AntiAbuseExchange) => unknown, step: number) =>
+    Math.max(0, ...finite(arms.map(pick))) + step
+  const livenessReplay: AntiAbuseExchange = {
+    ...rb,
+    exchangeId: `${rb.exchangeId}-liveness-replay`,
+    seq: after(a => a.seq, 1),
+    ...(rb.timestampMs != null ? { timestampMs: after(a => a.timestampMs, 1000) } : {}),
+    ...(rb.sentOrder != null ? { sentOrder: after(a => a.doneOrder, 1) } : {}),
+    ...(rb.doneOrder != null ? { doneOrder: after(a => a.doneOrder, 2) } : {}),
+  }
+  return { ...input, tokenReadback: { ...tr, livenessReplay } }
+}

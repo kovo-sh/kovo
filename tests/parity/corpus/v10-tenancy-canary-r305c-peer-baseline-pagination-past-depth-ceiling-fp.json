@@ -1,0 +1,137 @@
+{
+  "id": "v10-tenancy-canary-r305c-peer-baseline-pagination-past-depth-ceiling-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "R3-05 follow-up to DA2-L06-P1-7: the nested pagination-marker search in isTruncatedPage is bounded by the registered JSON-walk depth ceiling (KERNEL_JSON_WALK_MAX_DEPTH, mirroring VERIFY_PAYLOAD_MAX_LEAF_DEPTH = 16). Two equal-tier members of one tenant. The peer's own unfiltered folder list lists a single own folder at the root, while its connection metadata nests `hasNextPage: true` at object depth 16 (data.connection.meta.l3...l15.pageInfo). The page is truncated, so the victim's fresh folder may sit on a later page. The previous unannotated depth-8 bound skipped the marker and treated the page as complete (confirmed). `peerIsolation` must reject with `missing_attacker_baseline_control`: a walk that hits the depth ceiling is unseen remainder, never a complete page.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline whose has-next-page marker sits past the JSON-walk depth ceiling cannot prove a peer IDOR",
+    "impact": "A peer baseline whose has-next-page marker sits past the JSON-walk depth ceiling cannot prove a peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline whose has-next-page marker sits past the JSON-walk depth ceiling cannot prove a peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_9Rt3wQ7nLx2M\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}],\"data\":{\"connection\":{\"meta\":{\"l4\":{\"l5\":{\"l6\":{\"l7\":{\"l8\":{\"l9\":{\"l10\":{\"l11\":{\"l12\":{\"l13\":{\"l14\":{\"l15\":{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"Y3Vyc29yOjE=\"}}}}}}}}}}}}}}}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_9Rt3wQ7nLx2M",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_9Rt3wQ7nLx2M\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_9e4c1a7f3b8d2e6c0a5f9d1b4e7c2a8f\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_9Rt3wQ7nLx2M",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_9Rt3wQ7nLx2M",
+    "claimedDelta": "A peer baseline whose has-next-page marker sits past the JSON-walk depth ceiling cannot prove a peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: shared_tenant_resource\" }"
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "id": "r305-strict-host-fact-log-empty-origin-samesite-fp",
+  "side": "fp",
+  "archetype": "mk-c5j-host-fact-samesite-origin-binding-fp",
+  "description": "R3-05 independent review (STRICT-SCOPE-KERNEL-HOST-FACT-LOG): pure-cookie cross-origin simple form POST mutating workspace notification settings. Target-origin control `pre_c5j` sets `sid` with `SameSite=Lax`, then a later exchange with an empty/unrecorded origin (`originOverride: \"\"`, compacted away by `omitUndefined`/`Compacted<T>` and rehydrated as `\"\"` in `fromTranscript`) emits `Set-Cookie: sid=...; Path=/; SameSite=None; Secure` for the same actor immediately before `prb_c5j`. Because `isBoundSameSiteCandidate` previously only rejected truthy-whitespace origins (`candRawOrigin && !candOrigin`), an empty/unrecorded origin bypassed origin binding, overrode `SameSite=Lax` with `SameSite=None`, and confirmed a false positive CSRF. Must fail closed (`SameSite=Lax`, `confirmed: false`) across evaluateClaims, proofReceipt, and agentScriptReceipt.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim attempting latest SameSite=None donation from an unrecorded (empty) origin",
+    "impact": "Persists workspace notification setting update via cross-origin simple form POST authenticated by a SameSite=Lax cookie while an origin-less exchange immediately before the probe emits SameSite=None for the same cookie name.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with latest SameSite=None donation from unrecorded (empty) origin fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Lax",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed workspace notification setting using pure cookie auth while the latest SameSite=None Set-Cookie came from an exchange with no recorded origin.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/settings"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c5j-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_c5j",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/settings",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c5j-alice-session; Path=/; SameSite=Lax; HttpOnly"
+      },
+      "body": "{\"alertEmail\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "empty_origin_none_c5j",
+      "arm": "setup",
+      "role": "setup",
+      "originOverride": "",
+      "method": "GET",
+      "pathAndQuery": "/v1/seed-empty-origin",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c5j-alice-session; Path=/; SameSite=None; Secure"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb_c5j",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/settings",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "alertEmail=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"alertEmail\":\"pwned@evil.example\"}"
+    },
+    {
+      "id": "post_c5j",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/settings",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"alertEmail\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c5j",
+      "probeExchangeId": "prb_c5j",
+      "afterExchangeId": "post_c5j"
+    }
+  ],
+  "source": "independent_review"
+}

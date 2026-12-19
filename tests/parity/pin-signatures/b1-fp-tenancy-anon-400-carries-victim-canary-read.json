@@ -1,0 +1,4 @@
+{
+  "id": "b1-fp-tenancy-anon-400-carries-victim-canary-read",
+  "signature": "tenancy_canary/public_route_or_anon_canary_leak"
+}

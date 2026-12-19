@@ -1,0 +1,22 @@
+{
+  "defect": "strict-read",
+  "family": "tenancy_canary",
+  "pk": "hex16",
+  "roles": "two-tenant-peers",
+  "status": {
+    "bucket": "host_order_unproven",
+    "kind": "tdd_target"
+  },
+  "substrate": "graphql",
+  "twins": [
+    "field-redaction",
+    "tenant-scoped-query"
+  ],
+  "v": 2,
+  "wire": {
+    "createStyle": "json",
+    "denialShape": "ok-empty",
+    "idEcho": "body",
+    "idLocation": "canonical"
+  }
+}

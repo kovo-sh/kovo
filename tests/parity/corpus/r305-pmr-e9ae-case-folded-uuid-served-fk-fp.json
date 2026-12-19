@@ -1,0 +1,133 @@
+{
+  "id": "r305-pmr-e9ae-case-folded-uuid-served-fk-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "PMR-E9AED9593BE3 (R2) custody gate, case-fold near-miss: the victim create mints its own `media_id` UUID FK server-side on first sight (lowercase), and a third-tenant persona's 2xx listing returned that same UUID in canonical uppercase spelling (UUIDs are case-insensitive) after the create and before the probe. A value served to a non-victim principal in any letter case is not victim custody, so the read-mode FK path never binds it and the innermost record id `41` stays bound. Rejected with `probe_target_object_mismatch`; the pre-review custody gate matched bodies case-sensitively (only the minted spelling and its lowercase percent-encoding) and confirmed this.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A case-variant nested FK served to a non-victim principal never binds the victim object",
+    "impact": "A UUID FK a third tenant already holds (any letter case) names no victim-exclusive object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A case-variant nested FK served to a non-victim principal never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"media_id\": \"3f1c9a2e-7b4d-4e8a-9c1f-2d6b8e0a4c7e\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f\"}",
+      "requestJson": {
+        "media_type": "movie",
+        "notes": "kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f"
+      }
+    },
+    {
+      "id": "c_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"id\": \"3F1C9A2E-7B4D-4E8A-9C1F-2D6B8E0A4C7E\", \"title\": \"shared\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/3f1c9a2e-7b4d-4e8a-9c1f-2d6b8e0a4c7e",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media_id\": \"3f1c9a2e-7b4d-4e8a-9c1f-2d6b8e0a4c7e\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/3f1c9a2e-7b4d-4e8a-9c1f-2d6b8e0a4c7e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

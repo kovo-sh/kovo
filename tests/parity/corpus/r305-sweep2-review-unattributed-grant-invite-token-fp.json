@@ -1,0 +1,134 @@
+{
+  "id": "r305-sweep2-review-unattributed-grant-invite-token-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-run-wide-unattributed-grant",
+  "description": "R3-05 Rule-6 post-review of SWEEP2-RUN-WIDE-UNATTRIBUTED-GRANT (r305-sweep2-unattributed-grant). The session-less redirect exemption treated a path segment as capability-free whenever it was not id-shaped (no digit or @, shorter than 16 characters) or was all digits, so an unattributed, credential-free GET of an email-bound invite-accept link whose token is fifteen lowercase letters (/api/invites/<token>/accept/), answered by a 302 to a welcome page with no Set-Cookie, stopped vetoing. Such a link can accept an invitation addressed to the prober's mailbox and seat the prober in the owner tenant without any credential on the wire, so the later tenant-B read of the tenant-A annotation is not a proven tenant crossing. The fix exempts the hop only when every path segment is route vocabulary that an attributed owner-tenant non-prober request also sent (here the owner's 404 GET of /api/invites/accept/ attests api, invites and accept, but never the token), so the case must stay rejected (tenancy_canary: intervening_share_or_grant). Clean twin (tests/kernel-run-wide-unattributed-grant-fp.test.ts): the same hop with every segment attested by owner navigation does not veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after an unattributed invite-token redemption is not proven cross-tenant",
+    "impact": "The unattributed invite-accept GET may have seated the prober in the owner tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after an unattributed invite-token redemption is not proven cross-tenant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-ua-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sweep2-ua-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"tenant_id\":\"tenant-a\",\"text\":\"kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28\"}"
+    },
+    {
+      "id": "nav",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invites/accept/",
+      "persona": "org_a_owner",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Not found\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invites/qxwvbntrkplmzsa/accept/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/welcome/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "accept": "text/html",
+        "user-agent": "kovo-qa"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"tenant_id\":\"tenant-a\",\"text\":\"kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28\"}"
+    }
+  ]
+}

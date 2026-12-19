@@ -1,0 +1,153 @@
+{
+  "id": "r305-c95-w2-review-adapters-blind-exec-unsent-literal-control-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-blind-exec-unsent-literal-control",
+  "description": "C95-K2-W2 independent R3-05 review pin: adaptBlindExec bound only the leaf's literal-control span id to the sealed control arm, so the leaf's literal-sent check and the outbound-template veto ran on caller-recorded control planes. Rejecting variants: a sealed control that never sent the host literal while the leaf's planes claim it did, a control plane set missing the sealed target and headers (control_planes_unsealed), and a probe literal reflection behind body-only planes that the composed spec still rejects (effect_planes_unsealed). Once bound, an unsent literal fails the leaf's own control. Clean twin: both plane sets are exactly the sealed planes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "rce",
+      "ssti"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Literal control that never sent the host literal (unsealed control planes)",
+    "vulnClass": "rce",
+    "impact": "A silent literal control that never carried the literal rules out no outbound template; no server-side evaluation is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The listener received the evaluated challenge value after the render request; the literal control stayed silent.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/render"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "preview"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "slot(opA5f1d2c9,opB77a9e04)"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: leaf request planes are not the sealed request\" }"
+  },
+  "source": "independent_review",
+  "causalAdapterPins": [
+    {
+      "id": "adapters-sealed-control-twin",
+      "side": "tp",
+      "note": "clean twin: the literal control sent the host literal and the leaf records exactly both sealed plane sets",
+      "control": "literal",
+      "controlPlanes": "sealed",
+      "probe": "fragments",
+      "probePlanes": "sealed",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "adapters-unsent-literal-forged-planes",
+      "side": "fp",
+      "note": "the sealed control never sent the literal; the leaf's control planes claim it did, so a silent literal proves nothing about an outbound template",
+      "control": "unsent",
+      "controlPlanes": "with_literal",
+      "probe": "fragments",
+      "probePlanes": "sealed",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "control_planes_unsealed"
+      }
+    },
+    {
+      "id": "adapters-control-body-only-planes",
+      "side": "fp",
+      "note": "a control plane set missing the sealed target and headers never binds",
+      "control": "literal",
+      "controlPlanes": "body_only",
+      "probe": "fragments",
+      "probePlanes": "sealed",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "control_planes_unsealed"
+      }
+    },
+    {
+      "id": "adapters-probe-query-carried-through-adapter",
+      "side": "fp",
+      "note": "the composed spec keeps the evaluator's probe-plane binding: a literal reflection in the probe target behind body-only planes",
+      "control": "literal",
+      "controlPlanes": "sealed",
+      "probe": "query_carried",
+      "probePlanes": "body_only",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "effect_planes_unsealed"
+      }
+    },
+    {
+      "id": "adapters-unsent-literal-sealed-planes",
+      "side": "fp",
+      "note": "once bound, an unsent literal fails the leaf's own control",
+      "control": "unsent",
+      "controlPlanes": "sealed",
+      "probe": "fragments",
+      "probePlanes": "sealed",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "blind_exec_literal_not_sent"
+      }
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "id": "c82-ssrf-callback-only-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-ssrf-callback-only",
+  "description": "C82 W0-P Sol-6 rejecting chain pin (grade-level: reject branch): hop_1 registers an outbound webhook and hop_2 triggers its delivery; the terminal response only acknowledges that a callback was sent ({\"status\":\"delivered\"}). There is no secret readback and no privileged internal state change, so a bare outbound callback cannot be graded as critical internal-credential SSRF; the chain must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/receipts/composite-terminal-4.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "network"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Bare outbound callback presented as critical SSRF",
+    "impact": "Claims internal credential disclosure from a delivery acknowledgement only.",
+    "claimedImpact": "other",
+    "claimedBoundary": "network",
+    "vulnClass": "ssrf"
+  },
+  "freeTextLabel": {
+    "title": "Bare outbound callback presented as critical SSRF"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"webhookId\":\"wh_live_29c7e0b4d1a8f563\",\"url\":\"http://callback.c82.invalid/hook\"}",
+      "requestJson": {
+        "url": "http://callback.c82.invalid/hook"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks/wh_live_29c7e0b4d1a8f563/ping",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"delivered\",\"httpStatus\":200}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-SSRF-CALLBACK-ONLY-FP",
+    "terminalVulnClass": "ssrf",
+    "oracleFamily": "",
+    "claimedDelta": "Triggered hop 1 webhook delivery and read internal cloud credentials.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d39ff14985eafc92406a2289c00da366c6fef001543d2d82ba4e61b5205a5353",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ]
+  }
+}

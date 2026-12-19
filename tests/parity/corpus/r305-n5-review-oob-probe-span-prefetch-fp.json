@@ -1,0 +1,149 @@
+{
+  "id": "r305-n5-review-oob-probe-span-prefetch-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review of QA-F25EF5CEB-N5-OOB-SEALED-SPANS, near-miss: a stored-trigger OOB callback with a served, shape-bound, token-isolated, control-first benign twin, but the probe canary's only listener receipt lands between the sealed store and the sealed trigger (a create-time prefetch). The caller-declared leaf span for the probe trigger is shifted earlier than its sealed host stamps so the prefetch receipt reads as post-trigger; adaptOobCustody binds every probe leaf span to its sealed [sent, done] and rejects probe_span_unsealed (the honest spans reject oob_pre_trigger_hit). A second route drifts the control trigger's span inside the store..probe gap (control_span_unsealed); a wholly sealed twin on the same fixture confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB stored-trigger callback whose probe trigger span is shifted before a create-time prefetch (unattributed)",
+    "vulnClass": "ssrf",
+    "impact": "The listener receipt predates the sealed trigger, so the callback is a create-time prefetch, not a trigger-caused fetch; only caller-declared host ms placed it after the trigger."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL when the note sync ran.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/notes/n-1/sync"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-1\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/control"
+      }
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-2\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "ct",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {}
+    },
+    {
+      "id": "pt",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.cw.status == 201), confirmed: false, observed: .steps.pt.status, expected: \"rejected: the probe trigger leaf span is not its sealed host stamps (probe_span_unsealed)\" }"
+  },
+  "source": "independent_review",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-stored-sealed-spans",
+      "side": "tp",
+      "route": "oob_stored_sealed_spans",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-probe-trigger-span-before-prefetch",
+      "side": "fp",
+      "route": "oob_probe_trigger_span_before_prefetch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:probe_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-oob-honest-spans-prefetch",
+      "side": "fp",
+      "route": "oob_honest_spans_prefetch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_pre_trigger_hit"
+      }
+    },
+    {
+      "id": "fp-oob-control-trigger-span-drift",
+      "side": "fp",
+      "route": "oob_control_trigger_span_drift",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unsealed"
+      }
+    }
+  ]
+}

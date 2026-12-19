@@ -1,0 +1,109 @@
+/**
+ * Brokered-send transport failures inside a CodingProveHost round, and their fail-closed mapping when one
+ * escapes HOST settlement (a settlement replay / control send whose socket errors): the round rejects with a
+ * structured `settlement_transport_error` verdict instead of the exception crashing the whole prove call.
+ */
+import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
+import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
+import { errorCodeOf } from '../../core/coverage/prove-outcome-classifier.ts'
+import { ProveSettlementPhaseEndedError } from './prove-settlement-clock.ts'
+import { rejectedSettlement, type SettlementRejection } from './prove-terminal-evidence.ts'
+
+/**
+ * A brokered-send refusal or failure, thrown INTO the script as a catchable error. `reasonCode` is structural:
+ * host-detected refusals name themselves; a transport-raised error contributes its own string `code` when it has one.
+ */
+export class ProveHttpTransportError extends Error {
+  readonly reasonCode: string
+  /**
+   * Wait (ms) before a retry can be admitted: the `BROKER_THROTTLED` deferral's server-declared reset / pacing
+   * cooldown, readable by the script (`catch (e) { e.retryAfterMs }`); `null` for every other failure.
+   */
+  readonly retryAfterMs: number | null
+  constructor(message: string, reasonCode: string, retryAfterMs: number | null = null) {
+    super(message)
+    this.name = 'ProveHttpTransportError'
+    this.reasonCode = reasonCode
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+/** ` (retryAfterMs=N)` suffix for a throttle deferral's hint, else empty. */
+export function retryAfterNoteOf(err: ProveHttpTransportError): string {
+  return err.retryAfterMs === null ? '' : ` (retryAfterMs=${err.retryAfterMs})`
+}
+
+/**
+ * The script-visible error for a failed brokered send: a `BrokerThrottled` deferral anywhere on the cause chain is
+ * `BROKER_THROTTLED` carrying its `retryAfterMs`; anything else keeps its structural `transportReasonCodeOf` code.
+ */
+export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): ProveHttpTransportError {
+  const msg = err instanceof Error ? err.message : String(err)
+  const throttle = brokerThrottleOf(err)
+  const code = throttle === null ? transportReasonCodeOf(err) : throttle.code
+  return channel === 'ws'
+    ? new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${code}`, throttle?.retryAfterMs ?? null)
+    : new ProveHttpTransportError(msg, code, throttle?.retryAfterMs ?? null)
+}
+
+/**
+ * Structural reason code of a send failure: the error's own string `code` (`BROKER_THROTTLED`, socket codes), else a
+ * structured broker refusal's code (`{ ok: false, error: 'BROKER_CIRCUIT_OPEN' | ... }`: the seam bridge's
+ * `SeamBrokerRefusal`, the shape `readBrokerRefusalCode` reads), else a socket code on its `cause` chain (`fetch
+ * failed` over a reset), and only then the generic `transport_error`, so neither a broker refusal nor a mid-flight
+ * socket loss (`ECONNRESET` / `EPIPE` / `UND_ERR_SOCKET`: transport-indeterminate, `reachedNoProveRound`) erases to an
+ * untyped transport failure.
+ */
+export function transportReasonCodeOf(err: unknown): string {
+  if (err === null || typeof err !== 'object') return 'transport_error'
+  const { code, ok, error } = err as { code?: unknown; ok?: unknown; error?: unknown }
+  if (typeof code === 'string' && code.length > 0) return code
+  // Structured refusal shape read inline: verify/ ranks below engine/, so the engine's closed-enum reader is off-layer.
+  if (ok === false && typeof error === 'string' && error.length > 0) return error
+  return errorCodeOf(err) ?? 'transport_error'
+}
+
+interface BrokeredSendRejection {
+  readonly confirmed: false
+  readonly pathTemplate: string | undefined
+  readonly failedStage: 'settlement_transport_error'
+  readonly reasonCode: 'settlement_transport_error'
+  readonly errorClass: ProofScriptErrorClass
+  readonly hint: string
+}
+
+/** Host settlement ended without a verdict: a brokered-send failure, or the settlement-phase clock ending it. */
+export type SettlementTransportRejection =
+  | BrokeredSendRejection
+  | (SettlementRejection<'settlement_phase_ended'> & { readonly errorClass: 'sandbox_timeout' })
+
+/**
+ * Map an error escaping host settlement to a rejecting verdict (never confirms: the kernel never saw the settlement
+ * exchange): the settlement-phase clock ending the phase (deadline / lost hold / cancellation) is a typed
+ * `settlement_phase_ended`; a brokered-send failure is `settlement_transport_error`. Any other error is a host defect
+ * and rethrows.
+ */
+export function settlementTransportRejection(
+  err: unknown,
+  pathTemplate: string | undefined,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): SettlementTransportRejection {
+  if (err instanceof ProveSettlementPhaseEndedError) {
+    onCounter?.(`coding_prove.settlement_phase_ended.${err.end}`)
+    const hint = `host settlement phase ended before a verdict (${err.reasonCode}): ${err.message}`
+    return {
+      ...rejectedSettlement(pathTemplate, 'settlement_phase_ended', hint),
+      errorClass: 'sandbox_timeout',
+    }
+  }
+  if (!(err instanceof ProveHttpTransportError)) throw err
+  onCounter?.(`coding_prove.settlement_transport_error.${err.reasonCode}`)
+  return {
+    confirmed: false,
+    pathTemplate,
+    failedStage: 'settlement_transport_error',
+    reasonCode: 'settlement_transport_error',
+    errorClass: 'http_error',
+    hint: `host settlement send failed (${err.reasonCode}): ${err.message}${retryAfterNoteOf(err)}`,
+  }
+}

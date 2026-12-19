@@ -1,0 +1,139 @@
+{
+  "id": "r305-c10v15-review2-anon-refused-cookie-relay-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-anon-refused-cookie-relay",
+  "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET R3-05 independent review bypass pin. The principal_b owner lists ledgers with a replay-safe GET carrying an account number beside the document id. A credential-less anonymous GET presents that number and is refused (400), returning a fresh lowercase-only session grant token (no digits or internal capitals) in its error body. The principal_a member then carries that token in a Cookie request header on the probe (or an intervening hop). Because the relay guard must inspect Cookie and credential headers alongside floor tokens and Authorization values, the refused anonymous hop must be demoted and reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused lookup whose fresh lowercase session token is relayed via Cookie is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the refused anonymous lookup returned a fresh session token that the member presented in a Cookie header on the document read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused lookup whose fresh lowercase session token is relayed via Cookie is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-rev2-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-rev2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Rp4vK2w\",\"title\":\"kovo_tc_4d8a2f7c1e6b9a3d5f0c8e2a4b7d1f63\"}",
+      "requestJson": {
+        "title": "kovo_tc_4d8a2f7c1e6b9a3d5f0c8e2a4b7d1f63"
+      }
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ledgers",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"no\":\"000000847\",\"doc\":\"doc_9Rp4vK2w\"}]}"
+    },
+    {
+      "id": "anon_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lookup?q=000000847",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"doc\":\"doc_9Rp4vK2w\",\"grant\":\"alpha_grant_session\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Rp4vK2w",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "cookie": "grant=alpha_grant_session"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Rp4vK2w\",\"title\":\"kovo_tc_4d8a2f7c1e6b9a3d5f0c8e2a4b7d1f63\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Rp4vK2w",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.anon_lookup.status == 400), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

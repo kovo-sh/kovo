@@ -1,0 +1,414 @@
+/**
+ * Merge-gate dynamic batch distribution: the coordinator side (`remote-sharded-gate.mts`) of the tail queue that
+ * shards pull from (shard side: `fast-test-file-stream.mts`, behind `run-fast-tests.sh --files-stream <token>`).
+ *
+ * Transport: the shard announces `[gate-batch] WANT <token> <n> <inbox>` on its gate output, which already streams
+ * into the coordinator's shard log (pool-scheduler remote-gate -> ssh stdout; worker-gate relays the marker file).
+ * The coordinator tails that log and answers each WANT by writing `<inbox>/<n>` (the next batch's file list, or
+ * `END` once the queue is empty) through a short side ssh to the same node (a LOCAL_SHARD_HOST shard's inbox is
+ * written in place): `cat > n.tmp && mv n.tmp n`, so the
+ * shard never reads a partial batch. Why this transport: the shard's own ssh channel has no stdin (pool-scheduler
+ * spawns ssh with stdin ignored), and a shard cannot reach the coordinator; the side channel costs one ssh round
+ * trip per batch, which the shard hides by asking for the next batch while its current run drains. The token is per shard per gate, so a stale or foreign
+ * marker never claims a batch, and the inbox must sit at `<abs>/.kovo/gate-batches/<token>` inside the remote gate
+ * worktree (removed by the remote cleanup trap even when the shard is killed).
+ *
+ * Ledger, fail-closed: a batch moves queue -> claimed (delivered) -> done (DONE marker). A shard WANTs strictly in
+ * order and holds its running batch plus, while that drains, the next one.
+ * A failed delivery or an out-of-order marker loses the shard (the caller cancels it and reports the gate
+ * inconclusive). At the end, the caller proves heads + done batches are an exact disjoint cover of the selection;
+ * a claimed batch without DONE, or a batch still queued, is never treated as having passed.
+ *
+ * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
+ * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
+ * the log relay + poll latency the coordinator cannot see. Telemetry only: it never steers dispatch.
+ */
+import { spawn, type SpawnSyncReturns } from 'node:child_process'
+import {
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { SAFE_TEST_PATH_RE } from './gate-shard-balance.mts'
+import { closeExit } from './merge-infra-verdict.mts'
+import { underTestRunner } from './pool-leases.mjs'
+import { sshConnectArgs } from './pool-remote-run.mts'
+const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
+  verifyExactCover(
+    files: readonly string[],
+    shards: readonly (readonly string[])[],
+  ): { ok: boolean; total: number }
+}
+
+export const BATCH_END = 'END'
+/** `host` of a shard running in a coordinator-local worktree (merge-batch's local gate): its inbox is on this host. */
+export const LOCAL_SHARD_HOST = 'local'
+/** Per-shard, per-gate batch token: `<gate id>-<k>` (also the inbox directory name). */
+export const GATE_BATCH_TOKEN_RE = /^[A-Za-z0-9-]{1,64}$/
+/** Coordinator poll period over the shard logs (WANT -> delivery latency is about this plus one ssh round trip). */
+export const BATCH_POLL_MS = 50
+const DELIVERY_TIMEOUT_MS = 10_000
+const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END) (\S+) (\d+)(?: (\S+))?/
+const INBOX_PATH_RE = /^\/[A-Za-z0-9._/@+-]+$/
+
+/** A shard's inbox: `<root>/.kovo/gate-batches/<token>` (root = the gate worktree, the runner's cwd). */
+export function gateBatchInbox(root: string, token: string): string {
+  return join(root, '.kovo', 'gate-batches', token)
+}
+
+export interface BatchClaim {
+  readonly n: number
+  readonly files: readonly string[]
+}
+/** One answered WANT: batch `n` (END included) reached the inbox `ms` after the coordinator read the marker. */
+export interface BatchDelivery {
+  readonly n: number
+  readonly ms: number
+}
+export interface BatchShard {
+  readonly token: string
+  readonly logPath: string
+  readonly host: string
+}
+/** Write batch `n` (`files`, or null = END) into the shard's `inbox`; resolves false when delivery failed. */
+export type DeliverBatch = (
+  shard: BatchShard,
+  inbox: string,
+  n: number,
+  files: readonly string[] | null,
+) => Promise<boolean>
+
+interface ShardLedger {
+  readonly done: BatchClaim[]
+  readonly claimed: BatchClaim[]
+  readonly deliveries: BatchDelivery[]
+  lost: string | null
+  want: number
+  offset: number
+  partial: string
+}
+
+export interface BatchDispatch {
+  /** Read every shard log's new markers and answer them; returns the indexes of shards lost in this poll. */
+  poll(): Promise<number[]>
+  /** Stop answering WANTs (fail-fast: the gate already failed). */
+  stop(): void
+  /**
+   * A late-joining shard (index = ledgers.length): dequeues the next tail batch as its static head (`--shard-files`)
+   * and opens its ledger. Null (nothing attached) when the queue is empty or dispatch stopped. Heads + finished
+   * batches stay an exact cover: the head left the queue here and is counted with that shard's files.
+   */
+  attach(shard: BatchShard): readonly string[] | null
+  readonly ledgers: readonly Readonly<ShardLedger>[]
+  /** Batches never handed to any shard, next first (the late-join widening rule weighs them). */
+  pending(): readonly (readonly string[])[]
+}
+
+/** The coordinator's tail queue over `shards` (index = shard index), answering WANT markers via `deliver`. */
+export function createBatchDispatch(
+  shards: readonly BatchShard[],
+  batches: readonly (readonly string[])[],
+  deliver: DeliverBatch,
+): BatchDispatch {
+  const queue = batches.map(b => [...b])
+  const members = [...shards]
+  const ledger = (): ShardLedger => ({
+    done: [],
+    claimed: [],
+    deliveries: [],
+    lost: null,
+    want: 1,
+    offset: 0,
+    partial: '',
+  })
+  const ledgers: ShardLedger[] = members.map(ledger)
+  let stopped = false
+  const inflight: Promise<void>[] = []
+  const lose = (l: ShardLedger, why: string) => void (l.lost ??= why)
+
+  function onMarker(i: number, kind: string, n: number, extra: string): void {
+    const l = ledgers[i]
+    const s = members[i]
+    if (kind === 'DONE') {
+      const at = l.claimed.findIndex(c => c.n === n)
+      if (at >= 0) l.done.push(...l.claimed.splice(at, 1))
+      else if (!l.done.some(d => d.n === n)) lose(l, `DONE ${n} for a batch it never claimed`)
+      return
+    }
+    if (kind !== 'WANT' || n < l.want || stopped) return // END, or a relayed duplicate
+    if (n > l.want) return lose(l, `WANT ${n} out of order (next ${l.want})`)
+    if (!INBOX_PATH_RE.test(extra) || extra.split('/').includes('..'))
+      return lose(l, `WANT ${n} with an unsafe inbox ${JSON.stringify(extra)}`)
+    if (!extra.endsWith(`/.kovo/gate-batches/${s.token}`))
+      return lose(l, `WANT ${n} inbox ${extra} is not its gate-batches/${s.token}`)
+    l.want = n + 1
+    const next = queue.shift() ?? null
+    if (next) l.claimed.push({ n, files: next })
+    const t0 = performance.now()
+    inflight.push(
+      deliver(s, extra, n, next).then(ok => {
+        if (!ok) return lose(l, `delivery of batch ${n} to ${s.host} failed`)
+        l.deliveries.push({ n, ms: Math.round(performance.now() - t0) })
+      }),
+    )
+  }
+
+  function readNew(i: number): string {
+    const l = ledgers[i]
+    let fd: number
+    try {
+      fd = openSync(members[i].logPath, 'r')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''
+      throw err
+    }
+    try {
+      const size = fstatSync(fd).size
+      if (size <= l.offset) return ''
+      const buf = Buffer.alloc(size - l.offset)
+      const got = readSync(fd, buf, 0, buf.length, l.offset)
+      l.offset += got
+      return buf.subarray(0, got).toString('utf8')
+    } finally {
+      closeSync(fd)
+    }
+  }
+
+  return {
+    ledgers,
+    pending: () => queue,
+    stop: () => void (stopped = true),
+    attach(shard) {
+      if (stopped || queue.length === 0) return null
+      const head = queue.shift() as string[]
+      members.push(shard)
+      ledgers.push(ledger())
+      return head
+    },
+    async poll() {
+      const before = ledgers.map(l => l.lost)
+      for (const [i, l] of ledgers.entries()) {
+        const text = l.partial + readNew(i)
+        const lines = text.split('\n')
+        l.partial = lines.pop() ?? ''
+        for (const line of lines) {
+          const m = MARKER_RE.exec(line)
+          if (m && m[2] === members[i].token && !l.lost) onMarker(i, m[1], Number(m[3]), m[4] ?? '')
+        }
+      }
+      await Promise.all(inflight.splice(0))
+      return ledgers.flatMap((l, i) => (l.lost && !before[i] ? [i] : []))
+    },
+  }
+}
+
+const batchBody = (files: readonly string[] | null) =>
+  files === null ? `${BATCH_END}\n` : `${files.join('\n')}\n`
+
+/**
+ * Production delivery: a LOCAL_SHARD_HOST shard's `<inbox>/<n>` is written in place (tmp + rename); any other
+ * shard's through one side ssh to its host (`sshDeliverBatch`). Either way the shard never reads a partial batch.
+ */
+export const deliverGateBatch: DeliverBatch = async (shard, inbox, n, files) => {
+  if (shard.host !== LOCAL_SHARD_HOST) return sshDeliverBatch(shard, inbox, n, files)
+  const dst = `${inbox}/${n}`
+  try {
+    writeFileSync(`${dst}.tmp`, batchBody(files), { mode: 0o600 })
+    renameSync(`${dst}.tmp`, dst)
+    return true
+  } catch {
+    return false // the caller loses the shard (`delivery of batch n ... failed`): fail closed, never silent
+  }
+}
+
+/**
+ * One side ssh to the shard's host writes `<inbox>/<n>` atomically (tmp + mv), retried once.
+ * The inbox path was validated against INBOX_PATH_RE (no quotes, no `..`) before it reaches the remote shell.
+ */
+async function sshDeliverBatch(
+  shard: BatchShard,
+  inbox: string,
+  n: number,
+  files: readonly string[] | null,
+): Promise<boolean> {
+  const body = batchBody(files)
+  const dst = `${inbox}/${n}`
+  const script = `umask 077 && cat > '${dst}.tmp' && mv -f '${dst}.tmp' '${dst}'`
+  const argv = [...sshConnectArgs(DELIVERY_TIMEOUT_MS), '--', shard.host, script]
+  for (let attempt = 0; attempt < 2; attempt++) if (await sshOnce(argv, body)) return true
+  return false
+}
+
+function sshOnce(argv: readonly string[], body: string): Promise<boolean> {
+  return new Promise(resolveP => {
+    const child = spawn(process.env.KOVO_SSH_BIN || 'ssh', argv, {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    })
+    let timedOut = ''
+    const timer = setTimeout(() => {
+      timedOut = `${DELIVERY_TIMEOUT_MS}ms`
+      child.kill('SIGKILL')
+    }, DELIVERY_TIMEOUT_MS * 2)
+    child.on('error', () => resolveP(false))
+    child.on('close', (code, signal) => {
+      clearTimeout(timer)
+      const exit = closeExit(code, signal, timedOut)
+      resolveP(exit.kind === 'exited' && exit.code === 0)
+    })
+    child.stdin.on('error', () => {}) // EPIPE when ssh dies first: reported by its exit
+    child.stdin.end(body)
+  })
+}
+
+type Env = NodeJS.ProcessEnv
+export function preEnqueueCommand(wt: string, childEnv: Env, spawnSync: SpawnText): Run {
+  return (cmd: string, args: string[], extraEnv: Env, timeout?: number) =>
+    spawnSync(cmd, args, {
+      cwd: wt,
+      env: { ...childEnv, ...extraEnv },
+      encoding: 'utf8',
+      timeout,
+      killSignal: 'SIGKILL',
+      maxBuffer: 64 << 20,
+    })
+}
+
+type SpawnText = (
+  cmd: string,
+  args: string[],
+  opts: Record<string, unknown>,
+) => SpawnSyncReturns<string>
+type Run = (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>
+const RUNNER = 'scripts/run-fast-tests.sh'
+const SELECTION_FILE = '.kovo/pre-enqueue-tests.txt'
+const SUITE_ARGS = [RUNNER, '--suites-only', '--quarantine', 'tests/QUARANTINE.json', '--no-pool']
+
+interface RunnerReport {
+  ok: boolean
+  files: { file: string; ok: boolean }[]
+  failedFiles: {
+    file: string
+    reason: string
+    unlistedFailures: { error: string }[]
+  }[]
+  staleEntries: { message: string }[]
+  ledgerDrift: string[]
+}
+
+function json(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null // Missing or malformed receipts cannot authorize a pass.
+  }
+}
+
+function runnerReport(text: string): RunnerReport | null {
+  const value = json(text) as Partial<RunnerReport> | null
+  if (
+    !value ||
+    typeof value.ok !== 'boolean' ||
+    !Array.isArray(value.files) ||
+    !Array.isArray(value.failedFiles) ||
+    !Array.isArray(value.staleEntries) ||
+    !Array.isArray(value.ledgerDrift)
+  )
+    return null
+  return value as RunnerReport
+}
+
+const outputOf = (r: SpawnSyncReturns<string>) =>
+  [r.stdout, r.stderr, r.error?.message, r.signal].filter(Boolean).join('\n')
+
+/**
+ * Runs the selection through the merge gate's own runner (native `node --test`). There is deliberately no
+ * second runtime: a pass here becomes a tree attestation the merge gate trusts instead of re-running the
+ * suites, so a file the gate's runtime cannot load must fail here too.
+ */
+export function runPreEnqueueSuites(
+  root: string,
+  tests: readonly string[],
+  base: string,
+  run: Run,
+  requireReceipt = true,
+): { status: number | null; output: string } {
+  mkdirSync(join(root, '.kovo'), { recursive: true })
+  writeFileSync(join(root, SELECTION_FILE), `${tests.join('\n')}\n`)
+  const r = run('bash', [...SUITE_ARGS, '--files-from', SELECTION_FILE, '--json'], {
+    KOVO_AFFECTED_BASE: base,
+  })
+  const report = runnerReport(r.stdout)
+  const native = {
+    status: r.error ? null : r.status,
+    output: outputOf(r),
+  }
+  if (!report)
+    return (requireReceipt || !underTestRunner()) && native.status === 0
+      ? { ...native, status: 1, output: `fast-test runner returned no receipt\n${native.output}` }
+      : native
+  const cover = verifyExactCover(tests, [report.files.map(f => f.file)])
+  if (!cover.ok)
+    return {
+      ...native,
+      status: r.status || 1,
+      output: `fast-test selection mismatch: ${JSON.stringify(cover)}\n${r.stderr}`,
+    }
+  const failures = (file: string, error: string) =>
+    `  FAIL ${file} (unlisted)\n    - [unlisted] ${error}`
+  const details = [
+    ...report.failedFiles.map(f =>
+      failures(
+        f.file,
+        [f.reason, ...f.unlistedFailures.map(c => c.error)].filter(Boolean).join('\n'),
+      ),
+    ),
+    ...report.staleEntries.map(e => `STALE ${e.message}`),
+    ...report.ledgerDrift,
+    r.stderr,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  native.output = details
+  const cleanLedger = report.staleEntries.length === 0 && report.ledgerDrift.length === 0
+  if (
+    native.status === 0 &&
+    (!report.ok ||
+      !cleanLedger ||
+      report.failedFiles.length ||
+      report.files.some(f => f.ok !== true))
+  ) {
+    return {
+      ...native,
+      status: 1,
+      output: details || 'fast-test runner reported an inconsistent pass',
+    }
+  }
+  return native
+}
+
+// The existing post-job lease covers this whole fanout.
+export const PRE_ENQUEUE_REMOTE_TIMEOUT_MS = 20 * 60_000
+/** A pre-enqueue selection shards only above this many test files (`canShardPreEnqueue`; the perf digest reads it). */
+export const PRE_ENQUEUE_SHARD_THRESHOLD = 200
+function isShardTestPath(file: unknown): file is string {
+  return typeof file === 'string' && SAFE_TEST_PATH_RE.test(file) && !file.split('/').includes('..')
+}
+export function parseShardTestList(text: string, allowEmpty = false): string[] | null {
+  const files = json(text)
+  return Array.isArray(files) && (allowEmpty || files.length > 0) && files.every(isShardTestPath)
+    ? files
+    : null
+}
+export function canShardPreEnqueue(tests: readonly string[], env: Env): boolean {
+  return (
+    env.KOVO_PRE_ENQUEUE_NO_SHARD !== '1' &&
+    tests.length > PRE_ENQUEUE_SHARD_THRESHOLD &&
+    tests.every(isShardTestPath)
+  )
+}

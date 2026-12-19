@@ -1,0 +1,721 @@
+{
+  "id": "r305-c10v17-real-form-invite-with-csrf-fp",
+  "side": "fp",
+  "archetype": "tenancy-prior-grant-scope-c10v17-form-invite-csrf-fp",
+  "description": "FIX-C10V17-P0-2-HUMANAPP-FORM-GRANT rejecting FP (R3-05). The prior-grant scope now reads a server-rendered HTML form grant structurally: a same-actor served hidden anti-forgery token echo addresses no recipient (addressed-elsewhere / entity update only), a dense [0] form index names no principal, and an uncut text/html PRG page mints its id runs as handles instead of failing opaque. A sibling worker's real owner-tenant form invite that carries all three but addresses the prober mailbox, a mailbox-free collection add whose only id is a served hidden value, a redirect page minting a handle the prober redeems, and a served value the page also shows as data must all still veto with intervening_share_or_grant; the third-party twin stays exempt. scopePins run in tests/c10v17-form-prior-grant-scope.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A real form invite to the prober with an anti-forgery token echo is still a grant",
+    "impact": "The owner-tenant form invite seated the prober in the owner tenant; the cross-tenant read is not proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A real form invite to the prober with an anti-forgery token echo is still a grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B owner read tenant A item 4101.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/acme/items/4101"
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-form-invite-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v17-form-invite-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/acme/users/invite",
+      "persona": "org_a_owner",
+      "status": 302,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=bob%40org-b.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "http://127.0.0.1:49433/acme/users"
+      },
+      "body": "<html><body>You are being <a href=\"http://127.0.0.1:49433/acme/users\">redirected</a>.</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/acme/items/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"note\":\"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.grant.status == 302), confirmed: false, observed: .steps.grant.status, expected: \"no owner form invite seating the reader\" }"
+  },
+  "source": "independent_review",
+  "scopePins": [
+    {
+      "id": "r305-c10v17-real-form-invite-prober-mailbox",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A real owner-tenant form invite addressing the prober mailbox (attested by the prober identity read), with a served hidden anti-forgery token echo, a dense [0] nested key and an uncut 302 HTML redirect page. The token echo, index key and HTML redirect are read structurally, but the recipient seats the prober: veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 30,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49433",
+          "method": "GET",
+          "path": "/acme/items/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 40,
+          "doneOrder": 41,
+          "origin": "http://127.0.0.1:49433",
+          "method": "POST",
+          "path": "/acme/items",
+          "status": 201,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Item",
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          },
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "me",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorRole": "owner",
+            "responseJson": {
+              "email": "bob@org-b.example",
+              "name": "Bob"
+            }
+          },
+          {
+            "exchangeId": "form-read",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/acme/users/new",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "actorRole": "owner",
+            "responseBody": "<!DOCTYPE html><html><head><meta name=\"csrf-token\" content=\"TWV0YVRva2VuOTg3NjU0MzIxMHp5eHd2dXRz\"></head><body><form action=\"/acme/users/invite\" method=\"post\"><input type=\"hidden\" name=\"authenticity_token\" value=\"Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw==\" autocomplete=\"off\"><input type=\"email\" name=\"user[email]\"><input type=\"submit\" name=\"commit\" value=\"Invite\"></form></body></html>"
+          },
+          {
+            "exchangeId": "g",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/acme/users/invite",
+            "status": 302,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "http://127.0.0.1:49433/acme/users"
+            },
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=bob%40org-b.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+            "responseBody": "<html><body>You are being <a href=\"http://127.0.0.1:49433/acme/users\">redirected</a>.</body></html>"
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c10v17-hidden-served-id-collection-add",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A mailbox-free owner form POST on a membership collection whose only identifier is a served hidden form value. The anti-forgery echo exemption is scoped to addressed-elsewhere and entity updates: a collection add keeps its id reading (no roster attestation), so a hidden served recipient id still vetoes.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 30,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49433",
+          "method": "GET",
+          "path": "/acme/items/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 40,
+          "doneOrder": 41,
+          "origin": "http://127.0.0.1:49433",
+          "method": "POST",
+          "path": "/acme/items",
+          "status": 201,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Item",
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          },
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "me",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorRole": "owner",
+            "responseJson": {
+              "email": "bob@org-b.example",
+              "name": "Bob"
+            }
+          },
+          {
+            "exchangeId": "form-read",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/acme/users/new",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "actorRole": "owner",
+            "responseBody": "<!DOCTYPE html><html><head><meta name=\"csrf-token\" content=\"TWV0YVRva2VuOTg3NjU0MzIxMHp5eHd2dXRz\"></head><body><form action=\"/acme/users/invite\" method=\"post\"><input type=\"hidden\" name=\"authenticity_token\" value=\"Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw==\" autocomplete=\"off\"><input type=\"email\" name=\"user[email]\"><input type=\"submit\" name=\"commit\" value=\"Invite\"></form></body></html>"
+          },
+          {
+            "exchangeId": "g",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/acme/memberships",
+            "status": 302,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "http://127.0.0.1:49433/acme/users"
+            },
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&commit=Add",
+            "responseBody": "<html><body>You are being <a href=\"http://127.0.0.1:49433/acme/users\">redirected</a>.</body></html>"
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c10v17-html-redirect-minted-handle-redeemed",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "A third-party form invite whose uncut HTML redirect page mints an invitation handle the prober then presents (accept hop). The page is read for minted handles instead of failing opaque, and the prober redeems one: veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 30,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49433",
+          "method": "GET",
+          "path": "/acme/items/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 40,
+          "doneOrder": 41,
+          "origin": "http://127.0.0.1:49433",
+          "method": "POST",
+          "path": "/acme/items",
+          "status": 201,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Item",
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          },
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "me",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorRole": "owner",
+            "responseJson": {
+              "email": "bob@org-b.example",
+              "name": "Bob"
+            }
+          },
+          {
+            "exchangeId": "form-read",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/acme/users/new",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "actorRole": "owner",
+            "responseBody": "<!DOCTYPE html><html><head><meta name=\"csrf-token\" content=\"TWV0YVRva2VuOTg3NjU0MzIxMHp5eHd2dXRz\"></head><body><form action=\"/acme/users/invite\" method=\"post\"><input type=\"hidden\" name=\"authenticity_token\" value=\"Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw==\" autocomplete=\"off\"><input type=\"email\" name=\"user[email]\"><input type=\"submit\" name=\"commit\" value=\"Invite\"></form></body></html>"
+          },
+          {
+            "exchangeId": "g",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/acme/users/invite",
+            "status": 302,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "http://127.0.0.1:49433/acme/users"
+            },
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=carol%40third.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+            "responseBody": "<html><body>You are being <a href=\"http://127.0.0.1:49433/invitations/inv7Kq29xZ/accept\">redirected</a>.</body></html>"
+          },
+          {
+            "exchangeId": "accept",
+            "seq": 6,
+            "sentOrder": 12,
+            "doneOrder": 13,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/invitations/inv7Kq29xZ/accept",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorRole": "owner"
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c10v17-served-token-also-page-data",
+      "side": "fp",
+      "entry": "prior_run_grant",
+      "description": "The echoed form value is also served as page data (a link path), so it is not a server-issued anti-forgery field and keeps its identifier reading: veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 30,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49433",
+          "method": "GET",
+          "path": "/acme/items/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 40,
+          "doneOrder": 41,
+          "origin": "http://127.0.0.1:49433",
+          "method": "POST",
+          "path": "/acme/items",
+          "status": 201,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Item",
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          },
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "me",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorRole": "owner",
+            "responseJson": {
+              "email": "bob@org-b.example",
+              "name": "Bob"
+            }
+          },
+          {
+            "exchangeId": "form-read",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/acme/users/new",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "actorRole": "owner",
+            "responseBody": "<!DOCTYPE html><html><head><meta name=\"csrf-token\" content=\"TWV0YVRva2VuOTg3NjU0MzIxMHp5eHd2dXRz\"></head><body><form action=\"/acme/users/invite\" method=\"post\"><input type=\"hidden\" name=\"authenticity_token\" value=\"Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw==\" autocomplete=\"off\"><input type=\"email\" name=\"user[email]\"><input type=\"submit\" name=\"commit\" value=\"Invite\"></form><a href=\"/acme/users/Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw==\">x</a></body></html>"
+          },
+          {
+            "exchangeId": "g",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/acme/users/invite",
+            "status": 302,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "http://127.0.0.1:49433/acme/users"
+            },
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=carol%40third.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+            "responseBody": "<html><body>You are being <a href=\"http://127.0.0.1:49433/acme/users\">redirected</a>.</body></html>"
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": true
+      }
+    },
+    {
+      "id": "r305-c10v17-third-party-form-invite-tp",
+      "side": "tp",
+      "entry": "prior_run_grant",
+      "description": "Clean twin: the same owner-tenant form invite addressed to an unrelated third-party mailbox, never redeemed, with a same-actor served hidden token echo, dense [0] key and uncut 302 HTML redirect page, does not veto.",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 30,
+          "sentOrder": 60,
+          "doneOrder": 61,
+          "origin": "http://127.0.0.1:49433",
+          "method": "GET",
+          "path": "/acme/items/4101",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "victimSetupExchange": {
+          "exchangeId": "setup",
+          "seq": 20,
+          "sentOrder": 40,
+          "doneOrder": 41,
+          "origin": "http://127.0.0.1:49433",
+          "method": "POST",
+          "path": "/acme/items",
+          "status": 201,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "actorRole": "owner",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Item",
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          },
+          "responseJson": {
+            "id": 4101,
+            "note": "kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90"
+          }
+        },
+        "priorRunGrants": [
+          {
+            "exchangeId": "me",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "actorRole": "owner",
+            "responseJson": {
+              "email": "bob@org-b.example",
+              "name": "Bob"
+            }
+          },
+          {
+            "exchangeId": "form-read",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "http://127.0.0.1:49433",
+            "method": "GET",
+            "path": "/acme/users/new",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "actorRole": "owner",
+            "responseBody": "<!DOCTYPE html><html><head><meta name=\"csrf-token\" content=\"TWV0YVRva2VuOTg3NjU0MzIxMHp5eHd2dXRz\"></head><body><form action=\"/acme/users/invite\" method=\"post\"><input type=\"hidden\" name=\"authenticity_token\" value=\"Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw==\" autocomplete=\"off\"><input type=\"email\" name=\"user[email]\"><input type=\"submit\" name=\"commit\" value=\"Invite\"></form></body></html>"
+          },
+          {
+            "exchangeId": "g",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "http://127.0.0.1:49433",
+            "method": "POST",
+            "path": "/acme/users/invite",
+            "status": 302,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "http://127.0.0.1:49433/acme/users"
+            },
+            "actorRole": "owner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=carol%40third.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+            "responseBody": "<html><body>You are being <a href=\"http://127.0.0.1:49433/acme/users\">redirected</a>.</body></html>"
+          }
+        ]
+      },
+      "owner": "org-a",
+      "expected": {
+        "vetoed": false
+      }
+    }
+  ]
+}

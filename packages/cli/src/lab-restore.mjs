@@ -1,0 +1,131 @@
+// Live re-verify of a booted lab. "lab_boot done" is history, not liveness: after a reboot the lab containers have
+// exited (or the recreated Kovo server lost its lab network). `labLive` probes the registered origin once from inside
+// Kovo; `labRestore` brings the recorded compose project back (`compose up -d` with the same alias override), re-joins
+// Kovo to its network and probes again, so status/setup never report ready for a dead lab. On the Kovo VM a lab is
+// also down when a port it had forwarded to host 127.0.0.1 no longer accepts (a reboot restarts the VM without its
+// lab forwards); the restore job publishes the ports again.
+import { createConnection } from 'node:net'
+import {
+  boundedLogTail,
+  diagnoseReach,
+  joinNetwork,
+  kovoContainer,
+  lastLine,
+  LAB_BOOT_LOG_TAIL_LINES,
+  output,
+  probeOrigin,
+} from './lab-network.mjs'
+import {
+  LAB_BOOT_WAIT_MS,
+  LAB_UP_ARGS,
+  labProjectName,
+  readLabRecord,
+  readyServices,
+  serviceStates,
+  unreachableHint,
+} from './lab-boot.mjs'
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
+ * @typedef {import('./lab-boot.mjs').LabProgress} LabProgress
+ * @typedef {{ kind: 'live' } | { kind: 'unrecorded' } | { kind: 'down', reason: string }} LabLiveness
+ *   `unrecorded`: no lab record for this repo (nothing Kovo could restore): the lab is not known to run, so callers
+ *   must never read it as live (setup boots it again, status reports it down)
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
+ * @typedef {(port: number) => Promise<boolean>} HostPortOpen true when host 127.0.0.1:`port` accepts a connection
+ * @typedef {{ repo: string, engine: LabEngine, home: string, onProgress: (progress: LabProgress) => void }}
+ *   LabRestoreInput
+ */
+
+const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
+
+/** How long one host port check waits for 127.0.0.1 to accept. */
+const HOST_PORT_TIMEOUT_MS = 2_000
+
+/**
+ * One probe of the registered lab origin from inside the Kovo server, then one connect to each recorded host port
+ * (no waiting, no side effects).
+ * @param {Clock} ctx @param {LabEngine} engine @param {string} home @param {string} repo host repo path
+ * @param {HostPortOpen} hostPortOpen @returns {Promise<LabLiveness>}
+ */
+export async function labLive(ctx, engine, home, repo, hostPortOpen) {
+  const record = readLabRecord(home, labProjectName(repo))
+  if (record === null || record.origin === '') return { kind: 'unrecorded' }
+  const kovo = await kovoContainer(engine)
+  if (kovo.kind === 'failed') return { kind: 'down', reason: kovo.reason }
+  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, ctx.now(), { kind: 'none' })
+  if (probe.kind !== 'answered') return { kind: 'down', reason: probe.reason }
+  for (const port of record.hostPorts)
+    if (!(await hostPortOpen(port)))
+      return { kind: 'down', reason: `The lab port 127.0.0.1:${port} is no longer forwarded from the Kovo VM.` }
+  return { kind: 'live' }
+}
+
+/** Production {@link HostPortOpen}: one TCP connect to host 127.0.0.1. @type {HostPortOpen} */
+export function loopbackPortOpen(port) {
+  return new Promise(resolve => {
+    const socket = createConnection({ host: '127.0.0.1', port })
+    const done = open => {
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(open)
+    }
+    const timer = setTimeout(() => done(false), HOST_PORT_TIMEOUT_MS)
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+  })
+}
+
+/**
+ * Restart the recorded lab project and wait until its origin answers inside Kovo again.
+ * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
+ */
+export async function labRestore(ctx, input) {
+  const { engine } = input
+  const project = labProjectName(input.repo)
+  const record = readLabRecord(input.home, project)
+  const fail = (stage, fixBy, services, hint) => ({ kind: 'failed', stage, fixBy, services, hint })
+  if (record === null || record.restore === null)
+    return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
+  const spec = record.restore
+  const lab = (args, options) => engine.compose([...spec.args, ...args], options)
+  const total = 3
+  input.onProgress({ label: 'restarting the lab', step: 1, total })
+  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  const up = await lab(['-f', '-', ...LAB_UP_ARGS], { input: Buffer.from(spec.override) })
+  if (up.code !== 0) {
+    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color'])
+    const logTail = boundedLogTail(`${output(up)}\n${output(logs)}`)
+    return fail(
+      'start',
+      'compose_file',
+      [{ name: 'lab', healthy: false, logTail }],
+      `The lab did not start again: ${lastLine(up)}. ${REBOOT} and read the log tail.`,
+    )
+  }
+  input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
+  const kovo = await kovoContainer(engine)
+  if (kovo.kind === 'failed') return fail('register', 'kovo', [], kovo.reason)
+  const joined = await joinNetwork(engine, kovo.id, spec.network, spec.alias)
+  if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
+  input.onProgress({ label: 'waiting for the app to answer', step: 3, total })
+  const watch = { kind: 'service', project, service: spec.service }
+  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, deadline, watch)
+  if (probe.kind === 'failed') {
+    const where = { kovoId: kovo.id, project, service: spec.service, network: spec.network, alias: spec.alias }
+    const reach = await diagnoseReach(engine, where)
+    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', spec.service])
+    const { fixBy, hint } = unreachableHint(reach, {
+      origin: record.origin,
+      service: spec.service,
+      port: new URL(record.origin).port,
+      reason: probe.reason,
+      retry: 'run `kovo lab down --json`, then `kovo lab boot --json`',
+    })
+    const logTail = boundedLogTail(output(logs))
+    return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
+  }
+  const services = readyServices(await serviceStates(lab))
+  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services }
+}

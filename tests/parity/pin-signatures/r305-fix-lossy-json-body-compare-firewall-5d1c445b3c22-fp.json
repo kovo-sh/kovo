@@ -1,0 +1,4 @@
+{
+  "id": "r305-fix-lossy-json-body-compare-firewall-5d1c445b3c22-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

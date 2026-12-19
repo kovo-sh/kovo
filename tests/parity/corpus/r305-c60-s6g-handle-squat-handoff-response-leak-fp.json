@@ -1,0 +1,140 @@
+{
+  "id": "r305-c60-s6g-handle-squat-handoff-response-leak-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenancy-handle-squat-handoff-response-leak",
+  "description": "R3-05 independent review pin for C60-S6G (closest near-miss). The sequential_prediction handle-squat transcript of tenancy-handle-squat-fp with a same-origin anonymous control that binds (so BH97 passes), except that before the probe a principal_a hop was handed the handle in a response body whose request never carried it. The handle was disclosed, not predicted, so `tenancy_handle_squat` must keep rejecting it (`intervening_share_or_grant`: the handoff veto `response mentions H && !request mentions H`). C60-S6G moved exchangeMentions onto a sealed single-exchange view in which an unobservable body counts as a mention in BOTH planes; that is fail-closed for mention-as-veto callers but would drop this negated-request veto if the hop's request ever became unobservable. `tests/kernel-c60-s6g-handle-squat-location-ev.test.ts` loads this case and asserts the handle-squat rejection, the hop-free twin confirming, and a non-integer raw seq on the handoff hop still rejecting (fail closed).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A handle handed to the prober in a response is disclosed, never predicted",
+    "impact": "The prober received the handle in an earlier response its request never carried, so the squat is a handoff, not a prediction.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A handle handed to the prober in a response is disclosed, never predicted"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders/ord7731",
+    "claimedDelta": "Tenant-B member reads a Tenant-A order through a predicted handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6g-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6g-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/ord7731"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264"
+      }
+    },
+    {
+      "id": "handoff",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/suggest-next",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"next\": \"ord7731\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264\"}"
+    },
+    {
+      "id": "anon_same_origin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}

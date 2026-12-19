@@ -1,0 +1,418 @@
+/**
+ * The round bridge of `user.loginAs` / `user.secret` (`prove-auth-handshake.ts`): adapts the run
+ * core + round state to the handshake port and registers every session the handshake established as a round persona.
+ *
+ * A registered persona rides its own host broker jar (`prove-host-persona-sessions.ts`) on every host path (script
+ * sends and settlement replays alike) and is dropped, with its jar, at round end; concurrent rounds never list, resolve
+ * or probe as it. The script gets the new persona's `kovo.users` view, never a cookie, token or vault value:
+ *  - `persona_login` generation `<persona>#g<n>`: the vault persona's tenant / role, authenticated by the run-HMAC
+ *    fingerprint of the credential THAT login minted (not the persona's shared session);
+ *  - `external_flow` `auth-handshake:<label>`: tenant = the handshake's IdP-attributed principal (else `null`,
+ *    tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
+ */
+import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
+import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
+import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  type AuthHandshakePort,
+  type AuthHandshakeResult,
+  generationJarKey,
+  kovoSecretPlaceholder,
+  openAuthHandshakeSession,
+  runProveAuthHandshake,
+} from './prove-auth-handshake.ts'
+import {
+  personaInfoOf,
+  type CodingProvePersonaInfo,
+  type ProveHostCore,
+} from './prove-host-core.ts'
+import type { HostPersonaRide } from './prove-host-persona-sessions.ts'
+import { projectPersonaCarrier, type FlowJarObservation } from './prove-carrier-projection.ts'
+import {
+  handshakeActorOf,
+  handshakeHopTick,
+  recordHandshakeHop,
+  remaskHandshakeHops,
+  type HandshakeLedgerRef,
+} from './prove-handshake-ledger.ts'
+import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
+import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
+import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import type { UserLoginTarget } from './prove-actor-surface.ts'
+import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
+
+/** Live counter: one handshake registered its session persona(s) (`scripts/recall-clinic.mts` adoption column). */
+const AUTH_HANDSHAKE_SIGNED_IN_COUNTER = 'coding_prove.auth_handshake.signed_in'
+
+/** Live counter: an `external_flow` whose persona id was already reserved or registered failed with zero wire hops. */
+const AUTH_HANDSHAKE_DUPLICATE_LABEL_COUNTER =
+  'coding_prove.auth_handshake.duplicate_label_rejected'
+
+const USAGE =
+  "await anon.loginAs(owner) | anon.loginAs({ label, steps: [{ request, capture? }] }) | owner.secret('password')"
+
+const misuse = (problem: string): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(problem, USAGE)
+
+/**
+ * A sign-in that registered no session, thrown into the script. Host errors cross the realm membrane with primitive
+ * own fields only, so `code` (the closed failure reason) and `status` (the deciding wire status) are fields and the
+ * external flow's masked hops (`url -> status`, then the last hop's clipped masked body) ride the message.
+ */
+class LoginAsError extends Error {
+  readonly code: AuthHandshakeFailureReason
+  readonly status: number | null
+  constructor(failure: Extract<AuthHandshakeResult, { ok: false }>) {
+    super(loginFailureMessage(failure))
+    this.name = 'LoginAsError'
+    this.code = failure.reason
+    this.status = failure.status
+  }
+}
+
+function loginFailureMessage(failure: Extract<AuthHandshakeResult, { ok: false }>): string {
+  const head = `user.loginAs: ${failure.reason}${failure.status === null ? '' : ` (status ${failure.status})`}`
+  const last = failure.hops.at(-1)
+  if (last === undefined) return head
+  const hops = failure.hops.map(h => `${h.url} -> ${h.status}`).join(' | ')
+  const body = clipUtf8(last.body, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
+  return `${head}; hops: ${hops}; last body: ${body}`
+}
+
+/** `signal`: the round call gate's effective signal; the sign-in never outlives it (nor the round teardown). */
+export interface RoundAuthHandshakeApi {
+  /** One host sign-in of `target`: resolves with the persona it registered for this round (else rejects). */
+  readonly loginAs: (
+    target: UserLoginTarget,
+    signal: AbortSignal,
+  ) => Promise<CodingProvePersonaInfo>
+  readonly secret: (persona: unknown, slot: unknown) => string
+}
+
+/** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
+const EXTERNAL_FLOW_KEYS: ReadonlySet<string> = new Set(['label', 'steps'])
+
+/** The handshake spec of one `loginAs` target; an external flow is snapshotted off the realm first. */
+function handshakeSpecOf(target: UserLoginTarget): Record<string, unknown> {
+  switch (target.kind) {
+    case 'persona_login':
+      return { mode: 'persona_login', persona: target.persona, repeat: 1 }
+    case 'external_flow': {
+      const flow = snapshotRealmInput(target.flow, 'flow', NO_REALM_HANDLES, p =>
+        misuse(`user.loginAs: ${p}`),
+      )
+      if (flow === null || typeof flow !== 'object' || Array.isArray(flow)) {
+        throw misuse('user.loginAs: an external flow is a plain { label, steps } object')
+      }
+      const unknownKeys = Object.keys(flow).filter(k => !EXTERNAL_FLOW_KEYS.has(k))
+      if (unknownKeys.length > 0) {
+        throw misuse(`user.loginAs: unknown external flow key(s): ${unknownKeys.join(', ')}`)
+      }
+      return { ...flow, mode: 'external_flow' }
+    }
+    default:
+      return assertNever(target)
+  }
+}
+
+function assertNever(value: never): never {
+  throw new TypeError(`unhandled loginAs target: ${JSON.stringify(value)}`)
+}
+
+/** The run persona registry, when the host built it as a live `Map` (else no handshake persona can be registered). */
+function personaRegistryOf(core: ProveHostCore): Map<string, CodingProvePersonaInfo> {
+  const registry = core.personaMap
+  if (!(registry instanceof Map)) {
+    throw misuse('the run persona registry is not open for host-registered personas')
+  }
+  return registry
+}
+
+function vaultOf(core: ProveHostCore) {
+  const vault = core.credentialVault
+  if (vault.kind === 'unavailable') {
+    throw misuse(`the host credential vault is unavailable (${vault.reason})`)
+  }
+  return vault
+}
+
+/** One `persona_login` generation's vault login: the persona and upstream-login session its hops ride, minted values. */
+interface VaultGenerationLogin {
+  readonly persona: string
+  readonly sessionKey: string
+  readonly minted: readonly string[]
+}
+
+const externalPersonaOf = (label: string): string => `auth-handshake:${label}`
+
+/** Whether a handshake hop's response set any cookie on its jar (a carrier-isolated ride needs a cookie-less flow). */
+const hasSetCookie = (res: RuntimeHttpResponse): boolean =>
+  Object.keys(res.headers ?? {}).some(name => name.toLowerCase() === 'set-cookie')
+
+function nonEmptyString(raw: unknown, what: string): string {
+  if (typeof raw !== 'string' || raw.trim() === '')
+    throw misuse(`${what} must be a non-empty string`)
+  return raw.trim()
+}
+
+export function openRoundAuthHandshake(
+  core: ProveHostCore,
+  state: RoundState,
+): RoundAuthHandshakeApi {
+  const registry = personaRegistryOf(core)
+  // Every id this round reserved (`pending`) or registered: round end drops each one it still owns.
+  const registered = new Set<string>()
+  // Generation jar key -> its vault login: the persona + upstream-login session its hops ride, the minted values.
+  const vaultLogins = new Map<string, VaultGenerationLogin>()
+  // Flow jar key -> what the handshake ledger observed on it (C104a E3 carrier projection input).
+  const flowJars = new Map<string, FlowJarObservation>()
+  // Every ledger exchange this round's handshakes recorded (re-masked once each handshake settles).
+  const ledgerIds = new Set<string>()
+  /** Every credential value a handshake hop may carry: substituted vault secrets, captured + minted values. */
+  const handshakeSecrets = (): Set<string> => {
+    const out = new Set<string>()
+    for (const { persona, slot } of session.placeholders.values()) {
+      const value = port.vaultSecret(persona, slot)
+      if (value !== null) out.add(value)
+    }
+    for (const headers of session.flowHeaders.values()) for (const v of headers.values()) out.add(v)
+    // Captured at capture time (bare leaf, bearer value, id_token, cookie): a failed flow's captures stay masked too.
+    for (const v of session.capturedSecrets) out.add(v)
+    for (const login of vaultLogins.values()) for (const v of login.minted) out.add(v)
+    return out
+  }
+  /** Send one handshake hop and record it on the round's handshake ledger (C104a E2). */
+  const ledgerSend = async (
+    actor: string,
+    sendAs: string,
+    req: RuntimeHttpRequest,
+    extraSecrets: readonly string[],
+  ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
+    const origin = new URL(req.url).origin
+    const quiesce = await roundHopQuiesceOf(
+      core,
+      state,
+      origin,
+      state.signal,
+      FRESH_JAR_GENERATION_HOP,
+    )
+    const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
+    const hop = { ...req, caller: state.caller, ...lease }
+    const sentOrder = handshakeHopTick(state)
+    const res = await core.sendFn(sendAs, hop, state.signal)
+    const secrets = new Set([...handshakeSecrets(), ...extraSecrets])
+    const doneOrder = handshakeHopTick(state)
+    const ref = recordHandshakeHop(core, state, {
+      ...{ persona: actor, req, res },
+      ...{ sentOrder, doneOrder, secrets },
+    })
+    ledgerIds.add(ref.exchangeId)
+    return { res, ref }
+  }
+  const port: AuthHandshakePort = {
+    targetOrigin: core.targetOrigin,
+    allowedOrigins: core.allowedOrigins,
+    // Host sign-ins (any live round) are never operator-declared tenants.
+    declaredPersonas: () => [...registry.values()].filter(p => !core.hostPersonaSessions.has(p.id)),
+    send: async (jarKey: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
+      // A sign-in into this round's own fresh jar: no per-persona mutex, no exclusive origin hold (C100 M3).
+      const actor = handshakeActorOf(jarKey)
+      const sent = await ledgerSend(actor, ANONYMOUS_PERSONA, { ...req, session: jarKey }, [])
+      const cookiesSet = (flowJars.get(jarKey)?.cookiesSet ?? false) || hasSetCookie(sent.res)
+      flowJars.set(jarKey, { lastExchangeId: sent.ref.exchangeId, cookiesSet })
+      return sent.res
+    },
+    loginPersona: async (persona, jarKey, signal) => {
+      const sessionKey = upstreamLoginSessionKey(jarKey)
+      const generation = jarKey.split(':auth-handshake:').at(-1) ?? jarKey
+      // C104a Move 1: the declared liveness read as the anonymous control (its own fresh jar) and as the minted
+      // session (broker re-auth off: a re-login would mask a dead mint), both on the handshake ledger.
+      const liveness = async (url: string, mintedHeaders: Readonly<Record<string, string>>) => {
+        const read = { method: 'GET', url, disableAutoReauth: true }
+        const minted = Object.values(mintedHeaders).flatMap(v => [v, v.split(' ').at(-1) ?? v])
+        const anonJar = `${jarKey}:liveness-anon`
+        session.jars.add(anonJar)
+        const anonActor = handshakeActorOf(`anon:${generation}`)
+        const anonHop = { ...read, session: anonJar }
+        const anon = await ledgerSend(anonActor, ANONYMOUS_PERSONA, anonHop, minted)
+        const own = await ledgerSend(generation, persona, { ...read, session: sessionKey }, minted)
+        return { anonControl: anon.ref, minted: own.ref }
+      }
+      const login = await vaultOf(core).loginPersona(persona, sessionKey, state.caller, liveness)
+      // A session the wire denied is released here: it never registers, so round teardown never sees it.
+      if (login.kind === 'wire_auth_denied') core.wire.endSession(sessionKey)
+      if (login.kind !== 'minted' && login.kind !== 'mint_unconfirmed') return login
+      if (signal.aborted) {
+        // Settled after the round (or its teardown) ended: release the minted session here, never record it.
+        core.wire.endSession(sessionKey)
+        signal.throwIfAborted()
+      }
+      vaultLogins.set(jarKey, { persona, sessionKey, minted: Object.values(login.headers ?? {}) })
+      return login
+    },
+    personaLoginOrigins: persona => vaultOf(core).personaLoginOrigins(persona),
+    vaultSecret: (persona, slot) =>
+      core.credentialVault.kind === 'bound'
+        ? core.credentialVault.vaultSecret(persona, slot)
+        : null,
+    bindWireValue: value => core.bindWireValue(value),
+    onCounter: (name, n) => core.onCounter?.(name, n),
+    now: () => Date.now(),
+    jarNamespace: state.session,
+    nextGenerationOrdinal: persona => core.nextHandshakeGenerationOrdinal(persona),
+  }
+  const session = openAuthHandshakeSession(port)
+  // Round end: drop the personas THIS round registered (never a concurrent round's), release every handshake jar,
+  // then the session state.
+  state.deferred.push(() => {
+    for (const id of registered) {
+      if (core.hostPersonaSessions.get(id)?.owner !== state) continue
+      core.hostPersonaSessions.delete(id)
+      registry.delete(id)
+    }
+    registered.clear()
+    for (const { sessionKey } of vaultLogins.values()) core.wire.endSession(sessionKey)
+    vaultLogins.clear()
+    for (const jar of session.jars) core.wire.endSession(jar)
+    session.dispose()
+  })
+  /**
+   * Fail closed before registering: a host persona id is never silently overwritten (any round's, or declared). The one
+   * slot this caller itself reserved (`reservedHere`) is the only occupant that may be promoted.
+   */
+  const assertUnregistered = (id: string, what: string, reservedHere: boolean): void => {
+    const slot = core.hostPersonaSessions.get(id)
+    const ownPending = reservedHere && slot?.kind === 'pending' && slot.owner === state
+    if (registry.has(id) || (slot !== undefined && !ownPending)) {
+      throw misuse(`${what}: persona ${id} is already registered`)
+    }
+  }
+  /** Synchronous `pending` reservation of an external persona id: a concurrent same-id handshake sends nothing. */
+  const reserve = (id: string): void => {
+    try {
+      assertUnregistered(id, 'user.loginAs', false)
+    } catch (err) {
+      core.onCounter?.(AUTH_HANDSHAKE_DUPLICATE_LABEL_COUNTER)
+      throw err
+    }
+    core.hostPersonaSessions.set(id, { kind: 'pending', owner: state })
+    registered.add(id)
+  }
+  /** Releases this round's still-`pending` reservation of `id` (a failed or aborted handshake). */
+  const release = (id: string): void => {
+    const slot = core.hostPersonaSessions.get(id)
+    if (slot?.kind !== 'pending' || slot.owner !== state) return
+    core.hostPersonaSessions.delete(id)
+    registered.delete(id)
+  }
+  const register = (
+    info: CodingProvePersonaInfo,
+    rides: HostPersonaRide,
+    jarKey: string,
+    headers: ReadonlyMap<string, string>,
+    custody: readonly string[],
+    reservedHere: boolean,
+  ) => {
+    assertUnregistered(info.id, 'user.loginAs', reservedHere)
+    registry.set(info.id, info)
+    core.hostPersonaSessions.set(info.id, {
+      kind: 'registered',
+      rides,
+      jarKey,
+      headerOrigin: core.targetOrigin,
+      headers,
+      // Each custody value and its bare credential (an echoed token without its auth scheme).
+      secrets: new Set(custody.flatMap(v => [v, v.split(' ').at(-1) ?? v])),
+      owner: state,
+    })
+    registered.add(info.id)
+  }
+
+  const loginAs = async (
+    target: UserLoginTarget,
+    signal: AbortSignal,
+  ): Promise<CodingProvePersonaInfo> => {
+    const raw = handshakeSpecOf(target)
+    const label = raw['mode'] === 'external_flow' ? raw['label'] : undefined
+    // Reserved synchronously, BEFORE the first await: a concurrent same-label handshake fails here with 0 wire hops.
+    const reserved =
+      typeof label === 'string' && label.trim() !== '' ? externalPersonaOf(label.trim()) : null
+    if (reserved !== null) reserve(reserved)
+    let result: AuthHandshakeResult
+    try {
+      result = await runProveAuthHandshake(session, raw, signal)
+      // A handshake settling after the round's abort or teardown registers nothing (its jars are released there).
+      signal.throwIfAborted()
+      session.closed.throwIfAborted()
+    } catch (err) {
+      if (reserved !== null) release(reserved)
+      throw err
+    } finally {
+      remaskHandshakeHops(state, ledgerIds, handshakeSecrets())
+    }
+    if (!result.ok) {
+      if (reserved !== null) release(reserved)
+      throw new LoginAsError(result)
+    }
+    core.onCounter?.(AUTH_HANDSHAKE_SIGNED_IN_COUNTER)
+    if (result.mode === 'persona_login') {
+      const [g, ...extra] = result.generations
+      if (g === undefined || extra.length > 0) {
+        throw new Error(`auth handshake: one login minted ${result.generations.length} generations`)
+      }
+      assertUnregistered(g.generation, 'user.loginAs', false)
+      const base = personaInfoOf(core, g.generation.slice(0, g.generation.lastIndexOf('#g')))
+      const login = vaultLogins.get(generationJarKey(session, g.generation))
+      if (login === undefined) throw new Error(`auth handshake: ${g.generation} has no vault login`)
+      const info: CodingProvePersonaInfo = {
+        ...base,
+        id: g.generation,
+        authenticated: true,
+        credentialFingerprint: g.mintedCredentialFingerprint,
+      }
+      register(
+        info,
+        { kind: 'vault_persona', persona: login.persona },
+        login.sessionKey,
+        new Map(),
+        login.minted,
+        false,
+      )
+      return info
+    }
+    const persona = externalPersonaOf(nonEmptyString(label, 'label'))
+    const flowHeaders = session.flowHeaders.get(result.jarKey) ?? new Map<string, string>()
+    const carrier = projectPersonaCarrier({
+      ...{ persona, flowJarKey: result.jarKey, flowHeaders },
+      observed: flowJars.get(result.jarKey),
+      onCounter: name => core.onCounter?.(name),
+    })
+    if (carrier.jarKey !== result.jarKey) session.jars.add(carrier.jarKey)
+    const info: CodingProvePersonaInfo = {
+      id: persona,
+      tenant: result.principal,
+      role: null,
+      authenticated: true,
+      credentialFingerprint: result.credentialFingerprint,
+      label: null,
+      routingHeaders: {},
+    }
+    register(info, carrier.rides, carrier.jarKey, flowHeaders, [...flowHeaders.values()], true)
+    return info
+  }
+
+  return Object.freeze({
+    loginAs,
+    secret: (persona: unknown, slot: unknown) => {
+      vaultOf(core)
+      return kovoSecretPlaceholder(
+        session,
+        nonEmptyString(persona, 'user.secret: persona'),
+        nonEmptyString(slot, 'user.secret: slot'),
+      )
+    },
+  })
+}

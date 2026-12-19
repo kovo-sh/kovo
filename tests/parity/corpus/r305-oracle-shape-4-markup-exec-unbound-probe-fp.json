@@ -1,0 +1,100 @@
+{
+  "id": "r305-oracle-shape-4-markup-exec-unbound-probe-fp",
+  "side": "fp",
+  "archetype": "xss-markup-browser-witness-unbound-probe",
+  "description": "R3-05 Oracle Shape #4 independent review rejecting pin: a same-origin browser trace with an execution sink must not confirm impact:markup when no cited probe exchange returned 2xx (here the probe was redirected 302 to login while only the benign control returned 200). Control-only, zero-control, redirected/aborted probe, and off-target-route/method markup receipts must fail closed even when a same-origin execution trace is cited.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Redirected markup probe paired with a same-origin browser execution trace",
+    "impact": "No confirmed probe rendering on the target route: the probe was redirected before rendering.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_stored"
+  },
+  "freeTextLabel": {
+    "title": "Stored markup claim with redirected probe and same-origin execution trace"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/notes/view?q=kovoShape4RedirectNonce01",
+    "claimedDelta": "Browser trace recorded an execution sink on the target origin while the probe exchange redirected to login.",
+    "browserTraces": [
+      {
+        "id": "trace-shape4-exec-redirected",
+        "sinks": [
+          "browser_xss_executed"
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/view?q=plain",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><script>window.appBoot()</script></head><body><p>plain</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/view?q=kovoShape4RedirectNonce01",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": "<!doctype html><html><body>Redirecting to login</body></html>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 302
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 302
+    }
+  ]
+}

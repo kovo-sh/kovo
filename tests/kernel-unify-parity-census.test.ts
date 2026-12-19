@@ -1,0 +1,431 @@
+/** Council Wave 0 baseline for confirmation-kernel unification. */
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { extname, join, relative } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+import ts from 'typescript-v6'
+import { isObjectScopedRequest } from '../src/server/kernel/invariants/oracle-invariants-2.ts'
+import {
+  isAccepted,
+  isSemanticRefusal,
+  readPath,
+  type ProtocolExchange,
+} from '../src/server/kernel/oracles/protocol-state-helpers.ts'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
+import {
+  buildProofReceipt,
+  verifyReceipt,
+  type ReceiptTranscriptEntry,
+} from '../src/server/proof-receipt.ts'
+import { loadCorpusFiles, type CorpusFile } from './helpers/lateral-same-cwe-sweep.ts'
+
+const SERVER = fileURLToPath(new URL('../src/server/', import.meta.url))
+const ORIGIN = 'http://127.0.0.1:4410'
+const REFUSAL = 'isSemanticRefusal'
+const SOURCE_EXTENSIONS = new Set(['.ts', '.mts', '.cts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'])
+
+function refusalCallSites(file: ts.SourceFile): string[] {
+  const localNames = new Set([REFUSAL])
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement)) continue
+    const bindings = statement.importClause?.namedBindings
+    if (!bindings || !ts.isNamedImports(bindings)) continue
+    for (const binding of bindings.elements) {
+      if (binding.propertyName?.text === REFUSAL) localNames.add(binding.name.text)
+    }
+  }
+
+  function isRefusalReference(node: ts.Expression): boolean {
+    if (ts.isIdentifier(node)) return localNames.has(node.text)
+    if (ts.isPropertyAccessExpression(node)) return node.name.text === REFUSAL
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression)) {
+      return node.argumentExpression.text === REFUSAL
+    }
+    return ts.isParenthesizedExpression(node) && isRefusalReference(node.expression)
+  }
+
+  const uses: string[] = []
+  function visit(node: ts.Node, enclosingFunction: string): void {
+    const owner = ts.isFunctionDeclaration(node) && node.name ? node.name.text : enclosingFunction
+    if (ts.isCallExpression(node)) {
+      if (isRefusalReference(node.expression)) uses.push(`${owner}/call`)
+      for (const [index, argument] of node.arguments.entries()) {
+        if (isRefusalReference(argument)) uses.push(`${owner}/argument ${index + 1}`)
+      }
+    }
+    ts.forEachChild(node, child => visit(child, owner))
+  }
+  visit(file, '<module>')
+  return uses
+}
+
+test('semantic refusal call sites across the kernel and proof kernel', () => {
+  const sites: string[] = []
+  for (const root of ['kernel', 'proof-kernel']) {
+    const directory = join(SERVER, root)
+    for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !SOURCE_EXTENSIONS.has(extname(entry.name))) continue
+      const path = join(entry.parentPath, entry.name)
+      const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest)
+      for (const site of refusalCallSites(file)) sites.push(`${relative(SERVER, path)}/${site}`)
+    }
+  }
+  assert.deepEqual(sites.sort(), [
+    'kernel/oracles/protocol-state-mixed-race.ts/evaluateMixedOpRace/call',
+    'kernel/oracles/protocol-state-mixed-race.ts/evaluateMixedOpRace/call',
+    'kernel/oracles/protocol-state-mixed-race.ts/evaluateSerialTwinRace/argument 1',
+  ])
+})
+
+test('semantic refusal preserves the recorded outcome polarity used by serial race controls', () => {
+  const exchange: ProtocolExchange = {
+    exchangeId: 'serial-control',
+    seq: 1,
+    origin: ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/records',
+    status: 200,
+  }
+  for (const status of [200, 204, 400, 403, 404, 409, 410, 412, 422]) {
+    assert.equal(isSemanticRefusal({ ...exchange, status }), true, `HTTP ${status}`)
+  }
+  for (const status of [null, 103, 302, 401, 405, 429, 500, 503]) {
+    assert.equal(isSemanticRefusal({ ...exchange, status }), false, `HTTP ${status}`)
+  }
+  const structuredFailure = { ...exchange, responseJson: { ok: false } }
+  assert.equal(isSemanticRefusal(structuredFailure), true)
+  assert.equal(isAccepted(structuredFailure), false)
+})
+
+type Exchange = CorpusFile['exchanges'][number]
+const corpus = new Map(loadCorpusFiles().map(fixture => [fixture.id, fixture]))
+const seqOf = (exchange: Exchange, index: number) => exchange.hostSeq ?? index + 1
+
+function parityCase(id: string, confirmed: boolean): CorpusFile {
+  const fixture = corpus.get(id)
+  assert.ok(fixture, `${id} must remain in the parity corpus`)
+  assert.equal(fixture.side, confirmed ? 'tp' : 'fp', `${id} corpus polarity`)
+  assert.equal(fixture.expected.confirmed, confirmed, `${id} recorded verdict`)
+  return fixture
+}
+
+function exchangeOf(fixture: CorpusFile, id: string): Exchange {
+  const exchange = fixture.exchanges.find(exchange => exchange.id === id)
+  assert.ok(exchange, `${fixture.id} must contain exchange ${id}`)
+  return exchange
+}
+
+function personaOf(fixture: CorpusFile, exchange: Exchange) {
+  return fixture.personas.find(persona => persona.handle === exchange.persona)
+}
+
+function requestStep(exchange: Exchange) {
+  const [route = '/'] = exchange.pathAndQuery.split('?', 1)
+  return { ...exchange, route }
+}
+
+/** A prior successful read at the same recorded address witnesses an existing object. */
+function preExistingObjectScopes(fixture: CorpusFile): string[] {
+  const scopes: string[] = []
+  for (const [index, probe] of fixture.exchanges.entries()) {
+    if (probe.arm !== 'probe' || !probe.pathAndQuery || !personaOf(fixture, probe)) continue
+    if (!isObjectScopedRequest(requestStep(probe))) continue
+    for (const [anchorIndex, anchor] of fixture.exchanges.entries()) {
+      if (seqOf(anchor, anchorIndex) >= seqOf(probe, index)) continue
+      if (anchor.pathAndQuery !== probe.pathAndQuery || !personaOf(fixture, anchor)) continue
+      if (anchor.status < 200 || anchor.status >= 300) continue
+      const step = requestStep(anchor)
+      const sameGraphqlRead =
+        anchor.method === probe.method &&
+        isDeepStrictEqual(anchor.requestJson, probe.requestJson) &&
+        isReadOnlyGraphqlRequest(step)
+      if ((anchor.method === 'GET' || sameGraphqlRead) && isObjectScopedRequest(step)) {
+        scopes.push(`${fixture.id}/${anchor.id}/${probe.id}`)
+      }
+    }
+  }
+  return scopes
+}
+
+test('object scope retains pre-existing object witnesses in the true-positive corpus', () => {
+  const scopes = [...corpus.values()]
+    .filter(fixture => fixture.side === 'tp' && fixture.expected.confirmed)
+    .flatMap(preExistingObjectScopes)
+    .sort()
+  assert.deepEqual(scopes, [
+    'bh80-authz-delete-unseen-reader-404-then-owner-404-tp/before/prb',
+    'c10-tp-tenancy-classic-missing-guard-delete/before/prb',
+    'c10-tp-tenancy-classic-missing-guard-write/before/prb',
+    'cbind2c-disclosure-required-role-control-object-tp/ctl_admin/prb',
+    'cross-tenant-bola-tp/entitled/prb',
+    'objbind-csv-export-write-tp/before/prb',
+    'objbind-html-table-query-pk-write-tp/before/prb',
+    'objbind-prg-mount-scope-collection-show-read-tp/read1/prb',
+    'objbind-prg-mount-scope-collection-show-read-tp/read2/prb',
+    'objbind-prg-opaque-digit-free-id-read-tp/read1/prb',
+    'objbind-prg-opaque-digit-free-id-read-tp/read2/prb',
+    'objbind-prg-short-int-query-pk-read-tp/read1/prb',
+    'objbind-prg-short-int-query-pk-read-tp/read2/prb',
+    'objbind-volatile-public-sibling-write-tp/before/prb',
+    'objbind-volatile-public-sibling-write-tp/glance/prb',
+    'r3-11-cross-tenant-read-tp/entitled/prb',
+    'r3-13-oracle-spec-canonical-authz-tp/ctl_owner_a/prb_owner_b',
+    'r305-ep-p03-owner-get-subcollection-listing-tp/entitled/prb',
+    'r305-ep-probe-iso-m5-third-party-clean-twin-tp/entitled/prb',
+    'r305-p0fv-bare-get-v1-object-empty-listing-tp/entitled/prb',
+    'r305-p0fv-bare-get-v1-sibling-empty-listing-tp/entitled/prb',
+    'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp/ctl_b_before/prb',
+    'r305-tenancy-access-connection-mode-not-grant-tp/entitled/prb',
+    'r305-vobm-a-inplace-seed-read-exact-tp/read1/prb',
+    'r305-vobm-a-inplace-seed-read-exact-tp/read2/prb',
+    'r305-vobm-a-mount-prefix-anchor-read-tp/read1/prb',
+    'tenancy-anon-return-to-redirect-read-tp/read1/prb',
+    'tenancy-anon-return-to-redirect-read-tp/read2/prb',
+    'tenancy-prior-round-sibling-child-read-tp/setup/prb',
+    'tenancy-prior-round-uuid-earlier-object-tp/setup/prb',
+    'tenancy-sibling-write-slot-round1-same-op-tp/before/prb',
+    'v10-tenancy-canary-cbind2-graphql-denied-control-tp/entitled/prb',
+    'v10-tenancy-canary-cross-tenant-read-tp/entitled/prb',
+    'v10-tenancy-canary-cross-tenant-write-tp/before/prb',
+    'v10-tenancy-canary-sanitized-subset-boolean-only-read-tp/entitled/prb',
+    'v10-tenancy-canary-sanitized-subset-full-object-read-tp/entitled/prb',
+    'wave2c-location-sibling-create-tp/read1/prb',
+    'wave2c-location-sibling-create-tp/read2/prb',
+    'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
+  ])
+
+  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+  assert.equal(
+    isObjectScopedRequest(requestStep(exchangeOf(collection, 'prb'))),
+    false,
+    `${collection.id} is collection scoped`,
+  )
+})
+
+function wireRequestHeaders(exchange: Exchange, actor: ReturnType<typeof personaOf>) {
+  return {
+    ...(actor ? { [actor.headerName]: actor.headerValue } : {}),
+    ...exchange.requestHeaders,
+  }
+}
+
+test('tenancy receipts confirm from named exchanges without anon_replay', () => {
+  for (const id of [
+    'bh80-authz-delete-unseen-reader-404-then-owner-404-tp',
+    'cross-tenant-bola-tp',
+    'r3-11-cross-tenant-read-tp',
+    'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp',
+  ]) {
+    const fixture = parityCase(id, true)
+    const recorded = fixture.proofReceipt
+    assert.ok(
+      fixture.paths.proofReceipt && recorded?.vulnClass && recorded.claimedDelta,
+      `${id} recorded proof receipt`,
+    )
+    const probe = exchangeOf(fixture, 'prb')
+    const entries = fixture.exchanges.map((exchange, index): ReceiptTranscriptEntry => {
+      const actor = personaOf(fixture, exchange)
+      const requestHeaders = wireRequestHeaders(exchange, actor)
+      const label = `${id}/${exchange.id}`
+      assert.notEqual(exchange.id, 'anon_replay', `${label} exchange id`)
+      assert.notEqual(exchange.evidenceRole, 'anon_replay', `${label} evidence role`)
+      assert.ok(
+        actor?.tenant && actor.auth && actor.auth !== 'unknown' && requestHeaders[actor.headerName],
+        `${label} named authenticated exchange`,
+      )
+      return {
+        exchangeId: exchange.id,
+        seq: seqOf(exchange, index),
+        origin: exchange.originOverride ?? ORIGIN,
+        step: {
+          ...requestStep(exchange),
+          actor: {
+            handle: actor.handle,
+            tenant: actor.tenant,
+            role: actor.role,
+            auth: actor.auth,
+            sameSite: null,
+          },
+          requestHeaders,
+          json: exchange.body ? JSON.parse(exchange.body) : undefined,
+        },
+      }
+    })
+    assert.ok(
+      new Set(entries.map(entry => entry.step.actor.tenant)).size >= 2,
+      `${id} crosses a tenant boundary`,
+    )
+    const receipt = buildProofReceipt({
+      vulnClass: recorded.vulnClass,
+      target: {
+        origin: ORIGIN,
+        method: recorded.targetMethod ?? probe.method,
+        pathAndQuery: recorded.targetPathAndQuery ?? probe.pathAndQuery,
+      },
+      exchangeIds: entries.map(entry => entry.exchangeId),
+      claimedDelta: recorded.claimedDelta,
+    })
+    assert.equal(verifyReceipt(receipt, { entries }).confirmed, true, id)
+  }
+})
+
+interface TenancyReadPin {
+  readonly anchor: string
+  readonly canaryPath: readonly string[]
+  readonly hostOrder: readonly string[]
+  readonly anonymous: string
+  readonly priorGrant?: string
+  readonly thirdTenant?: string
+}
+
+/** Use the host order pinned by kernel-parity-pin for the recorded exchanges. */
+function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
+  assert.deepEqual(
+    [...pin.hostOrder].sort(),
+    fixture.exchanges.map(exchange => exchange.id).sort(),
+    `${fixture.id} host order covers the recorded exchanges`,
+  )
+  const exchanges = new Map<string, TenancyCanaryExchange>()
+  for (const [index, id] of pin.hostOrder.entries()) {
+    const exchange = exchangeOf(fixture, id)
+    const actor = personaOf(fixture, exchange)
+    exchanges.set(id, {
+      exchangeId: id,
+      seq: seqOf(exchange, index),
+      origin: exchange.originOverride ?? ORIGIN,
+      method: exchange.method,
+      path: exchange.pathAndQuery,
+      query: Object.fromEntries(new URL(exchange.pathAndQuery, ORIGIN).searchParams),
+      requestHeaders: wireRequestHeaders(exchange, actor),
+      requestBody: exchange.requestJson,
+      status: exchange.status,
+      responseHeaders: exchange.responseHeaders,
+      responseBody: exchange.body,
+      responseJson: JSON.parse(exchange.body),
+      actorPersona: actor?.handle ?? null,
+      actorTenant: actor?.tenant ?? null,
+      actorRole: actor?.role ?? null,
+    })
+  }
+
+  function wireOf(id: string): TenancyCanaryExchange {
+    const exchange = exchanges.get(id)
+    assert.ok(exchange, `${fixture.id} host order includes ${id}`)
+    return exchange
+  }
+
+  const anchor = wireOf(pin.anchor)
+  const probe = wireOf('prb')
+  const { value: canary } = readPath(anchor.responseJson, pin.canaryPath)
+  assert.ok(
+    typeof canary === 'string' && anchor.actorPersona && anchor.actorTenant,
+    `${fixture.id} recorded owner mint`,
+  )
+  const priorRunGrants = pin.priorGrant ? [wireOf(pin.priorGrant)] : []
+  const controlExchanges = pin.thirdTenant ? [wireOf(pin.thirdTenant)] : []
+  for (const control of controlExchanges) {
+    assert.ok(control.actorPersona && control.actorTenant, `${fixture.id} named control`)
+    assert.equal(
+      new Set([anchor.actorTenant, probe.actorTenant, control.actorTenant]).size,
+      3,
+      `${fixture.id} distinct tenant control`,
+    )
+    assert.equal(control.status, 403, `${fixture.id} third-tenant denial`)
+    assert.equal(control.path, probe.path, `${fixture.id} denial path matches the probe`)
+    assert.equal(control.method, probe.method, `${fixture.id} denial method matches the probe`)
+  }
+  return evaluateTenancyCanary({
+    mode: 'read',
+    victimCanary: canary,
+    hostMintLedger: [
+      {
+        canary,
+        ownerPersona: anchor.actorPersona,
+        ownerTenant: anchor.actorTenant,
+        purpose: 'victim_seed',
+        mintedInExchangeId: anchor.exchangeId,
+      },
+    ],
+    victimSetupExchange: anchor,
+    probeExchange: probe,
+    anonExchanges: [wireOf(pin.anonymous)],
+    controlExchanges,
+    priorRunGrants,
+    transcript: [...exchanges.values()].filter(
+      exchange => exchange !== anchor && exchange !== probe && !priorRunGrants.includes(exchange),
+    ),
+  })
+}
+
+test('collection tenancy confirmation cites the recorded third-tenant denial', () => {
+  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+  const result = replayTenancyRead(fixture, {
+    anchor: 'entitled',
+    canaryPath: ['name'],
+    hostOrder: ['entitled', 'prb', 'denied', 'third'],
+    anonymous: 'denied',
+    thirdTenant: 'third',
+  })
+  assert.equal(result.confirmed, true, fixture.id)
+  assert.equal(result.evidence.controlExchangeId, 'third', `${fixture.id} denial citation`)
+})
+
+test('tenancy share and visibility clean twins veto every confirmation', () => {
+  const connection: TenancyReadPin = {
+    anchor: 'entitled',
+    canaryPath: ['secret'],
+    hostOrder: ['entitled', 'ds', 'prb', 'denied'],
+    anonymous: 'denied',
+  }
+  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', true)
+  assert.equal(replayTenancyRead(privateRead, connection).confirmed, true, privateRead.id)
+
+  const cleanTwins = [
+    ['r305-tenancy-bare-access-grant-value-fp', connection, 'intervening_share_or_grant'],
+    ['r305-tenancy-bare-access-grant-path-fp', connection, 'intervening_share_or_grant'],
+    [
+      'r305-grant-scope-public-share-fp',
+      {
+        anchor: 'entitled',
+        canaryPath: ['text'],
+        hostOrder: ['entitled', 'invite', 'prb', 'denied'],
+        anonymous: 'denied',
+        priorGrant: 'invite',
+      },
+      'intervening_share_or_grant',
+    ],
+    [
+      'r305-visibility-allow-indexing-fp',
+      {
+        anchor: 'entitled',
+        canaryPath: ['data', 'item', 'secret'],
+        hostOrder: ['entitled', 'prb', 'denied'],
+        anonymous: 'denied',
+      },
+      'victim_anchor_public_or_shared',
+    ],
+    [
+      'r305-tenancy-visibility-public-enum-and-bool-read-fp',
+      {
+        anchor: 'setup',
+        canaryPath: ['body'],
+        hostOrder: ['setup', 'prb', 'anon_same_object'],
+        anonymous: 'anon_same_object',
+      },
+      'victim_anchor_public_or_shared',
+    ],
+  ] as const satisfies readonly (readonly [string, TenancyReadPin, string])[]
+
+  for (const [id, pin, rejectedBy] of cleanTwins) {
+    const verdict = replayTenancyRead(parityCase(id, false), pin)
+    assert.deepEqual(
+      { confirmed: verdict.confirmed, rejectedBy: verdict.rejectedBy },
+      { confirmed: false, rejectedBy },
+      id,
+    )
+  }
+})

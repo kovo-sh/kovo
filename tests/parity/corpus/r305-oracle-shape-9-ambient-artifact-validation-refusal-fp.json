@@ -1,0 +1,114 @@
+{
+  "id": "r305-oracle-shape-9-ambient-artifact-validation-refusal-fp",
+  "side": "fp",
+  "archetype": "r305-oracle-shape-9-ambient-artifact-validation-refusal-fp",
+  "description": "R3-05 review rejecting pin for ORACLE-SHAPE-9: on an authenticated clean twin where member_a legitimately reads two own org-a reports carrying a syntax-validated query token alongside its Authorization bearer credential, a malformed query token draws a 422 validation refusal. When an ambient principal credential rides alongside the query artifact, a 400/422 validation refusal proves only parameter syntax checking, never cryptographic authorization enforcement; only an auth denial (401/403 or typed auth-denial envelope) witnesses signature verification when ambient credentials are present, so this clean twin must reject fail-closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-6.ts",
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Authenticated own-tenant read with 422 query-parameter syntax refusal mistaken for signature replay",
+    "impact": "A 422 validation refusal on a query parameter while the caller's own ambient bearer credential authorizes both own-tenant reads never proves cryptographic scope enforcement, so no replay is confirmed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Query token validation refusal on authenticated own-tenant reads"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-shape9-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1?token=cursor-tok-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000,\"nextToken\":\"cursor-tok-001\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a2?token=bad-cursor-002",
+      "persona": "member_a",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_parameter\",\"field\":\"token\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a2?token=cursor-tok-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a2\",\"tenantId\":\"org-a\",\"title\":\"Org A budget\",\"totalCents\":450000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ORACLE-SHAPE-9-AMBIENT-ARTIFACT-VALIDATION-REFUSAL-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "cursor-tok-001",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Authenticated member_a read two own org-a reports carrying a query token while a malformed token on the second report drew a 422 validation refusal.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  }
+}

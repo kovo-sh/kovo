@@ -1,0 +1,275 @@
+/**
+ * First-enqueue-to-land (feat-first-enqueue-to-land): a branch's time from its FIRST enqueue to landing, across every
+ * re-queue. A re-enqueue replaces the branch's one ticket (merge-train-queue.mjs `enqueueBranch`, the one enqueue
+ * path) and resets its `enqueuedAt`, so time lost to failed gates, flakes, conflicts, pre-enqueue refusals and repairs
+ * used to vanish. The ticket now carries:
+ *
+ *   firstEnqueuedAt  the earliest enqueue of the branch since its last landing (a landed ticket starts fresh)
+ *   requeues         one row per re-enqueue of a not-landed ticket: `{ sha, at, prevSha, prevState, prevStatus, cause,
+ *                    prevClaimedAt, prevSettledAt }` (the two stamps place the replaced attempt's claim and verdict)
+ *   refusedHead      the last head refused at the pre-enqueue check while this ticket was live (`{ sha, at }` | null)
+ *
+ * Readers (merge-train-critpath.mts "first enqueue to land", merge-queue-daemon.mjs `--status` `first_e2l_24h`) split
+ * each landed branch's first-e2l into attempts: attempt i runs from its enqueue (firstEnqueuedAt, then each row's
+ * `at`) to the next enqueue or the landing, and splits into queued (enqueue -> claim), gating (claim -> verdict) and
+ * failed_wait (verdict -> next head). Old tickets without `firstEnqueuedAt` count from `enqueuedAt` and are counted
+ * as `legacy`; a landed ticket with unparseable or out-of-order stamps is excluded and counted, never guessed.
+ * The settle stamp is the ticket's `updatedAt` while it is `failed` / `superseded`.
+ */
+
+/** Why a not-landed ticket was enqueued again, read off the previous ticket and the new enqueue request. */
+export type RequeueCause =
+  | { readonly kind: 'gate_failure' }
+  | { readonly kind: 'flake' }
+  | { readonly kind: 'conflict' }
+  | { readonly kind: 'pre_enqueue_refusal'; readonly refusedSha: string }
+  | { readonly kind: 'repair' }
+  | { readonly kind: 'operator' }
+  /** A new head replaced a ticket still queued / in flight: no verdict on the old head yet. */
+  | { readonly kind: 'new_head' }
+
+export type RequeueCauseKind = RequeueCause['kind']
+
+export interface RequeueRow {
+  readonly sha: string
+  readonly at: string
+  readonly prevSha: string
+  readonly prevState: string
+  readonly prevStatus: string | null
+  readonly cause: RequeueCause
+  /** The replaced attempt's claim; null = never claimed. */
+  readonly prevClaimedAt: string | null
+  /** The replaced attempt's verdict (failed / superseded); null = still live when replaced. */
+  readonly prevSettledAt: string | null
+}
+
+export interface RefusedHead {
+  readonly sha: string
+  readonly at: string
+}
+
+/** The previous ticket fields the carry reads (the queue JSON carries more). */
+interface PrevTicket {
+  readonly sha: string
+  readonly state: string
+  readonly status?: string | null
+  readonly enqueuedAt?: string
+  readonly claimedAt?: string | null
+  readonly updatedAt?: string
+  readonly firstEnqueuedAt?: string
+  readonly requeues?: readonly RequeueRow[]
+  readonly refusedHead?: RefusedHead | null
+}
+
+/** The enqueue request: `flake` = the head's one flake re-arm, `repair` = an orphan repair's bound enqueue. */
+export interface RequeueRequest {
+  readonly sha: string
+  readonly at: string
+  readonly flake: boolean
+  readonly repair: boolean
+}
+
+const CONFLICT_STATUSES: readonly string[] = ['CONFLICT', 'CONFLICT_DEFERRED', 'STATIC_COLLISION']
+const SETTLED_STATES: readonly string[] = ['failed', 'superseded']
+
+function causeOf(prev: PrevTicket, req: RequeueRequest): RequeueCause {
+  if (req.flake) return { kind: 'flake' }
+  if (req.repair) return { kind: 'repair' }
+  if (prev.refusedHead) return { kind: 'pre_enqueue_refusal', refusedSha: prev.refusedHead.sha }
+  if (prev.state === 'superseded') return { kind: 'operator' }
+  if (CONFLICT_STATUSES.includes(String(prev.status))) return { kind: 'conflict' }
+  if (prev.state === 'failed') return { kind: 'gate_failure' }
+  return { kind: 'new_head' }
+}
+
+/**
+ * The first-enqueue facts of a ticket enqueued over `prev`: a fresh branch or a landed ticket starts fresh; any other
+ * ticket keeps its earliest enqueue and gains one requeue row. Callers write both fields plus `refusedHead: null`.
+ */
+export function carryFirstEnqueue(
+  prev: PrevTicket | undefined,
+  req: RequeueRequest,
+): { readonly firstEnqueuedAt: string; readonly requeues: readonly RequeueRow[] } {
+  if (!prev || prev.state === 'landed') return { firstEnqueuedAt: req.at, requeues: [] }
+  const row: RequeueRow = {
+    sha: req.sha,
+    at: req.at,
+    prevSha: prev.sha,
+    prevState: prev.state,
+    prevStatus: prev.status ?? null,
+    cause: causeOf(prev, req),
+    prevClaimedAt: typeof prev.claimedAt === 'string' ? prev.claimedAt : null,
+    prevSettledAt: SETTLED_STATES.includes(prev.state) ? (prev.updatedAt ?? null) : null,
+  }
+  return {
+    firstEnqueuedAt: prev.firstEnqueuedAt ?? prev.enqueuedAt ?? req.at, // legacy ticket: its enqueuedAt
+    requeues: [...(prev.requeues ?? []), row],
+  }
+}
+
+/** A head refused at the pre-enqueue check while `cur` is live: the next admitted enqueue names it as its cause. */
+export function noteRefusedHead(
+  cur: { state: string; refusedHead?: RefusedHead | null } | undefined,
+  sha: string,
+  at: string,
+): void {
+  if (!cur || cur.state === 'landed' || cur.refusedHead?.sha === sha) return
+  cur.refusedHead = { sha, at }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Readers: first-enqueue-to-land over the landed tickets of a window.
+// ---------------------------------------------------------------------------------------------------------------
+
+interface Split {
+  readonly queuedSec: number
+  readonly gatingSec: number
+  readonly failedWaitSec: number
+}
+interface BranchTiming extends Split {
+  readonly branch: string
+  readonly e2lSec: number
+  readonly causes: readonly RequeueCauseKind[]
+}
+interface Percentiles {
+  readonly p50: number
+  readonly p90: number
+}
+export interface FirstE2lStats {
+  /** Tickets landed in the window (timed + excluded). */
+  readonly landed: number
+  readonly excluded: number
+  /** Timed tickets without `firstEnqueuedAt` (counted from `enqueuedAt`). */
+  readonly legacy: number
+  readonly e2l: Percentiles | null
+  readonly split: Split & { readonly totalSec: number }
+  /** Landed branches with >= 1 re-queue, and the re-queue rows they carried. */
+  readonly requeuedBranches: number
+  readonly requeues: number
+  readonly causes: ReadonlyArray<{ readonly cause: string; readonly n: number }>
+  readonly worst: readonly BranchTiming[]
+}
+
+const round = (n: number, d = 1) => Number(n.toFixed(d))
+const ms = (v: unknown) => (typeof v === 'string' ? Date.parse(v) : Number.NaN)
+const optMs = (v: unknown) => (v === null || v === undefined ? null : ms(v))
+
+function quantile(xs: readonly number[], q: number) {
+  const s = [...xs].sort((a, b) => a - b)
+  return round(s[Math.min(s.length - 1, Math.floor(s.length * q))])
+}
+
+/** One attempt's split; null = stamps out of order or unparseable (NaN fails every comparison). */
+function attemptSplit(start: number, claim: number | null, settle: number | null, end: number) {
+  const gateFrom = claim ?? settle ?? end
+  const gateTo = settle ?? end
+  if (!(start <= gateFrom && gateFrom <= gateTo && gateTo <= end)) return null
+  return { queued: gateFrom - start, gating: gateTo - gateFrom, failedWait: end - gateTo }
+}
+
+function branchTiming(e: Record<string, unknown>, land: number): BranchTiming | null {
+  const rows = Array.isArray(e.requeues) ? (e.requeues as Record<string, unknown>[]) : []
+  const first = ms(e.firstEnqueuedAt ?? e.enqueuedAt)
+  const starts = [first, ...rows.map(r => ms(r?.at))]
+  let [queued, gating, failedWait] = [0, 0, 0]
+  for (let i = 0; i < starts.length; i++) {
+    const last = i === rows.length
+    const s = last
+      ? attemptSplit(starts[i], optMs(e.claimedAt), land, land)
+      : attemptSplit(
+          starts[i],
+          optMs(rows[i].prevClaimedAt),
+          optMs(rows[i].prevSettledAt),
+          starts[i + 1],
+        )
+    if (!s) return null
+    queued += s.queued
+    gating += s.gating
+    failedWait += s.failedWait
+  }
+  return {
+    branch: String(e.branch),
+    e2lSec: (land - first) / 1000,
+    queuedSec: queued / 1000,
+    gatingSec: gating / 1000,
+    failedWaitSec: failedWait / 1000,
+    causes: rows.map(
+      r => String((r?.cause as { kind?: unknown } | undefined)?.kind) as RequeueCauseKind,
+    ),
+  }
+}
+
+/** First-enqueue-to-land over the queue `entries` landed (settle `updatedAt`) in [cutoffMs, nowMs]. */
+export function firstEnqueueToLand(
+  entries: readonly unknown[],
+  cutoffMs: number,
+  nowMs: number,
+): FirstE2lStats {
+  const timed: BranchTiming[] = []
+  let [landed, excluded, legacy] = [0, 0, 0]
+  for (const raw of entries) {
+    const e = (raw ?? {}) as Record<string, unknown>
+    if (e.state !== 'landed') continue
+    const land = ms(e.updatedAt)
+    if (Number.isFinite(land) && (land < cutoffMs || land > nowMs)) continue
+    landed++
+    const t = Number.isFinite(land) ? branchTiming(e, land) : null
+    if (!t) {
+      excluded++
+      continue
+    }
+    if (typeof e.firstEnqueuedAt !== 'string') legacy++
+    timed.push(t)
+  }
+  const e2ls = timed.map(t => t.e2lSec)
+  const sum = (f: (t: BranchTiming) => number) => round(timed.reduce((a, t) => a + f(t), 0))
+  const causes = new Map<string, number>()
+  for (const t of timed) for (const c of t.causes) causes.set(c, (causes.get(c) ?? 0) + 1)
+  return {
+    landed,
+    excluded,
+    legacy,
+    e2l: e2ls.length ? { p50: quantile(e2ls, 0.5), p90: quantile(e2ls, 0.9) } : null,
+    split: {
+      totalSec: sum(t => t.e2lSec),
+      queuedSec: sum(t => t.queuedSec),
+      gatingSec: sum(t => t.gatingSec),
+      failedWaitSec: sum(t => t.failedWaitSec),
+    },
+    requeuedBranches: timed.filter(t => t.causes.length > 0).length,
+    requeues: timed.reduce((a, t) => a + t.causes.length, 0),
+    causes: [...causes.entries()]
+      .sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
+      .map(([cause, n]) => ({ cause, n })),
+    worst: [...timed].sort((a, b) => b.e2lSec - a.e2lSec).slice(0, 5),
+  }
+}
+
+const pct = (part: number, total: number) => (total > 0 ? `${round((part / total) * 100)}%` : 'na')
+const pp = (p: Percentiles | null) => (p ? `p50=${p.p50}s p90=${p.p90}s` : 'p50=na p90=na')
+
+/** The critpath report section "First enqueue to land". */
+export function firstE2lLines(s: FirstE2lStats): string[] {
+  const sp = s.split
+  return [
+    `First enqueue to land over ${s.landed} landed branch(es) (${s.excluded} excluded: unparseable or out-of-order ` +
+      `stamps; ${s.legacy} legacy: no firstEnqueuedAt, counted from enqueuedAt):`,
+    `  ${'first_e2l'.padEnd(16)} ${pp(s.e2l)}`,
+    `  ${'queued'.padEnd(16)} ${round(sp.queuedSec)}s (${pct(sp.queuedSec, sp.totalSec)})`,
+    `  ${'gating'.padEnd(16)} ${round(sp.gatingSec)}s (${pct(sp.gatingSec, sp.totalSec)})`,
+    `  ${'failed_wait'.padEnd(16)} ${round(sp.failedWaitSec)}s (${pct(sp.failedWaitSec, sp.totalSec)})`,
+    `  requeued=${s.requeuedBranches} branch(es), ${s.requeues} re-queue(s): ` +
+      (s.causes.map(c => `${c.cause}:${c.n}`).join(' ') || 'none'),
+    ...s.worst.map(
+      w =>
+        `  worst ${w.branch} first_e2l=${round(w.e2lSec)}s queued=${round(w.queuedSec)}s ` +
+        `gating=${round(w.gatingSec)}s failed_wait=${round(w.failedWaitSec)}s requeues=${w.causes.length}` +
+        (w.causes.length ? ` causes=${w.causes.join(',')}` : ''),
+    ),
+  ]
+}
+
+/** `merge-queue-daemon.mjs --status` line: first-enqueue-to-land over the last 24 h. */
+export function firstE2lStatusLine(s: FirstE2lStats): string {
+  return `  first_e2l_24h ${pp(s.e2l)} requeued=${s.requeuedBranches} landed=${s.landed} excluded=${s.excluded}`
+}

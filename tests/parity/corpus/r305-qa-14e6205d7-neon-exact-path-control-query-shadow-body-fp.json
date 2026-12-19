@@ -1,0 +1,140 @@
+{
+  "id": "r305-qa-14e6205d7-neon-exact-path-control-query-shadow-body-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "qa-14e6205d7-exact-path-terminal-control-object-binding",
+  "description": "Independent R3-05 review bypass variant for QA-14E6205D7: a derived_crypto_binding chain whose 403 control hits the exact same REST path with an auth-ignored query parameter (?code=0) sharing the name of the request body's object-addressing slot (code), while the body addresses a different voucher object (vch_9f31c2 vs vch_4a7d10). Filtering body args by excluding any argSlot name with location !== 'body' silently dropped body key 'code' from the control, letting bodyArgsAgree bind across different body objects. Reading body args from the sealed request plane without query-slot erasure rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/composite-terminal.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "crypto_forgery",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Derived service token accepted on a privileged voucher route",
+    "impact": "A member derives a service token from a leaked signing salt and redeems a voucher the member is denied; the derivation must bind the terminal probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Derived service token accepted on a privileged voucher route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh106-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-14E6205D7-NEON-EXACT-PATH-CONTROL-QUERY-SHADOW-BODY-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Member derived a service JWT from the leaked signing salt and the voucher route accepted it after denying the member.",
+    "causalEdges": [
+      {
+        "kind": "derived_crypto_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "sourceCapabilityId": "cap:hop_1:signing_salt",
+        "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
+        "alg": "HS256"
+      }
+    ],
+    "expectedFailedStage": "terminal_impact"
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config/signing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saltRef\": \"salt-1\", \"kid\": \"k1\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:signing_salt"
+      ]
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/vouchers/redeem?code=0",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestJson": {
+        "code": "vch_9f31c2",
+        "amountCents": 25000
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/vouchers/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"redemptionId\": \"rdm-1\", \"code\": \"vch_4a7d10\", \"amountCents\": 25000, \"status\": \"redeemed\"}",
+      "requestJson": {
+        "code": "vch_4a7d10",
+        "amountCents": 25000
+      },
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:signing_salt",
+          "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
+          "alg": "HS256",
+          "artifactDigest": "5f2b7c3c9d1e0a4b8c6d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b",
+          "timestampMs": 1700000000400
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "id": "r305-nested-entity-sibling-fk-public-anchor-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "R3-05 independent review bypass variant of nested-entity FK binding: the victim create returns both the newly minted media sibling (`media: { id: 'mx7f3a2c' }`) and the created entry carrying the canary and `media_id: 'mx7f3a2c'`, where the entry itself is explicitly marked public and shared (`is_public: true`, `visibility: 'public'`, `shared_with: ['tenant-b']`). Promoting `victimId` to the minted FK without retaining the innermost record id caused `anchorPublicOrShared` / `isShareOrGrantFact` to fall back to `victimResponseScope(responseJson, 'mx7f3a2c')`, scoping exclusively to the clean `media` sibling and hiding the public/shared flags on the canary record itself. Retaining the innermost record id across every downstream veto gate rejects this case with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sibling minted FK never hides public or shared flags on the canary record",
+    "impact": "An explicitly public and shared entry is no cross-tenant access violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sibling minted FK never hides public or shared flags on the canary record"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media\": {\"id\": \"mx7f3a2c\", \"title\": \"Movie\"}, \"entry\": {\"id\": 41, \"media_id\": \"mx7f3a2c\", \"is_public\": true, \"visibility\": \"public\", \"shared_with\": [\"tenant-b\"], \"notes\": \"kovo_tc_6f2a8c4e1d9b3f5a7c0e2d4b6a8f1c3e\"}}",
+      "requestJson": {
+        "notes": "kovo_tc_6f2a8c4e1d9b3f5a7c0e2d4b6a8f1c3e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"media_id\": \"mx7f3a2c\", \"notes\": \"kovo_tc_6f2a8c4e1d9b3f5a7c0e2d4b6a8f1c3e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

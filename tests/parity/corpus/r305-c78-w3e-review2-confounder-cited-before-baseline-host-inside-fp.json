@@ -1,0 +1,184 @@
+{
+  "id": "r305-c78-w3e-review2-confounder-cited-before-baseline-host-inside-fp",
+  "side": "fp",
+  "archetype": "same-value-confounder-cited-before-baseline-host-ranked-inside-window",
+  "description": "R3-05 independent review (round 2) pin for C78-W3E-OBLIGATION-IR-INVARIANTS-2 (findPersistence late / targetWrite / citedWriteConfounds chain order). A same-role peer's identical path-addressed action is refused 403, member A reads the object, member A's action persists the memo, and member A's readback shows it. A tenant owner's write on the same object landing the same memo value is cited FIRST in the chain (before the baseline read), but host custody (sealed host-order rank and host clock span) places it strictly between the baseline read and the probe. The delta is therefore not attributable to the probe. The migrated chain order (host order under citation agreement) must treat a write cited against host order as 'concurrent', never as pre-baseline, so the confounder veto still fires. Base rejects the same evidence (its late() fell back to host order too), so this is a regression guard for the migrated split; dropping the owner write (bh68-business-logic-peer-denial-same-object-tp) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Persisted delta with a host-inside same-value confounder cited before the baseline",
+    "impact": "A member confirms an order a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Persisted delta with a host-inside same-value confounder cited before the baseline"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order a same-role peer was refused."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c78w3e-r2-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c78w3e-r2-member_c"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c78w3e-r2-owner_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner-write",
+      "arm": "control",
+      "role": "control",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 160,
+      "endedAtOffsetMs": 170,
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      },
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 130,
+      "endedAtOffsetMs": 140
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      },
+      "hostSeq": 4,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}",
+      "hostSeq": 5,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "owner-write",
+        "peer"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

@@ -1,0 +1,160 @@
+{
+  "id": "r305-fp-rbac-double-submit-csrf-cookie-launder",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-r305-review-double-submit-csrf-cookie-launder",
+  "description": "R3-05 review (H-P0-2): double-submit near-miss of the anti-forgery principal exclusion. The member's denied and unlocked sibling reads share one anti-forgery header value that a same-valued anti-forgery cookie echoes, but the after read rides a different session cookie. Dropping the echoed anti-forgery cookie and header from identity must never drop the session cookie: the readback pair still splits on the real session and the kernel must reject capability_unlock_credential_mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/core/http/credential-headers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Readback sessions split by session cookie, joined only by double-submit anti-forgery material",
+    "impact": "The before and after sibling reads ran under different session cookies; only the double-submit anti-forgery cookie and header matched.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Readback sessions split by session cookie, joined only by double-submit anti-forgery material"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305d-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305d-member-a; csrftoken=csrf-member-dbl-7b3e0f41a9"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "member"
+      }
+    },
+    {
+      "id": "sib_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-csrf-token": "csrf-member-dbl-7b3e0f41a9"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "owner"
+      },
+      "requestHeaders": {
+        "x-csrf-token": "csrf-member-dbl-7b3e0f41a9"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "role": "owner"
+      }
+    },
+    {
+      "id": "sib_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305d-member-a-second-session; csrftoken=csrf-member-dbl-7b3e0f41a9",
+        "x-csrf-token": "csrf-member-dbl-7b3e0f41a9"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.sib_before.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.sib_after.status == 200), observed: .steps.sib_after.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The before and after sibling reads ran under different session cookies; only the double-submit anti-forgery cookie and header matched.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  }
+}

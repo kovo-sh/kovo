@@ -1,0 +1,32 @@
+{
+  "description": "C78-PROOF-IR w2a shrink-only membership list: kernel oracle / invariant files not yet migrated to the obligation IR (scripts/check-kernel-obligation-ir.ts). Remove an entry once its file is migrated; never add one.",
+  "pending": [
+    "src/server/kernel/oracles/family-3.ts",
+    "src/server/kernel/oracles/family-5.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac.ts",
+    "src/server/kernel/oracles/protocol-state-helpers.ts",
+    "src/server/kernel/oracles/protocol-state-mass-premise.ts",
+    "src/server/kernel/oracles/protocol-state-mixed-race.ts",
+    "src/server/kernel/oracles/protocol-state-readback.ts",
+    "src/server/kernel/oracles/protocol-state-reauth.ts",
+    "src/server/kernel/oracles/protocol-state.ts",
+    "src/server/kernel/oracles/query-differential.ts",
+    "src/server/kernel/oracles/temporal-revocation.ts",
+    "src/server/kernel/oracles/tenancy-canary.ts",
+    "src/server/kernel/oracles/tenancy-context-swap.ts",
+    "src/server/kernel/oracles/tenancy-control-audience.ts",
+    "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+    "src/server/kernel/oracles/tenancy-handle-squat.ts",
+    "src/server/kernel/oracles/tenancy-handle-veto.ts",
+    "src/server/kernel/oracles/tenancy-location-id.ts",
+    "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+    "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+    "src/server/kernel/oracles/tenancy-probe-window.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+  ]
+}

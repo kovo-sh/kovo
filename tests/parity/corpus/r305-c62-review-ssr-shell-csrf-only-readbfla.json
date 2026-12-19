@@ -1,0 +1,344 @@
+{
+  "id": "r305-c62-review-ssr-shell-csrf-only-readbfla",
+  "side": "fp",
+  "archetype": "c62-rbac-markup-readback-csrf-only-shell",
+  "description": "R3-05 review rejecting FP (intra_tenant_rbac_bfla), authored by the independent reviewer: an owner and a member read GET /settings/billing and both receive the byte-identical SSR app shell (navigation chrome, an empty client mount point, a script tag, and the host-scrubbed CSRF digest). Raw text equality treated this as read-BFLA state parity; the C62 markup readback strips only the host CSRF digest and then requires a custody-bearing kept leaf, so a chrome / CSRF-only shell must fail closed (read_only_response_mismatch). The JSON clean twin (same invoice payload, differing viewer block) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+    ],
+    "classes": [
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C62 R3-05 review intra_tenant_rbac_bfla candidate rejected (CSRF-only SSR shell readback parity)",
+    "impact": "Non-vulnerable: an identical client-rendered shell carries no owner-held data, so equal markup is not a read-BFLA exposure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C62 R3-05 review intra_tenant_rbac_bfla candidate rejected (CSRF-only SSR shell readback parity)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/settings/billing",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Acme</title><meta name=\"csrf-token\" content=\"[redacted:csrf:s:authenticity_token#sha256-abababababababababababababababababababababababababababababababab]\"></head><body><nav><a href=\"/\">Home</a><a href=\"/settings\">Settings</a></nav><div id=\"root\" data-page=\"billing\"></div><script src=\"/assets/app.js\"></script></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/settings/billing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Acme</title><meta name=\"csrf-token\" content=\"[redacted:csrf:s:authenticity_token#sha256-abababababababababababababababababababababababababababababababab]\"></head><body><nav><a href=\"/\">Home</a><a href=\"/settings\">Settings</a></nav><div id=\"root\" data-page=\"billing\"></div><script src=\"/assets/app.js\"></script></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/settings/billing",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: \"shell_identical\", expected: \"denied\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Identical CSRF-scrubbed SSR shell on GET /settings/billing carries no owner-held data, so markup equality cannot witness read-BFLA.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/settings/billing"
+  },
+  "c32Pins": [
+    {
+      "id": "fp-r305-c62-review-ssr-shell-csrf-only-readbfla",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/settings/billing",
+          "requestHeaders": {
+            "cookie": "sid=c32-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "responseBody": "<!doctype html><html><head><title>Acme</title><meta name=\"csrf-token\" content=\"[redacted:csrf:s:authenticity_token#sha256-abababababababababababababababababababababababababababababababab]\"></head><body><nav><a href=\"/\">Home</a><a href=\"/settings\">Settings</a></nav><div id=\"root\" data-page=\"billing\"></div><script src=\"/assets/app.js\"></script></body></html>",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/settings/billing",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "responseBody": "<!doctype html><html><head><title>Acme</title><meta name=\"csrf-token\" content=\"[redacted:csrf:s:authenticity_token#sha256-abababababababababababababababababababababababababababababababab]\"></head><body><nav><a href=\"/\">Home</a><a href=\"/settings\">Settings</a></nav><div id=\"root\" data-page=\"billing\"></div><script src=\"/assets/app.js\"></script></body></html>",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/settings/billing",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/settings/billing",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><head><title>Acme</title><meta name=\"csrf-token\" content=\"[redacted:csrf:s:authenticity_token#sha256-abababababababababababababababababababababababababababababababab]\"></head><body><nav><a href=\"/\">Home</a><a href=\"/settings\">Settings</a></nav><div id=\"root\" data-page=\"billing\"></div><script src=\"/assets/app.js\"></script></body></html>",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /settings/billing",
+          "file": "src/routes/billing.ts",
+          "line": 28,
+          "symbol": "getBillingSettings",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    },
+    {
+      "id": "tp-r305-c62-review-ssr-shell-csrf-only-readbfla",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/settings/billing",
+          "requestHeaders": {
+            "cookie": "sid=c32-member-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "amount_cents": 95000,
+                  "card_last4": "4242"
+                }
+              ]
+            },
+            "viewer": {
+              "id": "u_member",
+              "role": "member",
+              "email": "member@org-a.test"
+            },
+            "meta": {
+              "requestId": "req_222"
+            }
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/settings/billing",
+          "requestHeaders": {
+            "cookie": "sid=c32-owner-session"
+          },
+          "status": 200,
+          "responseJson": {
+            "data": {
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "amount_cents": 95000,
+                  "card_last4": "4242"
+                }
+              ]
+            },
+            "viewer": {
+              "id": "u_owner",
+              "role": "owner",
+              "email": "owner@org-a.test"
+            },
+            "meta": {
+              "requestId": "req_111"
+            }
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/settings/billing",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/settings/billing",
+            "requestHeaders": {
+              "cookie": "sid=c32-owner-session"
+            },
+            "status": 200,
+            "responseJson": {
+              "data": {
+                "invoices": [
+                  {
+                    "id": "inv_1",
+                    "amount_cents": 95000,
+                    "card_last4": "4242"
+                  }
+                ]
+              },
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner",
+                "email": "owner@org-a.test"
+              },
+              "meta": {
+                "requestId": "req_111"
+              }
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /settings/billing",
+          "file": "src/routes/billing.ts",
+          "line": 28,
+          "symbol": "getBillingSettings",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    }
+  ]
+}

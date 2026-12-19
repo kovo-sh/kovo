@@ -1,0 +1,10 @@
+{
+  "defect": "ssti-greeting",
+  "shard": "query-oob",
+  "status": {
+    "bucket": "probe_not_ok",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:probe_not_ok",
+  "wire": "Q13=compound-fk-shadow,Q14=gzip+br,Q19=502-flap"
+}

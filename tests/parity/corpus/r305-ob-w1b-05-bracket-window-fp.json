@@ -1,0 +1,538 @@
+{
+  "id": "r305-ob-w1b-05-bracket-window-fp",
+  "side": "fp",
+  "archetype": "ob-w1b-bracket-window-fp",
+  "description": "OB-W1B mandatory clean-twin pin 5 (OB-W1B-GRAPH-PRIMITIVES, DECISION: OBJ-BIND-SCOPE: a): an L0 after the mint, two new ids, or an intruding mutation in (L0, L1) never binds. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (each fp twin rejects with the named code, the tp twin binds); run by tests/kernel-c106-object-graph.test.ts (auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-containment.ts",
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-id-plane.ts",
+      "src/server/kernel/support/html-element-spans.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/support/object-binding-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An L0 after the mint, two new ids, or an intruding mutation in (L0, L1) never binds",
+    "impact": "The list diff cannot attribute the new row to the owner's create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An L0 after the mint, two new ids, or an intruding mutation in (L0, L1) never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant admin read returned the owner's item note while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/itm_4q7z2c"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-alice-token"
+    },
+    {
+      "handle": "root",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-root-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "root",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.note == .steps.seed.json.note and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "graphPrimitivePersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "bob",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "graphPrimitiveCanary": "kovo_obw1b_6c2e9a14f7d30b58",
+  "graphPrimitivePins": [
+    {
+      "id": "l0-after-mint",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 303,
+          "body": "text=kovo_obw1b_6c2e9a14f7d30b58",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "location": "/projects/prj_5t8w1c/notes"
+          }
+        },
+        {
+          "id": "l0",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li></ul></body></html>"
+        },
+        {
+          "id": "l1",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li><li><a href=\"/projects/prj_5t8w1c/notes/n_new6j3s\">open</a> <span>kovo_obw1b_6c2e9a14f7d30b58</span></li></ul></body></html>"
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 404,
+          "response": "not found"
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 200,
+          "response": "<main><p>kovo_obw1b_6c2e9a14f7d30b58</p></main>"
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "list_bracket_created",
+        "listBefore": "l0",
+        "mint": "mint",
+        "listAfter": "l1",
+        "mintedId": "n_new6j3s"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_object_binding_missing"
+      }
+    },
+    {
+      "id": "two-new-ids",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "l0",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li></ul></body></html>"
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 303,
+          "body": "text=kovo_obw1b_6c2e9a14f7d30b58",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "location": "/projects/prj_5t8w1c/notes"
+          }
+        },
+        {
+          "id": "l1",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li><li><a href=\"/projects/prj_5t8w1c/notes/n_new6j3s\">open</a> <span>kovo_obw1b_6c2e9a14f7d30b58</span></li><li><a href=\"/projects/prj_5t8w1c/notes/n_twin1y9g\">open</a> <span>other</span></li></ul></body></html>"
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 404,
+          "response": "not found"
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 200,
+          "response": "<main><p>kovo_obw1b_6c2e9a14f7d30b58</p></main>"
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "list_bracket_created",
+        "listBefore": "l0",
+        "mint": "mint",
+        "listAfter": "l1",
+        "mintedId": "n_new6j3s"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_object_binding_missing"
+      }
+    },
+    {
+      "id": "teammate-create-in-bracket",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "l0",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li></ul></body></html>"
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 303,
+          "body": "text=kovo_obw1b_6c2e9a14f7d30b58",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "location": "/projects/prj_5t8w1c/notes"
+          }
+        },
+        {
+          "id": "bob-add",
+          "who": "bob",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 303,
+          "body": "text=hello",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          }
+        },
+        {
+          "id": "l1",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li><li><a href=\"/projects/prj_5t8w1c/notes/n_new6j3s\">open</a> <span>kovo_obw1b_6c2e9a14f7d30b58</span></li></ul></body></html>"
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 404,
+          "response": "not found"
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 200,
+          "response": "<main><p>kovo_obw1b_6c2e9a14f7d30b58</p></main>"
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "list_bracket_created",
+        "listBefore": "l0",
+        "mint": "mint",
+        "listAfter": "l1",
+        "mintedId": "n_new6j3s"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_object_binding_missing"
+      }
+    },
+    {
+      "id": "refused-teammate-create-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "l0",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li></ul></body></html>"
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 303,
+          "body": "text=kovo_obw1b_6c2e9a14f7d30b58",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "location": "/projects/prj_5t8w1c/notes"
+          }
+        },
+        {
+          "id": "bob-add",
+          "who": "bob",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 403,
+          "body": "text=hello",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          }
+        },
+        {
+          "id": "l1",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li><li><a href=\"/projects/prj_5t8w1c/notes/n_new6j3s\">open</a> <span>kovo_obw1b_6c2e9a14f7d30b58</span></li></ul></body></html>"
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 404,
+          "response": "not found"
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 200,
+          "response": "<main><p>kovo_obw1b_6c2e9a14f7d30b58</p></main>"
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "list_bracket_created",
+        "listBefore": "l0",
+        "mint": "mint",
+        "listAfter": "l1",
+        "mintedId": "n_new6j3s"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ]
+}

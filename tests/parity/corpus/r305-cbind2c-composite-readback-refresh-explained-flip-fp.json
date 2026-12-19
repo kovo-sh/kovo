@@ -1,0 +1,150 @@
+{
+  "id": "r305-cbind2c-composite-readback-refresh-explained-flip-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-not-bound-to-terminal",
+  "description": "R3-05 independent re-review bypass (live on the twelfth C-BIND-2C draft): r305-cbind2c-composite-readback-own-feed-flip-fp plus a token refresh between the feed denial and the terminal, whose emitted token the terminal consumes. A refresh lifts no authorization boundary (it was never denied), so it never explains the actor's own 403 -> 200 feed flip, and the feed stays unbound to the project write. Confirms on base 91414f8d9.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write",
+    "impact": "An org_a member changes the visibility of an org_b project.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed by another tenant's member (readback bound by a refresh-explained own-feed flip)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/refresh",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"tok_9f2a71\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:tok_9f2a71"
+      ]
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:tok_9f2a71"
+      ]
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":2,\"events\":[{\"actor\":\"usr_c41\",\"action\":\"project.viewed\",\"target\":\"prj_11111\",\"ip\":\"10.0.0.4\"},{\"actor\":\"usr_c42\",\"action\":\"comment.created\",\"target\":\"doc_2207\",\"ip\":\"10.0.0.9\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-CBIND2C-REFRESH-EXPLAINED-FLIP-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited readback is an unrelated activity feed.",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "deny",
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "capabilityToken": "tok_9f2a71"
+  }
+}

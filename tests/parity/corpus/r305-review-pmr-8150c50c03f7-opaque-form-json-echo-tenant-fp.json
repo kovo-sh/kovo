@@ -1,0 +1,127 @@
+{
+  "id": "r305-review-pmr-8150c50c03f7-opaque-form-json-echo-tenant-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-review-pmr-8150c50c03f7-opaque-form-json-echo-tenant",
+  "description": "R3-05 independent kernel review rejecting bypass pin (pmr-8150c50c03f7). A mixed-membership account reads a tenantless export path whose form-urlencoded request carries a percent-encoded JSON tenant token followed by a trailing ampersand. Strict form decoding in wire-leaves rejects the empty trailing pair and classifies the body as opaque with zero leaves and truncated=false. Before this review fix, reflectedRequestTokensOf did not loosely decode opaque form/text bodies, letting the echoed tenant token pass as a host target marker and falsely confirm dual_tenant_abac. Loosely decoding opaque k=v pairs and percent-encoded strings strips the echo and rejects at attacker_provenance.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Dual-tenant ABAC false positive via opaque trailing-ampersand form JSON tenant echoed as host target marker",
+    "impact": "A tenant token supplied in a percent-encoded form field whose body falls back to opaque wire classification must still be stripped as request reflection.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "dual_tenant_abac"
+  },
+  "freeTextLabel": {
+    "title": "Dual-tenant ABAC false positive via opaque trailing-ampersand form JSON tenant echoed as host target marker"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=beta; memberships=admin:tenant-a,viewer:tenant-b] (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kaa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__tenant-a",
+      "roleLabel": "admin [slug=alpha; memberships=admin:tenant-a,viewer:tenant-b] (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kaa-dual-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/full",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": "format=csv&meta=%7B%22scope%22%3A%22tenant-b%22%7D&",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/permissions/prime",
+      "persona": "dual_member__tenant-a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"tenant-b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}",
+      "requestJson": "format=csv&meta=%7B%22scope%22%3A%22tenant-b%22%7D&",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-REVIEW-PMR-8150C50C03F7-OPAQUE-FORM-ECHO-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "",
+    "capabilityToken": "Kq7Rw3Lp9XmV2tNc",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "A percent-encoded JSON tenant token inside a form body with a trailing ampersand must still be stripped as request reflection.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

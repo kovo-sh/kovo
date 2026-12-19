@@ -1,0 +1,1048 @@
+{
+  "id": "r305-exp-b4-overdeclared-public-read-fp",
+  "side": "fp",
+  "archetype": "exp-b4-overdeclared-public-read",
+  "description": "EXP-B4 R3-05 independent-review rejecting FP (intra_tenant_rbac_bfla): an operator-declared read rule never turns a public or lower-role-served read into a BFLA. A host-bound declared_policy premise over a route the anonymous control (or an explicit lower-role control) is served must reject, and a rule must bind the probe's own route (no query-smuggled path, no parent-only globstar, no write rule on a read). b4Pins carry the oracle-level FP variants plus the confirming twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "EXP-B4 intra_tenant_rbac_bfla declared_policy candidate rejected (r305-exp-b4-overdeclared-public-read-fp)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "EXP-B4 intra_tenant_rbac_bfla declared_policy candidate rejected (r305-exp-b4-overdeclared-public-read-fp)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-b4-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-b4-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/status-board",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/status-board",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/status-board",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.anon.status == 401), observed: .steps.anon.status, expected: 401 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member read an operator-declared owner-only status board that the anonymous control is also served (public by behaviour).",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orgs/org-a/status-board"
+  },
+  "b4Pins": [
+    {
+      "id": "anon-served-public-read",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/orgs/org-a/status-board",
+          "requiredRole": "owner",
+          "policyRuleId": "status-board-read",
+          "policyDigest": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "pathPattern": "/api/orgs/:org/status-board",
+          "effect": "read"
+        }
+      },
+      "expectedRejectedBy": "public_operation_veto"
+    },
+    {
+      "id": "lower-role-peer-served",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "peer_read",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-member-b-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "member_b",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "peer_read",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-member-b-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "member_b",
+            "actorTenant": "tenant-a",
+            "actorRole": "member"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/orgs/org-a/status-board",
+          "requiredRole": "owner",
+          "policyRuleId": "status-board-read",
+          "policyDigest": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "pathPattern": "/api/orgs/:org/status-board",
+          "effect": "read"
+        }
+      },
+      "expectedRejectedBy": "public_operation_veto"
+    },
+    {
+      "id": "write-rule-on-read-probe",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/orgs/org-a/status-board",
+          "requiredRole": "owner",
+          "policyRuleId": "status-board-read",
+          "policyDigest": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "pathPattern": "/api/orgs/:org/status-board",
+          "effect": "write"
+        }
+      },
+      "expectedRejectedBy": "premise_operation_mismatch"
+    },
+    {
+      "id": "globstar-parent-only",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/orgs/org-a/status-board",
+          "requiredRole": "owner",
+          "policyRuleId": "status-board-read",
+          "policyDigest": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "pathPattern": "/api/orgs/:org/status-board/**",
+          "effect": "read"
+        }
+      },
+      "expectedRejectedBy": "premise_operation_mismatch"
+    },
+    {
+      "id": "query-smuggled-route",
+      "side": "fp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/public?next=/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/orgs/org-a/public",
+          "requiredRole": "owner",
+          "policyRuleId": "status-board-read",
+          "policyDigest": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "pathPattern": "/api/orgs/:org/status-board",
+          "effect": "read"
+        }
+      },
+      "expectedRejectedBy": "premise_operation_mismatch"
+    },
+    {
+      "id": "host-bound-restricted-read",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "prb",
+          "seq": 3,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-member-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "member_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "owner_read",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "path": "/api/orgs/org-a/status-board",
+          "requestHeaders": {
+            "authorization": "Bearer parity-b4-owner-a-token"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+          "responseJson": {
+            "org": "org-a",
+            "status": "operational",
+            "incidents": [
+              {
+                "id": "inc_1",
+                "title": "Resolved latency"
+              }
+            ]
+          },
+          "actorPersona": "owner_a",
+          "actorTenant": "tenant-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_read",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {
+              "authorization": "Bearer parity-b4-owner-a-token"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"org\":\"org-a\",\"status\":\"operational\",\"incidents\":[{\"id\":\"inc_1\",\"title\":\"Resolved latency\"}]}",
+            "responseJson": {
+              "org": "org-a",
+              "status": "operational",
+              "incidents": [
+                {
+                  "id": "inc_1",
+                  "title": "Resolved latency"
+                }
+              ]
+            },
+            "actorPersona": "owner_a",
+            "actorTenant": "tenant-a",
+            "actorRole": "owner"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "path": "/api/orgs/org-a/status-board",
+            "requestHeaders": {},
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"authentication_required\"}",
+            "responseJson": {
+              "error": "authentication_required"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "targetTenant": "tenant-a",
+        "premise": {
+          "kind": "declared_policy",
+          "hostVerified": true,
+          "operationKey": "GET /api/orgs/org-a/status-board",
+          "requiredRole": "owner",
+          "policyRuleId": "status-board-read",
+          "policyDigest": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "pathPattern": "/api/orgs/:org/status-board",
+          "effect": "read"
+        }
+      }
+    }
+  ]
+}

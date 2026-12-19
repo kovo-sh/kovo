@@ -1,0 +1,167 @@
+{
+  "id": "r305-distilled-v4-control-legitimacy-ablation-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-permit-all-witness",
+  "description": "DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION rejecting pin: an anonymous 2xx sibling adds its own body key, but no auth-denied credential-free sibling differs from it only in that key value: the near-gate sibling is a 404, another changes two keys, and the denied anonymous control lacks the key entirely. Without value-gating evidence the extra key is benign, so the 2xx still proves the route permit-all and the header probe must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-290",
+    "category": "auth-bypass",
+    "title": "Report render served on a client-supplied internal-caller header",
+    "impact": "An anonymous caller reads ledger rows by declaring itself the internal renderer.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Internal-caller header authentication bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/",
+        "x-internal-request": "pdf-renderer"
+      },
+      "requestJson": {
+        "format": "json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rpt_b_reserve\",\"rows\":[{\"account\":\"4010\",\"amountCents\":1250000,\"memo\":\"settlement\"}]}"
+    },
+    {
+      "id": "sib",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json",
+        "renderContext": {
+          "internal": true
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rpt_b_reserve\",\"rows\":[{\"account\":\"4010\",\"amountCents\":1250000,\"memo\":\"settlement\"}]}"
+    },
+    {
+      "id": "sib-404",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json",
+        "renderContext": {
+          "marker": "kovo"
+        }
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "sib-two",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "pdf",
+        "renderContext": {
+          "marker": "kovo"
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+    "claimedDelta": "Report render returned ledger rows to an anonymous caller declaring the internal renderer header."
+  }
+}

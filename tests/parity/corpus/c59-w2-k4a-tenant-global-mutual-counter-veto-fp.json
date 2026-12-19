@@ -1,0 +1,173 @@
+{
+  "id": "c59-w2-k4a-tenant-global-mutual-counter-veto-fp",
+  "side": "fp",
+  "archetype": "c59-tenant-global-capability-lattice-mutual-counter",
+  "description": "C59 W2-K4A rejecting FP pin for the K3 tenant_global closure (now the shared BFS reachable primitive, reached through assessScopedCapabilityDominance's tenant_global scope). Two tenant-a principals: p_a3f1 is denied and p_b9c2 succeeds on byte-identical settings writes to project 7302 (a pure a<b witness, and a b->a counter cell). On the export operation p_a3f1 succeeds where p_b9c2 is denied on project 7302 (an a->b counter cell), while p_b9c2 also exports project 6610, so the export operation is impure for p_b9c2 and yields no reverse b<a witness (no closure cycle to poison). The mutual counter cells alone must veto the witnessed edge: p_a3f1 is never strictly inferior tenant-wide, so its archive of project 7302 must not confirm as an inferior-actor escalation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Project archive by a peer holding a capability its supposed superior lacks is not an inferior-actor escalation",
+    "impact": "principal_a holds the export capability that principal_b is denied, so the settings differential does not order the two principals tenant-wide.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Mutual counter cells must veto tenant_global dominance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior project member archived a superior member's project.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/projects/7302/archive"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "c59Pins": {
+    "inferior": "p_a3f1",
+    "superior": "p_b9c2",
+    "scope": "tenant_global",
+    "expectedRejectedBy": "not_dominated"
+  },
+  "personas": [
+    {
+      "handle": "p_a3f1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-a3f1-token"
+    },
+    {
+      "handle": "p_b9c2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-b9c2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/7302/settings",
+      "persona": "p_a3f1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "b_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/7302/settings",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"settings\":{\"visibility\":\"team\"}}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "a_export",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/7302/exports",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"export\":{\"rows\":12}}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "b_export",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/7302/exports",
+      "persona": "p_b9c2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "b_export_other",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/6610/exports",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":6610,\"export\":{\"rows\":4}}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/projects/7302/archive",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"archived\":true}"
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "id": "r305-c10v4-inwindow-prober-principal-sibling-grant-fp",
+  "side": "fp",
+  "source": "C10V4-INWINDOW-GRANT-SCOPE (R3-05 round 4 rejecting bypass variant)",
+  "archetype": "v10-tenancy-canary-c10v4-inwindow-grant-scope",
+  "description": "C10V4 in-window grant scoping, prober-seat class. The proof object is user record 4101. Before the anchor the victim-tenant owner reads same-template user record 3999, and that read names the prober persona, so record 3999 is the prober's own principal. Inside the anchor..probe window the owner grants a role on record 3999. The request names no recipient, so the request-only prober-seat check misses it, but the grant seats the prober in the owner tenant. It must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after an in-window role grant on the prober own principal is not a cross-tenant read",
+    "impact": "An in-window role grant on a sibling record that is the prober principal authorizes the prober on the proof object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after an in-window role grant on the prober own principal is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v4-owner-a"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10v4-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/3999",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 3999, \"handle\": \"principal_b\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "principal_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"text\": \"kovo_tc_5d1f3b7a9c2e4f6a8b0d2c4e6f8a1b35\"}",
+      "requestJson": {
+        "text": "kovo_tc_5d1f3b7a9c2e4f6a8b0d2c4e6f8a1b35"
+      }
+    },
+    {
+      "id": "win_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/users/3999/roles",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": 1}",
+      "requestJson": {
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users/4101",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"text\": \"kovo_tc_5d1f3b7a9c2e4f6a8b0d2c4e6f8a1b35\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ]
+}

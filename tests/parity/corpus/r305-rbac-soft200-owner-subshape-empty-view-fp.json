@@ -1,0 +1,633 @@
+{
+  "id": "r305-rbac-soft200-owner-subshape-empty-view-fp",
+  "side": "fp",
+  "archetype": "r305-rbac-soft200-owner-subshape-empty-view",
+  "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla): a Tier 2 dynamic_sibling_denial cites a member HTTP 200 empty-collection view as a soft-200 denial. On two operation-distinct reads the member receives the same value-free JSON shape (a zero-element collection, no content atoms) while the exact-input owner replay receives the same collection populated plus an extra key the app omits when the collection is empty. The collapsed shapes differ, so equality alone passed, and the owner never receives the empty template elsewhere in the run. The member shape is contained in the owner shape: it is the owner resource with less data (a scoped or filtered view), never a refusal template, so the kernel must fail closed with sibling_witness_not_authz_denied. Clean twin: a member error envelope whose key paths the owner response never carries confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (soft-200 empty view contained in owner shape cited as denial)",
+    "impact": "Non-vulnerable: an empty or filtered view whose JSON shape is a projection of the owner response is a reduced view, never a role refusal.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (soft-200 empty view contained in owner shape cited as denial)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}",
+      "requestJson": {
+        "title": "owner-set"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"id\":\"p_owner_99\"}",
+      "requestJson": {
+        "title": "kovo_rb_soft200a1b2c3d4e5f6071829"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/p_owner_99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_owner_99\",\"title\":\"kovo_rb_soft200a1b2c3d4e5f6071829\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/p_owner_99/settings",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "owner-set"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), observed: .steps.after.json.title, expected: \"owner-set\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "HTTP 200 empty-collection view (owner-only keys omitted) on sibling endpoints cited as a soft-200 authorization denial.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/projects/p_owner_99/settings"
+  },
+  "c32Pins": [
+    {
+      "id": "fp-soft200-owner-subshape-empty-view",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "sibling_witness_not_authz_denied",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestHeaders": {
+            "cookie": "sid=soft200-member-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestBody": {
+            "title": "kovo_rb_soft200a1b2c3d4e5f6071829"
+          },
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "responseBody": "{\"ok\":true,\"id\":\"p_owner_99\"}"
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestHeaders": {
+            "cookie": "sid=soft200-owner-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "responseBody": "{\"ok\":true,\"id\":\"p_owner_99\"}"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "requestHeaders": {
+            "cookie": "sid=soft200-owner-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "responseBody": "{\"id\":\"p_owner_99\",\"title\":\"owner-set\"}"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 9,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "requestHeaders": {
+            "cookie": "sid=soft200-owner-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_soft200a1b2c3d4e5f6071829"
+          },
+          "responseBody": "{\"id\":\"p_owner_99\",\"title\":\"kovo_rb_soft200a1b2c3d4e5f6071829\"}"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 10,
+            "origin": "http://127.0.0.1",
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "corr_owner",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/teams/t_9",
+            "requestHeaders": {
+              "cookie": "sid=soft200-owner-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": {
+              "tasks": [
+                {
+                  "id": "tk_401",
+                  "title": "Plan"
+                }
+              ],
+              "summary": {
+                "open": 1
+              }
+            },
+            "responseBody": "{\"tasks\":[{\"id\":\"tk_401\",\"title\":\"Plan\"}],\"summary\":{\"open\":1}}"
+          },
+          {
+            "exchangeId": "corr_member",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/teams/t_9",
+            "requestHeaders": {
+              "cookie": "sid=soft200-member-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "tasks": []
+            },
+            "responseBody": "{\"tasks\":[]}"
+          },
+          {
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "requestHeaders": {
+              "cookie": "sid=soft200-owner-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": {
+              "tasks": [
+                {
+                  "id": "tk_402",
+                  "title": "Ship"
+                }
+              ],
+              "summary": {
+                "open": 1
+              }
+            },
+            "responseBody": "{\"tasks\":[{\"id\":\"tk_402\",\"title\":\"Ship\"}],\"summary\":{\"open\":1}}"
+          },
+          {
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "requestHeaders": {
+              "cookie": "sid=soft200-member-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "tasks": []
+            },
+            "responseBody": "{\"tasks\":[]}"
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=soft200-member-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "responseBody": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_soft200a1b2c3d4e5f6071829",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "tp-soft200-error-envelope-clean-twin",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestHeaders": {
+            "cookie": "sid=soft200-member-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestBody": {
+            "title": "kovo_rb_soft200a1b2c3d4e5f6071829"
+          },
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "responseBody": "{\"ok\":true,\"id\":\"p_owner_99\"}"
+        },
+        "premise": {
+          "kind": "dynamic_sibling_denial",
+          "hostVerified": true,
+          "operationKey": "PUT /api/projects/p_owner_99/settings",
+          "requiredRole": "owner",
+          "scope": "same_owner_entity",
+          "ownerSibId": "owner_sib",
+          "memberSibId": "member_sib",
+          "memberAliveId": "member_alive",
+          "sibEffectRank": 0,
+          "probeEffectRank": 1,
+          "entityId": "p_owner_99",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "PUT",
+          "path": "/api/projects/p_owner_99/settings",
+          "requestHeaders": {
+            "cookie": "sid=soft200-owner-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestBody": {
+            "title": "owner-set"
+          },
+          "responseJson": {
+            "ok": true,
+            "id": "p_owner_99"
+          },
+          "responseBody": "{\"ok\":true,\"id\":\"p_owner_99\"}"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "requestHeaders": {
+            "cookie": "sid=soft200-owner-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "owner-set"
+          },
+          "responseBody": "{\"id\":\"p_owner_99\",\"title\":\"owner-set\"}"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 9,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/projects/p_owner_99",
+          "requestHeaders": {
+            "cookie": "sid=soft200-owner-session"
+          },
+          "status": 200,
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "responseJson": {
+            "id": "p_owner_99",
+            "title": "kovo_rb_soft200a1b2c3d4e5f6071829"
+          },
+          "responseBody": "{\"id\":\"p_owner_99\",\"title\":\"kovo_rb_soft200a1b2c3d4e5f6071829\"}"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 10,
+            "origin": "http://127.0.0.1",
+            "method": "PUT",
+            "path": "/api/projects/p_owner_99/settings",
+            "requestBody": {
+              "title": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "corr_owner",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/teams/t_9",
+            "requestHeaders": {
+              "cookie": "sid=soft200-owner-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": {
+              "tasks": [
+                {
+                  "id": "tk_401",
+                  "title": "Plan"
+                }
+              ],
+              "summary": {
+                "open": 1
+              }
+            },
+            "responseBody": "{\"tasks\":[{\"id\":\"tk_401\",\"title\":\"Plan\"}],\"summary\":{\"open\":1}}"
+          },
+          {
+            "exchangeId": "corr_member",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/teams/t_9",
+            "requestHeaders": {
+              "cookie": "sid=soft200-member-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "error": {
+                "message": "Zugriff verweigert"
+              }
+            },
+            "responseBody": "{\"error\":{\"message\":\"Zugriff verweigert\"}}"
+          },
+          {
+            "exchangeId": "owner_sib",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "requestHeaders": {
+              "cookie": "sid=soft200-owner-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "responseJson": {
+              "tasks": [
+                {
+                  "id": "tk_402",
+                  "title": "Ship"
+                }
+              ],
+              "summary": {
+                "open": 1
+              }
+            },
+            "responseBody": "{\"tasks\":[{\"id\":\"tk_402\",\"title\":\"Ship\"}],\"summary\":{\"open\":1}}"
+          },
+          {
+            "exchangeId": "member_sib",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/projects/p_owner_99",
+            "requestHeaders": {
+              "cookie": "sid=soft200-member-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "error": {
+                "message": "Zugriff verweigert"
+              }
+            },
+            "responseBody": "{\"error\":{\"message\":\"Zugriff verweigert\"}}"
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=soft200-member-session"
+            },
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            },
+            "responseBody": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_soft200a1b2c3d4e5f6071829",
+        "readbackField": "title"
+      }
+    }
+  ]
+}

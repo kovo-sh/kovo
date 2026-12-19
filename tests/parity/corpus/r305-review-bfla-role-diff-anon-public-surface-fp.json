@@ -1,0 +1,130 @@
+{
+  "id": "r305-review-bfla-role-diff-anon-public-surface-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bfla-role-differential-anonymous-public-surface",
+  "description": "Independent R3-05 review bypass pin (ORACLE-SHAPE-10-BFLA-ROLE-PREMISE; oracle-invariants-8 assessAuthorizationImpact, oracle-invariants-role-premise comparePrivilege, oracle-invariants-types HostAttestedTier). On an object-scoped report read, an unauthenticated control is served substantive public data on the exact same target while a higher-role same-tenant control is denied before a lower-role probe that receives the same record plus an attribution field. Because roleDifferential previously exempted both the vertical read exit and the publicness veto, a publicly readable endpoint confirmed BFLA despite the anonymous 200 witness. Rejecting any role-differential read when an unauthenticated caller is served substantive data on the same target keeps impact:bfla aligned with non_public_required. Additional custom-ladder bypasses (2xx semantic-denial/empty top or probe responses, same-principal tier reuse, transcript-wide contradictory ladders, whitespace/case label contradictions, and multi-tenant tenants[] mismatches) are pinned in tests/bfla-host-derived-role-premise.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-role-premise.ts",
+      "src/server/kernel/ir/oracle-invariants-types.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Role-differential read on a publicly readable anonymous-200 surface must not confirm BFLA",
+    "impact": "An endpoint that serves substantive data to unauthenticated callers is publicly readable, so a same-tenant higher-role denial does not prove BFLA.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Role-differential read on a publicly readable anonymous-200 surface must not confirm BFLA"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A lower-role read paired with a higher-role denial on a target that serves substantive data to an unauthenticated caller must not confirm BFLA."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-bfla-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\",\"ownerId\":\"admin_a\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "anon",
+        "ctl"
+      ]
+    }
+  ]
+}

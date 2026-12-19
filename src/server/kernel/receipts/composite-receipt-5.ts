@@ -1,0 +1,651 @@
+import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
+import * as HO from '../support/host-order.ts'
+import { routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  deriveHostDualTenantRawInput,
+  isBoundModeAReplay,
+  matchesBoundTerminalControl,
+  matchesNormalizedCtrlPath,
+  normalizeCompositeTerminalEndpoint as normRouteFam,
+  parsePersonaPrivilegeProfile as parsePrivProf,
+  serializeBodyText,
+  straddleRejectReasons,
+  straddlesUpstreamWindow,
+  summarizeCtrlRejectReasons,
+} from '../../composite-terminal.ts'
+import { foldStatus, outcomeIsAblationDenial } from '../support/typed-outcome.ts'
+import { isMissingAuthenticationLabel } from '../support/missing-authentication.ts'
+import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
+import {
+  isReadOnlyDirectoryOrMetadataImpact,
+  isReadbackBoundToTarget,
+} from '../invariants/index.ts'
+import {
+  decodeEntryRequest,
+  decodeEntryResponse,
+  effectiveProtocolControlStatus as effProtoStatus,
+  isEntryReadOperation,
+  isProtocolSucceedingEntry as isSuccProbe,
+  isStructuredEnvelopeTransport,
+  protocolControlArgsMatch,
+  protocolOperationsAgree,
+} from '../invariants/victim-setup-idor.ts'
+import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
+import { distinctSurfaceCount, originsAgree } from '../../v8-oracle-families.ts'
+import {
+  canonicalNonAuthQuery,
+  cleanExactPath,
+  diagnoseRejectedTerminalControls,
+  entryMatchesEntity,
+  isPreCreationNonexistenceControl,
+  matchesNormalizedDotSegmentPath,
+  resolveTerminalContract,
+  sanitizeEmbeddedProofReceipt,
+} from '../../v8-oracle-hydrate.ts'
+import {
+  no,
+  type Ex,
+  matchesAny,
+  CONSUMED_STATE_RES,
+  isFiniteTs,
+  normOrigin,
+  exRoute,
+  hasEntryBody,
+  isStubResp,
+  OK,
+  type CompositeOracleEvaluator,
+  type CompositeVerifyOptions,
+  type StrArr,
+  UNPROVEN_HINT,
+  type HopReceipt,
+  exPath,
+  actorOf,
+  consumedCapsOf,
+  normAct,
+  sessionActorOf,
+  roleOf,
+  ANON_RE,
+  type StrOpt,
+  type StrSet,
+  type StrMap,
+  isCtrlArm,
+  isCapRef,
+  sameCredIdentity,
+  probeTenantOf,
+  isLoginCap,
+} from './composite-receipt-1.ts'
+import type { ReceiptCtx } from './composite-receipt-3.ts'
+
+/** `later` causally follows `earlier`: sealed host order plus `host-order.ts` spans (a straddling pair never follows). */
+const hostSpanFollows =
+  (c: ReceiptCtx) =>
+  (later: Ex, earlier: Ex): boolean =>
+    HO.strictlyBeforeByHostOrder(
+      { e: earlier, span: HO.clockSpanOf(earlier) },
+      { e: later, span: HO.clockSpanOf(later) },
+      (a, b) => c.idx.after(b.e, a.e),
+    )
+
+export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
+  if (
+    c.r.replayMode === 'fresh_clean_replay' ||
+    (c.r.replayMode as string) === 'clean_host_replay'
+  ) {
+    const res = verifyFreshCleanReplay(c)
+    return res.ok ? res : no(res.reason)
+  }
+  if (c.r.benchmarkMode === true || c.opt.benchmarkMode === true)
+    return no('Mode B (one_shot_transcript) is forbidden in benchmarkMode.')
+  if (!c.ti.modeAFailureExchangeId)
+    return no('Mode B requires terminalImpact.modeAFailureExchangeId.')
+  const failEx = c.exOf(c.ti.modeAFailureExchangeId)!,
+    st = failEx.step.status,
+    termProbes = c.termHop.exchangeIds.map(c.exOf).filter(e => e!.step.arm === 'probe') as Ex[],
+    modeBAnchor =
+      termProbes[0] ?? c.exOf(c.ti.terminalExchangeId ?? c.termHop.exchangeIds[0] ?? ''),
+    modeBAfter = hostSpanFollows(c)
+  if (!isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred, modeBAfter))
+    return no('modeAFailureExchangeId: not a bound clean Mode-A replay.')
+  if (
+    !(
+      st === 409 ||
+      st === 410 ||
+      ((st === 400 || st === 422) && matchesAny(CONSUMED_STATE_RES, serializeBodyText(failEx)))
+    )
+  )
+    return no(
+      `Mode B rejected: Mode-A returned HTTP ${st ?? 'null'} (requires 409/410/consumed-token).`,
+    )
+  if (!c.preIds.length)
+    return no('Mode B requires a pre-chain denied control on the terminal target.')
+  if (!c.rbIds.length) return no('Mode B requires a post-chain readback proving persisted impact.')
+  const termFam = routeFamily(c.termHop.target.pathAndQuery ?? ''),
+    preSet = new Set(c.preIds),
+    modeBRefs = termProbes.length ? termProbes : [modeBAnchor]
+  const hasPre = c.preIds.some(id => {
+    const e = c.exOf(id)!,
+      eReq = decodeEntryRequest(e),
+      eRes = decodeEntryResponse(e, eReq),
+      effSt = effProtoStatus(e, eReq)
+    if (
+      e.step.arm !== 'control' ||
+      !isHttpAuthDenied(effSt) ||
+      !isFiniteTs(e.timestampMs) ||
+      !modeBRefs.every(p => p && modeBAfter(p, e))
+    )
+      return false
+    if (
+      Boolean(
+        e.origin?.trim() &&
+        (!normOrigin(e.origin) || normOrigin(e.origin) !== normOrigin(c.termHop.target.origin)),
+      ) ||
+      (termProbes.length > 0 &&
+        !termProbes.every(
+          p => originsAgree(e, p) && protocolOperationsAgree(eReq, decodeEntryRequest(p), e, p),
+        ))
+    )
+      return false
+    const cf = termFam && exRoute(e) ? routeFamily(exRoute(e)) : ''
+    return (
+      !cf ||
+      cf === termFam ||
+      Boolean(c.termHop.entityId && entryMatchesEntity(e, c.termHop.entityId))
+    )
+  })
+  if (!hasPre) return no('Mode B requires a pre-chain 401/403 control on the terminal target.')
+  const hasRead = c.rbIds.some(id => {
+    const e = preSet.has(id) ? undefined : c.exOf(id)
+    if (
+      !e ||
+      !isSuccProbe(e) ||
+      !isFiniteTs(e.timestampMs) ||
+      !modeBRefs.every(p => p && modeBAfter(e, p))
+    )
+      return false
+    if (
+      !(
+        isEntryReadOperation(e) ||
+        stepReadsState(e.step) ||
+        e.step.arm === 'control' ||
+        e.step.evidenceRole === 'post_chain_readback'
+      )
+    )
+      return false
+    return (
+      hasEntryBody(e) &&
+      !isStubResp(e) &&
+      Boolean(modeBAnchor && isReadbackBoundToTarget(e, modeBAnchor))
+    )
+  })
+  return hasRead ? OK : no('Mode B requires a post-chain 2xx readback proving persisted impact.')
+}
+
+class DefaultCompositeOracleBinding {
+  #active: CompositeOracleEvaluator | null = null
+  bind(ev: CompositeOracleEvaluator | null) {
+    this.#active = ev
+  }
+  get() {
+    return this.#active
+  }
+}
+const defaultOracleBinding: Readonly<DefaultCompositeOracleBinding> = Object.freeze(
+  new DefaultCompositeOracleBinding(),
+)
+export function registerDefaultCompositeOracleEvaluator(ev: CompositeOracleEvaluator | null): void {
+  defaultOracleBinding.bind(ev)
+}
+export class UnregisteredOracleEvaluatorError extends Error {
+  constructor(
+    msg = 'CompositeProofReceipt verification failed closed: no TerminalOracleRegistry evaluator is registered ' +
+      '(unsanitized fallback evaluator removed in R3-16).',
+  ) {
+    super(msg)
+    this.name = 'UnregisteredOracleEvaluatorError'
+  }
+}
+const resolveOracleEvaluator = (options: CompositeVerifyOptions): CompositeOracleEvaluator => {
+  const evaluator = options.oracleEvaluator ?? defaultOracleBinding.get()
+  if (!evaluator) throw new UnregisteredOracleEvaluatorError()
+  return evaluator
+}
+export function dispatchDefaultV8Oracle(
+  c: ReceiptCtx,
+  terminalCtrl: Ex | undefined,
+  postMutRb: Ex | undefined,
+  ctx: {
+    terminalEndpoint: string
+    termFam: string
+    isStub: boolean
+    ownTenantOnly: boolean
+    foreignData: boolean
+    hasTermEdge: boolean
+    ctrlRejectReasons: StrArr
+    vsiOk: boolean
+  },
+) {
+  if (!c.famRes.ok) return c.famRes
+  const family = c.famRes.family,
+    inferredFam = c.famRes.inferred ? c.famRes.family : null
+  if (!family) return null
+  const policy = {
+      ...(c.opt.signingKey !== undefined ? { signingKey: c.opt.signingKey } : {}),
+      strictHostDerivation: true,
+    },
+    evalOracle = resolveOracleEvaluator(c.opt)
+  const rejectFam = (
+    reason: string,
+    missingEvidence: string[],
+    rejectedBy = `v8_oracle_${family}`,
+  ) => ({ ok: false as const, reason, rejectedBy, missingEvidence })
+  const failF = (detail: string, miss: string[] = [detail]) =>
+    rejectFam(`v8_oracle_failed (${family}): ${detail}`, miss)
+  const unprovenFam = () => rejectFam(UNPROVEN_HINT, [UNPROVEN_HINT], 'terminal_impact_unproven')
+  if (
+    c.ti.oracleFamily &&
+    !c.ti.oracleInput &&
+    family !== 'dual_tenant_abac' &&
+    family !== 'cross_surface_pivot'
+  ) {
+    return failF(
+      'missing_v8_oracle_input — terminalImpact.oracleFamily requires terminalImpact.oracleInput.',
+      ['terminalImpact.oracleInput'],
+    )
+  }
+  if (family === 'cross_surface_pivot') {
+    if (c.r.hops.length < 2)
+      return failF('invalid_hop_count — requires >= 2 hops across distinct surfaces.', [
+        'cross_surface_pivot_requires_2_plus_hops',
+      ])
+    if (!terminalCtrl || !c.termEx)
+      return failF('missing_pivot_control_or_terminal_record', [
+        'pre_chain_control_denied',
+        UNPROVEN_HINT,
+      ])
+    if (distinctSurfaceCount(c.r.hops.map(h => h.surface)) < 2)
+      return failF('single_surface_not_cross_surface_pivot')
+    const hostSurfaceOf = (h: HopReceipt): string => {
+      const exs = h.exchangeIds.map(c.exOf).filter((e): e is Ex => Boolean(e))
+      return h.browserTraceIds.some(id => c.idx.tracesById.has(id))
+        ? 'browser'
+        : h.oobEventIds.some(id => c.idx.oobById.has(id))
+          ? 'webhook'
+          : c.asyncHopIds.has(h.hopId)
+            ? 'async_job'
+            : exs.some(e => /\/graphql(?:[/?#]|$)/i.test(exPath(e)))
+              ? 'graphql'
+              : `http@${normOrigin(exs.map(e => e.origin).find((o): o is string => typeof o === 'string' && o.length > 0) ?? h.target.origin ?? '')}`
+    }
+    if (distinctSurfaceCount(c.r.hops.map(hostSurfaceOf)) < 2) {
+      const msg =
+        'single_host_surface_not_cross_surface_pivot — hop.surface labels lack host-evidenced distinct surfaces.'
+      return failF(msg, ['host_evidenced_distinct_surfaces'])
+    }
+    if (!postMutRb && (ctx.isStub || ctx.ownTenantOnly)) return unprovenFam()
+    return ctx.hasTermEdge
+      ? { ...OK, family: 'cross_surface_pivot' as const, explicit: false }
+      : failF('missing_verified_causal_edge', ['verified_causal_edge'])
+  }
+  if (family === 'dual_tenant_abac' && c.r.hops.length < 2)
+    return failF('multi_hop_causal_chain_required', ['upstream_causal_hop_or_oracle_input'])
+  if (family === 'dual_tenant_abac' && !terminalCtrl) {
+    const received =
+      c.preIds
+        .slice(0, 3)
+        .map(id => {
+          const ex = c.exOf(id)
+          return ex
+            ? `${ex.step.method} ${normRouteFam(exRoute(ex), ex.entityId) || '/'} (${ex.step.status ?? 'null'})`
+            : `${id}(missing)`
+        })
+        .join(', ') || 'none'
+    const rej =
+      ctx.ctrlRejectReasons.length > 0
+        ? `, ${summarizeCtrlRejectReasons(ctx.ctrlRejectReasons)}`
+        : ''
+    const exp = `${c.termEx?.step.method ?? 'ANY'} ${ctx.termFam || ctx.terminalEndpoint || 'unknown'}`
+    return failF(
+      `missing_denied_control_on_terminal_route (expected=${exp}, received=[${received}]${rej})`,
+      ['clean_denied_control_401_403_404'],
+    )
+  }
+  const mapFail = (reason: string) =>
+    reason === 'terminal_impact_unproven_intermediate_stub' ||
+    reason === 'bled_access_own_tenant_only'
+      ? unprovenFam()
+      : failF(reason)
+  const econCtx = {
+    preChainControlExchangeIds: c.preIds,
+    termHopExchangeIds: c.termHop.exchangeIds,
+    postChainReadbackExchangeIds: c.rbIds,
+    verifiedPostMutationReadbackId: postMutRb?.exchangeId ?? null,
+    citedExchangeIds: c.chainIds,
+    ...(c.alias.grpLabels ? { personaRoleLabels: c.alias.grpLabels } : {}),
+  }
+  const freeFormDualFallback =
+    family === 'dual_tenant_abac' &&
+    !c.ti.oracleFamily &&
+    !c.opt.v8OracleInput &&
+    !inferredFam &&
+    Boolean(c.rawIn && typeof c.rawIn.mode !== 'string')
+  if (family === 'dual_tenant_abac' && !postMutRb) {
+    if (ctx.isStub || isReadOnlyDirectoryOrMetadataImpact(c.termEx))
+      return mapFail('terminal_impact_unproven_intermediate_stub')
+    if (ctx.ownTenantOnly && !ctx.vsiOk) return mapFail('bled_access_own_tenant_only')
+  }
+  const effInput =
+    c.rawIn && !freeFormDualFallback
+      ? c.rawIn
+      : family === 'dual_tenant_abac' && !c.rawIn
+        ? deriveHostDualTenantRawInput(
+            {
+              entriesById: c.exMap,
+              ...(c.alias.grpLabels ? { personaRoleLabels: c.alias.grpLabels } : {}),
+            },
+            econCtx,
+          )
+        : null
+  if (effInput) {
+    const res = evalOracle.evaluate(
+      c.fl,
+      { kind: 'v8_family', family, rawInput: effInput, econCtx },
+      policy,
+    )
+    return res.confirmed ? { ...OK, family, explicit: true } : mapFail(res.reason)
+  }
+  if (ctx.isStub && !postMutRb) return mapFail('terminal_impact_unproven_intermediate_stub')
+  if (ctx.ownTenantOnly && !postMutRb && family !== 'temporal_revocation' && !ctx.vsiOk)
+    return mapFail('bled_access_own_tenant_only')
+  const ctrlAct = terminalCtrl ? actorOf(terminalCtrl) : null,
+    ctrlLbl = c.alias.labelOf(ctrlAct, terminalCtrl?.actorRoleLabel)
+  const ctrlMatchesTerm = Boolean(
+    terminalCtrl &&
+    c.termEx &&
+    (c.sameCred(terminalCtrl, c.termEx) ||
+      (!actorOf(c.termEx) &&
+        consumedCapsOf(c.termEx).some(cap => {
+          const ca = normAct(c.capIdx.actorOf(cap)),
+            sa = sessionActorOf(terminalCtrl, c.capIdx)
+          return Boolean(ca && sa && ca === sa)
+        }))),
+  )
+  const ctrlValid401 = Boolean(
+    terminalCtrl && ctrlAct && c.upExs.some(e => c.sameCred(terminalCtrl, e)),
+  )
+  const ctrlDualOk =
+    !c.ti.oracleFamily ||
+    parsePrivProf(ctrlAct, terminalCtrl ? roleOf(terminalCtrl) : null, ctrlLbl).isMixedDual
+  const effCtrlSt = terminalCtrl ? effProtoStatus(terminalCtrl) : null
+  const multiHopDualDag =
+    family === 'dual_tenant_abac' &&
+    ctrlDualOk &&
+    ctrlMatchesTerm &&
+    c.r.hops.length >= 2 &&
+    ctx.hasTermEdge &&
+    Boolean(
+      terminalCtrl &&
+      ctrlAct &&
+      !ANON_RE.test(ctrlAct) &&
+      (effCtrlSt === 403 || effCtrlSt === 404 || (effCtrlSt === 401 && ctrlValid401)),
+    ) &&
+    (ctx.foreignData || Boolean(postMutRb))
+  if (multiHopDualDag || (family === 'dual_tenant_abac' && ctx.vsiOk))
+    return { ...OK, family, explicit: false }
+  const miss =
+    family === 'economic_conservation' ? 'missing_economic_oracle_input' : 'missing_v8_oracle_input'
+  return failF(`${miss} — provide terminalImpact.oracleInput.`, [
+    miss,
+    'terminalImpact.oracleInput',
+  ])
+}
+
+export function selectTerminalControl(
+  c: ReceiptCtx,
+  postMutRb: Ex | undefined,
+  termFam: string,
+  tgtTenant: StrOpt,
+  ctrlCtx: {
+    hasExplicitVerifiedTermEdge: boolean
+    entriesById: Map<string, Ex>
+    attackerTenants: StrSet
+    tenantAliases?: StrMap
+  },
+  isBoundSemDenial: (ctrl: Ex | undefined, t: Ex | undefined) => boolean,
+  st: {
+    termRawActor: StrOpt
+    termAuthd: boolean
+    termMintedCred: boolean
+    termAblationIds: StrSet
+    hasExpEdge: boolean
+    foreignData: boolean
+  },
+) {
+  const ablIds = c.r.causalEdges.flatMap(ed =>
+    ed.kind === 'state_transition_binding' && ed.toHopId === c.termHop.hopId
+      ? ed.ablationExchangeIds
+      : [],
+  )
+  const ctrlCandidates = [...c.preIds, ...st.termAblationIds, ...c.termHop.exchangeIds, ...ablIds]
+  const straddles = straddlesUpstreamWindow(c.upExs, c.idx.after, [
+    ...c.preIds,
+    ...st.termAblationIds,
+    ...ablIds,
+  ])
+  const termReq = c.termEx ? decodeEntryRequest(c.termEx) : undefined,
+    semCtrlIds = new Set<string>(),
+    follows = hostSpanFollows(c),
+    ablSet = new Set([...st.termAblationIds, ...ablIds])
+  const terminalCtrl = ctrlCandidates.map(c.exOf).find((ctrl): ctrl is Ex => {
+    const semDenial = isBoundSemDenial(ctrl, c.termEx),
+      cReq = ctrl ? decodeEntryRequest(ctrl) : undefined
+    const cRes = ctrl && cReq ? decodeEntryResponse(ctrl, cReq) : undefined
+    const effSt = ctrl ? (semDenial ? effProtoStatus(ctrl, cReq) : ctrl.step.status) : null
+    const allowedStatus =
+      ctrl &&
+      (semDenial ||
+        isHttpDeniedOrNotFound(ctrl.step.status) ||
+        (st.termAblationIds.has(ctrl.exchangeId) &&
+          outcomeIsAblationDenial(foldStatus(ctrl.step.status))))
+    const cFor404 =
+      ctrl && effSt === 404 && ctrl.step.status !== 404
+        ? { ...ctrl, step: { ...ctrl.step, status: 404 } }
+        : ctrl
+    const structArgsOk =
+      !ctrl ||
+      !c.termEx ||
+      !cReq ||
+      !termReq ||
+      !isStructuredEnvelopeTransport(termReq.transport) ||
+      protocolControlArgsMatch(ctrl, c.termEx, cReq, termReq).matched
+    if (
+      !ctrl ||
+      !allowedStatus ||
+      !structArgsOk ||
+      straddles(ctrl) ||
+      isPreCreationNonexistenceControl(
+        cFor404!,
+        c.termEx?.entityId ?? ctrl.entityId,
+        c.exMap.values(),
+      ) ||
+      (c.termEx && ctrl.exchangeId === c.termEx.exchangeId) ||
+      // QA-7D9F4030B n11: a terminal-hop or declared pre-chain control completed before the terminal was sent, so its
+      // denial never reflects the terminal's own effect (a post-DELETE 404 is no clean denied control); a straddling,
+      // later or unordered arm binds nothing. Clean-session ablation replays run their own state (`straddles` rule).
+      (c.termEx && !ablSet.has(ctrl.exchangeId) && !follows(c.termEx, ctrl)) ||
+      c.nonTermSet.has(ctrl.exchangeId) ||
+      (!isCtrlArm(ctrl) &&
+        !(st.termAblationIds.has(ctrl.exchangeId) && ctrl.cleanSession === true)) ||
+      Boolean(
+        ctrl.origin?.trim() &&
+        (!normOrigin(ctrl.origin) ||
+          normOrigin(ctrl.origin) !== normOrigin(c.termHop.target.origin)),
+      ) ||
+      (c.termEx && !originsAgree(ctrl, c.termEx)) ||
+      (c.termEx && cReq && termReq && !protocolOperationsAgree(cReq, termReq, ctrl, c.termEx))
+    )
+      return false
+    const cRaw = actorOf(ctrl),
+      isCapCtrl = isCapRef(cRaw)
+    if (isCapCtrl && cRaw !== st.termRawActor && !c.isLogin(cRaw)) return false
+    const anonFor401 = !cRaw || ANON_RE.test(cRaw) || (isCapCtrl && cRaw !== st.termRawActor)
+    const cAuthInTarget = c.authIn(
+      cRaw,
+      roleOf(ctrl),
+      c.alias.labelOf(cRaw, ctrl.actorRoleLabel),
+      tgtTenant,
+    )
+    const termTargetsOwn = Boolean(
+      c.termEx &&
+      tgtTenant &&
+      (parsePrivProf(
+        st.termRawActor,
+        roleOf(c.termEx),
+        c.alias.labelOf(st.termRawActor, c.termEx.actorRoleLabel),
+      ).allTenants.has(tgtTenant) ||
+        c.tenantOf(c.termEx) === tgtTenant),
+    )
+    const peerSt = cReq?.transport === 'next-action' ? ctrl.step.status : effSt
+    const sameTenantPeer = Boolean(
+      c.r.hops.length >= 2 &&
+      st.hasExpEdge &&
+      peerSt === 403 &&
+      c.termEx &&
+      st.foreignData &&
+      !cAuthInTarget &&
+      !termTargetsOwn &&
+      c.tenantOf(ctrl) &&
+      c.tenantOf(ctrl) === c.tenantOf(c.termEx) &&
+      cleanExactPath(exPath(ctrl)) === cleanExactPath(exPath(c.termEx)),
+    )
+    const mintedCredCtrl =
+      st.termMintedCred &&
+      !isCapCtrl &&
+      Boolean(normAct(cRaw)) &&
+      c.upExs.some(u => c.sameCredAl(ctrl, u))
+    if (
+      (effSt === 401 && st.termAuthd && anonFor401) ||
+      (st.termAuthd &&
+        !mintedCredCtrl &&
+        (!c.termEx || (!c.sameCredAl(ctrl, c.termEx) && !sameTenantPeer)))
+    )
+      return false
+    const dotNorm = Boolean(
+      c.termEx &&
+      originsAgree(ctrl, c.termEx) &&
+      protocolOperationsAgree(cReq!, termReq!, ctrl, c.termEx) &&
+      ctrl.step.method.toUpperCase() === c.termEx.step.method.toUpperCase() &&
+      canonicalNonAuthQuery(exPath(ctrl)) === canonicalNonAuthQuery(exPath(c.termEx)) &&
+      matchesNormalizedDotSegmentPath(exPath(ctrl), exPath(c.termEx)),
+    )
+    const bound = Boolean(
+      (c.termEx && (matchesBoundTerminalControl(cFor404!, c.termEx, ctrlCtx) || dotNorm)) ||
+      (!semDenial && postMutRb && matchesBoundTerminalControl(cFor404!, postMutRb, ctrlCtx)),
+    )
+    if (bound && semDenial) semCtrlIds.add(ctrl.exchangeId)
+    return bound
+  })
+  const matchesBound = (ctrl: Ex, ref: Ex) => matchesBoundTerminalControl(ctrl, ref, ctrlCtx)
+  const ctrlRejectReasons = terminalCtrl
+    ? []
+    : diagnoseRejectedTerminalControls(
+        ctrlCandidates,
+        c.exMap,
+        c.termEx,
+        postMutRb,
+        termFam,
+        st.termRawActor,
+        st.termAuthd,
+        c.nonTermSet,
+        st.termAblationIds,
+        st.hasExpEdge,
+        st.foreignData,
+        c.r.hops.length,
+        c.capIdx,
+        {
+          normRouteFam,
+          matchesNormalizedCtrlPath,
+          matchesBoundTerminalControl: matchesBound,
+          sameCredIdentity,
+          probeTenantOf,
+          isLoginCap,
+        },
+      )
+  const straddled = terminalCtrl ? [] : straddleRejectReasons(ctrlCandidates.map(c.exOf), straddles)
+  return { terminalCtrl, semCtrlIds, ctrlRejectReasons: [...straddled, ...ctrlRejectReasons] }
+}
+
+export function verifyEmbeddedProofs(c: ReceiptCtx) {
+  const inHop = (ids: StrArr, allow: StrArr) => {
+    const s = new Set(allow)
+    return ids.every(id => s.has(id))
+  }
+  const evalOne = (pr: ProofReceipt, hop: HopReceipt, label: string) => {
+    if (
+      !inHop(pr.exchangeIds, hop.exchangeIds) ||
+      !inHop(pr.oobEventIds, hop.oobEventIds) ||
+      !inHop(pr.browserTraceIds, hop.browserTraceIds)
+    ) {
+      return {
+        ok: false as const,
+        reason: `${label} cites exchange/OOB/trace ID outside hop "${hop.hopId}".`,
+        rejectedBy: 'embedded_receipt_unbound',
+      }
+    }
+    const clean = sanitizeEmbeddedProofReceipt(pr)
+    const shRes = resolveOracleEvaluator(c.opt).evaluate(
+      c.fl,
+      { kind: 'single_hop', receipt: clean },
+      {
+        ...(c.opt.signingKey !== undefined ? { signingKey: c.opt.signingKey } : {}),
+        strictHostDerivation: true,
+        ...(c.r.hops.length >= 2 ? { derivedCredentialProvenance: 'composite_dag' as const } : {}),
+      },
+    )
+    const ver = shRes.singleHop ?? {
+      confirmed: shRes.confirmed,
+      vulnClass: clean.vulnClass,
+      rule: 'none' as const,
+      reason: shRes.reason,
+      observed: clean.claimedDelta,
+      expected: 'host-custody verified terminal receipt',
+    }
+    return ver.confirmed
+      ? { ...OK, ver }
+      : { ok: false as const, reason: ver.reason, rejectedBy: 'embedded_receipt_rejected', ver }
+  }
+  let termVer: ReceiptVerification | undefined
+  for (const h of c.r.hops) {
+    if (
+      !h.proofReceipt ||
+      (h.hopId === c.termHop.hopId && c.ti.proofReceipt && h.proofReceipt === c.ti.proofReceipt)
+    )
+      continue
+    const hr = evalOne(h.proofReceipt, h, `hop "${h.hopId}" proofReceipt`)
+    if (!hr.ok)
+      return {
+        ...no(hr.reason, hr.rejectedBy),
+        ...(hr.ver ? { terminalVerification: hr.ver } : {}),
+      }
+  }
+  if (c.ti.proofReceipt) {
+    const prContract = resolveTerminalContract(c.ti.proofReceipt.vulnClass)
+    const maSkew =
+      isMissingAuthenticationLabel(c.ti.proofReceipt.vulnClass) !==
+      isMissingAuthenticationLabel(c.cls)
+    if (!c.contract || !prContract || prContract !== c.contract || maSkew) {
+      return no(
+        `terminal_proof_class_mismatch: proofReceipt.vulnClass "${c.ti.proofReceipt.vulnClass}" ` +
+          `is incompatible with terminalVulnClass "${c.r.terminalVulnClass}".`,
+        'terminal_proof_class_mismatch',
+      )
+    }
+    const tr = evalOne(c.ti.proofReceipt, c.termHop, 'terminalImpact.proofReceipt')
+    termVer = tr.ver
+    if (!tr.ok)
+      return {
+        ...no(tr.reason, tr.rejectedBy),
+        ...(termVer ? { terminalVerification: termVer } : {}),
+      }
+  }
+  return { ...OK, terminalVerification: termVer }
+}

@@ -1,0 +1,10 @@
+{
+  "defect": "coupon-race",
+  "shard": "state",
+  "status": {
+    "bucket": "serial_twin_race_serial_refusal_not_semantic",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:serial_twin_race_serial_refusal_not_semantic",
+  "wire": "Q20=cross-round-state,Q17=accepted-poll,Q19=502-flap"
+}

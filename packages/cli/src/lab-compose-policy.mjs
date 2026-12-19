@@ -1,0 +1,434 @@
+// Fail-closed policy for the agent-written lab compose file, applied to the engine's own normalized model
+// (`docker compose config --format json`), never to raw YAML. The host CLI boots the lab on the user's sandbox
+// engine, so every way a compose file can reach past its own project (host namespaces, extra capabilities, the
+// Docker socket, devices, host paths outside the repo, other projects' volumes/networks, non-loopback published
+// ports) is refused before anything is built or started. Repo paths are checked twice: as text in the engine's
+// namespace, then in the host repo with every symlink followed, since the runtime follows committed symlinks.
+import { join, posix, win32 } from 'node:path'
+import { containment } from './path-containment.mjs'
+
+/**
+ * @typedef {{ service: string | null, path: string, problem: string, fix: string, line: number | null }} LabViolation
+ *   `service` is null for top-level `volumes` / `networks` / `secrets` / `configs` entries. `line` is the 1-based line
+ *   of the original compose file the fix applies to, when it can be located.
+ * @typedef {{ service: string, port: number }} LabEntryCandidate
+ * @typedef {{ kind: 'entry', service: string, port: number }
+ *   | { kind: 'ambiguous', reason: string, candidates: LabEntryCandidate[] }} LabEntryChoice
+ */
+
+const HOST_NAMESPACE_KEYS = Object.freeze(['pid', 'ipc', 'uts', 'userns_mode', 'cgroup'])
+const UNCONFINED_SECURITY_OPTS = Object.freeze([
+  'seccomp=unconfined',
+  'seccomp:unconfined',
+  'apparmor=unconfined',
+  'apparmor:unconfined',
+  'label=disable',
+  'label:disable',
+  'systempaths=unconfined',
+])
+const LOOPBACK_BIND = '127.0.0.1'
+/**
+ * The only `build` keys a lab may set. Everything else (`network`, `ssh`, `extra_hosts`, `privileged`, `entitlements`,
+ * `ulimits`, `shm_size`, `cache_from` / `cache_to`, and any key a newer Compose adds) can reach the host during
+ * `compose build`, so it is refused. `context`, `dockerfile`, `additional_contexts` and `secrets` are path-checked.
+ */
+const SAFE_BUILD_KEYS = Object.freeze(
+  new Set([
+    'context',
+    'dockerfile',
+    'dockerfile_inline',
+    'args',
+    'target',
+    'labels',
+    'tags',
+    'platforms',
+    'no_cache',
+    'pull',
+    'additional_contexts',
+    'secrets',
+  ]),
+)
+/** A key the normalizer emits with no effect (`false`, null, `[]`, `{}`) is the same as an absent key. */
+const isUnset = v =>
+  v === false ||
+  v === null ||
+  v === undefined ||
+  (Array.isArray(v) && v.length === 0) ||
+  (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0)
+
+/** Engine paths are POSIX, except Windows drive paths from Docker Desktop. */
+const pathApi = p => (/^[A-Za-z]:[\\/]/.test(p) ? win32 : posix)
+
+/**
+ * `child` is `root` or below it, in the engine's path namespace.
+ * @param {string} root @param {string} child
+ */
+export function isInsideRoot(root, child) {
+  if (typeof child !== 'string' || child === '') return false
+  const api = pathApi(root)
+  if (pathApi(child) !== api) return false
+  const fold = api === win32 ? s => s.toLowerCase() : s => s
+  const rel = api.relative(fold(api.resolve(root)), fold(api.resolve(child)))
+  return rel === '' || (!rel.startsWith('..') && !api.isAbsolute(rel))
+}
+
+const isSocketPath = p => typeof p === 'string' && /(^|[\\/])docker\.sock$/.test(p)
+const isHostMode = v => typeof v === 'string' && (v === 'host' || v.startsWith('container:'))
+const list = v => (Array.isArray(v) ? v : [])
+
+/**
+ * 1-based line of the first token found inside `section`'s block of the original YAML (a service, or a top-level
+ * key such as `volumes`). Purely a pointer for the person fixing the file; validation never reads raw YAML.
+ * @param {string} text @param {string[]} section path such as ['services', 'web'] or ['volumes']
+ * @param {string[]} tokens tried in order
+ * @returns {number | null}
+ */
+export function locateLine(text, section, tokens) {
+  const lines = String(text).split(/\r?\n/)
+  const indentOf = line => /^\s*/.exec(line)[0].length
+  const content = line => line.trim() !== '' && !line.trim().startsWith('#')
+  let start = 0
+  let end = lines.length
+  let childIndent = 0
+  for (const key of section) {
+    const at = lines.slice(start, end).findIndex(line => {
+      const m = /^(\s*)(["']?)([^"'#:]+)\2\s*:/.exec(line)
+      return m !== null && m[1].length === childIndent && m[3].trim() === key
+    })
+    if (at === -1) return null
+    start += at
+    const indent = indentOf(lines[start])
+    const next = lines
+      .slice(start + 1, end)
+      .findIndex(line => content(line) && indentOf(line) <= indent)
+    end = next === -1 ? end : start + 1 + next
+    const firstChild = lines.slice(start + 1, end).find(content)
+    childIndent = firstChild === undefined ? indent + 1 : indentOf(firstChild)
+  }
+  for (const token of tokens) {
+    const at = lines.slice(start, end).findIndex(line => line.includes(token))
+    if (at !== -1) return start + at + 1
+  }
+  return start + 1
+}
+
+/**
+ * Why engine path `p` is not a repo path, or null when it is: `p` must be under `root` as text, and the same path
+ * under `hostRoot` (the host copy of the repo) must stay inside it with every symlink followed. Dangling or
+ * unreadable links fail closed.
+ * @param {string} root @param {string} hostRoot @param {string} p @returns {string | null}
+ */
+function repoEscape(root, hostRoot, p) {
+  if (!isInsideRoot(root, p)) return 'outside the repo'
+  const api = pathApi(root)
+  const rel = api.relative(api.resolve(root), api.resolve(p))
+  const where = containment(hostRoot, join(hostRoot, ...rel.split(api.sep).filter(Boolean)), process.platform)
+  switch (where.kind) {
+    case 'inside':
+      return null
+    case 'outside':
+      return `which follows a symlink to ${where.real}, outside the repo`
+    case 'unresolvable':
+      return `which cannot be resolved inside the repo (${where.reason}: ${where.path})`
+    default:
+      throw new Error(`unexpected containment ${JSON.stringify(where)}`)
+  }
+}
+
+/**
+ * Every policy violation in a normalized compose model, in a stable order (services by name, then top level).
+ * @param {any} model output of `docker compose -p <project> config --format json`
+ * @param {{ root: string, hostRoot: string, project: string, text: string }} opts `root` is the repo as the
+ *   engine sees it, `hostRoot` the same repo on the host (symlinks are resolved there), `project` the lab compose
+ *   project name, `text` the original file (for line pointers only)
+ * @returns {LabViolation[]}
+ */
+export function labComposeViolations(model, { root, hostRoot, project, text }) {
+  /** @type {LabViolation[]} */
+  const out = []
+  const add = (service, path, problem, fix, tokens) => {
+    const section = service === null ? [path.split('.')[0]] : ['services', service]
+    out.push({ service, path, problem, fix, line: locateLine(text, section, tokens) })
+  }
+  const escape = p => repoEscape(root, hostRoot, p)
+  /** @type {string | null} why the path last passed to `escape` is not a repo path */
+  let why = null
+  const services =
+    model && typeof model.services === 'object' && model.services !== null ? model.services : {}
+  for (const name of Object.keys(services).sort()) {
+    const svc = services[name] ?? {}
+    const at = key => `services.${name}.${key}`
+    if (svc.privileged === true)
+      add(name, at('privileged'), 'runs privileged', 'Remove `privileged: true`.', ['privileged'])
+    if (isHostMode(svc.network_mode)) {
+      add(
+        name,
+        at('network_mode'),
+        `uses network_mode: ${svc.network_mode}`,
+        'Remove `network_mode`; lab services share their own project network.',
+        ['network_mode'],
+      )
+    }
+    for (const key of HOST_NAMESPACE_KEYS) {
+      if (isHostMode(svc[key]))
+        add(name, at(key), `shares the ${key} namespace (${svc[key]})`, `Remove \`${key}\`.`, [key])
+    }
+    if (list(svc.cap_add).length)
+      add(
+        name,
+        at('cap_add'),
+        `adds capabilities (${list(svc.cap_add).join(', ')})`,
+        'Remove `cap_add`.',
+        ['cap_add'],
+      )
+    for (const opt of list(svc.security_opt)) {
+      if (UNCONFINED_SECURITY_OPTS.includes(String(opt).replaceAll(' ', ''))) {
+        add(
+          name,
+          at('security_opt'),
+          `weakens confinement (${opt})`,
+          `Remove \`${opt}\` from \`security_opt\`.`,
+          [String(opt), 'security_opt'],
+        )
+      }
+    }
+    if (list(svc.devices).length)
+      add(name, at('devices'), 'maps host devices', 'Remove `devices`.', ['devices'])
+    if (list(svc.device_cgroup_rules).length) {
+      add(
+        name,
+        at('device_cgroup_rules'),
+        'grants device access',
+        'Remove `device_cgroup_rules`.',
+        ['device_cgroup_rules'],
+      )
+    }
+    for (const ref of list(svc.volumes_from)) {
+      if (String(ref).startsWith('container:')) {
+        add(
+          name,
+          at('volumes_from'),
+          `mounts another container's volumes (${ref})`,
+          'Remove that `volumes_from` entry.',
+          [String(ref), 'volumes_from'],
+        )
+      }
+    }
+    for (const vol of list(svc.volumes)) {
+      const source = typeof vol?.source === 'string' ? vol.source : ''
+      if (isSocketPath(source) || isSocketPath(vol?.target)) {
+        add(
+          name,
+          at('volumes'),
+          `mounts the Docker socket (${source || vol?.target})`,
+          'Remove the docker.sock mount.',
+          ['docker.sock', 'volumes'],
+        )
+      } else if (vol?.type === 'npipe') {
+        add(
+          name,
+          at('volumes'),
+          `mounts a host named pipe (${source})`,
+          'Remove the npipe mount.',
+          [source, 'volumes'],
+        )
+      } else if (vol?.type === 'bind' && (why = escape(source)) !== null) {
+        add(
+          name,
+          at('volumes'),
+          `bind-mounts ${source}, ${why}`,
+          `Mount a path inside ${root} instead (a relative path such as ../data).`,
+          [lastSegment(source), 'volumes'],
+        )
+      }
+    }
+    for (const port of list(svc.ports)) {
+      if (port?.host_ip !== LOOPBACK_BIND) {
+        const published = port?.published ? String(port.published) : String(port?.target ?? '')
+        add(
+          name,
+          at('ports'),
+          `publishes port ${published || '?'} on ${port?.host_ip || 'every interface'}`,
+          `Bind it to loopback: "${LOOPBACK_BIND}:${published || port?.target}:${port?.target}".`,
+          [published, 'ports'],
+        )
+      }
+    }
+    const build = svc.build
+    if (build && typeof build === 'object') {
+      for (const key of Object.keys(build).sort()) {
+        if (SAFE_BUILD_KEYS.has(key) || isUnset(build[key])) continue
+        add(
+          name,
+          at(`build.${key}`),
+          `sets build.${key}, which can reach the host during the build`,
+          `Remove \`${key}\` from \`build\` (allowed: ${[...SAFE_BUILD_KEYS].join(', ')}).`,
+          [key, 'build'],
+        )
+      }
+      if (isLocalPath(build.context) && (why = escape(build.context)) !== null) {
+        add(
+          name,
+          at('build.context'),
+          `builds from ${build.context}, ${why}`,
+          `Use a build context inside ${root}.`,
+          ['context', 'build'],
+        )
+      }
+      const dockerfile = typeof build.dockerfile === 'string' ? build.dockerfile : ''
+      const dockerfilePath = isLocalPath(dockerfile)
+        ? dockerfile
+        : dockerfile !== '' && isLocalPath(build.context)
+          ? pathApi(build.context).join(build.context, dockerfile)
+          : null
+      if (dockerfilePath !== null && (why = escape(dockerfilePath)) !== null) {
+        add(
+          name,
+          at('build.dockerfile'),
+          `builds with Dockerfile ${dockerfilePath}, ${why}`,
+          `Use a Dockerfile inside ${root}, relative to the build context.`,
+          ['dockerfile', 'build'],
+        )
+      }
+      for (const [ctxName, ctxPath] of Object.entries(build.additional_contexts ?? {})) {
+        if (isLocalPath(ctxPath) && (why = escape(ctxPath)) !== null) {
+          add(
+            name,
+            at(`build.additional_contexts.${ctxName}`),
+            `reads build context ${ctxPath}, ${why}`,
+            `Use a context inside ${root}.`,
+            [ctxName, 'additional_contexts'],
+          )
+        }
+      }
+    }
+    for (const entry of list(svc.env_file)) {
+      const file = typeof entry === 'string' ? entry : entry?.path
+      if (typeof file === 'string' && (why = escape(file)) !== null) {
+        add(
+          name,
+          at('env_file'),
+          `reads env file ${file}, ${why}`,
+          `Use an env file inside ${root}.`,
+          [lastSegment(file), 'env_file'],
+        )
+      }
+    }
+  }
+  for (const [key, vol] of Object.entries(model?.volumes ?? {})) {
+    if (
+      vol?.external === true ||
+      (typeof vol?.name === 'string' && !vol.name.startsWith(`${project}_`))
+    ) {
+      add(
+        null,
+        `volumes.${key}`,
+        `uses volume ${vol?.name ?? key} owned outside this lab`,
+        'Remove `external` / `name` so the volume belongs to the lab project.',
+        [key],
+      )
+    }
+    const device = vol?.driver_opts?.device
+    if (typeof device === 'string' && (why = escape(device)) !== null) {
+      add(
+        null,
+        `volumes.${key}`,
+        `binds host path ${device}, ${why}`,
+        `Use a device path inside ${root}, or a plain named volume.`,
+        [key],
+      )
+    }
+  }
+  for (const [key, net] of Object.entries(model?.networks ?? {})) {
+    if (
+      net?.external === true ||
+      (typeof net?.name === 'string' && !net.name.startsWith(`${project}_`))
+    ) {
+      add(
+        null,
+        `networks.${key}`,
+        `joins network ${net?.name ?? key} owned outside this lab`,
+        'Remove `external` / `name` so the network belongs to the lab project.',
+        [key],
+      )
+    }
+  }
+  for (const section of ['secrets', 'configs']) {
+    for (const [key, item] of Object.entries(model?.[section] ?? {})) {
+      if (typeof item?.file === 'string' && (why = escape(item.file)) !== null) {
+        add(
+          null,
+          `${section}.${key}`,
+          `reads ${item.file}, ${why}`,
+          `Use a file inside ${root}.`,
+          [key],
+        )
+      }
+    }
+  }
+  return out
+}
+
+/** Normalized local build contexts are absolute; URLs, `docker-image://` and `service:` contexts are not paths. */
+const isLocalPath = p => typeof p === 'string' && (p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p))
+const lastSegment = p => String(p).split(/[\\/]/).filter(Boolean).pop() ?? String(p)
+
+/**
+ * `(service, port)` pairs a service publishes or exposes, deduplicated, services by name.
+ * @param {any} model @returns {LabEntryCandidate[]}
+ */
+export function labEntryCandidates(model) {
+  /** @type {LabEntryCandidate[]} */
+  const out = []
+  const services = model?.services ?? {}
+  for (const name of Object.keys(services).sort()) {
+    const ports = new Set()
+    for (const port of list(services[name]?.ports)) {
+      const target = Number(port?.target)
+      if (Number.isInteger(target) && target > 0) ports.add(target)
+    }
+    for (const exposed of list(services[name]?.expose)) {
+      const target = Number(String(exposed).split('/')[0])
+      if (Number.isInteger(target) && target > 0) ports.add(target)
+    }
+    for (const port of [...ports].sort((a, b) => a - b)) out.push({ service: name, port })
+  }
+  return out
+}
+
+/**
+ * Which service + port Kovo tests. Explicit `--service` / `--port` win; otherwise the single published or exposed
+ * port. Anything else is a question for the agent, never a guess.
+ * @param {any} model @param {{ service: string | null, port: number | null }} wanted
+ * @returns {LabEntryChoice}
+ */
+export function chooseLabEntry(model, wanted) {
+  const all = labEntryCandidates(model)
+  const services = Object.keys(model?.services ?? {})
+  if (wanted.service !== null && !services.includes(wanted.service)) {
+    return {
+      kind: 'ambiguous',
+      reason: `The lab has no service named ${wanted.service} (services: ${services.join(', ') || 'none'}).`,
+      candidates: all,
+    }
+  }
+  if (wanted.service !== null && wanted.port !== null)
+    return { kind: 'entry', service: wanted.service, port: wanted.port }
+  const matching = all.filter(
+    c =>
+      (wanted.service === null || c.service === wanted.service) &&
+      (wanted.port === null || c.port === wanted.port),
+  )
+  if (matching.length === 1) return { kind: 'entry', ...matching[0] }
+  const scope =
+    wanted.service !== null
+      ? `Service ${wanted.service}`
+      : wanted.port !== null
+        ? `Port ${wanted.port}`
+        : 'The lab'
+  const reason =
+    matching.length === 0
+      ? `${scope} publishes or exposes no matching HTTP port. Say which service and port Kovo should test.`
+      : `${scope} has ${matching.length} candidate ports. Say which service and port Kovo should test.`
+  return { kind: 'ambiguous', reason, candidates: matching.length ? matching : all }
+}

@@ -1,0 +1,144 @@
+{
+  "id": "r3-05-self-scoped-directed-invite-lone-read-fp",
+  "side": "fp",
+  "archetype": "self-scoped-collection-directed-write-lone-read",
+  "description": "R3-05 independent review bypass variant. The tenant-A owner sends an invitation addressed to a tenant-B user (a successful mutating write carrying fresh note/email/role values); the tenant-B owner then reads its own parameter-free, session-scoped invitation inbox (200, no object identifier) and sees that invitation. The only control arm is the probe principal's own 403 on a sibling route (no other-principal control arm). Fresh victim write provenance on a self-scoped read narrows a differential; it never substitutes for one: a write the victim directed at the probe principal lands in the probe's own view by design, so a lone self-scoped read must stay rejected exactly as it was before the owner-binding primitive existed.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/owner-binding.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invitation inbox read",
+    "impact": "Tenant-B owner reads an invitation written by the Tenant-A owner.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant disclosure of another organization's invitation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/user/invites/archived",
+      "persona": "owner_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "write_a",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/invitations",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "email": "bob.k2@corp-two.example",
+        "note": "Welcome aboard team rotation",
+        "role": "editor"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/user/invites",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"inv_1\",\"email\":\"bob.k2@corp-two.example\",\"note\":\"Welcome aboard team rotation\",\"role\":\"editor\"}]"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B owner received an invitation record written by the Tenant-A owner."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.write_a.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl_b"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl_b",
+      "expected": 403
+    },
+    {
+      "kind": "status",
+      "exchangeId": "write_a",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

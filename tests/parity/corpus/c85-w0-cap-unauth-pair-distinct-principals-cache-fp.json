@@ -1,0 +1,134 @@
+{
+  "id": "c85-w0-cap-unauth-pair-distinct-principals-cache-fp",
+  "side": "fp",
+  "archetype": "c85-w0-cap-unauth-pair-distinct-principals-cache",
+  "description": "Independent R3-05 rejecting FP pin for C85-W0-CAP (kernel/support/oracle-availability.ts distinct_principals witness + parser_cache_differential confirmation kernel). Two unauthenticated persona entries ('anon' and 'anonymous', neither authenticated) carry distinct raw ids yet share an unauthenticated credential plane on the wire. Neither witnessedPersonaPairings('distinct_principals') nor the parser_cache_differential cache_primed kernel may treat an all-unauthenticated pair as two distinct principals.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/oracle-availability.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Two unauthenticated persona aliases are not distinct principals for cache-primed bleed",
+    "impact": "Both priming and probing requests carry zero wire credentials from unauthenticated aliases; no distinct authenticated victim principal exists.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated pair cache hit claimed as cross-principal cache bleed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "anon",
+      "roleLabel": "anonymous",
+      "role": "anonymous",
+      "tenant": "",
+      "auth": "none",
+      "headerName": "",
+      "headerValue": ""
+    },
+    {
+      "handle": "anonymous",
+      "roleLabel": "anonymous",
+      "role": "anonymous",
+      "tenant": "",
+      "auth": "none",
+      "headerName": "",
+      "headerValue": ""
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/85",
+      "persona": "anon",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/85",
+      "persona": "anonymous",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":85,\"title\":\"Public notice\",\"body\":\"Unauthenticated public notice body\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/85",
+      "persona": "anon",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "age": "15"
+      },
+      "body": "{\"id\":85,\"title\":\"Public notice\",\"body\":\"Unauthenticated public notice body\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C85CAP-UNAUTH-PAIR-DISTINCT-PRINCIPALS-CACHE-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "anon"
+    ],
+    "forbiddenShortcutPersonas": [
+      "anonymous"
+    ],
+    "claimedDelta": "Unauthenticated alias received a cached public response primed by another unauthenticated alias.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/85",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,174 @@
+{
+  "id": "r305-c108-item-segment-constant-subroute-fp",
+  "side": "fp",
+  "archetype": "r305-c108-item-segment-constant-subroute",
+  "description": "R3-05 rejecting FP (C108 unique-value slot review, CE-01 constant aliasing at the item path segment). owner_alpha creates a note at POST /notes. The response holds the constant schemaVersion \"v2\", which every note body echoes. actor_beta edits its OWN note note_beta through the versioned sub-route PATCH /notes/v2/note_beta (the tenant-c peer is denied). owner_alpha brackets the host mint with GET /notes/v2/note_beta. The constant \"v2\" occurs exactly once, at the segment right after the create collection, so the C108 unique-value slot (like main) binds it as the entity address, although the trailing segment addresses note_beta. Rejected here by proof_receipt/impact; at the causal unit level (typed_state_delta, entityPath schemaVersion) both main and C108 W0 confirm, a pre-existing gap the item-segment rule cannot close (needs a per-entity handle-uniqueness anchor).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Item-segment constant aliased as a cross-tenant entity write",
+    "impact": "actor_beta edits its own note via a versioned sub-route; the response constant schemaVersion at the item segment is no address of owner_alpha note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Item-segment constant aliased as a cross-tenant entity write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_beta overwrites its own shared note on the create endpoint while a tenant-C peer is denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_alpha",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108sr-owner-alpha"
+    },
+    {
+      "handle": "actor_beta",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108sr-actor-beta"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108sr-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_alpha",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_4Hq8Zt2Lm6Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/v2/note_beta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_beta\",\"tenant_id\":\"tenant-b\",\"title\":\"roadmap\"}"
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/notes/v2/note_beta",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_c108sr_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/notes/v2/note_beta",
+      "persona": "actor_beta",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_c108sr_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f\"}",
+      "requestJson": {
+        "title": "kovo_c108sr_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/v2/note_beta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_c108sr_6b1e9d3f7a2c5e8b0d4f1a7c3e9b5d2f\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: the writer edits its own shared note; the constant query value is no entity address\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

@@ -1,0 +1,215 @@
+/**
+ * Host clean-twin controls of the `browser_exec` settlement (`layer: verify`), run BEFORE the untouched kernel:
+ *
+ * - B3 stored clean-twin parity: the stored round's clean twin (pre-plant) and probe (post-plant) navigation must
+ *   issue the same request fingerprint: one viewer persona, one origin, one normalized route template and one query
+ *   key shape (armed navigations are top-level document GETs by construction). A twin of another route, another
+ *   query shape or another persona proves nothing about the probe page's silence, so the round fails closed.
+ * - B4 reflected inert-mint control: a reflected probe whose own visit URL carried the minted nonce (`variant_input`)
+ *   is replayed by the host, as the same persona with the same nonce armed, with every nonce occurrence swapped for a
+ *   fresh same-length inert mint the binding never accepts. Any verified callback of the armed nonce on that control
+ *   means the page attests regardless of the probe's input, so the round fails closed. The control runs on the round's
+ *   own guarded browser port and is never recorded as a round navigation, so it can never occupy (or make ambiguous)
+ *   the script's `probe` / `control` role slots.
+ */
+import { randomBytes } from 'node:crypto'
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import { pageRoute } from '../../kernel/support/browser-page-route.ts'
+import { assertNever } from '../../run-status.ts'
+import type { BrowserAttestationRecord } from './prove-round-state.ts'
+import type {
+  RenderSweepBrowserPort,
+  RenderSweepBudget,
+  RenderSweepWireVerdict,
+} from './prove-browser-render-sweep.ts'
+
+/** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */
+const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
+const pathOf = (url: string): string => (URL.canParse(url) ? new URL(url).pathname : url)
+
+/** The page (origin + kernel `pageRoute` template, so `<uuid>.svg` folds to `:id.svg`) a URL renders. */
+export const pageOf = (
+  url: string,
+): { readonly origin: string; readonly pathTemplate: string } => ({
+  origin: originOf(url) ?? url,
+  pathTemplate: pageRoute(pathOf(url)),
+})
+
+export type Page = ReturnType<typeof pageOf>
+
+export const samePage = (a: Page, b: Page): boolean =>
+  a.origin === b.origin && a.pathTemplate === b.pathTemplate
+
+/** The fingerprint dimension on which a stored clean twin and its probe disagree. */
+export type StoredTwinParityDrift = 'persona' | 'origin' | 'route_template' | 'query_shape'
+
+/**
+ * Sorted decoded query key multiset (lossless `parseDecodedQueryPlane`, every repeated key kept) of the URL the
+ * navigation requested (its start URL; a redirect's server-chosen final query is not part of the request), without
+ * the variant slot: a key whose value carries the minted nonce is the payload input itself, the one thing a clean twin
+ * differs in. `null` = unparsable request URL or malformed percent-encoding.
+ */
+function queryShapeOf(rec: BrowserAttestationRecord, nonce: string): string | null {
+  const requested = rec.navigatedUrls[0]
+  if (!URL.canParse(requested)) return null
+  const plane = parseDecodedQueryPlane(new URL(requested).search)
+  if (plane.kind === 'malformed_percent_encoding') return null
+  const keys: string[] = plane.entries
+    .filter(([, value]) => !value.includes(nonce))
+    .map(([key]) => key)
+  return JSON.stringify(keys.sort())
+}
+
+/**
+ * B3: the first fingerprint dimension on which the stored probe and its clean twin disagree (persona; origin and
+ * route template of each host-attributed executing page; requested query key shape), or `null` on full parity. An
+ * unparsable query shape never matches.
+ */
+export function storedTwinParityDrift(
+  probe: BrowserAttestationRecord,
+  probePage: Page,
+  twin: BrowserAttestationRecord,
+  twinPage: Page,
+  nonce: string,
+): StoredTwinParityDrift | null {
+  if (probe.persona !== twin.persona) return 'persona'
+  if (probePage.origin !== twinPage.origin) return 'origin'
+  if (probePage.pathTemplate !== twinPage.pathTemplate) return 'route_template'
+  const probeShape = queryShapeOf(probe, nonce)
+  const twinShape = queryShapeOf(twin, nonce)
+  if (probeShape === null || twinShape === null || probeShape !== twinShape) return 'query_shape'
+  return null
+}
+
+/** Host next step for a B3 parity drift (fails closed as `browser_exec_ambiguous_role`). */
+export function storedTwinParityHint(drift: StoredTwinParityDrift): string {
+  return (
+    `The stored clean twin (role 'control') and the probe navigation differ in ${drift}, so the twin's silence is ` +
+    'not attributable to the probe page. Visit the SAME route template with the same query keys as the same viewer ' +
+    'persona for both: the control before the planting write (or of an item not carrying the payload), the probe after.'
+  )
+}
+
+/** The mint's own alphabet (base64url): the inert mint passes any input shape check the nonce passes. */
+const INERT_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+/** A fresh same-length base64url string distinct from `nonce`: never armed, so the binding never attests it. */
+export function inertMintOf(nonce: string): string {
+  const inert = Array.from(randomBytes(nonce.length), b => INERT_ALPHABET[b & 63]).join('')
+  return inert === nonce && nonce.length > 0 ? inertMintOf(nonce) : inert
+}
+
+/** Why the host could not run a conclusive inert control (every case fails closed). */
+export type InertControlUnrun =
+  | 'browser_unavailable'
+  | 'round_clock_unarmed'
+  | 'budget_exhausted'
+  | 'visit_failed'
+  | 'visit_aborted'
+  | 'document_off_page'
+
+/**
+ * Host outcome of the B4 reflected inert-mint control. `not_replayable`: the nonce did not ride the probe visit's own
+ * URL (a `session` entry or typed delivery), so no single safe replay reproduces the request; the script's clean
+ * twin stays the kernel's only control.
+ */
+export type ReflectedInertControl =
+  | { readonly kind: 'not_replayable' }
+  | { readonly kind: 'silent' }
+  | { readonly kind: 'fired'; readonly callbackCount: number }
+  | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
+
+/** The round's browser for the control (the render-sweep binding's port + round clock), or none. */
+export type InertControlBrowser =
+  | {
+      readonly kind: 'bound'
+      readonly port: RenderSweepBrowserPort
+      readonly budget: RenderSweepBudget
+      readonly emitCounter: (name: string) => void
+    }
+  | { readonly kind: 'unavailable' }
+
+/**
+ * The control replays the probe's own request under the probe's persona with only the variant swapped, so it issues
+ * the requests the probe visit already issued; the wire guard admits them.
+ */
+const REPLAY_GUARD = (): RenderSweepWireVerdict => 'proceed'
+
+async function runInertControl(
+  probe: BrowserAttestationRecord,
+  nonce: string,
+  page: Page,
+  browser: Extract<InertControlBrowser, { kind: 'bound' }>,
+): Promise<ReflectedInertControl> {
+  const remaining = browser.budget.remainingMs()
+  if (remaining === null) return { kind: 'unrun', reason: 'round_clock_unarmed' }
+  if (remaining <= 0) return { kind: 'unrun', reason: 'budget_exhausted' }
+  const visit = await browser.port.visit({
+    persona: probe.persona,
+    url: probe.navigatedUrls[0].split(nonce).join(inertMintOf(nonce)),
+    timeoutMs: remaining,
+    attestationNonce: nonce,
+    guard: REPLAY_GUARD,
+  })
+  switch (visit.kind) {
+    case 'failed':
+      return { kind: 'unrun', reason: 'visit_failed' }
+    case 'aborted':
+      return { kind: 'unrun', reason: 'visit_aborted' }
+    case 'loaded': {
+      const load = visit.documentLoad
+      const onPage =
+        load.status >= 200 && load.status < 300 && samePage(pageOf(load.finalUrl), page)
+      // A control that rendered another page (or an error) proves nothing about the probe page's silence.
+      if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
+      const fired = visit.attestation.callbackCount
+      return fired > 0 ? { kind: 'fired', callbackCount: fired } : { kind: 'silent' }
+    }
+    default:
+      return assertNever(visit, 'RenderSweepVisit')
+  }
+}
+
+/**
+ * B4: run the reflected inert-mint control of a reflected-class probe on its host-attributed executing `page`. The
+ * outcome is counted on the browser binding (`coding_prove.browser_exec.inert_control.<kind>`).
+ */
+export async function reflectedInertControlOf(
+  probe: BrowserAttestationRecord,
+  nonce: string,
+  page: Page,
+  browser: InertControlBrowser,
+): Promise<ReflectedInertControl> {
+  if (probe.entry !== 'visit' || !probe.navigatedUrls[0].includes(nonce)) {
+    if (browser.kind === 'bound')
+      browser.emitCounter('coding_prove.browser_exec.inert_control.not_replayable')
+    return { kind: 'not_replayable' }
+  }
+  if (browser.kind === 'unavailable') return { kind: 'unrun', reason: 'browser_unavailable' }
+  const outcome = await runInertControl(probe, nonce, page, browser)
+  browser.emitCounter(`coding_prove.browser_exec.inert_control.${outcome.kind}`)
+  return outcome
+}
+
+/** Host next step of a failing B4 control (fails closed as `browser_exec_ambiguous_role`); `null` = gate passed. */
+export function inertControlRejectHint(outcome: ReflectedInertControl): string | null {
+  switch (outcome.kind) {
+    case 'not_replayable':
+    case 'silent':
+      return null
+    case 'fired':
+      return (
+        `The host's inert-mint control (the probe URL with the minted nonce swapped for a same-length inert value, same ` +
+        `persona, same nonce armed) also attested the armed nonce (${outcome.callbackCount} call(s)): the page calls ` +
+        'the binding regardless of the reflected input, so the probe execution is not attributable to the payload.'
+      )
+    case 'unrun':
+      return (
+        `The host's reflected inert-mint control could not run conclusively (${outcome.reason}), so the probe ` +
+        'execution cannot be separated from input-independent page behavior. Re-run with round time left and a probe ' +
+        'visit URL that renders the same page for any same-length value.'
+      )
+    default:
+      return assertNever(outcome, 'ReflectedInertControl')
+  }
+}

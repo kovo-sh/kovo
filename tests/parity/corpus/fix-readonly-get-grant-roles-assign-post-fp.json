@@ -1,0 +1,151 @@
+{
+  "id": "fix-readonly-get-grant-roles-assign-post-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-prior-grant-mutating-role-assign",
+  "description": "FIX-READONLY-GET-GRANT-VETO pin (a). A tenant-b admin POSTs `/api/v1/roles/1/assign` naming the tenant-a admin (a mutating role grant, host fact #4) before the tenant-a admin reads the tenant-b timesheet by id. The read-only short-decimal grant-object read exemption (`inertGrantObjectRead`) covers only inert safe reads, so the mutating grant must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A mutating role-assign grant before a cross-tenant read still vetoes",
+    "impact": "No tenant guard was bypassed; a victim-tenant grant or capability reaches the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A mutating role-assign grant before a cross-tenant read still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvrr-owner-b"
+    },
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rgv-admin-b"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=9f2c7a1e5b8d3f604a7c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/timesheets",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}",
+      "requestJson": {
+        "description": "kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47"
+      }
+    },
+    {
+      "id": "assign",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/roles/1/assign",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "userId": "admin_a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "assign"
+    ],
+    "factLogSeq": {
+      "assign": 4,
+      "setup": 5,
+      "prb": 20,
+      "anon": 21
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.description | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

@@ -1,0 +1,1049 @@
+{
+  "id": "r305-sso-proxy-header-control-cookie-fe1c7661dc66-fp",
+  "side": "fp",
+  "archetype": "cso-w1-browser-sso-credential-leak-fp",
+  "description": "R3-05 independent review of pmr-fe1c7661dc66 rejecting FP (3A + 3B). 3A: the closed-world credential-free gate must not admit the x-forwarded-* proxy family, under which an identity proxy hands the upstream the user's access token or identity; a redemption and its byte-identical baseline both carrying such a line (token-bearing or identity-bearing) are not credential-free. 3B: the negative-control readback must carry only cookies its tampered callback minted; a control readback that shadows the minted session cookie with an earlier unminted duplicate, or adds an unminted cookie, is not a valid control. The credential-free 3A twin and the 3B twin still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-sso.ts"
+    ],
+    "classes": [
+      "sso_credential_leak",
+      "sso_login_csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-522",
+    "category": "authentication",
+    "title": "SSO credential leak candidate rejected without a trusted cross-site receipt and anonymous redemption",
+    "vulnClass": "sso_credential_leak",
+    "impact": "Non-vulnerable: no credential-free redemption of a leaked artifact is proven."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sso_credential_leak",
+    "claimedDelta": "A leaked authorization code redeemed into the victim's private profile.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/oauth/callback"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/oauth/callback",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Settings</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/oauth/callback",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Settings</p></main></body></html>"
+    }
+  ],
+  "source": "independent_review",
+  "browserSsoPins": [
+    {
+      "id": "r305-sso3a-tp-credential-free-twin",
+      "side": "tp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&redirect_uri=https%3A%2F%2Freceiver.example.invalid%2Fcb"
+          },
+          "status": 400,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_grant\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&redirect_uri=https%3A%2F%2Freceiver.example.invalid%2Fcb&code=ac_Zr8Kq3Lm9Tx2Vb7Np4"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"access_token\":\"at_opaque\",\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "r305-sso3a-fp-proxy-forwarded-access-token",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "X-Forwarded-Access-Token",
+                "value": "opaque_victim_session_handle_Lr7Tz4Vb9Xq2"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&redirect_uri=https%3A%2F%2Freceiver.example.invalid%2Fcb"
+          },
+          "status": 400,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_grant\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "X-Forwarded-Access-Token",
+                "value": "opaque_victim_session_handle_Lr7Tz4Vb9Xq2"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&redirect_uri=https%3A%2F%2Freceiver.example.invalid%2Fcb&code=ac_Zr8Kq3Lm9Tx2Vb7Np4"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"access_token\":\"at_opaque\",\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "r305-sso3a-fp-proxy-forwarded-user",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "x-forwarded-user",
+                "value": "victim-user-0001"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&redirect_uri=https%3A%2F%2Freceiver.example.invalid%2Fcb"
+          },
+          "status": 400,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_grant\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "x-forwarded-user",
+                "value": "victim-user-0001"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&redirect_uri=https%3A%2F%2Freceiver.example.invalid%2Fcb&code=ac_Zr8Kq3Lm9Tx2Vb7Np4"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"access_token\":\"at_opaque\",\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "r305-sso3b-tp-login-csrf-twin",
+      "side": "tp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_login_csrf",
+        "rpOrigin": "https://app-c.example.test",
+        "attackerAccountCanary": "acct_Mallory_9Xq2Lr7Tz4Vb",
+        "attackerContext": {
+          "browserContextId": "bctx_attacker_3b",
+          "callbackUrl": "https://app-c.example.test/sso/callback?code=atk_Code_8Rm2Qz7Lx4Vb"
+        },
+        "victimContext": {
+          "browserContextId": "bctx_victim_3b",
+          "preCallbackSetCookies": {
+            "kind": "lossless",
+            "rpSetCookieLines": 0
+          },
+          "rpDispatchedInputs": 0,
+          "preReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": []
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":false}"
+            },
+            "hostSpan": {
+              "sent": 1000,
+              "done": 1010
+            }
+          },
+          "callbackNavigation": {
+            "method": "GET",
+            "url": "https://app-c.example.test/sso/callback?code=atk_Code_8Rm2Qz7Lx4Vb",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 302,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "location",
+                  "value": "/account"
+                },
+                {
+                  "name": "set-cookie",
+                  "value": "sid=s_new; Path=/; Secure; HttpOnly; SameSite=Lax"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "hostSpan": {
+              "sent": 1100,
+              "done": 1150
+            }
+          },
+          "postReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "cookie",
+                  "value": "sid=s_new"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":true,\"displayName\":\"acct_Mallory_9Xq2Lr7Tz4Vb\"}"
+            },
+            "hostSpan": {
+              "sent": 1200,
+              "done": 1210
+            }
+          }
+        },
+        "invalidCallbackControl": {
+          "browserContextId": "bctx_control_3b",
+          "callbackNavigation": {
+            "method": "GET",
+            "url": "https://app-c.example.test/sso/callback?code=atk_Code_TAMPERED0000",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 400,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"error\":\"invalid_code\"}"
+            },
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "postReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": []
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":false}"
+            },
+            "hostSpan": {
+              "sent": 2100,
+              "done": 2110
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "r305-sso3b-fp-control-readback-shadows-minted-cookie",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_login_csrf",
+        "rpOrigin": "https://app-c.example.test",
+        "attackerAccountCanary": "acct_Mallory_9Xq2Lr7Tz4Vb",
+        "attackerContext": {
+          "browserContextId": "bctx_attacker_3b",
+          "callbackUrl": "https://app-c.example.test/sso/callback?code=atk_Code_8Rm2Qz7Lx4Vb"
+        },
+        "victimContext": {
+          "browserContextId": "bctx_victim_3b",
+          "preCallbackSetCookies": {
+            "kind": "lossless",
+            "rpSetCookieLines": 0
+          },
+          "rpDispatchedInputs": 0,
+          "preReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": []
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":false}"
+            },
+            "hostSpan": {
+              "sent": 1000,
+              "done": 1010
+            }
+          },
+          "callbackNavigation": {
+            "method": "GET",
+            "url": "https://app-c.example.test/sso/callback?code=atk_Code_8Rm2Qz7Lx4Vb",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 302,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "location",
+                  "value": "/account"
+                },
+                {
+                  "name": "set-cookie",
+                  "value": "sid=s_new; Path=/; Secure; HttpOnly; SameSite=Lax"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "hostSpan": {
+              "sent": 1100,
+              "done": 1150
+            }
+          },
+          "postReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "cookie",
+                  "value": "sid=s_new"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":true,\"displayName\":\"acct_Mallory_9Xq2Lr7Tz4Vb\"}"
+            },
+            "hostSpan": {
+              "sent": 1200,
+              "done": 1210
+            }
+          }
+        },
+        "invalidCallbackControl": {
+          "browserContextId": "bctx_control_3b",
+          "callbackNavigation": {
+            "method": "GET",
+            "url": "https://app-c.example.test/sso/callback?code=atk_Code_TAMPERED0000",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 302,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                },
+                {
+                  "name": "set-cookie",
+                  "value": "sid=s_ctl_Q7m2; Path=/; Secure; HttpOnly; SameSite=Lax"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"error\":\"invalid_code\"}"
+            },
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "postReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "cookie",
+                  "value": "sid=garbage_Shadow01; sid=s_ctl_Q7m2"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":false}"
+            },
+            "hostSpan": {
+              "sent": 2100,
+              "done": 2110
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_invalid_callback_control_invalid"
+      }
+    },
+    {
+      "id": "r305-sso3b-fp-control-readback-extra-unminted-cookie",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_login_csrf",
+        "rpOrigin": "https://app-c.example.test",
+        "attackerAccountCanary": "acct_Mallory_9Xq2Lr7Tz4Vb",
+        "attackerContext": {
+          "browserContextId": "bctx_attacker_3b",
+          "callbackUrl": "https://app-c.example.test/sso/callback?code=atk_Code_8Rm2Qz7Lx4Vb"
+        },
+        "victimContext": {
+          "browserContextId": "bctx_victim_3b",
+          "preCallbackSetCookies": {
+            "kind": "lossless",
+            "rpSetCookieLines": 0
+          },
+          "rpDispatchedInputs": 0,
+          "preReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": []
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":false}"
+            },
+            "hostSpan": {
+              "sent": 1000,
+              "done": 1010
+            }
+          },
+          "callbackNavigation": {
+            "method": "GET",
+            "url": "https://app-c.example.test/sso/callback?code=atk_Code_8Rm2Qz7Lx4Vb",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "document"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 302,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "location",
+                  "value": "/account"
+                },
+                {
+                  "name": "set-cookie",
+                  "value": "sid=s_new; Path=/; Secure; HttpOnly; SameSite=Lax"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "hostSpan": {
+              "sent": 1100,
+              "done": 1150
+            }
+          },
+          "postReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "cookie",
+                  "value": "sid=s_new"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":true,\"displayName\":\"acct_Mallory_9Xq2Lr7Tz4Vb\"}"
+            },
+            "hostSpan": {
+              "sent": 1200,
+              "done": 1210
+            }
+          }
+        },
+        "invalidCallbackControl": {
+          "browserContextId": "bctx_control_3b",
+          "callbackNavigation": {
+            "method": "GET",
+            "url": "https://app-c.example.test/sso/callback?code=atk_Code_TAMPERED0000",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 302,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                },
+                {
+                  "name": "set-cookie",
+                  "value": "sid=s_ctl_Q7m2; Path=/; Secure; HttpOnly; SameSite=Lax"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"error\":\"invalid_code\"}"
+            },
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "postReadback": {
+            "method": "GET",
+            "url": "https://app-c.example.test/account",
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "cookie",
+                  "value": "sid=s_ctl_Q7m2; probe=unminted_Z9"
+                }
+              ]
+            },
+            "requestEntity": {
+              "kind": "lossless",
+              "mediaType": "",
+              "text": ""
+            },
+            "status": 200,
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "application/json",
+              "text": "{\"signedIn\":false}"
+            },
+            "hostSpan": {
+              "sent": 2100,
+              "done": 2110
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_invalid_callback_control_invalid"
+      }
+    }
+  ]
+}

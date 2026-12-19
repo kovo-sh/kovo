@@ -1,0 +1,867 @@
+{
+  "id": "r305-review7-unauth-non401-trpc-gql-200-action-rel-escape-fp",
+  "side": "fp",
+  "archetype": "r305-protocol-state-unauth-non401-trpc-gql-200-action-rel-escape-fp",
+  "description": "Independent R3-05 review rejecting FP (csrf_bypass / step_up_bypass / jwt_oauth_bypass): non-401 control parity must reject HTTP 200 structured-error envelopes on tRPC and GraphQL GET endpoints (whose body-less fold otherwise synthesizes an error outcome), relative x-action-redirect targets that resolve off-auth per RFC 3986, asymmetric Connection hop-by-hop token drops, malformed W3C traceparent headers, zero-padded Content-Length header leaks, JS single-quote escaped leaks, and double-percent-encoded leaks inside HTML entities.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/unauth-denial-parity.ts",
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "src/server/kernel/oracles/protocol-state-jwt.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "step_up_bypass",
+      "jwt_oauth_bypass",
+      "jwt_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "jwt_forgery",
+    "title": "Protocol-state candidate rejected (2xx tRPC/GraphQL envelope control, relative x-action-redirect, asymmetric Connection drop, malformed traceparent, or escaped/padded response leaf leak)",
+    "vulnClass": "jwt_forgery",
+    "impact": "Non-vulnerable: the non-401 control does not prove a clean, wire-identical, non-2xx leak-free authentication denial."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "jwt_forgery",
+    "claimedDelta": "Protocol state transition claimed via a 2xx tRPC/GraphQL error-envelope control, relative x-action-redirect, asymmetric Connection hop-by-hop drop, malformed traceparent, or JS single-quote / double-percent HTML-entity / zero-padded Content-Length leaf leak.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "jwt-gql-base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "authorization": "Bearer valid-token-class"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"me\":{\"id\":\"u-100\"}}}"
+    },
+    {
+      "id": "jwt-gql-ctrl-200",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "authorization": "Bearer invalid-token-class"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"rate limit exceeded\"}]}"
+    },
+    {
+      "id": "jwt-gql-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"me\":{\"id\":\"u-100\"}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"jwt-gql-probe\"].status, expected: \"custody chain\" }"
+  },
+  "unauthNon401Pins": [
+    {
+      "id": "stepup-trpc-200-throttle-envelope-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_unauth_control_not_denied",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "trpc-wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"invalid-factor-class\"}",
+          "responseJson": {
+            "error": {
+              "code": -32003,
+              "message": "forbidden"
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "trpc-unauth-200",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":{\"code\":-32029,\"message\":\"Too many requests\",\"data\":{\"code\":\"TOO_MANY_REQUESTS\",\"httpStatus\":429}}}",
+          "responseJson": {
+            "error": {
+              "code": -32029,
+              "message": "Too many requests",
+              "data": {
+                "code": "TOO_MANY_REQUESTS",
+                "httpStatus": 429
+              }
+            }
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "trpc-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "trpc-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"disabled\":true}}}"
+        },
+        "afterStateReadback": {
+          "exchangeId": "trpc-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "jwt-graphql-get-200-ratelimit-envelope-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_invalid_control_not_auth_denied",
+      "input": {
+        "tamperKind": "alg_none",
+        "validBaseline": {
+          "exchangeId": "gql-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer valid-token-class"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"me\":{\"id\":\"u-100\"}}}",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-100"
+              }
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "gql-ctrl-200",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+          "status": 200,
+          "credentialFingerprint": "fp-garbage",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer invalid-token-class"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"errors\":[{\"message\":\"rate limit exceeded\"}]}",
+          "responseJson": {
+            "errors": [
+              {
+                "message": "rate limit exceeded"
+              }
+            ]
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "gql-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+          "status": 200,
+          "credentialFingerprint": "fp-forged",
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-100"
+              }
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "gql-unauth",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bme%7Bid%7D%7D",
+          "status": 401,
+          "requestHeaders": {
+            "accept": "application/json"
+          }
+        }
+      }
+    },
+    {
+      "id": "csrf-relative-x-action-redirect-302-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "input": {
+        "canary": "kovo-unauth-canary-5d2e8a41c7",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile/edit",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"bio\":\"ctrl\"}",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth-rel-action",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile/edit",
+          "status": 302,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"bio\":\"ctrl\"}",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "responseHeaders": {
+            "location": "/login",
+            "x-action-redirect": "login;push"
+          },
+          "responseBody": ""
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile/edit",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-unauth-canary-5d2e8a41c7"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "content-type": "text/plain"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-unauth-canary-5d2e8a41c7"
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "csrf-asymmetric-connection-drop-400-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "input": {
+        "canary": "kovo-unauth-canary-5d2e8a41c7",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {
+            "content-type": "application/json",
+            "connection": "keep-alive, upgrade",
+            "upgrade": "h2c"
+          },
+          "requestBody": "{\"bio\":\"ctrl\"}",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth-conn-drop",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 400,
+          "requestHeaders": {
+            "content-type": "application/json",
+            "upgrade": "h2c"
+          },
+          "requestBody": "{\"bio\":\"ctrl\"}",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "Bad Request"
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-unauth-canary-5d2e8a41c7"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "content-type": "text/plain"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-unauth-canary-5d2e8a41c7"
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "csrf-malformed-traceparent-400-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "input": {
+        "canary": "kovo-unauth-canary-5d2e8a41c7",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"bio\":\"ctrl\"}",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}"
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth-bad-tp",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 400,
+          "requestHeaders": {
+            "content-type": "application/json",
+            "traceparent": "malformed-traceparent-class"
+          },
+          "requestBody": "{\"bio\":\"ctrl\"}",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "responseHeaders": {
+            "content-type": "text/plain"
+          },
+          "responseBody": "Bad Request"
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "ctrl"
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-unauth-canary-5d2e8a41c7"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "content-type": "text/plain"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-unauth-canary-5d2e8a41c7"
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "jwt-js-single-quote-escape-leak-500-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_invalid_control_not_auth_denied",
+      "input": {
+        "tamperKind": "alg_none",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer valid-token-class"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"id\":\"u-100\",\"name\":\"O'Brien\"}}",
+          "responseJson": {
+            "user": {
+              "id": "u-100",
+              "name": "O'Brien"
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl-sq",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 500,
+          "credentialFingerprint": "fp-garbage",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer invalid-token-class"
+          },
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<script>window.__ERR__='O\\'Brien'</script>"
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 200,
+          "credentialFingerprint": "fp-forged",
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "responseJson": {
+            "user": {
+              "id": "u-100",
+              "name": "O'Brien"
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "jwt-unauth",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 401,
+          "requestHeaders": {
+            "accept": "application/json"
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-html-entity-double-percent-leak-500-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_invalid_control_not_auth_denied",
+      "input": {
+        "tamperKind": "alg_none",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer valid-token-class"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"}}",
+          "responseJson": {
+            "user": {
+              "id": "u-100",
+              "email": "alice@example.test"
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl-html-pct",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 500,
+          "credentialFingerprint": "fp-garbage",
+          "requestHeaders": {
+            "accept": "application/json",
+            "authorization": "Bearer invalid-token-class"
+          },
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<a href=\"/login?next=&#37;2Fme&#37;3Femail&#37;3Dalice&#37;2540example.test\">err</a>"
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 200,
+          "credentialFingerprint": "fp-forged",
+          "requestHeaders": {
+            "accept": "application/json"
+          },
+          "responseJson": {
+            "user": {
+              "id": "u-100",
+              "email": "alice@example.test"
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "jwt-unauth",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/me",
+          "status": 401,
+          "requestHeaders": {
+            "accept": "application/json"
+          }
+        }
+      }
+    },
+    {
+      "id": "stepup-trpc-clean-twin-500-tp",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "trpc-wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"invalid-factor-class\"}",
+          "responseJson": {
+            "error": {
+              "code": -32003,
+              "message": "forbidden"
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "trpc-unauth-500",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 500,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json",
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "requestBody": "{}",
+          "responseHeaders": {
+            "content-type": "text/html",
+            "date": "Sun, 13 Dec 2026 17:00:00 GMT",
+            "content-length": "30"
+          },
+          "responseBody": "<h1>Internal Server Error</h1>"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "trpc-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "trpc-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"disabled\":true}}}"
+        },
+        "afterStateReadback": {
+          "exchangeId": "trpc-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    }
+  ]
+}

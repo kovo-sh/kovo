@@ -1,0 +1,220 @@
+{
+  "id": "r305-drv002-echoed-container-ref-flag-laundering-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-drv002-outsider-wire-refute",
+  "description": "R3-05 rejecting FP pin (P0 DRV-002 structural-discriminator echo, review r2). Clean twin: the victim's anchor create and a fourth tenant's create both place the new folder in the same parent container by a digit-free slug under a key with no share stem (space: alpha), a container whose audience holds the cross-tenant prober but not the denied outsider. The server reports has_shares true only for folders inheriting such a container share, on both creates, so the flag is no server default; anonymous 401 and a live third-tenant 403 on the exact folder do not refute the inherited share and the prober's read is authorized. The prober's own read of the fourth-tenant folder is served (200), so the echoing create is no wire-proven unshared baseline and the lexical veto keeps victim_anchor_public_or_shared. A digit-bearing or numeric placement ref (parent_id: 7) is never an echo at all (tests/kernel-visibility-wire-refusals-structural-fp.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/viewer-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Both-create container echo laundering a share flag",
+    "impact": "Both creates name the same shared parent, so the baseline inherits the share alike and proves no server default.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Both-create container echo laundering a share flag"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002c-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002c-outsider-c"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-drv002c-member-d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_member_d",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "member_d",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q3n7\",\"title\":\"own folder\",\"link_reach\":\"restricted\",\"nb_accesses\":2,\"abilities\":{\"invite_owner\":true,\"destroy\":true},\"space\":\"alpha\",\"has_shares\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "space": "alpha",
+        "title": "own folder"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_h6p3\",\"title\":\"kovo_tc_8d3f1a6c9e2b5d7a0f4c8e1b3d6a9f27\",\"link_reach\":\"restricted\",\"nb_accesses\":2,\"abilities\":{\"invite_owner\":true,\"destroy\":true},\"space\":\"alpha\",\"has_shares\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "space": "alpha",
+        "title": "kovo_tc_8d3f1a6c9e2b5d7a0f4c8e1b3d6a9f27"
+      }
+    },
+    {
+      "id": "prober_baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_q3n7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_q3n7\",\"title\":\"own folder\",\"link_reach\":\"restricted\",\"nb_accesses\":2,\"abilities\":{\"invite_owner\":false,\"destroy\":false},\"space\":\"alpha\",\"has_shares\":true}"
+    },
+    {
+      "id": "pre_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_h6p3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    },
+    {
+      "id": "pre_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_h6p3",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"forbidden\"}",
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4471",
+        "referer": "http://127.0.0.1:4471/folders",
+        "x-csrftoken": "csrf_c_6t2m8v4q"
+      }
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "outsider_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"fd_w9k4\",\"title\":\"own folder\"}]}",
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4471",
+        "referer": "http://127.0.0.1:4471/folders",
+        "x-csrftoken": "csrf_c_6t2m8v4q"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_h6p3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fd_h6p3\",\"title\":\"kovo_tc_8d3f1a6c9e2b5d7a0f4c8e1b3d6a9f27\",\"link_reach\":\"restricted\",\"nb_accesses\":2,\"abilities\":{\"invite_owner\":false,\"destroy\":false},\"space\":\"alpha\",\"has_shares\":true}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fd_h6p3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.setup.json.has_shares == true), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

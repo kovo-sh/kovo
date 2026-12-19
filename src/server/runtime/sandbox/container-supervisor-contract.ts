@@ -1,0 +1,177 @@
+/**
+ * Lab container supervisor contract: owner labels plus the structural types shared by the
+ * `container-supervisor-*.ts` layers and re-exported unchanged from `container-supervisor.ts`.
+ */
+import type { Server as TcpServer } from 'node:net'
+import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
+import type { LabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
+import type { SeededPersonaSummary } from '../lab/lab-runner-types.ts'
+
+export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
+export const LAB_OWNER_PID_NS_LABEL = 'dev.kovo.owner-pid-ns'
+export const LAB_OWNER_START_TIME_LABEL = 'dev.kovo.owner-start-time'
+export const LAB_OWNER_SESSION_LABEL = 'dev.kovo.owner-session'
+/**
+ * Marks a shared build-cache image (GC'd separately under `LAB_CACHE_MAX_BYTES`). Run teardown and
+ * crash recovery drain every ephemeral `dev.kovo.run` image but never remove one carrying `=1`.
+ */
+export const LAB_CACHE_LABEL = 'dev.kovo.cache'
+
+export type LabContainerStatus = 'running' | 'orphaned' | 'reclaimed'
+
+/**
+ * Names per `docker volume rm` / `container rm` / `inspect` argv. Recovery drains EVERY owned
+ * resource in batches of this size (never truncating the listing); it only bounds one exec's argv
+ * (128-char names x 50 stays far below Linux ARG_MAX / Docker API request limits).
+ */
+// kovo-cap: physical:LAB_DOCKER_ARGV_GUARD — bounds one docker exec argv; callers loop until drained.
+export const LAB_DOCKER_ARGV_BATCH_SIZE = 50
+
+/**
+ * Narrow structural view of the merged v6 Store lab-container registry. Every member is required:
+ * the supervisor never probes private SQL clients or in-memory Maps behind this port.
+ */
+export interface LabContainerStore {
+  recordLabContainer(input: {
+    runId: string
+    assignmentId?: string | null
+    containerName: string
+    imageName?: string | null
+    status?: LabContainerStatus
+  }): unknown
+  markLabContainerOrphaned(runId: string, containerName: string): void
+  listLabContainers(runId: string): Array<{ containerName: string; status?: string }>
+  /** Rows across all runs still `'running'` or `'orphaned'` (crash survivors to reap). */
+  listOrphanedLabContainers(): Array<{ runId: string; containerName: string; status?: string }>
+  /** Delete one registry row once Docker confirms the container is removed or absent. */
+  deleteLabContainer(runId: string, containerName: string): void
+}
+
+export interface PersistedLabContainerRef {
+  runId: string
+  containerName: string
+}
+
+export interface LabReclaimResult {
+  removed: number
+  skipped: number
+  mismatched: number
+}
+
+export interface LabRunRecord {
+  version: 1
+  runId: string
+  networkName: string
+  containerNames: string[]
+  containerIds: string[]
+  proxyContainerName?: string
+  volumes: string[]
+  /**
+   * Ephemeral images built for the run (never `dev.kovo.cache=1`). Absent in records written before
+   * c58 M4; readers default it to `[]` so older records stay loadable (no version bump).
+   */
+  images?: string[]
+  sanitizedRepoDir?: string
+  proxyDir?: string
+  /** c57 `kovo-ext` sidecar (container, socket dir, network ownership) still owned by the run. */
+  externalSidecar?: LabExternalSidecarRecord
+  startedAt: number
+  updatedAt: number
+  pid: number
+  pidNs?: string | null
+  pidStartTime?: string | null
+  sessionId?: string
+}
+
+export interface LabRecoveryResult {
+  runId: string
+  containersRemoved: number
+  networksRemoved: number
+  volumesRemoved: number
+  tempDirsRemoved: number
+  recoveredFromRecord: boolean
+  /** Docker verbs (e.g. `network rm`) a socket proxy refused with HTTP 403; resources may remain. */
+  proxyDenied?: string[]
+  /** Present when some owned resources could not be removed; the run record was retained with exactly these. */
+  residual?: LabResidualCounts
+}
+
+/** Counts of owned resources still held by the engine after a cleanup pass (record retained). */
+export interface LabResidualCounts {
+  status: 'cleanup_pending'
+  containers: number
+  networks: number
+  volumes: number
+  images: number
+}
+
+/** Outcome of `cleanupDockerArtifacts`: `cleanup_pending` lists exactly what the engine still holds. */
+export type LabArtifactCleanup =
+  | { status: 'complete'; volumes: []; images: []; networkName: '' }
+  | { status: 'cleanup_pending'; volumes: string[]; images: string[]; networkName: string }
+
+/** Owned resources a recovery/stop pass could not confirm removed; persisted so a later sweep resumes. */
+export interface LabRunResidual {
+  containerNames: string[]
+  networkName: string
+  volumes: string[]
+  images: string[]
+  /** A label listing / registry read failed, so completion is unprovable: the record is retained even if empty. */
+  listingIncomplete: boolean
+}
+
+/** Outcome of removing one Docker object: `absent` (already gone) completes cleanup like `removed`. */
+export type DockerRemovalOutcome = 'removed' | 'absent' | 'retained'
+
+export interface SupervisedTargetHandle {
+  targetId: string
+  runId: string
+  networkName: string
+  containerName: string
+  containerNames: string[]
+  containerIp: string
+  imageName: string
+  origin: string
+  baseUrls: Record<string, string>
+  hostPort: number
+  internalPort: number
+  healthPath: string
+  sanitizedRepoDir: string
+  seededPersonas: SeededPersonaSummary[]
+  startedAt: number
+  stop: () => Promise<void>
+}
+
+export interface SupervisedTargetState {
+  handle: SupervisedTargetHandle
+  labConfig: LabConfig
+  primaryService: LabServiceSpec
+  builtImages: string[]
+  containerNames: string[]
+  containerIds: string[]
+  volumes: string[]
+  forwarder: TcpServer
+  proxyContainerName: string
+  proxyDir: string
+  storage?: LabContainerStore
+}
+
+export interface ContainerSupervisorOptions {
+  /** Where crash-recovery records live. Defaults to `KovoPaths.labStateDir` (`KOVO_LAB_STATE_DIR`, else `<stateDir>/lab-state`). */
+  stateDir?: string
+  /** Injectable Docker CLI runner (tests use a deterministic fake). */
+  docker?: DockerRunner
+  env?: NodeJS.ProcessEnv
+  /** Owner process PID written to container labels and used to detect stale crash leftovers. */
+  ownerPid?: number
+  /** Owner Linux PID namespace (`pid:[...]`) for cross-namespace orphan safety. */
+  ownerPidNs?: string | null
+  /** Owner process start ticks (`/proc/<pid>/stat` field 22) to detect PID reuse. */
+  ownerStartTime?: string | null
+  /** Optional PID liveness predicate for deterministic unit testing. */
+  isPidAlive?: (pid: number) => boolean
+  /** Optional start-ticks reader for deterministic PID-reuse testing. */
+  readPidStartTime?: (pid: number) => string | null
+  /** TTL before a foreign-namespace lab container may be swept as abandoned (default 30 min). */
+  foreignOwnerTtlMs?: number
+}

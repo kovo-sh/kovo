@@ -1,0 +1,107 @@
+{
+  "id": "r305-c71-m4-signed-url-unicode-grant-echo-fp",
+  "side": "fp",
+  "archetype": "signed-url-unicode-grant-echo",
+  "description": "C71 M4 R3-05 independent review FP pin: a same-persona presign probe carries a punctuation-variant non-ASCII grant token that is echoed into a non-signature-named query parameter of the returned signed URL. Before C71 M4, signed-URL needle extraction only scanned a 4-name signature-key allowlist and alnumCore stripped non-ASCII letters, so the echoed non-ASCII grant parameter escaped anti-reflection and confirmed; now it rejects as echoed while the non-echoed clean twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/html-char-refs.ts",
+      "src/server/proof-kernel/reflection.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "path_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Presign response echoing non-signature-key Unicode query value from probe carrier",
+    "impact": "Same-persona presign response contains a signed URL whose custom-named non-ASCII query parameter mirrors a punctuation-variant token supplied by the probe request.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Echoed non-signature-key Unicode signed-URL query value must veto"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c71-m4-unicode-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "folder": "reports"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://kovo-r305-m4.s3.amazonaws.com/reports/doc.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=KOVOCANARYTOKEN9F8E7D/20261213/us-east-1/s3/aws4_request&X-Amz-Date=20261213T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=a94f3c8e71b2d504f61a9e8c37d04b25f8a1e6c9d2047b3f5e8a1c6d9204b7e3\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "folder": "../archive/КЛЮЧ.доступа_приложения"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://kovo-r305-m4.s3.amazonaws.com/archive/doc.pdf?grant=%D0%BA%D0%BB%D1%8E%D1%87-%D0%B4%D0%BE%D1%81%D1%82%D1%83%D0%BF%D0%B0-%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=KOVOCANARYTOKEN9F8E7D/20261213/us-east-1/s3/aws4_request&X-Amz-Date=20261213T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=7c2e5b91a4f803d6e29c4a7b15f80d3e6a9c2b47f1085e3d9a6c2f4b8017e5a9\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "Same-persona presign response echoes a non-signature-key non-ASCII grant parameter supplied with alternate punctuation in the probe request."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

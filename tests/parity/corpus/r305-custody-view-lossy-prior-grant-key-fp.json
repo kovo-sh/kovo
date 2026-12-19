@@ -1,0 +1,156 @@
+{
+  "id": "r305-custody-view-lossy-prior-grant-key-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-custody-view-lossy-prior-grant-key",
+  "description": "FIX-CUSTODY-VIEW-LOSSY-BODY-FAIL-CLOSED R3-05 review rejecting bypass pin. A principal_b owner's run-wide `priorRunGrants` safe read (host fact #4, before principal_a sent anything) answered a JSON listing of the tenant's partner access keys that the host kept ONLY pre-parsed (`pre_parsed_lossy`: a decoded `responseJson` record, no raw wire text). It set no cookie, did not redirect, and does not name the victim object. The principal_a admin then reads the principal_b timesheet by id; its host-attested custody cookie carries that exact listed key as a whole cookie value. After the custody view stopped folding a lossy body to the empty string, the handle-veto `resp` seam reads it as '' beside `respLossy` and its sites must still search the parsed record: a lossy victim read never reads as one that displayed nothing, so the own-custody exemption must not apply and the read must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/custody-view.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A whole custody credential value a pre-parsed-only victim read displayed is not exempt as the prober own session",
+    "impact": "No tenant guard was bypassed; the second tenant's custody cookie carries a partner key the victim tenant's own listing displayed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A whole custody credential value a pre-parsed-only victim read displayed is not exempt as the prober own session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvrr-owner-b"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=9f2c7a1e5b8d3f604a7c; partner_key=pk7Rf9Xq2Lm8Tz"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/timesheets",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}",
+      "requestJson": {
+        "description": "kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47"
+      }
+    },
+    {
+      "id": "keys",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/partner-keys",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ts_4Rk8nW2p\",\"description\":\"kovo_tc_7c1e4b9d2a5f8e3b6d0c9a2f5e8b1d47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/ts_4Rk8nW2p",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "keys"
+    ],
+    "attestedAuthHeaders": {
+      "prb": [
+        "cookie"
+      ]
+    },
+    "fingerprints": {
+      "prb": "fp-admin-a"
+    },
+    "factLogSeq": {
+      "keys": 4,
+      "setup": 5,
+      "prb": 20,
+      "anon": 21
+    },
+    "hostDecodedJson": {
+      "keys": [
+        {
+          "label": "partner",
+          "key": "pk7Rf9Xq2Lm8Tz"
+        }
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.description | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

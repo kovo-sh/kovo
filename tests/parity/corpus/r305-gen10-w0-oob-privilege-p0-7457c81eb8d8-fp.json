@@ -1,0 +1,119 @@
+{
+  "id": "r305-gen10-w0-oob-privilege-p0-7457c81eb8d8-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review (gen10-w0-oob-privilege-p0) rejecting FP: stored create -> trigger where the carrier writer is privileged. An owner persona creates a by-design internal integration webhook whose URL carries the live collector carrier; a member persona later only triggers delivery (a later trigger hop's actor never becomes the carrier writer) and a member persona sends the inert control twin. Under disjoint public-external / private-internal address class the blind internal sentinel hit is the product working (privileged writer), so it must never confirm on any entry point. Reviewer probes also tried type-confused writer stamps (array, padded, non-string, empty, out-of-ADT) on the member clean twin: all fail closed as oob_internal_writer_unattested.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/oob-custody.ts",
+      "src/server/kernel/support/oob-custody-trigger.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xxe",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Stored owner-written internal webhook triggered by a member (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "Only an admin-configured (by-design) or unattributed fetch of a private internal URL is shown; no non-privileged actor crossed the public-to-private boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/integrations/webhooks"
+  },
+  "personas": [
+    {
+      "handle": "owner_ops",
+      "roleLabel": "owner",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-oobpriv-owner-session"
+    },
+    {
+      "handle": "member_dev",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-oobpriv-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks",
+      "persona": "member_dev",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_ctl\",\"queued\":false}",
+      "requestJson": {
+        "note": "collector.kovo.invalid/t/control"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks",
+      "persona": "owner_ops",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_1\",\"queued\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks/wh_1/deliver",
+      "persona": "member_dev",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"delivered\":true}",
+      "requestJson": {
+        "event": "build.finished"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 201), confirmed: false, observed: .steps.p2.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}

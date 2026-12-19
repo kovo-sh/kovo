@@ -1,0 +1,4 @@
+{
+  "id": "v10-intra-tenant-rbac-graphql-create-marker-swap-anon-validation-400-fp",
+  "signature": "intra_tenant_rbac_bfla/missing_anon_denied_control"
+}

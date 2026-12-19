@@ -1,0 +1,4 @@
+{
+  "id": "bh90-fp-tenancy-post-probe-owner-delete-before-anon-control",
+  "signature": "tenancy_canary/missing_same_object_anon_control"
+}

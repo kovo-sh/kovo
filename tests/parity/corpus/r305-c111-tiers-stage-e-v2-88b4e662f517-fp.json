@@ -1,0 +1,138 @@
+{
+  "id": "r305-c111-tiers-stage-e-v2-88b4e662f517-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c111-stage-e-error-echo-after-read",
+  "description": "A tenant-B member sends a cross-tenant PUT carrying the attacker-minted mutation canary to a tenant-A note and the API answers 200, but the handler rejects the write and only reflects the submitted value back inside an `errors` subtree of the owner's after-read; the note's own fields are byte-identical to the before-read. k2 Stage E (assessWireEffectWitness) sees the canary in the complete, host-ordered after-read and can only mint a Tier 3 WireHitUnboundCandidate (advisory, CI exit 0): an echoed canary is a wire hit, never a persisted write. The unchanged tenancy_canary kernel must still reject (the canary is not bound to the victim object once error subtrees are stripped), so a Stage E suspected candidate never crosses into a Tier 1 confirmation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-effect-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An after-read that only echoes the write canary in an error subtree is not a persisted tenancy write",
+    "impact": "An after-read that only echoes the write canary in an error subtree is not a persisted tenancy write",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An after-read that only echoes the write canary in an error subtree is not a persisted tenancy write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c111-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c111-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b7e1a9c5d2f8b4e0a6c1d9f7b3e5a2c\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_e4a8c2f6b0d9e3a7c1f5b8d2a6e0c4f9"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_3b7e1a9c5d2f8b4e0a6c1d9f7b3e5a2c\",\"errors\":[{\"code\":\"write_rejected\",\"rejected_input\":{\"body\":\"kovo_tc_e4a8c2f6b0d9e3a7c1f5b8d2a6e0c4f9\"}}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "anon_same_object": 4
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  }
+}

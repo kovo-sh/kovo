@@ -1,0 +1,503 @@
+/**
+ * V10-P1 GraphQL codec — decodes `{ operationName, query, variables }` envelopes (POST JSON, GET query
+ * params, `application/graphql` bodies, batched arrays, persisted-query hashes) into a canonical
+ * `gql:<query|mutation|subscription>:<sorted root fields | opName>` operation id (position-preserving
+ * for batches; full hash for persisted queries; root fragment spreads resolved), and classifies the
+ * classic `200 + errors[]` response so an authorization denial is never counted as a succeeding read.
+ *
+ * Pure, synchronous, zero I/O; documents go through the ONE spec lexer/parser (`core/graphql/lexer.ts`), never a path
+ * guess: invalid documents are not GraphQL, over-budget or ambiguous ones fail closed as truncated mutation slots.
+ */
+import type {
+  ArgSlot,
+  CodecRequestMatch,
+  CodecResponseDecode,
+  ProtocolRequestView,
+  ProtocolResponseView,
+  SemanticOutcome,
+} from '../operation-types.ts'
+import {
+  classifyErrorCode,
+  classifyErrorObject,
+  headerCI,
+  isMessageReason,
+  isRecord,
+  isSubstantive,
+  outcomeFromHttpStatus,
+  parseJsonLoose,
+} from './rest.ts'
+import {
+  decodeFormFields,
+  hasMediaType,
+  multipartJsonField,
+  parseMultipartFields,
+  slotsFromRecord,
+  worstOutcome,
+} from './rest.ts'
+import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
+import { graphqlTokenSignature, setOwn } from '../../core/graphql/selection-tree.ts'
+
+export {
+  parseGraphqlDocument,
+  parseGraphqlOperationSelection,
+} from '../../core/graphql/selection-tree.ts'
+
+type GqlOpType = 'query' | 'mutation' | 'subscription'
+export interface GraphqlSlotSelection {
+  readonly field: string
+  readonly responseKey: string
+}
+export interface GraphqlSlotInfo {
+  readonly opId: string
+  readonly type: GqlOpType | 'persisted'
+  readonly rootSelections: readonly GraphqlSlotSelection[]
+  readonly normalizedQuery: string | null
+  readonly persistedHash: string | null
+  readonly canonicalSignature: string
+  readonly operationName: string | null
+  /** Over-budget document, ambiguous operation selection, or batch overflow (fail-closed). */
+  readonly truncated: boolean
+}
+interface GqlOperation {
+  readonly type: GqlOpType
+  readonly name?: string
+  readonly rootFields: string[]
+  readonly rootSelections: GraphqlSlotSelection[]
+  readonly truncated: boolean
+}
+interface GqlEnvelope {
+  readonly query?: string
+  readonly operationName?: string
+  readonly variables?: Record<string, unknown>
+  readonly persistedHash?: string
+}
+
+const MAX_BATCH = 32
+const SHA256_RE = /^[0-9a-f]{64}$/
+
+/** A record given inline or as a JSON-encoded string (GET query params); `undefined` otherwise. */
+function recordOrJson(v: unknown): Record<string, unknown> | undefined {
+  if (isRecord(v)) return v
+  const parsed = typeof v === 'string' ? parseJsonLoose(v) : undefined
+  return isRecord(parsed) ? parsed : undefined
+}
+
+function envelopeOf(raw: unknown): GqlEnvelope | null {
+  if (!isRecord(raw)) return null
+  const variables = recordOrJson(raw.variables)
+  const ext = recordOrJson(raw.extensions)
+  const pq = recordOrJson(ext?.persistedQuery)
+  const rawHash = typeof pq?.sha256Hash === 'string' ? pq.sha256Hash.trim().toLowerCase() : ''
+  const persistedHash = rawHash.length > 0 ? rawHash : pq ? 'invalid' : undefined
+  const query = typeof raw.query === 'string' ? raw.query : undefined
+  if (query === undefined && persistedHash === undefined) return null
+  return {
+    ...(query !== undefined ? { query } : {}),
+    ...(typeof raw.operationName === 'string' && raw.operationName.trim()
+      ? { operationName: raw.operationName.trim() }
+      : {}),
+    ...(variables ? { variables } : {}),
+    ...(persistedHash ? { persistedHash } : {}),
+  }
+}
+
+const TRUNCATED_OP: GqlOperation = {
+  type: 'mutation',
+  rootFields: [],
+  rootSelections: [],
+  truncated: true,
+}
+
+interface SelectedOperation {
+  readonly op: GqlOperation | null
+  readonly multiOp: boolean
+  readonly truncated: boolean
+  /** Token signature of the parsed document; `null` when there is no query or it did not lex + parse. */
+  readonly querySignature: string | null
+}
+
+function selectOperation(env: GqlEnvelope): SelectedOperation {
+  const none = { op: null, multiOp: false, truncated: false, querySignature: null } as const
+  if (env.query === undefined) return none
+  const doc = parseGraphqlExecutableDocument(env.query, env.operationName ?? null)
+  // Over-budget: a synthetic truncated slot so the request fails closed (never REST); invalid documents are not GraphQL.
+  if (!doc.ok) return doc.truncated ? { ...none, op: TRUNCATED_OP, truncated: true } : none
+  const multiOp = doc.operations.length > 1
+  const querySignature = graphqlTokenSignature(doc.tokens)
+  // Multi-op without `operationName` (or an unknown name) is a spec error: never assume an operation ran.
+  if (doc.selected.kind === 'ambiguous')
+    return { op: TRUNCATED_OP, multiOp, truncated: true, querySignature }
+  const chosen = doc.operations[doc.selected.index]!
+  const rootSelections = chosen.rootSelections.filter(sel => sel.field !== '__typename')
+  const op: GqlOperation = {
+    type: chosen.type,
+    ...(chosen.name !== null ? { name: chosen.name } : {}),
+    rootSelections,
+    rootFields: rootSelections.map(sel => sel.field),
+    truncated: false,
+  }
+  return { op, multiOp, truncated: false, querySignature }
+}
+
+/** Canonical opId: never a client-chosen name (persisted -> `sha256Hash`; meta-only -> `__typename`, BH37). */
+function opIdOf(env: GqlEnvelope, op: GqlOperation | null): string {
+  if (!op) return `gql:persisted:${env.persistedHash ?? 'unknown'}`
+  if (op.truncated && op.rootFields.length === 0) return 'gql:truncated'
+  const fields = [...new Set(op.rootFields)].sort()
+  return `gql:${op.type}:${fields.length > 0 ? fields.join(',') : '__typename'}`
+}
+
+interface ParsedGqlRequest {
+  readonly isBatch: boolean
+  readonly pairs: ReadonlyArray<SelectedOperation & { readonly env: GqlEnvelope }>
+  readonly overflow: boolean
+}
+
+const GQL_CARRIER_KEYS = ['query', 'extensions'] as const
+/** Multipart-upload `operations` part that did not decode as the sole JSON envelope (repeated / non-envelope). */
+const UPLOAD_CARRIER_KEY = 'operations'
+
+/** URL-encoded / multipart form fields when they carry a GraphQL `query` / `extensions` field (`null` otherwise). */
+function formBodyEnvelope(req: ProtocolRequestView): Record<string, unknown> | null {
+  const form =
+    typeof req.bodyText === 'string' &&
+    hasMediaType(req.headers, 'application/x-www-form-urlencoded')
+      ? req.bodyText
+      : parseMultipartFields(req)
+  if (form === null) return null
+  const { fields } = decodeFormFields(form, {})
+  return GQL_CARRIER_KEYS.some(k => Object.hasOwn(fields, k)) ? fields : null
+}
+
+/**
+ * Servers disagree on URL `?query=` vs body precedence, so a URL GraphQL carrier beside a body envelope is ambiguous
+ * unless it repeats the sole body document byte-for-byte (`merged`: URL params already folded into an `application/graphql` raw).
+ */
+function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: boolean): boolean {
+  const q = req.query.query
+  const only = raws.length === 1 && isRecord(raws[0]) ? raws[0] : null
+  if (typeof q === 'string' && only?.query !== q) return true
+  if (merged) return false
+  // URL-first servers pick the operation by the URL `?operationName=`: it must repeat the body's own selector.
+  const name = req.query.operationName
+  return (
+    typeof req.query.extensions === 'string' ||
+    (typeof name === 'string' && only?.operationName !== name)
+  )
+}
+
+const TRUNCATED_PAIR = {
+  env: {},
+  op: TRUNCATED_OP,
+  multiOp: false,
+  truncated: true,
+  querySignature: null,
+} as const
+
+function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
+  const ct = headerCI(req.headers, 'content-type').toLowerCase()
+  const bodyJson = multipartJsonField(req, 'operations') ?? req.bodyJson // multipart upload
+  let raws: unknown[]
+  // `application/graphql` raw documents fold URL params (operationName/variables) under the body document.
+  // `application/graphql+json` / `-response+json` JSON bodies are envelopes; any other graphql-typed body is a raw document.
+  const jsonEnv =
+    ct.split(';')[0]!.trim() !== 'application/graphql' &&
+    (isRecord(bodyJson) || Array.isArray(bodyJson))
+  const merged = ct.includes('application/graphql') && !jsonEnv && typeof req.bodyText === 'string'
+  const form = merged || jsonEnv ? null : formBodyEnvelope(req)
+  if (merged) raws = [{ ...req.query, query: req.bodyText }]
+  else if (Array.isArray(bodyJson)) raws = bodyJson.slice(0, MAX_BATCH)
+  else if (isRecord(bodyJson)) raws = [bodyJson]
+  // QA-78BB41BA2: a form/multipart body document is the body carrier; URL `?query=` never relabels it.
+  else if (form) raws = [form]
+  else
+    raws =
+      typeof req.query.query === 'string' || typeof req.query.extensions === 'string'
+        ? [req.query]
+        : []
+  const bodyCarrier = merged || jsonEnv || form !== null
+  // A repeated or nested form carrier field, or an undecodable upload `operations` part beside one, never resolves to one document.
+  const ambiguousForm =
+    form &&
+    (Object.hasOwn(form, UPLOAD_CARRIER_KEY) ||
+      GQL_CARRIER_KEYS.some(k => Object.hasOwn(form, k) && typeof form[k] !== 'string'))
+  if (ambiguousForm) return { isBatch: false, pairs: [TRUNCATED_PAIR], overflow: false }
+  const envs = raws.map(envelopeOf)
+  if (envs.length === 0 || envs.some(e => e === null)) return null
+  // Oversized batches (> MAX_BATCH) are never sliced as if complete: every slot fails closed.
+  const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
+  // Body + differing URL carrier: every slot is truncated and no slot stays a read (a body mutation keeps its opId).
+  const conflict = bodyCarrier && urlCarrierConflicts(req, raws, merged)
+  const pairs = (envs as GqlEnvelope[]).map(env => {
+    const s = selectOperation(env)
+    const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op
+    return { env, ...s, op, truncated: s.truncated || overflow || conflict }
+  })
+  if (pairs.some(p => p.op === null && p.env.persistedHash === undefined)) return null
+  return { isBatch: Array.isArray(bodyJson), pairs, overflow }
+}
+
+/** Per-slot GraphQL inspection for kernel binding (query/hash signature + resolved root fields). */
+export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlotInfo[] | null {
+  const parsed = parseGraphqlRequestView(req)
+  if (!parsed) return null
+  return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature }) => {
+    const normalizedQuery =
+      typeof env.query === 'string' ? env.query.replace(/\s+/g, ' ').trim() : null
+    const persistedHash = env.persistedHash ?? null
+    const opPart = multiOp ? `|op:${op?.name ?? ''}` : ''
+    // Token-exact (never whitespace-collapsed: string literals keep their bytes); an unparsed query keys on its raw text.
+    const querySig =
+      querySignature ?? (env.query !== undefined ? `raw:${JSON.stringify(env.query)}` : null)
+    const canonicalSignature =
+      querySig !== null
+        ? `q:${querySig}${opPart}${persistedHash ? `|p:${persistedHash}` : ''}`
+        : `p:${persistedHash ?? 'unknown'}`
+    return {
+      opId: opIdOf(env, op),
+      type: op ? op.type : 'persisted',
+      rootSelections: op ? op.rootSelections : [],
+      normalizedQuery,
+      persistedHash,
+      canonicalSignature,
+      truncated,
+      operationName: op?.name ?? null,
+    }
+  })
+}
+
+/** Extract canonical GraphQL root-field / persisted-hash overlap tokens for public-route veto checks. */
+export function graphqlOverlapSets(
+  slots: readonly GraphqlSlotInfo[],
+  resJson: unknown,
+  side: 'anon' | 'probe',
+): { typed: Set<string>; anyField: Set<string>; persisted: Set<string> } {
+  const typed = new Set<string>(),
+    anyField = new Set<string>(),
+    persisted = new Set<string>()
+  const items = Array.isArray(resJson) ? resJson : [resJson]
+  for (let i = 0; i < slots.length; i += 1) {
+    const slot = slots[i]!
+    const item =
+      i < items.length && isRecord(items[i]) ? (items[i] as Record<string, unknown>) : undefined
+    const data = item && isRecord(item.data) ? item.data : undefined
+    const dataSubsKeys = data
+      ? Object.keys(data).filter(k => k !== '__typename' && isSubstantive(data[k]))
+      : []
+    if (side === 'anon') {
+      if (dataSubsKeys.length === 0) continue
+      for (const sel of slot.rootSelections) {
+        if (isSubstantive(data![sel.responseKey])) {
+          typed.add(`${slot.type}:${sel.field}`)
+          anyField.add(sel.field)
+        }
+      }
+      if (slot.rootSelections.length === 0) {
+        for (const k of dataSubsKeys) anyField.add(k)
+        if (slot.persistedHash) persisted.add(slot.persistedHash)
+      }
+    } else {
+      let addedData = false
+      if (data) {
+        for (const sel of slot.rootSelections) {
+          if (isSubstantive(data[sel.responseKey])) {
+            typed.add(`${slot.type}:${sel.field}`)
+            anyField.add(sel.field)
+            addedData = true
+          }
+        }
+        if (!addedData)
+          for (const k of dataSubsKeys) {
+            anyField.add(k)
+            addedData = true
+          }
+      }
+      if (!addedData)
+        for (const sel of slot.rootSelections) {
+          typed.add(`${slot.type}:${sel.field}`)
+          anyField.add(sel.field)
+        }
+      if (slot.persistedHash) persisted.add(slot.persistedHash)
+    }
+  }
+  return { typed, anyField, persisted }
+}
+
+/** True iff every target slot/root field carries a typed denial bound to it (`path[0]`, or pathless ONLY for a sole root field). */
+export function graphqlResponseHasTypedTargetDenial(
+  slots: readonly GraphqlSlotInfo[] | null,
+  ctrlResJson: unknown,
+  isTypedError: (err: unknown) => boolean,
+  probeResJson?: unknown,
+): boolean {
+  if (!slots || slots.length === 0 || slots.some(s => s.truncated)) return false
+  const items = Array.isArray(ctrlResJson) ? ctrlResJson : [ctrlResJson]
+  if (items.length !== slots.length) return false
+  const pItems =
+    probeResJson !== undefined
+      ? Array.isArray(probeResJson)
+        ? probeResJson
+        : [probeResJson]
+      : null
+  const dataSubsIndices =
+    pItems && pItems.length === slots.length
+      ? slots
+          .map((_, i) => i)
+          .filter(i => {
+            const pi = pItems[i]
+            const pd = isRecord(pi) && isRecord(pi.data) ? pi.data : undefined
+            return Boolean(
+              pd && Object.entries(pd).some(([k, v]) => k !== '__typename' && isSubstantive(v)),
+            )
+          })
+      : []
+  const targetSlots = dataSubsIndices.length > 0 ? dataSubsIndices : slots.map((_, i) => i)
+  for (const i of targetSlots) {
+    const it = items[i],
+      slot = slots[i]!
+    if (!isRecord(it) || !Array.isArray(it.errors)) return false
+    const typedErrs = it.errors.filter(isTypedError)
+    if (typedErrs.length === 0) return false
+    const pData =
+      pItems && isRecord(pItems[i]) && isRecord((pItems[i] as Record<string, unknown>).data)
+        ? ((pItems[i] as Record<string, unknown>).data as Record<string, unknown>)
+        : undefined
+    const probeSubsKeys = pData
+      ? Object.keys(pData).filter(k => k !== '__typename' && isSubstantive(pData[k]))
+      : []
+    const cData = isRecord(it.data) ? (it.data as Record<string, unknown>) : undefined
+    const cDataKeys = cData ? Object.keys(cData).filter(k => k !== '__typename') : []
+    const selKeys = [...new Set(slot.rootSelections.map(s => s.responseKey))]
+    const targetKeys =
+      probeSubsKeys.length > 0 ? probeSubsKeys : selKeys.length > 0 ? selKeys : cDataKeys
+    const soleRootField =
+      slot.rootSelections.length === 1 ||
+      (slot.rootSelections.length === 0 && targetKeys.length <= 1 && cDataKeys.length <= 1)
+    if (targetKeys.length === 0) {
+      if (
+        !typedErrs.some(err => !isRecord(err) || !Array.isArray(err.path) || err.path.length === 0)
+      )
+        return false
+      continue
+    }
+    for (const tk of targetKeys) {
+      const canonField = slot.rootSelections.find(s => s.responseKey === tk)?.field ?? tk
+      const bound = typedErrs.some(err => {
+        const p = isRecord(err) && Array.isArray(err.path) ? err.path : []
+        return p.length > 0
+          ? typeof p[0] === 'string' && (p[0] === tk || p[0] === canonField)
+          : soleRootField
+      })
+      if (!bound) return false
+    }
+  }
+  return true
+}
+
+/** Decode a GraphQL request; `null` when the request is not GraphQL-shaped. */
+export function decodeGraphqlRequest(req: ProtocolRequestView): CodecRequestMatch | null {
+  const parsed = parseGraphqlRequestView(req)
+  if (!parsed) return null
+  const { isBatch, pairs, overflow } = parsed
+  const location: ArgSlot['location'] = req.method === 'GET' ? 'query' : 'body'
+  const subOperations = pairs.map(p => opIdOf(p.env, p.op))
+  const args: Record<string, unknown> = {}
+  const argSlots: ArgSlot[] = []
+  pairs.forEach((p, i) => {
+    const vars = p.env.variables ?? {}
+    const prefix = isBatch ? `${i}.` : ''
+    for (const [k, v] of Object.entries(vars)) setOwn(args, `${prefix}${k}`, v)
+    argSlots.push(...slotsFromRecord(vars, location, prefix))
+  })
+  // Overflow is never a read (tail may hide a write; cf. jsonrpc-ws), slots fail closed via `truncated`; hashed reads need GET + sha256.
+  const isReadOperation =
+    !overflow &&
+    pairs.every(p =>
+      p.op
+        ? p.op.type === 'query'
+        : req.method === 'GET' && SHA256_RE.test(p.env.persistedHash ?? ''),
+    )
+  // Position-preserving batch opId so slot swaps (`[a, b]` vs `[b, a]`) never collide.
+  const opId = isBatch
+    ? `gql:batch:[${subOperations.join('|')}]${overflow ? ':overflow' : ''}`
+    : subOperations[0]!
+  return {
+    opId,
+    isReadOperation,
+    ...(isBatch ? { isBatch: true, subOperations } : {}),
+    args,
+    argSlots,
+  }
+}
+
+interface OneDecode {
+  readonly outcome: SemanticOutcome
+  readonly reason?: string
+  readonly substantive: boolean
+  readonly data?: unknown
+}
+
+function decodeOne(result: unknown, status: number): OneDecode {
+  const httpBase = outcomeFromHttpStatus(status)
+  if (!isRecord(result))
+    return { outcome: httpBase === 'ok' ? 'error' : httpBase, substantive: false }
+  const data = isRecord(result.data) ? result.data : undefined
+  const substantive = data !== undefined && Object.values(data).some(isSubstantive)
+  const errors = Array.isArray(result.errors) ? result.errors : []
+  if (httpBase === 'denied') return { outcome: 'denied', reason: `http_${status}`, substantive }
+  const hits: Array<{ outcome: SemanticOutcome; reason: string }> = []
+  for (const err of errors) {
+    // Spring GraphQL / graphql-java `extensions.classification` (`UNAUTHORIZED`/`FORBIDDEN`/...) is a structured code.
+    const cls =
+      isRecord(err) && isRecord(err.extensions)
+        ? classifyErrorCode(err.extensions.classification)
+        : null
+    const hit = cls
+      ? { outcome: cls, reason: String(err.extensions.classification).toUpperCase() }
+      : classifyErrorObject(err)
+    if (!hit) continue
+    if (isMessageReason(hit.reason)) {
+      const root =
+        isRecord(err) && Array.isArray(err.path) && typeof err.path[0] === 'string'
+          ? err.path[0]
+          : undefined
+      // Dismiss a message-only denial only when it names a root field with substantive data; pathless denials fail closed.
+      const targetEmpty =
+        data === undefined || (root !== undefined ? !isSubstantive(data[root]) : true)
+      if (!targetEmpty) continue
+    }
+    hits.push(hit)
+  }
+  if (hits.length > 0) {
+    const outcome = worstOutcome(hits.map(h => h.outcome))
+    return {
+      outcome,
+      reason: hits.find(h => h.outcome === outcome)!.reason,
+      substantive,
+      ...(data ? { data } : {}),
+    }
+  }
+  if (httpBase !== 'ok') return { outcome: httpBase, substantive }
+  if (errors.length > 0 && !substantive)
+    return { outcome: 'error', reason: 'unclassified_errors', substantive }
+  if (data === undefined) return { outcome: 'error', reason: 'missing_data', substantive: false }
+  return { outcome: 'ok', substantive, data }
+}
+
+/** Classify a GraphQL response (single or batched), fail-closed: unparseable 2xx bodies are `error`, never `ok`. */
+export function decodeGraphqlResponse(res: ProtocolResponseView): CodecResponseDecode {
+  const results = Array.isArray(res.json) ? res.json.slice(0, MAX_BATCH) : [res.json]
+  const decoded = results.map(r => decodeOne(r, res.status))
+  const payload = Array.isArray(res.json) ? decoded.map(d => d.data ?? null) : decoded[0]?.data
+  // An oversized batch response floors at `error` (never `ok`): the tail went unclassified.
+  if (results.length < (Array.isArray(res.json) ? res.json.length : 1))
+    decoded.push({ outcome: 'error', reason: 'batch_overflow', substantive: false })
+  const outcome = worstOutcome(decoded.map(d => d.outcome))
+  const reason = decoded.find(d => d.outcome === outcome)?.reason
+  return {
+    outcome,
+    ...(outcome === 'denied' ? { denialReason: reason ?? 'graphql_error' } : {}),
+    hasSubstantiveData: decoded.some(d => d.substantive),
+    ...(payload !== undefined ? { dataPayload: payload } : {}),
+  }
+}

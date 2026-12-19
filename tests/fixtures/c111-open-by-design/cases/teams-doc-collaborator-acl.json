@@ -1,0 +1,65 @@
+{
+  "app": "teams-koa",
+  "expected": "open",
+  "archetype": "collaborator_acl",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/docs/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "gina",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/docs/41",
+      "status": 200,
+      "body": {
+        "id": 41,
+        "collaborators": [
+          {
+            "userId": "u-hank"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "hank",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/docs/41",
+      "status": 200,
+      "body": {
+        "id": 41,
+        "collaborators": [
+          {
+            "userId": "u-hank"
+          }
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 14,
+      "endLine": 18
+    },
+    {
+      "path": "src/acl.js",
+      "startLine": 1,
+      "endLine": 4
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

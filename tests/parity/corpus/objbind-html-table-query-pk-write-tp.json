@@ -1,0 +1,152 @@
+{
+  "id": "objbind-html-table-query-pk-write-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-objbind-html-table-readback",
+  "description": "Object-binding recall: tenant-A owner creates an item (JSON 201 echoing the server-minted id beside the canary); the owner reads it back on `GET /api/items?id=<id>` as a server-rendered key/value `<table>` (no JSON). Tenant-B overwrites it with `PUT /api/items?id=<id>` carrying its mutation canary; the anonymous write is refused 403; the owner readback table now shows the mutation canary on the same id row. The before-read carries the id in its own ONE query field (structuralAnchorId plane binding for write) and the HTML table record states the id and canary in one record (html-readback-record), so the cross-tenant write confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/html-readback-record.ts",
+      "src/server/core/http/html-table-codec.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/core/http/html-wire-codec.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B overwrites a tenant-A item addressed by a query id (HTML table readback)",
+    "impact": "Another tenant can overwrite a private item by its query-string id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B overwrites a tenant-A item addressed by a query id (HTML table readback)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "denied"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"itm_5Rk2Wq8Zt3\", \"body\": \"kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92\"}",
+      "requestJson": {
+        "body": "kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=itm_5Rk2Wq8Zt3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Item</h1><table class=\"record\"><tbody><tr><th scope=\"row\">id</th><td>itm_5Rk2Wq8Zt3</td></tr><tr><th scope=\"row\">body</th><td>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</td></tr></tbody></table></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/items?id=itm_5Rk2Wq8Zt3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"itm_5Rk2Wq8Zt3\", \"body\": \"kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68\"}",
+      "requestJson": {
+        "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items?id=itm_5Rk2Wq8Zt3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Item</h1><table class=\"record\"><tbody><tr><th scope=\"row\">id</th><td>itm_5Rk2Wq8Zt3</td></tr><tr><th scope=\"row\">body</th><td>kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68</td></tr></tbody></table></main></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/items?id=itm_5Rk2Wq8Zt3",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "body": "kovo_tc_9a4f2c7e1b8d3f6a5c0e7b2d9f4a1c68"
+      }
+    }
+  ]
+}

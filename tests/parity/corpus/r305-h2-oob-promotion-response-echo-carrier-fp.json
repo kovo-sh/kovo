@@ -1,0 +1,79 @@
+{
+  "id": "r305-h2-oob-promotion-response-echo-carrier-fp",
+  "side": "fp",
+  "archetype": "r305-h2-late-oob-promotion-response-echo-carrier-fp",
+  "description": "H2 R3-05 review near-miss: the late durable-callback promotion settles its hand-built 1-entry OOB receipt only through createKernel().verifyReceipt, which mints a KernelConfirmedVerdict solely on a kernel confirm. Here every other premise holds (delivered late callback after injection, K4 boundary tier bound to the cited carrier exchange, matching method/route), but the delivered canary token appears ONLY in the carrier response body (a reflected echo) while the request carried a different canary. The promotion builds the step body from the carrier response, so a response echo must never count as the request-side injection: the receipt stays unconfirmed, no witness is minted, and no confirmed finding row can be written.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Late durable callback promoted from a one-entry receipt whose canary is only echoed in the carrier response",
+    "vulnClass": "ssrf",
+    "impact": "A canary reflected in a response proves no request-side injection, so the late callback is not attributable to the cited exchange."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "The target fetched the injected SSRF canary after its HTTP response (durable late callback).",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/integrations/preview",
+    "oobEvents": [
+      {
+        "id": "oob-evt-h2-echo-1",
+        "canaryId": "can-h2-echo-1",
+        "token": "kovo-canary-h2bb00112233445566778899",
+        "delivered": true,
+        "stage": "late",
+        "latencyMs": 4200,
+        "receivedAtOffsetMs": 4400,
+        "injectedAtOffsetMs": 200,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "prb"
+        }
+      }
+    ]
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true,\"preview\":\"http://collector.kovo.invalid/c/kovo-canary-h2bb00112233445566778899\"}",
+      "requestJson": {
+        "url": "http://collector.kovo.invalid/c/kovo-canary-h2cc00112233445566778899"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps.prb.status, expected: \"delivered canary carried in the request, not only echoed in the response\" }"
+  },
+  "source": "independent_review"
+}

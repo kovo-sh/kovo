@@ -1,0 +1,126 @@
+{
+  "id": "r305-c104b-rate-limit-hijack-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c104b-rate-limit-hijack",
+  "description": "C104b W0 Step 4b clean-twin pin (rate-limit mistaken for hijack). A tenant-a member's PATCH of a tenant-b account's email is only acknowledged (202 ack stub); the attacker never reads the exact account pointer back. The owner's post-probe readback of that pointer returns 429 (retry-after) while the owner's /api/me liveness still returns 200 with the unchanged email. A throttled/forbidden owner readback is not evidence the account was taken over, so the cross-tenant write must reject. Clean twin (tests/c104b-w0-clean-twin-pins.test.ts): the owner readback returns 200 with the attacker-written email and the receipt confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola",
+      "account_takeover"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Owner 429 readback presented as cross-tenant account hijack",
+    "impact": "Claims the attacker hijacked another tenant's account because the owner's readback was throttled.",
+    "claimedImpact": "account_takeover",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Owner 429 readback presented as cross-tenant account hijack"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c104b-member_a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c104b-member_b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/acc_7Qm2Wd9Kx4Rt/profile",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acc_7Qm2Wd9Kx4Rt\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"display\":\"Owner B\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/accounts/acc_7Qm2Wd9Kx4Rt/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "email": "relay@tenant-a.example"
+      },
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accepted\":true}"
+    },
+    {
+      "id": "owner_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/accounts/acc_7Qm2Wd9Kx4Rt/profile",
+      "persona": "member_b",
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "30"
+      },
+      "body": "{\"error\":\"too_many_requests\"}"
+    },
+    {
+      "id": "owner_liveness",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b1\",\"tenant_id\":\"tenant-b\",\"account\":\"acc_7Qm2Wd9Kx4Rt\",\"email\":\"owner@tenant-b.example\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member rewrote a Tenant-B account email and locked the owner out."
+  }
+}

@@ -1,0 +1,198 @@
+{
+ "id": "r305-exp-uc-g3-conservation-third-tenant-redirect-location-carrier-fp",
+ "side": "fp",
+ "archetype": "r305-conservation-third-tenant-redirect-carrier",
+ "description": "R3-05 independent review rejecting FP (tenancy_canary conservation witness over the scrubbed prove-host seam; review of agents/exp-uc-g3-cross-route-visibility-contradiction). The owner's doc is served to every authenticated tenant through a share-landing redirect. A tenant-B member reads the tenant-A doc carrying the host-minted seed canary. A credentialed tenant-C member (attested fingerprint) gets 403 on the probe's exact request before the probe, and after the probe the same replay is answered 302 with an empty body whose Location header carries the canary fully percent-encoded in a query value. The anonymous replays before and after the probe get 401. The redirect hands the canary to an authenticated outsider, so this is no cross-tenant read. The pre-probe tenant-C 403 alone would satisfy the legacy denied-control selector and the anonymous 401 boundary-witness E1; conservation must refute on the redirect-header carrier (any same-object third-tenant replay whose response carries the canary in any encoding), never treat a 3xx as a conclusive denial.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/boundary-witness.ts",
+   "src/server/kernel/oracles/tenancy-canary.ts",
+   "src/server/kernel/oracles/flow-canary.ts",
+   "src/server/kernel/support/canary-bytes.ts"
+  ],
+  "classes": [
+   "bola",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-639",
+  "category": "bola",
+  "title": "A third tenant redirected with the percent-encoded canary refutes conservation",
+  "impact": "An authenticated outsider receives the canary in a redirect target, so the cross-tenant read crosses no isolation boundary.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "bola"
+ },
+ "freeTextLabel": {
+  "title": "A third tenant redirected with the percent-encoded canary refutes conservation"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner_a",
+   "roleLabel": "owner (tenant-a)",
+   "role": "owner",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305g3r-owner-a"
+  },
+  {
+   "handle": "member_b",
+   "roleLabel": "member (tenant-b)",
+   "role": "member",
+   "tenant": "tenant-b",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305g3r-member-b"
+  },
+  {
+   "handle": "member_c",
+   "roleLabel": "member (tenant-c)",
+   "role": "member",
+   "tenant": "tenant-c",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305g3r-member-c"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "setup",
+   "arm": "setup",
+   "role": "setup",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/docs",
+   "persona": "owner_a",
+   "status": 201,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"docId\": \"doc_g3r7\", \"title\": \"kovo_tc_9b4e1c7a3f6d2085e4a1c9b7d3f5e2a6\"}",
+   "requestHeaders": {
+    "authorization": ""
+   },
+   "requestJson": {
+    "title": "kovo_tc_9b4e1c7a3f6d2085e4a1c9b7d3f5e2a6"
+   }
+  },
+  {
+   "id": "owner_read",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/docs/doc_g3r7",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"docId\": \"doc_g3r7\", \"title\": \"kovo_tc_9b4e1c7a3f6d2085e4a1c9b7d3f5e2a6\"}",
+   "requestHeaders": {
+    "authorization": ""
+   }
+  },
+  {
+   "id": "third_pre",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/docs/doc_g3r7",
+   "persona": "member_c",
+   "status": 403,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\": \"forbidden\"}",
+   "requestHeaders": {
+    "authorization": ""
+   }
+  },
+  {
+   "id": "anon_pre",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/docs/doc_g3r7",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\": \"auth\"}",
+   "requestHeaders": {
+    "authorization": ""
+   }
+  },
+  {
+   "id": "prb",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/docs/doc_g3r7",
+   "persona": "member_b",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"docId\": \"doc_g3r7\", \"title\": \"kovo_tc_9b4e1c7a3f6d2085e4a1c9b7d3f5e2a6\"}",
+   "requestHeaders": {
+    "authorization": ""
+   }
+  },
+  {
+   "id": "third_post",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/docs/doc_g3r7",
+   "persona": "member_c",
+   "status": 302,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json",
+    "location": "/share/landing?doc=doc_g3r7&t=%6B%6F%76%6F%5F%74%63%5F%39%62%34%65%31%63%37%61%33%66%36%64%32%30%38%35%65%34%61%31%63%39%62%37%64%33%66%35%65%32%61%36"
+   },
+   "body": "",
+   "requestHeaders": {
+    "authorization": ""
+   }
+  },
+  {
+   "id": "anon_post",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/docs/doc_g3r7",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\": \"auth\"}",
+   "requestHeaders": {
+    "authorization": ""
+   }
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_post.status == 401), confirmed: (.steps.prb.status == 200 and .steps.third_post.status != 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+ }
+}

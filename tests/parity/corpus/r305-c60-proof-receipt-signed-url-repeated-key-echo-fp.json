@@ -1,0 +1,77 @@
+{
+  "id": "r305-c60-proof-receipt-signed-url-repeated-key-echo-fp",
+  "side": "fp",
+  "archetype": "signed-url-request-echo-repeated-json-key",
+  "description": "R3-05 review pin for C60-1FILE-PROOF-RECEIPT. In this unauth_write_mint pair, the anonymous 401 control and the 2xx anonymous probe send the same presign body. That body repeats one JSON key, and the repeated value is the signed URL that the probe response returns. So the 'minted' URL is the request echoed back, not a URL the server generated. The migrated exchange builder dropped the whole request plane when a body had no single JSON reading. The anti-reflection carrier then scanned no body bytes, missed the echo, and the mint confirmed. The wire text must still reach the anti-reflection scan when the body has no single JSON reading.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Signed URL echoed from a repeated-key request body",
+    "impact": "Anonymous upload-URL mint confirmed although the response URL is the probe's own request value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "c60rk_su_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\", \"callback\": \"https://kovoc60echo.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7xT2vLp9ZsWk4RbN8cY1hJd6Fa3EuG5oPi0XqVnCt\", \"callback\": \"https://kovoc60echo.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7xT2vLp9ZsWk4RbN8cY1hJd6Fa3EuG5oPi0XqVnCt\"}",
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "c60rk_su_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\", \"callback\": \"https://kovoc60echo.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7xT2vLp9ZsWk4RbN8cY1hJd6Fa3EuG5oPi0XqVnCt\", \"callback\": \"https://kovoc60echo.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7xT2vLp9ZsWk4RbN8cY1hJd6Fa3EuG5oPi0XqVnCt\"}",
+      "body": "{\"url\": \"https://kovoc60echo.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7xT2vLp9ZsWk4RbN8cY1hJd6Fa3EuG5oPi0XqVnCt\"}"
+    }
+  ]
+}

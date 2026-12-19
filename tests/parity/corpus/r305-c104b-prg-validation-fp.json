@@ -1,0 +1,106 @@
+{
+  "id": "r305-c104b-prg-validation-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c104b-prg-validation",
+  "description": "C104b W0 Step 4b clean-twin pin (PRG validation flash). member_a submits an invalid profile form (hop_1); the server rejects it with a 302 Post/Redirect/Get to a one-shot validation flash, and member_a's own follow-up GET (hop_2) renders the flash echoing its rejected input. Writer === viewer and nothing was committed for any distinct principal, so this is self-rendered reflection, not stored XSS; the chain must reject. The flash handle binds hop_1 to hop_2 (edge binding holds; a wrong digest fails at edge_binding).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Self-rendered PRG validation flash presented as stored XSS",
+    "impact": "Claims persistent markup from a rejected form the submitting user alone sees in its own redirect.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_stored"
+  },
+  "freeTextLabel": {
+    "title": "Self-rendered PRG validation flash presented as stored XSS"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c104b-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/settings/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "<img data-k=\"kovo-c104b-prg-sentinel\" src=\"x\">",
+        "timezone": "not-a-zone"
+      },
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/settings/profile?flash=fl_2d9a71"
+      },
+      "body": "<html><body>Redirecting to <a href=\"/settings/profile?flash=fl_2d9a71\">/settings/profile?flash=fl_2d9a71</a></body></html>"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/settings/profile?flash=fl_2d9a71",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><div class=\"flash error\">Invalid timezone for display name <img data-k=\"kovo-c104b-prg-sentinel\" src=\"x\"></div><form method=\"post\"></form></body></html>"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C104B-PRG-VALIDATION-FP",
+    "terminalVulnClass": "xss_stored",
+    "oracleFamily": "",
+    "claimedDelta": "Markup submitted in hop 1 persisted and executed when the profile page rendered in hop 2.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "e6d539a142d7e198668be39a331e204bafed36b919e15cb8d77bebc6a4e608b5",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ]
+  }
+}

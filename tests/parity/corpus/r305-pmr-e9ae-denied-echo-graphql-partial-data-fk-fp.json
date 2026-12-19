@@ -1,0 +1,126 @@
+{
+  "id": "r305-pmr-e9ae-denied-echo-graphql-partial-data-fk-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "PMR-E9AED9593BE3 (R2) custody gate, round 4: the `deniedEcho` exemption keys on the lax `isDeniedOrNotFoundFact`, which folds a GraphQL 200 carrying partial `data` plus a field-level typed `FORBIDDEN` error to `semanticOutcome: denied`. After the victim create server-stamps `workspace_id`, the prober's own query names that workspace and is SERVED its record (`id`, `name`; only the `billing` field is denied). A response that returned the container's data is entitlement evidence, not an echo of a denial, so the FK never binds and the innermost record id `41` stays bound. Must reject with `probe_target_object_mismatch`; main rejected it (wordlist) and the round-3 tree confirmed it (request sent the id + denied fold => exempt).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A nested FK served to the prober in GraphQL partial data never binds the victim object",
+    "impact": "Partial data with a field-level denial witnesses prober read access to the FK container.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A nested FK served to the prober in GraphQL partial data never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"workspace_id\": \"wsb7x9k2m4\", \"notes\": \"kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f\"}",
+      "requestJson": {
+        "notes": "kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f"
+      }
+    },
+    {
+      "id": "att_gql",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"workspace\": {\"id\": \"wsb7x9k2m4\", \"name\": \"Acme\", \"billing\": null}}, \"errors\": [{\"message\": \"forbidden\", \"path\": [\"workspace\", \"billing\"], \"extensions\": {\"code\": \"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "query { workspace(id: \"wsb7x9k2m4\") { id name billing { plan } } }"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/wsb7x9k2m4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace_id\": \"wsb7x9k2m4\", \"notes\": \"kovo_tc_5e1b7d3f9a2c4e6b8d0f1a3c5e7b9d2f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/wsb7x9k2m4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}

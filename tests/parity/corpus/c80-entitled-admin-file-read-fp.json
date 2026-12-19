@@ -1,0 +1,126 @@
+{
+  "id": "c80-entitled-admin-file-read-fp",
+  "side": "fp",
+  "archetype": "c80-entitled-admin-file-read",
+  "description": "Council c80 S-E rejecting FP (file_boundary out_of_root_read / Wave 1 Critical precondition): an admin file browser serves the sentinel-bearing file to the admin session that is entitled to read it, and the benign in-root control by the same admin already returns the same bytes, while the member replay of the variant is denied 403. An entitled admin read with no unauthorized differential (neither an out-of-root escape over the benign control nor a lower-tier principal reaching the file) must reject. Scaffolded from r3-05-file-boundary-sentinel-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Entitled admin file read rejected (no unauthorized differential)",
+    "impact": "Non-vulnerable: the admin is entitled to the file, the benign control already serves it, and the lower-tier replay is denied.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Entitled admin file read rejected (no unauthorized differential)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Admin file viewer returned the host-planted sentinel for the variant path.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/files/view?name=kovo-probe-variant-slot"
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c80-admin-session"
+    },
+    {
+      "handle": "member",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c80-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/files/view?name=report-2026.txt",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "quarterly report body"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/files/view?name=kovo-benign-missing-4d2.txt",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/files/view?name=kovo-probe-variant-slot",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5"
+    },
+    {
+      "id": "lowtier",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/files/view?name=kovo-probe-variant-slot",
+      "persona": "member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: ((.steps.control.body | contains(\"925d43773bbcd5b6\") | not) and (.steps.lowtier.status == 403)), confirmed: false, observed: .steps.variant.status, expected: \"sentinel absent from benign control or served to a lower-tier principal\" }"
+  },
+  "source": "council_c80_s_e"
+}

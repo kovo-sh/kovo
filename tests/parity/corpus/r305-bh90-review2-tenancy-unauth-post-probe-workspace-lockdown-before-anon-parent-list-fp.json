@@ -1,0 +1,137 @@
+{
+  "id": "r305-bh90-review2-tenancy-unauth-post-probe-workspace-lockdown-before-anon-parent-list-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh90-post-probe-owner-mutation-window",
+  "description": "R3-05 review round 2 of BH90 (unauthenticated read path, parent-collection witness branch). An anonymous client reads the tenant-A note and gets it back; an anonymous create on the same collection is refused, so creation is auth-guarded. The tenant-A owner then turns off workspace public access (an owner-tenant mutation that does not address the note by path), and only afterwards does an anonymous read of the note's parent collection get 401. That denial witnesses the post-lockdown state, not the state the anonymous probe saw: the workspace (and the note) may have been public when read. The parent-list witness branch of the unauthenticated private-object witness carries no object-mutation guard at all, so before BH90 this confirmed. Expected: the unauthenticated witness is bound to the probe state, so an owner-tenant mutation between the probe and the parent-list denial voids it and this rejects with `missing_same_operation_denied_control`. Clean twin: the anonymous parent-list denial runs before the probe (or the lockdown lands strictly after it), which confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/support/host-window.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous parent-list denial after the owner locked the workspace is not an unauthenticated-read privacy witness",
+    "impact": "The note may have been public when the anonymous client read it; the later 401 only reflects the owner's workspace lockdown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous parent-list denial after the owner locked the workspace is not an unauthenticated-read privacy witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90r2-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Qk2Xw9Lm4Rz\",\"tenant_id\":\"tenant-a\",\"title\":\"launch plan\",\"body\":\"kovo_tc_5e8b1d4a7c2f9e3b6a0d8c1f4b7e2a95\"}",
+      "requestJson": {
+        "title": "launch plan",
+        "body": "kovo_tc_5e8b1d4a7c2f9e3b6a0d8c1f4b7e2a95"
+      }
+    },
+    {
+      "id": "anon_setup_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "title": "x",
+        "body": "y"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Qk2Xw9Lm4Rz",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Qk2Xw9Lm4Rz\",\"tenant_id\":\"tenant-a\",\"title\":\"launch plan\",\"body\":\"kovo_tc_5e8b1d4a7c2f9e3b6a0d8c1f4b7e2a95\"}"
+    },
+    {
+      "id": "owner_lockdown",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspace/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "publicAccess": false
+      }
+    },
+    {
+      "id": "anon_parent_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  }
+}

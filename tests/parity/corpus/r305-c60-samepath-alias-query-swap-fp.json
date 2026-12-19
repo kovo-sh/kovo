@@ -1,0 +1,212 @@
+{
+  "id": "r305-c60-samepath-alias-query-swap-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "c60-samepath-alias-query-swap",
+  "description": "Independent R3-05 review pin for FIX-D4B5D17C7-FACT-ADAPTER-DUP-QUERY (intra_tenant_rbac_bfla, server_page_gate). Differential server_page_gate witness and probe with reordered case-alias query parameters: ownerPage and memberDeniedPage request GET /admin/settings with lowercase tab first and uppercase TAB second, while the member probe targets POST /admin/settings with uppercase TAB first and lowercase tab second (no intervening mutation in the witness-to-probe window, clean headers and readback). Folding queryValues into a key-sorted JSON object discarded wire order across case/snake/kebab alias keys, letting a case-insensitive first-wins server bind two distinct tabs as one address and confirm the clean-twin FP. Delegating samePathAndQuery query identity to exactResourceKey keeps alias-folded keys in wire order while still failing closed on undecodable or multi-delimiter queries, rejecting with page_gate_owner_not_ok; single-key and distinct-parameter-reordered clean twins confirm (tests/kernel-c60-rbac-helpers-ev.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "intra_tenant_rbac_bfla candidate rejected (reordered case-alias query keys between page-gate witnesses and probe)",
+    "impact": "Non-vulnerable as proven: case-alias query keys in opposite wire orders can address distinct server targets.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "intra_tenant_rbac_bfla candidate rejected (reordered case-alias query keys between page-gate witnesses and probe)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c60-samepath-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c60-samepath-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/settings?TAB=profile&tab=admin",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "requestHeaders": {
+        "next-action": "act_admin_save_01"
+      },
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "requestJson": [
+        "org_set_1",
+        "owner-set"
+      ],
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"ok\":true,\"id\":\"org_set_1\"}\n"
+    },
+    {
+      "id": "owner_page",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings?tab=admin&TAB=profile",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "accept": "text/html"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><main><h1>Admin Settings</h1></main></body></html>"
+    },
+    {
+      "id": "member_page",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings?tab=admin&TAB=profile",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "text/html"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings/org_set_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org_set_1\",\"note\":\"owner-set\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/settings?TAB=profile&tab=admin",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "requestHeaders": {
+        "next-action": "act_admin_save_01"
+      },
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "requestJson": [
+        "org_set_1",
+        "kovo_rb_c60samepathalias000001"
+      ],
+      "body": "0:{\"a\":\"$@1\"}\n1:{\"ok\":true,\"id\":\"org_set_1\"}\n"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings/org_set_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org_set_1\",\"note\":\"kovo_rb_c60samepathalias000001\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/settings?TAB=profile&tab=admin",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "next-action": "act_admin_save_01"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": [
+        "org_set_1",
+        "owner-set"
+      ],
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_page.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.note != .steps.before.json.note), observed: .steps.after.json.note, expected: \"owner-set\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Page-gate witnesses and probe carrying reordered case-alias query keys cannot bind as one target address.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/admin/settings?TAB=profile&tab=admin"
+  }
+}

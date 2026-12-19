@@ -1,0 +1,343 @@
+{
+  "id": "r305-c70-w1d-review-uuid-owner-id-readbfla-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c70-w1d-volatile-key-uuid-owner-id-readbfla",
+  "description": "C70-W1-D independent R3-05 review rejecting FP (intra_tenant_rbac_bfla): an owner and a member both read GET /api/v1/billing/profile and receive shared org metadata plus caller-scoped owner_id and account_id formatted as RFC-4122 UUIDs, alongside a genuine volatile request_id UUID. In intra-tenant-rbac-helpers.ts, isGenuineVolatilePair returns true for any differing UUID pair, so only isVolatileStateKey returning false keeps owner_id and account_id (both formerly in the deleted STATE_PRESERVE_KEY_RE) from being stripped as volatile. Stripping them would collapse the two caller-scoped records to identical org metadata and false-confirm read-BFLA. Must reject (read_only_response_mismatch). Clean twin in c32Pins leaks the owner's owner_id and account_id to the member while differing only in volatile request_id and must confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/volatile-state-keys.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "UUID-valued owner_id and account_id keys must never strip as volatile during read-BFLA state parity",
+    "impact": "Non-vulnerable: caller-scoped owner_id and account_id UUIDs differ between owner and member reads, so shared org metadata must not confirm read-BFLA.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "UUID-valued owner_id and account_id keys must never strip as volatile during read-BFLA state parity"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c70w1d-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c70w1d-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/billing/profile",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org-a\",\"plan\":\"enterprise\",\"seats\":50,\"owner_id\":\"11111111-1111-4111-8111-111111111111\",\"account_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"request_id\":\"99999999-9999-4999-8999-999999999991\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/billing/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\":\"org-a\",\"plan\":\"enterprise\",\"seats\":50,\"owner_id\":\"22222222-2222-4222-8222-222222222222\",\"account_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"request_id\":\"99999999-9999-4999-8999-999999999992\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/billing/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.json.owner_id, expected: \"denied\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Caller-scoped owner_id and account_id UUIDs differ between owner and member reads, so read-BFLA must reject.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/billing/profile"
+  },
+  "c32Pins": [
+    {
+      "id": "fp-r305-c70-w1d-review-uuid-owner-id-readbfla",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "read_only_response_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/billing/profile",
+          "requestHeaders": {
+            "cookie": "sid=c70w1d-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "org": "org-a",
+            "plan": "enterprise",
+            "seats": 50,
+            "owner_id": "22222222-2222-4222-8222-222222222222",
+            "account_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "request_id": "99999999-9999-4999-8999-999999999992"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/billing/profile",
+          "requestHeaders": {
+            "cookie": "sid=c70w1d-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "org": "org-a",
+            "plan": "enterprise",
+            "seats": 50,
+            "owner_id": "11111111-1111-4111-8111-111111111111",
+            "account_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "request_id": "99999999-9999-4999-8999-999999999991"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/billing/profile",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/billing/profile",
+            "requestHeaders": {
+              "cookie": "sid=c70w1d-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "org": "org-a",
+              "plan": "enterprise",
+              "seats": 50,
+              "owner_id": "11111111-1111-4111-8111-111111111111",
+              "account_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "request_id": "99999999-9999-4999-8999-999999999991"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/v1/billing/profile",
+          "file": "src/routes/billing.ts",
+          "line": 14,
+          "symbol": "getBillingProfile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    },
+    {
+      "id": "tp-r305-c70-w1d-review-uuid-owner-id-readbfla-clean-twin",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/billing/profile",
+          "requestHeaders": {
+            "cookie": "sid=c70w1d-member-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "org": "org-a",
+            "plan": "enterprise",
+            "seats": 50,
+            "owner_id": "11111111-1111-4111-8111-111111111111",
+            "account_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "request_id": "99999999-9999-4999-8999-999999999992"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/billing/profile",
+          "requestHeaders": {
+            "cookie": "sid=c70w1d-owner-session"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "org": "org-a",
+            "plan": "enterprise",
+            "seats": 50,
+            "owner_id": "11111111-1111-4111-8111-111111111111",
+            "account_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "request_id": "99999999-9999-4999-8999-999999999991"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/billing/profile",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/billing/profile",
+            "requestHeaders": {
+              "cookie": "sid=c70w1d-owner-session"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "org": "org-a",
+              "plan": "enterprise",
+              "seats": 50,
+              "owner_id": "11111111-1111-4111-8111-111111111111",
+              "account_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "request_id": "99999999-9999-4999-8999-999999999991"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner"
+          }
+        ],
+        "targetTenant": "org-a",
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/v1/billing/profile",
+          "file": "src/routes/billing.ts",
+          "line": 14,
+          "symbol": "getBillingProfile",
+          "guardPattern": "requireRole(\"owner\")",
+          "requiredRole": "owner",
+          "scope": "target"
+        }
+      }
+    }
+  ]
+}

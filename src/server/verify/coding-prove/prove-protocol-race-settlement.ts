@@ -1,0 +1,344 @@
+/**
+ * Prove-host `protocol_state` race arm shaping (`layer: verify`) for the two untouched kernel race sub-oracles:
+ *   - `serial_twin_race`: two fresh-state twins (a `role:'parallel'` burst vs `role:'serial'` awaits) bracketed by
+ *     readbacks (`serialTwinRaceCustodyRequest`);
+ *   - `mixed_op_race` (C56 M8): runs in host seq order, each opened by its own `role:'freshState'` setup, holding race
+ *     arms (`role:'parallel'` released together by ONE `kovo.sync([...])` barrier, or `role:'serial'` awaited one by one) and
+ *     closed by a `role:'afterRead'` GET readback. An arm's effect witness is the ONE host-minted `mutationCanary` its
+ *     request carried beyond its run's fresh-state handle (`persisted_canary`); the overlapping run is the probe and
+ *     the serial run(s) are its controls (`count_exceeds_serial`: one same-op serial twin; `mutually_exclusive_ops`:
+ *     A->B and B->A).
+ * Every field is a host fact (fact-log timing, host mints, recorded exchanges) or stays absent so the kernel rejects
+ * fail-closed; the host never decides a verdict. Choreography gaps return as a typed `RaceShapeGap` the settlement
+ * maps onto its classified reject codes.
+ */
+import { createHash } from 'node:crypto'
+import type {
+  ProtocolReadArm,
+  ProtocolStateOracleRequest,
+} from '../../kernel/oracles/protocol-state.ts'
+import { TranscriptStore } from '../../verify-claims.ts'
+import {
+  serialTwinRaceCustodyRequest,
+  type NonAuthzCustodyRequest,
+} from '../inline/non-authz-dispatch.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { servedFreshStateValue } from './prove-race-fresh-state.ts'
+import type { RoundState } from './prove-round-state.ts'
+
+type MixedOpRaceInput = Extract<ProtocolStateOracleRequest, { oracle: 'mixed_op_race' }>['input']
+type MixedRaceRun = MixedOpRaceInput['parallel']
+
+/** A choreography gap the host names before the kernel runs (the kernel would reject it anyway, less precisely). */
+export type RaceShapeGap =
+  | { readonly kind: 'burst_missing'; readonly gap: string }
+  | { readonly kind: 'fresh_state_unbound'; readonly gap: string }
+  | { readonly kind: 'witness_unbound'; readonly gap: string }
+  | { readonly kind: 'param_malformed'; readonly gap: string }
+
+export type RaceShape =
+  | {
+      readonly kind: 'shaped'
+      readonly request: NonAuthzCustodyRequest
+      readonly cited: readonly (RecordedRoundExchange | undefined)[]
+    }
+  /** The run has no recording fact log: host custody unavailable. */
+  | { readonly kind: 'no_custody' }
+  | RaceShapeGap
+
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+/** Case-insensitive header lookup over a recorded header record (`null` = absent). */
+const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null =>
+  Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
+
+/** A scratch transcript of the round's host facts (start time + duration from the run fact log) for race custody. */
+function raceTranscriptOf(
+  core: ProveHostCore,
+  exchanges: readonly RecordedRoundExchange[],
+): { transcript: TranscriptStore; idOf: Map<string, string> } | null {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) return null
+  const transcript = new TranscriptStore(undefined, { runId: core.runId })
+  const idOf = new Map<string, string>()
+  for (const ex of [...exchanges].sort((a, b) => a.seq - b.seq)) {
+    const fact = factLog.getExchange(ex.exchangeId)
+    const rec = transcript.record({
+      op: 'http',
+      startedAt: fact?.startedAt ?? Number.NaN,
+      durationMs: (fact?.endedAt ?? Number.NaN) - (fact?.startedAt ?? Number.NaN),
+      request: {
+        origin: ex.origin,
+        method: ex.method,
+        pathAndQuery: ex.pathAndQuery,
+        headers: { ...ex.requestHeaders },
+        bodyBytes: Buffer.byteLength(ex.requestBody ?? ''),
+        bodySha256: sha256(ex.requestBody ?? ''),
+        personaHandle: personaInfoOf(core, ex.actorPersona).authenticated ? ex.actorPersona : null,
+        nonce: '',
+      },
+      response: {
+        status: ex.status,
+        headers: { ...ex.responseHeaders },
+        bodyBytes: Buffer.byteLength(ex.responseBody),
+        bodySha256: sha256(ex.responseBody),
+        mediaType: headerOf(ex.responseHeaders, 'content-type') ?? '',
+      },
+      body: ex.responseBody,
+      rawRequestBody: ex.requestBody ?? '',
+    })
+    idOf.set(ex.exchangeId, rec.exchangeId)
+  }
+  return { transcript, idOf }
+}
+
+/** Plaintext of every host-minted `mutationCanary` handle of the round. */
+export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, string> =>
+  new Map(state.canaries.filter(c => c.kind === 'mutationCanary').map(c => [c.handle, c.plaintext]))
+
+/**
+ * The fresh-state identity a `role:'freshState'` setup minted: the host-minted `mutationCanary` handle its request
+ * carried, else the ONE value its own 2xx JSON response served that every race arm of its run transmits
+ * (`servedFreshStateValue`).
+ */
+export function freshStateOf(
+  fresh: RecordedRoundExchange,
+  arms: readonly RecordedRoundExchange[],
+  canaryPlaintexts: ReadonlyMap<string, string>,
+): { readonly id: string; readonly token: string } | null {
+  const minted = fresh.usedHandles.find(h => canaryPlaintexts.has(h))
+  if (minted !== undefined) return { id: minted, token: canaryPlaintexts.get(minted)! }
+  const served = servedFreshStateValue(fresh, arms)
+  // The served VALUE is the identity: two twins served one value share one state (the kernel rejects it).
+  return served === null ? null : { id: `served:${served}`, token: served }
+}
+
+const FRESH_STATE_FIX =
+  "each twin needs its own role:'freshState' setup carrying a fresh kovo.mint('mutationCanary') handle (or whose " +
+  "2xx JSON response serves ONE value every arm of the twin sends), sent before the twin's role:'beforeRead'"
+
+/** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
+export function shapeSerialTwinRace(
+  core: ProveHostCore,
+  state: RoundState,
+  statePath: () => readonly string[],
+): RaceShape {
+  const xs = state.exchanges
+  const parallel = xs.filter(e => e.roleTag === 'parallel')
+  const serial = xs.filter(e => e.roleTag === 'serial')
+  const emptyBurst = [
+    ...(parallel.length === 0 ? ["role:'parallel'"] : []),
+    ...(serial.length === 0 ? ["role:'serial'"] : []),
+  ]
+  if (emptyBurst.length > 0) {
+    const gap = `no ${emptyBurst.join(' / ')} burst exchange was recorded (tag every burst request)`
+    return { kind: 'burst_missing', gap }
+  }
+  const built = raceTranscriptOf(core, xs)
+  if (!built) return { kind: 'no_custody' }
+  const { transcript, idOf } = built
+  const gx = (ex: RecordedRoundExchange | undefined): string =>
+    ex ? (idOf.get(ex.exchangeId) ?? '') : ''
+  const canaryPlaintexts = mutationCanariesOf(state)
+  const twin = (batch: readonly RecordedRoundExchange[]) => {
+    const lo = Math.min(...batch.map(e => e.seq))
+    const hi = Math.max(...batch.map(e => e.seq))
+    const before = xs.filter(e => e.roleTag === 'beforeRead' && e.seq < lo).at(-1)
+    const after = xs.find(e => e.roleTag === 'afterRead' && e.seq > hi)
+    const fresh = xs.filter(e => e.roleTag === 'freshState' && e.seq < (before?.seq ?? lo)).at(-1)
+    const freshState = fresh ? freshStateOf(fresh, batch, canaryPlaintexts) : null
+    return { before, after, fresh, freshState }
+  }
+  const [p, s] = [twin(parallel), twin(serial)]
+  const unbound = (['parallel', 'serial'] as const).flatMap((side, i) => {
+    const t = i === 0 ? p : s
+    if (t.freshState !== null) return []
+    return [
+      t.fresh
+        ? `the ${side} twin's role:'freshState' ${t.fresh.exchangeId} carried no host-minted mutationCanary ` +
+          'handle and its response served no one value every arm sends'
+        : `the ${side} twin has no role:'freshState' exchange before its burst`,
+    ]
+  })
+  if (unbound.length > 0)
+    return { kind: 'fresh_state_unbound', gap: `${unbound.join('; ')}: ${FRESH_STATE_FIX}` }
+  const request = serialTwinRaceCustodyRequest({
+    transcript,
+    batchId: `${core.runId}:r${state.round}:race`,
+    burst: parallel.map(e => ({ exchangeId: gx(e), status: e.status })),
+    serial: serial.map(e => ({ exchangeId: gx(e), status: e.status })),
+    state: {
+      kind: 'fresh_twins',
+      statePath: statePath(),
+      parallel: {
+        freshStateId: p.freshState!.id,
+        freshStateToken: p.freshState!.token,
+        beforeReadId: gx(p.before),
+        afterReadId: gx(p.after),
+      },
+      serial: {
+        freshStateId: s.freshState!.id,
+        freshStateToken: s.freshState!.token,
+        beforeReadId: gx(s.before),
+        afterReadId: gx(s.after),
+      },
+    },
+  })
+  const cited = [p.fresh, p.before, ...parallel, p.after, s.fresh, s.before, ...serial, s.after]
+  return { kind: 'shaped', request, cited }
+}
+
+/** The declared `mixed_op_race` invariant (`--args` / `kovo.bind({ params })`). */
+type MixedInvariant =
+  | { readonly invariant: 'count_exceeds_serial'; readonly allowedLimit: number }
+  | { readonly invariant: 'mutually_exclusive_ops' }
+
+const MIXED_INVARIANTS = ['count_exceeds_serial', 'mutually_exclusive_ops'] as const
+/** Serial control runs each invariant compares the overlapping run against. */
+const SERIAL_RUNS: Readonly<Record<MixedInvariant['invariant'], number>> = {
+  count_exceeds_serial: 1,
+  mutually_exclusive_ops: 2,
+}
+
+function mixedInvariantOf(state: RoundState): MixedInvariant | RaceShapeGap {
+  const params = effectiveProveArgs(state.bindings)
+  const inv = params['invariant']
+  if (inv === 'mutually_exclusive_ops') return { invariant: inv }
+  // A non-integer / absent limit reaches the kernel as NaN, which refuses it (`invalid_limit`).
+  const limit = params['allowedLimit']
+  if (inv === 'count_exceeds_serial')
+    return { invariant: inv, allowedLimit: typeof limit === 'number' ? limit : Number.NaN }
+  return {
+    kind: 'param_malformed',
+    gap: `param invariant ${JSON.stringify(inv)}: expected one of [${MIXED_INVARIANTS.join(', ')}]`,
+  }
+}
+
+export interface MixedRun {
+  readonly fresh: RecordedRoundExchange
+  readonly arms: RecordedRoundExchange[]
+  after: RecordedRoundExchange | undefined
+}
+
+/** Runs in host seq order: each `freshState` opens one, race arms join it, its first later `afterRead` closes it. */
+export function mixedRunsOf(xs: readonly RecordedRoundExchange[]) {
+  const runs: MixedRun[] = []
+  const stray: RecordedRoundExchange[] = []
+  let cur: MixedRun | undefined
+  for (const ex of [...xs].sort((a, b) => a.seq - b.seq)) {
+    if (ex.roleTag === 'freshState') runs.push((cur = { fresh: ex, arms: [], after: undefined }))
+    else if (ex.roleTag === 'parallel' || ex.roleTag === 'serial') {
+      if (cur !== undefined && cur.after === undefined) cur.arms.push(ex)
+      else stray.push(ex)
+    } else if (ex.roleTag === 'afterRead' && cur?.after === undefined && cur?.arms.length)
+      cur.after = ex
+  }
+  return { runs: runs.filter(r => r.arms.length > 0), stray }
+}
+
+const runKindOf = (r: MixedRun): 'parallel' | 'serial' | null => {
+  const tags = new Set(r.arms.map(a => a.roleTag))
+  return tags.size !== 1 ? null : tags.has('parallel') ? 'parallel' : 'serial'
+}
+
+/**
+ * A race arm in the kernel's declared plain `ProtocolExchange` shape: its body is the host-decoded `requestJson`
+ * reading, never the raw wire `requestBody` (the kernel's header-only canary scan blanks `requestJson` and the target,
+ * so a raw body would read as a header-borne canary). A canary a folded duplicate key hides is simply absent: the
+ * kernel then rejects the arm (`probe_missing_canary`), never confirms on it.
+ */
+function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
+  const { requestBody: _rawWireBody, ...exchange } = arm
+  return exchange
+}
+
+const MIXED_RUN_FIX =
+  "one role:'freshState' setup per run, then its race arms (role:'parallel' released together by ONE " +
+  "kovo.sync([...]) barrier, or role:'serial' awaited one by one, before the barrier), then its role:'afterRead' GET readback"
+
+/**
+ * `mixed_op_race` custody over the round's runs (`timed` = the settlement's host-timed kernel arm of one exchange).
+ * Exactly one overlapping run plus the invariant's serial control runs, each on its own fresh state (its setup and
+ * the token that setup minted ride the run for kernel attestation); every arm's witness is the single
+ * `mutationCanary` handle it carried that its run's setup did not.
+ */
+export function shapeMixedOpRace(
+  core: ProveHostCore,
+  state: RoundState,
+  timed: (ex: RecordedRoundExchange) => ProtocolReadArm,
+): RaceShape {
+  const inv = mixedInvariantOf(state)
+  if ('kind' in inv) return inv
+  if (!evidenceFactLog(core.evidence)) return { kind: 'no_custody' }
+  const { runs, stray } = mixedRunsOf(state.exchanges)
+  if (stray.length > 0) {
+    const ids = stray.map(e => e.exchangeId).join(', ')
+    return {
+      kind: 'fresh_state_unbound',
+      gap: `race arm(s) ${ids} follow no open run: ${MIXED_RUN_FIX}`,
+    }
+  }
+  const kinds = runs.map(runKindOf)
+  const parallel = runs.filter((_, i) => kinds[i] === 'parallel')
+  const serials = runs.filter((_, i) => kinds[i] === 'serial')
+  const want = SERIAL_RUNS[inv.invariant]
+  if (kinds.includes(null) || parallel.length !== 1 || serials.length !== want) {
+    const gap =
+      `${inv.invariant} needs exactly 1 overlapping run and ${want} serial run(s) (recorded ` +
+      `${parallel.length} / ${serials.length}${kinds.includes(null) ? ', a run mixes both tags' : ''}): ` +
+      MIXED_RUN_FIX
+    return { kind: 'burst_missing', gap }
+  }
+  const canaries = mutationCanariesOf(state)
+  const fresh = new Map(runs.map(r => [r, freshStateOf(r.fresh, r.arms, canaries)] as const))
+  const unfresh = runs.filter(r => fresh.get(r) === null).map(r => r.fresh.exchangeId)
+  if (unfresh.length > 0) {
+    const gap =
+      `role:'freshState' ${unfresh.join(', ')} carried no host-minted mutationCanary handle and served no one ` +
+      `value every arm of its run sends: ${MIXED_RUN_FIX}`
+    return { kind: 'fresh_state_unbound', gap }
+  }
+  const setupHandles = new Set(runs.flatMap(r => r.fresh.usedHandles))
+  const witnessOf = (ex: RecordedRoundExchange): string | null => {
+    const own = [...new Set(ex.usedHandles)].filter(h => canaries.has(h) && !setupHandles.has(h))
+    return own.length === 1 ? canaries.get(own[0]!)! : null
+  }
+  const unwitnessed = runs.flatMap(r => r.arms.filter(a => witnessOf(a) === null))
+  if (unwitnessed.length > 0) {
+    const ids = unwitnessed.map(e => e.exchangeId).join(', ')
+    const gap = `race arm(s) ${ids} must each carry exactly one own kovo.mint('mutationCanary') handle`
+    return { kind: 'witness_unbound', gap }
+  }
+  const runOf = (r: MixedRun, i: number): MixedRaceRun => ({
+    batchId: `${core.runId}:r${state.round}:mixed:${i}`,
+    freshStateId: fresh.get(r)!.id,
+    // RACE-FRESH-STATE-FP: the run's own setup + the token it minted (the kernel attests, folds, and vetoes reuse).
+    freshSetup: { exchange: raceArmOf(timed(r.fresh)), token: fresh.get(r)!.token },
+    arms: r.arms.map(ex => ({
+      exchange: raceArmOf(timed(ex)),
+      witnessValue: witnessOf(ex),
+      redemption: null,
+    })),
+    afterReadback: r.after ? timed(r.after) : null,
+  })
+  const ordered = [parallel[0]!, ...serials]
+  const [par, s1, s2] = ordered.map(runOf)
+  const base = {
+    witness: { kind: 'persisted_canary' } as const,
+    parallel: par!,
+    transcript: state.exchanges.map(timed),
+  }
+  const input: MixedOpRaceInput =
+    inv.invariant === 'count_exceeds_serial'
+      ? { ...base, invariant: inv.invariant, allowedLimit: inv.allowedLimit, serial: s1! }
+      : { ...base, invariant: inv.invariant, orderAB: s1!, orderBA: s2! }
+  const cited = ordered.flatMap(r => [r.fresh, ...r.arms, r.after])
+  return {
+    kind: 'shaped',
+    request: { family: 'protocol_state', input: { oracle: 'mixed_op_race', input } },
+    cited,
+  }
+}

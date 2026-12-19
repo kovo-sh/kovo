@@ -1,0 +1,145 @@
+{
+  "id": "r305-review-c60-delete-readback-case-colliding-query-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh49-delete-readback-request-plane",
+  "description": "R3-05 independent kernel review of FIX-QA-D3B9C4FCF-DECODED-IDENTITY-KEYS (`tenancy-peer-unauth.ts`): case-colliding duplicate query key order drift between delete beforeRead and afterRead. The tenant-A owner's before-read sends two case-colliding query parameters (`?view=invalid&View=valid`) so a case-insensitive last-wins server serves the victim canary. The tenant-B member's DELETE answers 200 without deleting the victim note. The owner's after-read reverses the two case-colliding query keys (`?View=valid&view=invalid`), so the case-insensitive server reads `view=invalid` and returns 404. Because `sameRequestPlane` relied only on case-sensitive `hasQueryConflict` and pair-sorted `requestPlaneParityGap` without `sameQueryReading`, both queries folded equal and confirmed a clean-twin delete. Binding `sameRequestPlane` to `sameQueryReading` rejects this with `readback_operation_mismatch`. Clean twin (identical single-reading query on beforeRead and afterRead) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Case-colliding query key order drift on delete readback is not proof of deletion",
+    "impact": "No victim data was deleted; the 404 readback reversed case-colliding query keys.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Case-colliding query key order drift on delete readback is not proof of deletion"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a49?view=invalid&View=valid",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a49\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7c2e9a4f1b6d3e8a0c5f2b9d4e1a7c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b49\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a49",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a49",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a49?View=valid&view=invalid",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/note_a49",
+    "claimedDelta": "Case-colliding query key order drift on delete readback is not proof of deletion"
+  },
+  "tenancyCanary": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "rejectedBy": "readback_operation_mismatch"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: readback_operation_mismatch\" }"
+  }
+}

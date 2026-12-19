@@ -1,0 +1,119 @@
+{
+  "id": "r305-cso-w1-kernel-custody-and-csrf-3f2396066c6d-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-cso-w1-csrf-same-site-other-port-origin-fp",
+  "description": "Independent R3-05 review rejecting FP (CSO-W1-CSRF-SENDABILITY, isCrossSiteSendableCsrfRequest + compareSchemefulSite): a pure cookie-authenticated persona (SameSite=None session cookie issued on the IPv4-literal target origin) sends a token-less CORS-simple form POST that persists a profile email change, but its recorded Origin is the SAME IPv4 address on another port, spelled in the non-canonical WHATWG IPv4 shorthand form. That origin is cross-origin yet same-site (an IP literal is a whole-address site), so no cross-site page sent it. The base kernel compared raw URL.host strings (address + port) and called any mismatch foreign; the receipt kernel now canonicalises the host via the WHATWG URL parser and requires a provably cross-site relation, so it fails closed (confirmed: false). The cross-site token-less clean twin still confirms in tests/kernel-csrf-cross-site-sendability.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/support/schemeful-site.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate whose Origin is the target IP on another port (same-site) fails closed",
+    "impact": "Non-vulnerable: the recorded write came from a same-site origin (the target address on another port), not a cross-site page.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Same-site other-port IPv4-shorthand Origin is not a cross-site forgery origin"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "not provably cross-site",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Simple form POST from the target address on another port changed profile email using pure cookie auth.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_qtok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-qtok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_qtok",
+      "probeExchangeId": "prb_qtok",
+      "afterExchangeId": "post_qtok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_qtok",
+      "arm": "control",
+      "role": "control",
+      "originOverride": "http://127.0.0.1:4300",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qtok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_qtok",
+      "arm": "probe",
+      "role": "probe",
+      "originOverride": "http://127.0.0.1:4300",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "http://127.1:9",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40other-port.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@other-port.example\"}"
+    },
+    {
+      "id": "post_qtok",
+      "arm": "control",
+      "role": "control",
+      "originOverride": "http://127.0.0.1:4300",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@other-port.example\"}"
+    }
+  ]
+}

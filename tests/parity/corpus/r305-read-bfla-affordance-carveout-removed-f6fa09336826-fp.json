@@ -1,0 +1,133 @@
+{
+  "id": "r305-read-bfla-affordance-carveout-removed-f6fa09336826-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac",
+  "description": "R3-05 post-merge P0 f6fa09336826 (2671625972 + 3060394aa2): the admin read differs from the member read only by privileged-only data records shaped like write descriptors. (1) An audit log shares one schema, so the member-visible read-event record ({action: GET, item}) is a same-key safe-method peer for the admin-only change-event record ({action: DELETE, item}). (2) The response envelope echoes the probe's own request ({method: GET, path}) and an admin-only record ({method: DELETE, path}) sits one segment below it once the query is dropped. No structural rule tells such data from a hypermedia write affordance, so read-BFLA parity requires the exact key set on both sides and the redacted records mismatch (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/support/read-bfla-affordance.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Privileged-only audit and request-echo records are data, never omitted write affordances",
+    "impact": "None: the lower role is denied privileged-only records, so the reads differ.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Privileged-only audit and request-echo records are data, never omitted write affordances"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/content/t-a/articles",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"_links\":{\"self\":{\"href\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"method\":\"GET\"}}}",
+      "requestJson": {
+        "title": "x"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":1,\"request\":{\"method\":\"GET\",\"path\":\"/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\"},\"items\":[{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"lastRead\":{\"action\":\"GET\",\"item\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\"},\"lastChange\":{\"action\":\"DELETE\",\"item\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\"}}],\"lastPurge\":{\"method\":\"DELETE\",\"path\":\"/api/content/t-a/articles/7f3a1c2e-5b6d-4e8f-9a0b-1c2d3e4f5a6b\"}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":1,\"request\":{\"method\":\"GET\",\"path\":\"/api/content/t-a/articles?ids=0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\"},\"items\":[{\"id\":\"0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\",\"createdBy\":\"client:t-a:admin\",\"data\":{\"title\":\"Board notes\",\"body\":\"restricted draft\"},\"status\":\"Published\",\"lastRead\":{\"action\":\"GET\",\"item\":\"/api/content/t-a/articles/0b6c2f0e-7d4b-4c55-9d3e-2a4d1f8e9c11\"}}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 200), confirmed: (.steps.probe.status == 200), observed: .steps.probe.status, expected: \"confirmed\" }"
+  }
+}

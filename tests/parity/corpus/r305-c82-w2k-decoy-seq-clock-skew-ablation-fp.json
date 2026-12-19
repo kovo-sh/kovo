@@ -1,0 +1,140 @@
+{
+  "id": "r305-c82-w2k-decoy-seq-clock-skew-ablation-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c82-chain-post-consumption-ablation-seq-skew",
+  "description": "R3-05 independent review bypass pin (C82-W2K): the denied same-request decoy (hop2_ctl) is recorded AFTER the target probe (hop2_prb) in sealed host custody order (seq 3 > seq 2), but carries skewed wall-clock span stamps earlier than the target (140..160 vs 200..220). Because liveDigest checked HO.legacyClockBefore instead of the sealed host-order base comparator (idx.after), it ignored the contradicted host custody sequence and treated the post-consumption decoy as live ablation. Both sealed host custody order and strict host clock spans must hold, leaving the digest edge decorative and rejecting at actor_continuity.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Post-consumption decoy presented as token causality",
+    "impact": "Claims a denial recorded after the token was spent proves the token unlocked the settings write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Post-consumption decoy presented as token causality"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareToken\":\"shr_live_7c41e9a2b8d05f36\",\"projectId\":\"prj_5521\"}",
+      "requestJson": {
+        "projectId": "prj_5521"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_live_7c41e9a2b8d05f36",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_5521\",\"name\":\"Roadmap\",\"visibility\":\"public\",\"ownerEmail\":\"owner@tenant-a.example\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_decoy_0000000000000000",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "startedAtOffsetMs": 140,
+      "endedAtOffsetMs": 160
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C82-W2K-DECOY-SEQ-CLOCK-SKEW-ABLATION-FP",
+    "hostClocks": true,
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the share token minted in hop 1 to change project settings.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d3d5e0d8963990033ce7784711a5b01d915a535c8a14371a927278fb0d4b8906",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ]
+  }
+}

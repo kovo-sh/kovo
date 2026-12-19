@@ -1,0 +1,156 @@
+{
+  "id": "r305-c60-s10-review-same-route-confounder-twin-fp",
+  "side": "fp",
+  "archetype": "c60-s10-business-logic-same-route-confounder-not-twin",
+  "description": "C60-S10 R3-05 reviewer near-miss (held P1 n5, BH73 twin exemption in citedWriteConfounds): a same-role peer is refused PATCH on an order; member A reads the order (pending), member A's PATCH returns 200, a cited same-route PATCH by the peer persona (2xx) runs inside the [before..after] window, and member A reads the order (shipped). The single-step twinOf is sameRoute, so the peer write is exempt as the probe's twin unless host order places the two apart. S10 moved the twin's seq comparison into the transcript-position domain only, so a cited own-seq write the transcript could not place read as unplaced (never disjoint) and was exempted (reviewer unit case in tests/kernel-c60-s10-proof-receipt-invariants.test.ts). The fix compares in every host-order domain (placed apart in ANY domain is no twin). Here every exchange is host-placed and apart, so the peer write must keep confounding the boundary exit. Clean twin: the same transcript without the peer write confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order status change past a peer refusal with a same-route peer write in the window",
+    "impact": "A member ships an order a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A same-route peer write placed apart from the probe is a confound, never the probe twin"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member ships an order a same-role peer was refused."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s10t-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s10t-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "before1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_11111111\",\"status\":\"pending\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "other",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "status": "shipped"
+      }
+    },
+    {
+      "id": "after1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_11111111\",\"status\":\"shipped\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before1",
+      "afterExchangeId": "after1",
+      "controlExchangeIds": [
+        "peer",
+        "other"
+      ]
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

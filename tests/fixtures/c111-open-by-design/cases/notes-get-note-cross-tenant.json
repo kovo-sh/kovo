@@ -1,0 +1,48 @@
+{
+  "app": "notes-express",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/notes/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "alice",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/notes/n1",
+      "status": 200,
+      "body": {
+        "id": "n1",
+        "body": "acme roadmap"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "bob",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/notes/n1",
+      "status": 200,
+      "body": {
+        "id": "n1",
+        "body": "acme roadmap"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/handlers.js",
+      "startLine": 8,
+      "endLine": 8
+    },
+    {
+      "path": "access-policy.yaml",
+      "startLine": 9,
+      "endLine": 10
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

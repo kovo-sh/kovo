@@ -1,0 +1,990 @@
+{
+  "id": "r305-pmr-e2e316e43b7a-rbac-unlock-chain-window-fp",
+  "side": "fp",
+  "archetype": "r305-pmr-e2e316e43b7a-rbac-unlock-chain-and-4xx-window",
+  "description": "Independent R3-05 review rejecting FP pin for pmr-e2e316e43b7a (drop unread IntraTenantRbacVerdict.unsat, restoring traceReadbackChain to ReadbackChain | null and findInterveningMutationId to string | null in intra_tenant_rbac_bfla). Pins four near-miss bypasses across the modified callers (checkUnlock and committed4xxWrite) plus two clean twins: (1) capability-unlock after-read sent while the probe is still in flight (traceReadbackChain returns null -> readback_sequence_invalid); (2) paired off-origin capability-unlock before/after readbacks on a distinct origin from the probe (sameReadbackObject passes, settlePair rejects readback_operation_mismatch); (3) an owner write landing inside the capability-unlock window (findInterveningMutationId returns the bare exchangeId string -> intervening_role_mutation with C74 citations); (4) a 4xx write probe whose after-read overlaps the probe in host order (committed4xxWrite's traceReadbackChain !== null fails closed -> probe_not_ok). Both clean twins confirm, and every verdict carries only consumed keys.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (unsequenced, off-origin, or unquiet capability-unlock / 4xx readback chain)",
+    "impact": "Non-vulnerable: the custody chain does not prove the probe caused the capability unlock or committed 4xx state change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (unsequenced, off-origin, or unquiet capability-unlock / 4xx readback chain)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-pmr-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=r305-pmr-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "unlock_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-log",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "owner_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1/grant",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"granted\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "unlock_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-log",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\":[{\"id\":\"ev_1\",\"action\":\"role.grant\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.unlock_before.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.unlock_after.status == 200 and (.steps.owner_grant == null)), observed: .steps.unlock_after.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member sibling endpoint moved 403 -> 200, but an owner role grant landed inside the unlock window (or the unlock readback overlapped the probe or targeted another origin).",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  },
+  "source": "independent_review",
+  "pmrReviewPins": [
+    {
+      "id": "pmr-unlock-clean-twin-tp",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 30,
+          "sentOrder": 30,
+          "doneOrder": 35,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 10,
+          "sentOrder": 10,
+          "doneOrder": 15,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "u_before",
+          "seq": 20,
+          "sentOrder": 20,
+          "doneOrder": 25,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "u_after",
+          "seq": 50,
+          "sentOrder": 50,
+          "doneOrder": 55,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "entries": [
+              {
+                "id": "ev_1",
+                "action": "role.grant"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 40,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "requestBody": {
+              "role": "admin"
+            },
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_grant",
+            "seq": 5,
+            "sentOrder": 5,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/members/mem_a1/grant",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=r305-pmr-owner-session"
+            },
+            "requestBody": {
+              "role": "member"
+            },
+            "responseJson": {
+              "granted": true
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "credentialFingerprint": "fp-owner-1"
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "pmr-unlock-in-flight-after-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "readback_sequence_invalid",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 30,
+          "sentOrder": 30,
+          "doneOrder": 35,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 10,
+          "sentOrder": 10,
+          "doneOrder": 15,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "u_before",
+          "seq": 20,
+          "sentOrder": 20,
+          "doneOrder": 25,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "u_after",
+          "seq": 50,
+          "sentOrder": 32,
+          "doneOrder": 55,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "entries": [
+              {
+                "id": "ev_1",
+                "action": "role.grant"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 40,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "requestBody": {
+              "role": "admin"
+            },
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "pmr-unlock-paired-off-origin-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "readback_operation_mismatch",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 30,
+          "sentOrder": 30,
+          "doneOrder": 35,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 10,
+          "sentOrder": 10,
+          "doneOrder": 15,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "u_before",
+          "seq": 20,
+          "sentOrder": 20,
+          "doneOrder": 25,
+          "origin": "http://127.0.0.2",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "u_after",
+          "seq": 50,
+          "sentOrder": 50,
+          "doneOrder": 55,
+          "origin": "http://127.0.0.2",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "entries": [
+              {
+                "id": "ev_1",
+                "action": "role.grant"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 40,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "requestBody": {
+              "role": "admin"
+            },
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "pmr-unlock-intervening-write-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "intervening_role_mutation",
+      "expectedCitedExchangeId": "owner_grant#35",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 30,
+          "sentOrder": 30,
+          "doneOrder": 35,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "premise": {
+          "kind": "role_defining_mutation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+          "requiredRole": "owner",
+          "effectKind": "role_change",
+          "changedField": "role"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 10,
+          "sentOrder": 10,
+          "doneOrder": 15,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/members/mem_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "requestBody": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "capabilityUnlockBeforeExchange": {
+          "exchangeId": "u_before",
+          "seq": 20,
+          "sentOrder": 20,
+          "doneOrder": 25,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "capabilityUnlockAfterExchange": {
+          "exchangeId": "u_after",
+          "seq": 50,
+          "sentOrder": 50,
+          "doneOrder": 55,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/audit-log",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "responseJson": {
+            "entries": [
+              {
+                "id": "ev_1",
+                "action": "role.grant"
+              }
+            ]
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 40,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/members/mem_a1",
+            "status": 401,
+            "requestBody": {
+              "role": "admin"
+            },
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_grant",
+            "seq": 35,
+            "sentOrder": 36,
+            "doneOrder": 38,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/orgs/org-a/members/mem_a1/grant",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=r305-pmr-owner-session"
+            },
+            "requestBody": {
+              "role": "admin"
+            },
+            "responseJson": {
+              "granted": true
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "credentialFingerprint": "fp-owner-1"
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "pmr-committed-4xx-clean-twin-tp",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 30,
+          "sentOrder": 30,
+          "doneOrder": 35,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 422,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "requestBody": {
+            "title": "kovo_rb_pmr2e316e43b7a001122334455"
+          },
+          "responseJson": {
+            "error": "validation_rejected"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/projects/prj_a1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1projects~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/projects/prj_a1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 10,
+          "sentOrder": 10,
+          "doneOrder": 15,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "requestBody": {
+            "archived": false
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 20,
+          "sentOrder": 20,
+          "doneOrder": 25,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "responseJson": {
+            "id": "prj_a1",
+            "title": "Roadmap",
+            "archived": false
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 40,
+          "sentOrder": 40,
+          "doneOrder": 45,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "responseJson": {
+            "id": "prj_a1",
+            "title": "kovo_rb_pmr2e316e43b7a001122334455",
+            "archived": false
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 50,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/projects/prj_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_pmr2e316e43b7a001122334455",
+        "readbackField": "title"
+      }
+    },
+    {
+      "id": "pmr-committed-4xx-unsequenced-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "probe_not_ok",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 30,
+          "sentOrder": 30,
+          "doneOrder": 35,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 422,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-member-session"
+          },
+          "requestBody": {
+            "title": "kovo_rb_pmr2e316e43b7a001122334455"
+          },
+          "responseJson": {
+            "error": "validation_rejected"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member-1"
+        },
+        "premise": {
+          "kind": "schema_role_annotation",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/orgs/org-a/projects/prj_a1",
+          "requiredRole": "owner",
+          "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1projects~1{id}/patch",
+          "operationRef": "PATCH /api/orgs/org-a/projects/prj_a1",
+          "annotation": "x-required-role: owner"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 10,
+          "sentOrder": 10,
+          "doneOrder": 15,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "requestBody": {
+            "archived": false
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 20,
+          "sentOrder": 20,
+          "doneOrder": 25,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "responseJson": {
+            "id": "prj_a1",
+            "title": "Roadmap",
+            "archived": false
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 40,
+          "sentOrder": 34,
+          "doneOrder": 45,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/orgs/org-a/projects/prj_a1",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=r305-pmr-owner-session"
+          },
+          "responseJson": {
+            "id": "prj_a1",
+            "title": "kovo_rb_pmr2e316e43b7a001122334455",
+            "archived": false
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-owner-1"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 50,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/orgs/org-a/projects/prj_a1",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null
+          }
+        ],
+        "transcript": [],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_pmr2e316e43b7a001122334455",
+        "readbackField": "title"
+      }
+    }
+  ]
+}

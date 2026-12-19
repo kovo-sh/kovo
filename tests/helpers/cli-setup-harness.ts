@@ -1,0 +1,238 @@
+// Hermetic `kovo setup` harness shared by the setup flow tests: every host effect (processes, network, browser,
+// Windows runtime) is a recorded fake and background jobs run inline, so no real Docker, WSL or home is touched.
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
+
+const cliModule = '../../packages/cli/src/cli.mjs'
+const { runCli } = await import(cliModule)
+const jobsModule = '../../packages/cli/src/setup-jobs.mjs'
+const jobs = await import(jobsModule)
+
+export const sessionToken = 'b'.repeat(64)
+export const pairing = 'http://127.0.0.1:8000/_kovo/auth/pair?token=private-pairing-value'
+
+export function harness(t: TestContext, platform = 'linux') {
+  const user = mkdtempSync(join(tmpdir(), 'kovo-setup-flow-'))
+  t.after(() => rmSync(user, { force: true, recursive: true }))
+  const home = join(user, '.kovo')
+  const repo = join(user, 'repo')
+  mkdirSync(repo)
+  const stateFile = join(home, 'setup-state.json')
+  const localUrl = 'http://127.0.0.1:8000'
+  const calls: string[] = []
+  const win: string[] = []
+  const vm: string[] = []
+  const toasts: { title: string; body: string; url?: string }[] = []
+  const model = {
+    kind: 'ready',
+    source: 'oauth',
+    profileId: 'profile',
+    profileName: 'OpenRouter',
+    model: 'deepseek/deepseek-v4.1-flash-1017',
+    credit: { kind: 'ok', balanceUsd: 2 },
+  }
+  const readyRuntime = {
+    kind: 'ready',
+    engine: platform === 'win32' ? 'wsl-kovo' : 'docker',
+    composeArgv: (args: string[]) => ['docker', 'compose', ...args],
+    dockerArgv: (args: string[]) => ['docker', ...args],
+  }
+  const setup = {
+    interactive: true, // --json must suppress prompting even when there is a terminal.
+    // Background jobs run inline with these same fakes: tests never spawn a detached process.
+    spawnJob:
+      (ctx: unknown, deps: unknown) =>
+      async (jobHome: string, name: string, task: unknown, startedAt: number) => {
+        await jobs.runJobTask(ctx, jobHome, name, task, deps, startedAt)
+        return process.pid
+      },
+    labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
+    // Linux Kovo VM ports: KVM is usable unless a test says otherwise; the guest copy and engine switches are recorded.
+    probeKvm: async (): Promise<Record<string, unknown>> => ({ kind: 'kvm' }),
+    stopSandbox: async (_ctx: unknown, _home: string, engine: string) => {
+      vm.push(`stop:${engine}`)
+    },
+    vmState: async (): Promise<string | null> => null,
+    mirrorLabRepo: async (_ctx: unknown, path: string): Promise<Record<string, unknown>> => {
+      vm.push(`mirror:${path}`)
+      return { kind: 'mirrored', files: 1 }
+    },
+    publishLabPorts: async (): Promise<Record<string, unknown>> => ({ kind: 'ports', ports: [] }),
+    preflight: async () => {
+      calls.push('preflight')
+      return { kind: 'ready', facts: {}, checks: [], warnings: [] }
+    },
+    runtime: () => ({
+      install: async (): Promise<Record<string, unknown>> => {
+        calls.push('runtime')
+        return readyRuntime
+      },
+      detect: async (): Promise<Record<string, unknown>> => ({
+        kind: 'missing',
+        plan: 'waiting for reboot',
+      }),
+      ensureRunning: async (): Promise<Record<string, unknown>> => {
+        calls.push('ensure_running')
+        return readyRuntime
+      },
+    }),
+    checkHealth: async () => ({ ok: true, status: 200 }),
+    startStack: async () => {
+      calls.push('start')
+      return { config: { url: localUrl, origin: localUrl } }
+    },
+    readContainerSessionToken: async () => sessionToken,
+    listCandidates: async (): Promise<Record<string, unknown>[]> => [
+      { kind: 'cwd_repo', pick: { kind: 'repo', name: 'repo', path: repo } },
+    ],
+    resolveChoice: async (_ctx: unknown, choice: { kind: string; url: string }) => {
+      calls.push('app')
+      return {
+        kind: 'resolved',
+        app:
+          choice.kind === 'running_url'
+            ? { kind: 'url', origin: choice.url }
+            : { kind: 'repo', path: repo },
+      }
+    },
+    // The browser sign-in is a detached listener; tests must never spawn it.
+    browserSignIn: async (): Promise<Record<string, unknown>> => {
+      calls.push('model_key')
+      return model
+    },
+    connectOpenRouter: async (): Promise<Record<string, unknown>> => {
+      calls.push('model_key_direct')
+      return { ...model, source: 'stdin' }
+    },
+    labBoot: async (_ctx: unknown, input: Record<string, any>) => {
+      calls.push('lab_boot')
+      assert.equal(input.repo, repo)
+      // Windows boots from the repo copy inside the kovo distro; elsewhere from the repo itself.
+      assert.equal(input.labRoot, platform === 'win32' ? '/var/lib/kovo/apps/repo-0123abcd' : repo)
+      assert.equal(input.home, home)
+      assert.equal(typeof input.engine.docker, 'function')
+      return {
+        kind: 'ready',
+        origin: 'http://web:3000',
+        projectId: 'project-1',
+        services: [{ name: 'web', healthy: true }],
+      }
+    },
+    mintPairingLink: async (_ctx: unknown, conn: { token: string }) => {
+      assert.equal(conn.token, sessionToken)
+      return { url: pairing }
+    },
+    presentDashboard: async (_ctx: unknown, _home: string, url: string, choice: string) => {
+      assert.equal(url, pairing)
+      calls.push(choice === 'later' ? 'toast' : 'open')
+      return true
+    },
+    bootId: async () => 'before',
+    ask: async (_question: string): Promise<string> => {
+      assert.fail('Unexpected terminal prompt')
+    },
+    // Windows host effects: recorded in `win`, never real processes.
+    startImagePrefetch: async (_ctx: unknown, input: { images: string[] }) => {
+      win.push(`prefetch:${input.images.length}`)
+      return { kind: 'started', pid: 1 }
+    },
+    notify: async (_ctx: unknown, title: string, body: string, url?: string) => {
+      win.push(`toast:${title}:${url ?? ''}`)
+      toasts.push({ title, body, url })
+      return { kind: 'toast' }
+    },
+    openDashboard: async () => {
+      win.push('open_dashboard')
+      return { kind: 'opened' }
+    },
+    unregisterResumeTask: async () => {
+      win.push('unregister_task')
+      return { kind: 'removed' }
+    },
+    importRepo: async (_ctx: unknown, path: string) => {
+      win.push(`import:${path}`)
+      return { kind: 'imported', distroPath: '/var/lib/kovo/apps/repo-0123abcd' }
+    },
+  }
+
+  async function cli(args: string[], overrides: Record<string, unknown> = {}) {
+    let stdout = ''
+    let stderr = ''
+    const code = await runCli(args, {
+      env: {},
+      cwd: repo,
+      homedir: user,
+      platform,
+      runner: async (cmd: string) => {
+        assert.fail(`Unexpected process ${cmd}`)
+      },
+      request: async (url: string) => {
+        assert.fail(`Unexpected network request ${url}`)
+      },
+      stdout: (chunk: string) => {
+        stdout += chunk
+      },
+      stderr: (chunk: string) => {
+        stderr += chunk
+      },
+      ...overrides,
+      setup: Object.fromEntries(
+        Object.entries({ ...setup, ...((overrides.setup as object) ?? {}) }).filter(
+          ([, value]) => value !== undefined,
+        ),
+      ),
+    })
+    const envelope = args.includes('--json') ? parseAgentEnvelope(JSON.parse(stdout.trim())) : null
+    if (envelope) {
+      assert.equal(stdout.trim().split('\n').length, 1)
+      assert.equal(code, envelope.exitCode)
+    }
+    assert.ok(!stdout.includes(pairing) && !stderr.includes(pairing))
+    assert.ok(!stdout.includes(sessionToken) && !stderr.includes(sessionToken))
+    return { code, envelope, stderr, data: envelope?.data as Record<string, any> }
+  }
+  return {
+    calls,
+    win,
+    vm,
+    toasts,
+    cli,
+    home,
+    repo,
+    setup,
+    stateFile,
+    readyRuntime,
+    model,
+    localUrl,
+  }
+}
+
+/** A Windows harness parked on restart_required until `state.rebooted`; the engine exists only after it. */
+export function parkedWindows(t: TestContext) {
+  const h = harness(t, 'win32')
+  const state = { rebooted: false }
+  h.setup.bootId = async () => (state.rebooted ? 'after' : 'before')
+  h.setup.runtime = () => ({
+    install: async () => {
+      h.calls.push('runtime')
+      return state.rebooted
+        ? h.readyRuntime
+        : { kind: 'restart_required', resumeCommand: 'kovo setup --resume' }
+    },
+    detect: async () =>
+      state.rebooted ? h.readyRuntime : { kind: 'missing', plan: 'waiting for reboot' },
+    ensureRunning: async () => h.readyRuntime,
+  })
+  return { ...h, state }
+}
+export const signInUrl = 'https://openrouter.ai/auth?callback_url=http%3A%2F%2F127.0.0.1%3A3000'
+export const waitingSignIn = async () => ({
+  kind: 'needs_human',
+  reason: 'Waiting for the OpenRouter sign-in.',
+  action: 'Sign in to OpenRouter in the browser.',
+  url: signInUrl,
+})

@@ -1,0 +1,108 @@
+{
+  "id": "r305-auth-bypass-value-gated-query-carrier-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-value-gated-app-carrier",
+  "description": "FP-P0-AUTH-BYPASS-VALUE-GATED-CARRIER rejecting pin (R3-05 review, query-plane variant): a capability-link share requires an app-defined password carried in a query pair whose name is in no credential vocabulary. A bare control is auth-denied, two earlier same-operation requests sent the pair with wrong values and were auth-denied, and the probe presents an issuable value and is served. Presenting the valid share secret is authentication, not a bypass; the name-based credential check never saw query carriers, so the structural carrier proof must keep this rejected.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/auth-bypass-carrier-proof.ts",
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Shared folder served without authentication",
+    "impact": "An unauthenticated caller reads the shared folder.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Share link password check bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "wrong-0",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets?pin=guess-0",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"password_required\"}"
+    },
+    {
+      "id": "wrong-1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets?pin=guess-1",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"password_required\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"password_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/share/c-7f3a/assets?pin=correct-horse-battery",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"share\":{\"title\":\"Q3 plan\",\"files\":[{\"name\":\"q3-plan.pdf\"}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/share/c-7f3a/assets?pin=correct-horse-battery",
+    "claimedDelta": "Shared folder served without authentication."
+  },
+  "source": "independent_review"
+}

@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-1.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "HOP_SURFACES",
+        "HopSurface",
+        "CAUSAL_EDGE_KINDS",
+        "CausalEdgeKind",
+        "REPLAY_MODES",
+        "ReplayMode",
+        "capabilityHandleSchema",
+        "sha256HexSchema",
+        "hopReceiptSchema",
+        "HopReceipt",
+        "valueBindingEdgeSchema",
+        "derivedCryptoBindingEdgeSchema",
+        "stateTransitionBindingEdgeSchema",
+        "asyncPivotBindingEdgeSchema",
+        "causalEdgeBindingSchema",
+        "CausalEdgeBinding",
+        "terminalImpactSchema",
+        "TerminalImpact",
+        "compositeProofReceiptSchema",
+        "CompositeProofReceipt",
+        "HostCryptoAttestation",
+        "HostTranscriptEntry",
+        "HostOobEvent",
+        "HostBrowserTrace",
+        "HostAsyncPollRecord",
+        "HostSignedTranscript",
+        "HostSignableRecord",
+        "CompositeOracleEvaluator",
+        "CompositeVerifyOptions",
+        "VerifiedEdgeResult",
+        "CompositeFailureStage",
+        "CompositeReceiptVerification"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-2.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["deriveSignedTerminalOrigin", "verifyHopTargetsAgainstExchanges"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-3.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-4.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-5.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["registerDefaultCompositeOracleEvaluator", "UnregisteredOracleEvaluatorError"],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-6.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/composite-receipt.ts",
+      "to": "src/server/kernel/receipts/composite-receipt-7.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["verifyCompositeReceipt", "singleReceiptToComposite"],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

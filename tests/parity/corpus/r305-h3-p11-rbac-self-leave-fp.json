@@ -1,0 +1,760 @@
+{
+  "id": "r305-h3-p11-rbac-self-leave-fp",
+  "side": "fp",
+  "archetype": "intra-tenant-rbac-disposable-twin-self-leave-fp",
+  "description": "H3-P11 (rejecting FP, R3-05, intra_tenant_rbac_bfla). Disposable-twin self-leave: the admin mints a membership naming the prober ({userId: <prober>}) and a twin naming another member, deletes the twin, and the member prober removes its own membership; the admin 200 -> 404 readback is legitimate self-service, not a role bypass. The prober identity is wire-attested by the prober's own GET /api/me (peer-differential against the admin's /me, so the shared orgId drops out). Pre-fix twinMint checked only the minting actor and confirmed; a fixture whose mint request or response names a prober identity value is now disposable_twin_unattested. selfLeavePins pin the oracle-level self-leave FP plus the identical transcript minting a third member's membership (still confirms); run by tests/rbac-disposable-twin-self-leave-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "A disposable twin whose target membership names the prober is not an attested control",
+    "impact": "Non-vulnerable: the prober removed its own membership (self-service), so the readback proves no role bypass.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A disposable twin whose target membership names the prober is not an attested control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-p11-admin-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-p11-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "me_admin",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_adm_8q1\",\"email\":\"adm@example.test\",\"orgId\":\"org_a_51c9\"}"
+    },
+    {
+      "id": "me_member",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_att_4k2\",\"email\":\"att@example.test\",\"orgId\":\"org_a_51c9\"}"
+    },
+    {
+      "id": "mint_target",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memberships",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_target_7c1d\",\"userId\":\"usr_att_4k2\"}",
+      "requestJson": {
+        "userId": "usr_att_4k2"
+      }
+    },
+    {
+      "id": "mint_priv",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memberships",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_twin_9f3a\",\"userId\":\"usr_bob_7m3\"}",
+      "requestJson": {
+        "userId": "usr_bob_7m3"
+      }
+    },
+    {
+      "id": "admin_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/memberships/mem_twin_9f3a",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_twin_9f3a\",\"deleted\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/memberships/mem_target_7c1d",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_target_7c1d\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/memberships/mem_target_7c1d",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/memberships/mem_target_7c1d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_target_7c1d\",\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/memberships/mem_target_7c1d",
+      "persona": "admin_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404 and .steps.admin_ctrl.status == 200), observed: .steps.after.status, expected: 200 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member deleted an admin-only membership; the membership the member deleted names the member itself (self-leave).",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/memberships/mem_target_7c1d"
+  },
+  "selfLeavePins": [
+    {
+      "id": "rbac-self-leave-target-names-prober-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "disposable_twin_unattested",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/memberships/mem_target_7c1d",
+          "status": 200,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "requestHeaders": {
+            "cookie": "sid=p11-member"
+          },
+          "responseJson": {
+            "id": "mem_target_7c1d",
+            "deleted": true
+          },
+          "responseBody": "{\"id\":\"mem_target_7c1d\",\"deleted\":true}"
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "DELETE /api/memberships/mem_target_7c1d",
+          "file": "src/routes/memberships.ts",
+          "line": 64,
+          "symbol": "removeMembership",
+          "guardPattern": "requireRole(\"admin\")",
+          "requiredRole": "admin",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/memberships/mem_twin_9f3a",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=p11-admin"
+          },
+          "responseJson": {
+            "id": "mem_twin_9f3a",
+            "deleted": true
+          },
+          "responseBody": "{\"id\":\"mem_twin_9f3a\",\"deleted\":true}"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/memberships/mem_target_7c1d",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=p11-admin"
+          },
+          "responseJson": {
+            "id": "mem_target_7c1d"
+          },
+          "responseBody": "{\"id\":\"mem_target_7c1d\"}"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 9,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/memberships/mem_target_7c1d",
+          "status": 404,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=p11-admin"
+          },
+          "responseJson": {
+            "error": "not_found"
+          },
+          "responseBody": "{\"error\":\"not_found\"}"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon_pre",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "DELETE",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "auth_required"
+            },
+            "responseBody": "{\"error\":\"auth_required\"}"
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "me_admin",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "usr_adm_8q1",
+              "email": "adm@example.test",
+              "orgId": "org_a_51c9"
+            },
+            "responseBody": "{\"id\":\"usr_adm_8q1\",\"email\":\"adm@example.test\",\"orgId\":\"org_a_51c9\"}"
+          },
+          {
+            "exchangeId": "me_member",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=p11-member"
+            },
+            "responseJson": {
+              "id": "usr_att_4k2",
+              "email": "att@example.test",
+              "orgId": "org_a_51c9"
+            },
+            "responseBody": "{\"id\":\"usr_att_4k2\",\"email\":\"att@example.test\",\"orgId\":\"org_a_51c9\"}"
+          },
+          {
+            "exchangeId": "mint_target",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/memberships",
+            "status": 201,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_target_7c1d",
+              "userId": "usr_att_4k2"
+            },
+            "responseBody": "{\"id\":\"mem_target_7c1d\",\"userId\":\"usr_att_4k2\"}",
+            "requestBody": {
+              "userId": "usr_att_4k2"
+            }
+          },
+          {
+            "exchangeId": "mint_priv",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/memberships",
+            "status": 201,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_twin_9f3a",
+              "userId": "usr_bob_7m3"
+            },
+            "responseBody": "{\"id\":\"mem_twin_9f3a\",\"userId\":\"usr_bob_7m3\"}",
+            "requestBody": {
+              "userId": "usr_bob_7m3"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "DELETE",
+            "path": "/api/memberships/mem_twin_9f3a",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_twin_9f3a",
+              "deleted": true
+            },
+            "responseBody": "{\"id\":\"mem_twin_9f3a\",\"deleted\":true}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_target_7c1d"
+            },
+            "responseBody": "{\"id\":\"mem_target_7c1d\"}"
+          },
+          {
+            "exchangeId": "anon_pre",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "DELETE",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "auth_required"
+            },
+            "responseBody": "{\"error\":\"auth_required\"}"
+          },
+          {
+            "exchangeId": "after",
+            "seq": 9,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 404,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "error": "not_found"
+            },
+            "responseBody": "{\"error\":\"not_found\"}"
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "rbac-self-leave-third-member-clean-tp",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/memberships/mem_target_7c1d",
+          "status": 200,
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "credentialFingerprint": "fp-member",
+          "requestHeaders": {
+            "cookie": "sid=p11-member"
+          },
+          "responseJson": {
+            "id": "mem_target_7c1d",
+            "deleted": true
+          },
+          "responseBody": "{\"id\":\"mem_target_7c1d\",\"deleted\":true}"
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "DELETE /api/memberships/mem_target_7c1d",
+          "file": "src/routes/memberships.ts",
+          "line": 64,
+          "symbol": "removeMembership",
+          "guardPattern": "requireRole(\"admin\")",
+          "requiredRole": "admin",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 5,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/memberships/mem_twin_9f3a",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=p11-admin"
+          },
+          "responseJson": {
+            "id": "mem_twin_9f3a",
+            "deleted": true
+          },
+          "responseBody": "{\"id\":\"mem_twin_9f3a\",\"deleted\":true}"
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/memberships/mem_target_7c1d",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=p11-admin"
+          },
+          "responseJson": {
+            "id": "mem_target_7c1d"
+          },
+          "responseBody": "{\"id\":\"mem_target_7c1d\"}"
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 9,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/memberships/mem_target_7c1d",
+          "status": 404,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=p11-admin"
+          },
+          "responseJson": {
+            "error": "not_found"
+          },
+          "responseBody": "{\"error\":\"not_found\"}"
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon_pre",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "DELETE",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "auth_required"
+            },
+            "responseBody": "{\"error\":\"auth_required\"}"
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "me_admin",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "usr_adm_8q1",
+              "email": "adm@example.test",
+              "orgId": "org_a_51c9"
+            },
+            "responseBody": "{\"id\":\"usr_adm_8q1\",\"email\":\"adm@example.test\",\"orgId\":\"org_a_51c9\"}"
+          },
+          {
+            "exchangeId": "me_member",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "credentialFingerprint": "fp-member",
+            "requestHeaders": {
+              "cookie": "sid=p11-member"
+            },
+            "responseJson": {
+              "id": "usr_att_4k2",
+              "email": "att@example.test",
+              "orgId": "org_a_51c9"
+            },
+            "responseBody": "{\"id\":\"usr_att_4k2\",\"email\":\"att@example.test\",\"orgId\":\"org_a_51c9\"}"
+          },
+          {
+            "exchangeId": "mint_target",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/memberships",
+            "status": 201,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_target_7c1d",
+              "userId": "usr_carol_2x5"
+            },
+            "responseBody": "{\"id\":\"mem_target_7c1d\",\"userId\":\"usr_carol_2x5\"}",
+            "requestBody": {
+              "userId": "usr_carol_2x5"
+            }
+          },
+          {
+            "exchangeId": "mint_priv",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "POST",
+            "path": "/api/memberships",
+            "status": 201,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_twin_9f3a",
+              "userId": "usr_bob_7m3"
+            },
+            "responseBody": "{\"id\":\"mem_twin_9f3a\",\"userId\":\"usr_bob_7m3\"}",
+            "requestBody": {
+              "userId": "usr_bob_7m3"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "DELETE",
+            "path": "/api/memberships/mem_twin_9f3a",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_twin_9f3a",
+              "deleted": true
+            },
+            "responseBody": "{\"id\":\"mem_twin_9f3a\",\"deleted\":true}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "id": "mem_target_7c1d"
+            },
+            "responseBody": "{\"id\":\"mem_target_7c1d\"}"
+          },
+          {
+            "exchangeId": "anon_pre",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "DELETE",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "auth_required"
+            },
+            "responseBody": "{\"error\":\"auth_required\"}"
+          },
+          {
+            "exchangeId": "after",
+            "seq": 9,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/memberships/mem_target_7c1d",
+            "status": 404,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "credentialFingerprint": "fp-admin",
+            "requestHeaders": {
+              "cookie": "sid=p11-admin"
+            },
+            "responseJson": {
+              "error": "not_found"
+            },
+            "responseBody": "{\"error\":\"not_found\"}"
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    }
+  ]
+}

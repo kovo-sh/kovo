@@ -1,0 +1,4 @@
+{
+  "id": "r305-c78-k1-review-fp-tenancy-workspace-lockdown-straddles-probe-control",
+  "signature": "tenancy_canary/missing_same_object_anon_control"
+}

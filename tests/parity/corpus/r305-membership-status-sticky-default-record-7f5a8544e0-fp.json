@@ -1,0 +1,319 @@
+{
+  "id": "r305-membership-status-sticky-default-record-7f5a8544e0-fp",
+  "side": "fp",
+  "archetype": "r305-membership-status-sticky-default-record-7f5a8544e0-fp",
+  "description": "R3-05 review clean twin: a benign authenticated lookup answers every well-formed (uuid) value with the same pinned default record (object u-1, fields the outsider already sees) and 404 for malformed values; anonymous callers get 401. The stride decoy breaks the uuid structure, so t (canary) = 200 and f (decoy) = 404, and t1 even names objectId_1, but t2 also names objectId_1 and never objectId_2: the server never consults the private field. Status-form credit must bind each true arm to its own object, so this must not confirm (pre-fix it confirmed: Trap 4 sees nothing new, the anon control is 401).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/support/field-scope-membership.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-203",
+    "category": "bfla",
+    "title": "Sticky default-record status split is not a membership leak",
+    "impact": "A route that returns one fixed visible record for any well-formed value leaks no private field.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "membership_no_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\"}",
+      "requestJson": {
+        "secret": "3f9a1b7e-5d2c-4e8a-9b6f-1c2d3e4f5a6b"
+      }
+    },
+    {
+      "id": "mint2",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-2",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-2\"}",
+      "requestJson": {
+        "secret": "8c4d2e9f-a1b3-4c5d-8e7f-90a1b2c3d4e5"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\",\"secret\":\"3f9a1b7e-5d2c-4e8a-9b6f-1c2d3e4f5a6b\"},{\"id\":\"u-2\",\"name\":\"Ben\",\"secret\":\"8c4d2e9f-a1b3-4c5d-8e7f-90a1b2c3d4e5\"}]"
+    },
+    {
+      "id": "mask",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"},{\"id\":\"u-2\",\"name\":\"Ben\"}]"
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=none",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=3f9a1b7e-5d2c-4e8a-9b6f-1c2d3e4f5a6b",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"name\":\"Ann\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=3bdebc4b15491e6a----3a9ecafd5f72862f",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=8e1ce0c52a4892ed----b44f3df1dc9b57a3",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=8c4d2e9f-a1b3-4c5d-8e7f-90a1b2c3d4e5",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"name\":\"Ann\"}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=none",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search?ref=3f9a1b7e-5d2c-4e8a-9b6f-1c2d3e4f5a6b",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "fieldScopeMembership": {
+    "kind": "membership",
+    "mints": [
+      {
+        "exchange": "mint1",
+        "objectId": "u-1"
+      },
+      {
+        "exchange": "mint2",
+        "objectId": "u-2"
+      }
+    ],
+    "pairs": [
+      {
+        "canary": "3f9a1b7e-5d2c-4e8a-9b6f-1c2d3e4f5a6b",
+        "decoy": "3bdebc4b15491e6a----3a9ecafd5f72862f",
+        "permutation": [
+          0,
+          5,
+          10,
+          15,
+          20,
+          25,
+          30,
+          35,
+          4,
+          9,
+          14,
+          19,
+          24,
+          29,
+          34,
+          3,
+          8,
+          13,
+          18,
+          23,
+          28,
+          33,
+          2,
+          7,
+          12,
+          17,
+          22,
+          27,
+          32,
+          1,
+          6,
+          11,
+          16,
+          21,
+          26,
+          31
+        ],
+        "objectId": "u-1"
+      },
+      {
+        "canary": "8c4d2e9f-a1b3-4c5d-8e7f-90a1b2c3d4e5",
+        "decoy": "8e1ce0c52a4892ed----b44f3df1dc9b57a3",
+        "permutation": [
+          0,
+          5,
+          10,
+          15,
+          20,
+          25,
+          30,
+          35,
+          4,
+          9,
+          14,
+          19,
+          24,
+          29,
+          34,
+          3,
+          8,
+          13,
+          18,
+          23,
+          28,
+          33,
+          2,
+          7,
+          12,
+          17,
+          22,
+          27,
+          32,
+          1,
+          6,
+          11,
+          16,
+          21,
+          26,
+          31
+        ],
+        "objectId": "u-2"
+      }
+    ],
+    "arms": {
+      "b0": "b0",
+      "t1": "t1",
+      "f1": "f1",
+      "f2": "f2",
+      "t2": "t2",
+      "b1": "b1"
+    }
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "id": "r305-guard-audit-r12-13-unattested-shaping-override-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-auth-bypass-unattested-shaping-override",
+  "description": "Guard-audit R12/13 rejecting FP (issuer provenance, no header-name wordlist): an anonymous join redirect issues the caller's own workspace handle as a Set-Cookie value; the bare anonymous control is refused (401) and the anonymous probe only echoes that target-issued value in an unattested custom request header that selects the workspace, then is served the workspace report (200). No exchange shows a liveness ablation for the differing header plane. Echoing a value the target issued to the session re-shapes the request with custody the target granted; the control's denial is its own omission, not an authentication boundary, whatever the header is named.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Custom workspace header bypasses the report authentication gate",
+    "impact": "An anonymous caller adds a workspace-selector header and reads a workspace report.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Target-issued workspace handle echoed in a custom header is not an authentication bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "join",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/w/join",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/app",
+        "set-cookie": "ws_sel=wsk-4f9a2c7e1b8d; Path=/"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/report",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/report",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-workspace-override": "wsk-4f9a2c7e1b8d"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"period\":\"2026-11\",\"rows\":[{\"account\":\"acct-77\",\"total\":2310}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/workspace/report",
+    "claimedDelta": "Bare anonymous report read denied (401) while the same read with a custom workspace-override header was served (200)."
+  }
+}

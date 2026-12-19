@@ -1,0 +1,185 @@
+{
+  "id": "bh53-r3-gql-cross-type-id-readback-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh53-r3-gql-cross-type-id-readback-fp",
+  "description": "BH53 R3-05 review round 3: GraphQL member-removal probe deletes member 1042, but the owner before/after readbacks query a DIFFERENT entity type (project) that shares the autoincrement id 1042 (non-null -> null). The read names the id and returns it as the root subject, yet says nothing about the probed member (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "GraphQL member removal claim backed by a same-id readback of another entity type",
+    "impact": "The readback root object is a project whose numeric id collides with the member id; it is not the probe's object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL member removal probe with cross-type same-id owner readbacks"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh53-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh53-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_remove",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"removeMember\":{\"removed\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "RemoveMember",
+        "query": "mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }",
+        "variables": {
+          "id": "1042"
+        }
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"1042\",\"name\":\"Project 1042\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Project",
+        "query": "query Project($id: ID!) { project(id: $id) { id name } }",
+        "variables": {
+          "id": "1042"
+        }
+      }
+    },
+    {
+      "id": "anon_between",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"removeMember\":null},\"errors\":[{\"message\":\"UNAUTHENTICATED\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "RemoveMember",
+        "query": "mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }",
+        "variables": {
+          "id": "1042"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"removeMember\":{\"removed\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "RemoveMember",
+        "query": "mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }",
+        "variables": {
+          "id": "1042"
+        }
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":null}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Project",
+        "query": "query Project($id: ID!) { project(id: $id) { id name } }",
+        "variables": {
+          "id": "1042"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_between.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.data.project == null and .steps.before.json.data.member.id == \"1042\"), expected: \"rejected: delete readback reads another entity type sharing the target id\" }"
+  }
+}

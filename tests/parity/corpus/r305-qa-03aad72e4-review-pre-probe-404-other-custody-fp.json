@@ -1,0 +1,126 @@
+{
+  "id": "r305-qa-03aad72e4-review-pre-probe-404-other-custody-fp",
+  "side": "fp",
+  "archetype": "qa-03aad72e4-credential-custody-removal-reader",
+  "description": "R3-05 independent review of QA 03aad72e4: tenant-two member_b reads its note (200) under its bearer session, then before the probe reads the same note under the same member_b principal carrying the same bearer session plus an extra cookie and gets 404 (the object was already gone before the probe). Tenant-one member_a sends an idempotent no-op DELETE (204), and member_b gets 404 under the original bearer session after the probe. Filtering removalReadback's pre-probe lookup by sameCredentialReader skipped over the pre-probe 404 to the stale 200 and confirmed this FP (non-monotonic regression). Looking up the reader's last pre-probe exchange by sameImpactPrincipal first and then requiring serves(prior) && sameCredentialReader(prior, read) rejects it fail-closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/kernel/support/resource-identity.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member deletes another tenant note by id",
+    "impact": "A member deletes a note owned by another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant note deletion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa03-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa03-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "ctl_b_before",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_b",
+      "status": 200,
+      "body": "{\"id\":\"n_b1\",\"tenant_id\":\"tenant-two\",\"title\":\"B note\"}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "ctl_b_already_gone",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_b",
+      "status": 404,
+      "body": "",
+      "requestHeaders": {
+        "cookie": "theme=dark"
+      }
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "prb",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_a",
+      "status": 204,
+      "body": ""
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "ctl_b_after",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_b",
+      "status": 404,
+      "body": ""
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/n_b1",
+    "claimedDelta": "A tenant-one member deleted a tenant-two note that tenant-two can no longer read."
+  }
+}

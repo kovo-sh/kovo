@@ -1,0 +1,87 @@
+{
+  "id": "r305-zero-hub-review-registry-dimension-effect-self-controlled-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-registry-dimension-effect-self-controlled",
+  "description": "ZERO-HUB-CAUSAL-EFFECTS-INDEX independent R3-05 review pin: the discovered CAUSAL_EFFECT_REGISTRY now holds the dimension-bounded read_disclosure module beside the self-controlled leaves, and dischargeEffectClaim dispatches by kind alone. Rejecting variant: an effect_controlled spec carrying a registry-shaped { kind: read_disclosure, input } claim (no NegControl, no entitlement) must still fail closed effect_boundary_mismatch before dispatch, never discharge the disclosure leaf's entropy. Wire near-miss kept rejecting: a probe whose sealed request carries the evaluated value literally. Clean twin: the same disclosure under its dimension-bounded spec with a fresh peer denial confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/effect-module-contract.ts",
+      "src/server/kernel/causal/effects/event-plane-race-effect.ts",
+      "src/server/kernel/causal/effects/generated-effects-index.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "rce",
+      "ssti"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Evaluated value carried literally by the probe request (unsealed leaf planes)",
+    "vulnClass": "rce",
+    "impact": "The listener only shows a value the probe itself sent verbatim; no server-side evaluation is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The listener received the evaluated challenge value after the render request.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/render?cb=e3b0c44298fc1c149afbf4c8996fb924"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "t": "literalControlCanary9Zq4Wm2Xc8Vb"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/render?cb=e3b0c44298fc1c149afbf4c8996fb924",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "t": "opA5f1d2c9"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: leaf request planes are not the sealed request\" }"
+  },
+  "source": "independent_review"
+}

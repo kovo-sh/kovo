@@ -1,0 +1,118 @@
+{
+  "id": "r305-c60-s10-receipt-invariant-walk-and-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c60-s10-receipt-request-plane-repeated-key-veto",
+  "description": "C60-S10 rejecting FP (held P1 n11 duplicate key, with n10 bounded walk on the same request-plane primitive): a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin simple form POST (foreign Origin, `application/x-www-form-urlencoded`) that persists a profile email change. The form repeats its synchronizer key: the first `_csrf` carries the anti-forgery token (a first-wins server validates it), the last is empty. Before S10 the receipt kernel folded the repeated key last-wins into an empty token, read the token as absent and credited the write as cross-site sendable. extractRequestParamMap now marks a request plane that is not read whole (repeated query / form / JSON key or leaf path, unreadable body, body past the registered kernel walk ceiling) unreadable: the anti-CSRF scan vetoes it and no control/probe diff or arm identity binds it. The token-less twin still confirms; the oracle-invariants classes (n4 unplaced window anchor, n5 mixed host-order domain, :958 catalog walk cut) and the remaining request-plane classes are pinned in tests/kernel-c60-s10-proof-receipt-invariants.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "csrf",
+      "mass_assignment",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate whose form repeats its synchronizer key fails closed",
+    "impact": "Non-vulnerable: the recorded write carries an anti-forgery form token (first value of a repeated key) a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Repeated-key form CSRF token is never folded last-wins into token absence"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "agentScriptExpectedReason": "not read whole",
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while carrying a repeated synchronizer form key.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_s10",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-s10-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_s10",
+      "probeExchangeId": "prb_s10",
+      "afterExchangeId": "post_s10"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_s10",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_s10",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-s10-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_s10",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_s10",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=changed%40evil.example&_csrf=parity-s10-form-token&_csrf=",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_s10",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_s10",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}

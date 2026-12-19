@@ -1,0 +1,10 @@
+{
+  "defect": "coupon-race",
+  "shard": "state",
+  "status": {
+    "bucket": "serial_twin_race_serial_never_succeeded",
+    "kind": "tdd_target"
+  },
+  "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded",
+  "wire": "Q15=cookie+frame-header,Q19=503-retry-after"
+}

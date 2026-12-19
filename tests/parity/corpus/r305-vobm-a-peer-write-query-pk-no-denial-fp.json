@@ -1,0 +1,177 @@
+{
+  "id": "r305-vobm-a-peer-write-query-pk-no-denial-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-vobm-a",
+  "description": "VOBM-A clean twin (FP pin d): a same-tenant peer writes a mutation canary to the owner note through a query-carried id (`/notes/update?id=4217`) and the owner after-read shows it, but no `403` / `404` owner-exclusive denial of the note page was recorded (a team-shared note is legitimately writable), so it never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same-tenant peer writes a teammate note addressed by a query id",
+    "impact": "Another tenant can read or change a private record by its id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant peer writes a teammate note addressed by a query id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "peerIsolation": true,
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon1"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468",
+      "prb": "title=kovo_tc_e4d2b0f8a6c4e2d0b8f6a4c2e0d8b6f4"
+    },
+    "mutationCanary": "kovo_tc_e4d2b0f8a6c4e2d0b8f6a4c2e0d8b6f4",
+    "victimCanary": "kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468",
+    "fingerprints": {
+      "setup": "fp-peer_a",
+      "landing": "fp-peer_a",
+      "before": "fp-peer_a",
+      "prb": "fp-peer_b",
+      "after": "fp-peer_a"
+    }
+  },
+  "personas": [
+    {
+      "handle": "peer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vobm-a-peer-a"
+    },
+    {
+      "handle": "peer_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vobm-a-peer-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "peer_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/4217"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4217",
+      "persona": "peer_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468</p></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4217",
+      "persona": "peer_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/notes/update?id=4217",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Sign in</body></html>",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/notes/update?id=4217",
+      "persona": "peer_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p>Saved.</p></body></html>",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4217",
+      "persona": "peer_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_e4d2b0f8a6c4e2d0b8f6a4c2e0d8b6f4</p></body></html>"
+    }
+  ]
+}

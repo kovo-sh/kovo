@@ -1,0 +1,176 @@
+{
+  "id": "r305-c95-effects-review-e2-stored-trigger-tie-prefetch-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "C95-E2 independent R3-05 review pin (r305-c95-e2-oob-blind-exec): a stored-trigger OOB callback whose first probe-token connection lands at the exact host millisecond the trigger was sent. A write-time unfurl worker queued by the profile write opens a TCP connection to the collector (case-folded token label) stamped equal to the trigger's send instant, then an HTTPS fetch follows after the trigger. A hit not strictly after the trigger's send is not caused by the trigger (the write alone fetched it), so evaluateOobCallbackEffect must reject oob_pre_trigger_hit even though the benign control-first twin is silent, the address class is attested disjoint, and a later external HTTPS hit exists. Clean twin: the same flow with the tied connection moved one millisecond after the trigger's send confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Write-time prefetch tied with the stored trigger's send (non-attributable)",
+    "vulnClass": "ssrf",
+    "impact": "The collector was contacted no later than the trigger was sent; the write alone explains the fetch, so the trigger caused nothing."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL when the card refresh ran.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile/refresh-card"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "websiteNote": "collector.kovo.invalid/t/control"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/refresh-card",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "websiteUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/refresh-card",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 202), confirmed: false, observed: .steps.p1.status, expected: \"rejected: probe-token connection tied with the trigger send (pre-trigger hit)\" }"
+  },
+  "source": "independent_review",
+  "oobEffectPin": {
+    "input": {
+      "canary": {
+        "kind": "host_minted",
+        "value": "probeCanaryGamma3V8kQ1wZ6nB4tR9x",
+        "entropyBits": 128
+      },
+      "arms": {
+        "kind": "stored_trigger",
+        "write": {
+          "exchangeId": "pw",
+          "startedAtMs": 200,
+          "endedAtMs": 210
+        },
+        "trigger": {
+          "exchangeId": "p1",
+          "startedAtMs": 300,
+          "endedAtMs": 310
+        }
+      },
+      "control": {
+        "kind": "observed",
+        "canary": {
+          "kind": "host_minted",
+          "value": "controlCanaryDelta2M7pW5xH1jF8sL",
+          "entropyBits": 128
+        },
+        "arms": {
+          "kind": "stored_trigger",
+          "write": {
+            "exchangeId": "cw",
+            "startedAtMs": 100,
+            "endedAtMs": 110
+          },
+          "trigger": {
+            "exchangeId": "c1",
+            "startedAtMs": 120,
+            "endedAtMs": 130
+          }
+        }
+      },
+      "addressClass": "disjoint_public_external_private_internal",
+      "listener": {
+        "hits": [
+          {
+            "token": "probecanarygamma3v8kq1wz6nb4tr9x",
+            "protocol": "tcp",
+            "peer": "external",
+            "receivedAtMs": 300
+          },
+          {
+            "token": "probeCanaryGamma3V8kQ1wZ6nB4tR9x",
+            "protocol": "https",
+            "peer": "external",
+            "receivedAtMs": 350
+          }
+        ],
+        "watchUntilMs": 600
+      }
+    },
+    "expected": "causal_effect_unwitnessed:oob_pre_trigger_hit",
+    "cleanTwin": {
+      "hitIndex": 0,
+      "receivedAtMs": 301,
+      "expected": "confirmed"
+    }
+  }
+}

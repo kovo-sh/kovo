@@ -1,0 +1,690 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { accessSync, chmodSync, constants, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import type { z } from 'zod'
+import { providerSettings } from '../../../domain.ts'
+import type { ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
+import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
+import { classifyProviderFailure, QuotaExhaustedError, testProvider } from './provider.ts'
+import { discoverContextWindow } from './discover-context-window.ts'
+import { decideProfileCooldown } from './failure-policy.ts'
+import { consumeProfileCooldownHandoff } from './provider-stream.ts'
+import { redact } from '../../redact.ts'
+import {
+  consumeLatestProviderFailureForProfile,
+  isProviderFailureCode,
+  type ProviderFailureCode,
+} from './retry-backoff.ts'
+import {
+  assertNotSymlinkIfExists,
+  assertSafeCredentialId,
+  computeCredentialEndpointPin,
+  credentialPathInDir,
+  credentialPinPath,
+  ensureCredentialsDir,
+  pinsEqual,
+  readCredentialPinFromDir,
+  readPinLedgerFromDir,
+  removeCredentialArtifacts,
+  updatePinLedger,
+  writeCredentialPin,
+} from './model-settings-credentials.ts'
+import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
+import { persistWorkspaceProfileFailureMeta, readWorkspaceProfileFailureMap } from './model-settings-profile-failures.ts'
+import type { Store } from '../../store.ts'
+import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
+import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
+import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+
+export { computeCredentialEndpointPin, normalizeModelEndpoint } from './model-settings-credentials.ts'
+
+export interface ResolvedModelProfile extends ProviderSettings {
+  id: string
+  healthState: 'closed' | 'open' | 'half_open'
+  cooldownUntil: number | null
+  lastError: string | null
+  failureKind?: ProviderFailureCode | null
+  failureHard?: boolean | null
+  failureStatus?: number | null
+}
+
+let lastTest: { digest: string; expires: number } | undefined
+let latestTestAttempt = 0
+const transientFailures = new Map<string, number>()
+
+const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'>) =>
+  createHash('sha256').update(JSON.stringify({
+    endpoint: settings.endpoint,
+    model: settings.model,
+    protocol: settings.protocol,
+    key: settings.key,
+  })).digest('hex')
+
+export const CREDENTIALS_DIR_ENV = 'KOVO_CREDENTIALS_DIR'
+
+export interface ResolvedCredentialsDir {
+  dir: string
+  isOverride: boolean
+}
+
+/**
+ * Resolve the active credentials directory for reading model API keys and pins.
+ *
+ * When `KOVO_CREDENTIALS_DIR` is set, it acts as a strictly read-only host-side
+ * credentials directory override (used by isolated benchmark cells so secrets are
+ * neither copied nor symlinked). M-15 anti-symlink and owner-only permission
+ * checks (mode 0700 or read-only 0500) are enforced identically and never weakened.
+ */
+export function resolveCredentialsDir(
+  directory: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedCredentialsDir {
+  const overrideRaw = env[CREDENTIALS_DIR_ENV]?.trim()
+  if (overrideRaw) {
+    const resolved = resolve(overrideRaw)
+    const st = assertNotSymlinkIfExists(resolved, `${CREDENTIALS_DIR_ENV} credentials directory`)
+    if (!st) {
+      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials directory does not exist.`)
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials path is not a directory.`)
+    }
+    const modeBits = st.mode & 0o7777
+    if (modeBits !== 0o700 && modeBits !== 0o500) {
+      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials directory must have owner-only permissions (mode 0700 or 0500).`)
+    }
+    accessSync(resolved, constants.R_OK | constants.X_OK)
+    return { dir: resolved, isOverride: true }
+  }
+  const dir = kovoCredentialsDir(directory)
+  const st = assertNotSymlinkIfExists(dir, 'credentials directory')
+  if (st && !st.isDirectory()) {
+    throw new Error('The workspace credentials path is not a directory.')
+  }
+  return { dir, isOverride: false }
+}
+
+
+function toPublicProfile(row: ModelProfileRow): PublicModelProfile {
+  const now = Date.now()
+  const healthState: PublicModelProfile['healthState'] =
+    row.healthState === 'open' && row.cooldownUntil !== null && row.cooldownUntil <= now
+      ? 'half_open'
+      : row.healthState
+  return {
+    id: row.id,
+    name: row.name,
+    endpoint: row.endpoint,
+    model: row.model,
+    protocol: row.protocol,
+    priority: row.priority,
+    enabled: row.enabled,
+    contextWindow: row.contextWindow,
+    maxTokens: row.maxTokens,
+    thinkingLevel: row.thinkingLevel,
+    roleAffinity: row.roleAffinity ?? 'any',
+    inputCostPerMtok: row.inputCostPerMtok,
+    cachedInputCostPerMtok: row.cachedInputCostPerMtok,
+    outputCostPerMtok: row.outputCostPerMtok,
+    healthState,
+    cooldownUntil: healthState === 'half_open' && row.healthState === 'open' ? null : row.cooldownUntil,
+    lastError: row.lastError,
+    updatedAt: row.updatedAt,
+  }
+}
+
+export function listModelProfiles(storage: Store = defaultStore()): PublicModelProfile[] {
+  return storage.modelProfileRows.list().map(toPublicProfile)
+}
+
+export interface ModelProfileLoadResult {
+  profiles: ResolvedModelProfile[]
+  enabledRows: number
+  errors: string[]
+}
+
+export function inspectModelProfileLoad(storage: Store = defaultStore()): ModelProfileLoadResult {
+  const now = Date.now()
+  const rows = storage.modelProfileRows.list({ enabledOnly: true })
+  let credTarget: ResolvedCredentialsDir
+  try {
+    credTarget = resolveCredentialsDir(storage.directory)
+  } catch (err) {
+    // Fail closed if credentials dir or KOVO_CREDENTIALS_DIR is a symlink, mispermissioned, or missing.
+    return {
+      profiles: [],
+      enabledRows: rows.length,
+      errors: [err instanceof Error ? err.message : String(err)],
+    }
+  }
+  let ledger: Map<string, string>
+  try {
+    ledger = readPinLedgerFromDir(credTarget.dir)
+  } catch (err) {
+    // Fail closed if the workspace pin ledger is a symlink, mispermissioned, or HMAC-tampered.
+    return {
+      profiles: [],
+      enabledRows: rows.length,
+      errors: [err instanceof Error ? err.message : String(err)],
+    }
+  }
+  const localCredDir = resolve(kovoCredentialsDir(storage.directory))
+  const useLocalFallbackLedger = credTarget.isOverride && localCredDir !== credTarget.dir
+  let localLedger: Map<string, string> | null = null
+  if (useLocalFallbackLedger) {
+    try {
+      localLedger = readPinLedgerFromDir(localCredDir)
+    } catch (err) {
+      return {
+        profiles: [],
+        enabledRows: rows.length,
+        errors: [err instanceof Error ? err.message : String(err)],
+      }
+    }
+  }
+  const persistedFailures = readWorkspaceProfileFailureMap(storage)
+  const resolved: ResolvedModelProfile[] = []
+  const errors: string[] = []
+  for (const row of rows) {
+    try {
+      const expectedPin = computeCredentialEndpointPin(row.endpoint, row.protocol)
+      const safeId = assertSafeCredentialId(row.credentialId)
+      const pin = readCredentialPinFromDir(credTarget.dir, safeId)
+      if (pin.present) {
+        if (!pinsEqual(pin.pinSha256, expectedPin)) {
+          // Stored API key is pinned to a different (endpoint, protocol) pair; refuse to load.
+          errors.push(`profile '${row.name}' credential pin mismatch`)
+          continue
+        }
+      } else {
+        const ledgerPin = ledger.get(safeId)
+        if (ledgerPin !== undefined) {
+          if (!pinsEqual(ledgerPin, expectedPin)) {
+            // Sidecar .pin was removed and SQLite endpoint/protocol was altered; fail closed.
+            errors.push(`profile '${row.name}' credential pin ledger mismatch`)
+            continue
+          }
+        } else if (credTarget.isOverride) {
+          // Read-only host-side KOVO_CREDENTIALS_DIR override: never write to credTarget.dir.
+          // Validate the host credential strictly first, then bind legacy unpinned credentials
+          // into this isolated workspace's own local pin ledger so per-workspace SQLite tampering
+          // still fails closed without mutating or racing on the shared read-only host directory.
+          const credFile = credentialPathInDir(credTarget.dir, safeId)
+          void credFile
+          if (useLocalFallbackLedger && localLedger) {
+            const localPin = localLedger.get(safeId)
+            if (localPin !== undefined) {
+              if (!pinsEqual(localPin, expectedPin)) {
+                errors.push(`profile '${row.name}' local workspace pin ledger mismatch`)
+                continue
+              }
+            } else {
+              updatePinLedger(storage.directory, pins => {
+                if (!pins.has(safeId)) pins.set(safeId, expectedPin)
+              })
+              localLedger.set(safeId, expectedPin)
+            }
+          }
+        } else {
+          // Genuine pre-M-15 legacy profile with neither .pin nor ledger entry: bind its
+          // current (endpoint, protocol) into the HMAC-authenticated ledger on first observation
+          // so any subsequent tampering fails closed even without a sidecar .pin file.
+          const credFile = credentialPathInDir(credTarget.dir, safeId)
+          void credFile
+          updatePinLedger(storage.directory, pins => {
+            if (!pins.has(safeId)) pins.set(safeId, expectedPin)
+          })
+          ledger.set(safeId, expectedPin)
+        }
+      }
+      const key = readFileSync(credentialPathInDir(credTarget.dir, safeId), 'utf8').trim()
+      let healthState = row.healthState
+      let cooldownUntil = row.cooldownUntil
+      if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= now) {
+        healthState = 'half_open'
+        cooldownUntil = null
+        storage.modelProfileRows.setHealth(row.id, { healthState: 'half_open', cooldownUntil: null })
+      }
+      const resolvedPricing = resolveProfilePricing({
+        model: row.model,
+        inputCostPerMtok: row.inputCostPerMtok,
+        cachedInputCostPerMtok: row.cachedInputCostPerMtok,
+        outputCostPerMtok: row.outputCostPerMtok,
+      })
+      const persistedFailure = row.lastError ? (persistedFailures[row.id] ?? null) : null
+      resolved.push({
+        id: row.id,
+        name: row.name,
+        endpoint: row.endpoint,
+        model: row.model,
+        protocol: row.protocol,
+        key,
+        priority: row.priority,
+        enabled: row.enabled,
+        contextWindow: row.contextWindow,
+        maxTokens: row.maxTokens,
+        thinkingLevel: row.thinkingLevel,
+        roleAffinity: row.roleAffinity ?? 'any',
+        inputCostPerMtok: resolvedPricing.inputCostPerMtok,
+        cachedInputCostPerMtok: resolvedPricing.cachedInputCostPerMtok,
+        outputCostPerMtok: resolvedPricing.outputCostPerMtok,
+        healthState,
+        cooldownUntil,
+        lastError: row.lastError,
+        failureKind: persistedFailure?.kind ?? null,
+        failureHard: persistedFailure?.hard ?? null,
+        failureStatus: persistedFailure?.status ?? null,
+      })
+    } catch (err) {
+      // Skip unreadable or improperly permissioned credentials.
+      errors.push(`profile '${row.name}': ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  return { profiles: resolved, enabledRows: rows.length, errors }
+}
+
+export function privateModelProfiles(storage: Store = defaultStore()): ResolvedModelProfile[] {
+  return inspectModelProfileLoad(storage).profiles
+}
+
+export function modelReady(storage: Store = defaultStore()): boolean {
+  return privateModelProfiles(storage).length > 0
+}
+
+export function isProfileHealthy(p: ResolvedModelProfile, now = Date.now()): boolean {
+  return !(p.healthState === 'open' && p.cooldownUntil !== null && p.cooldownUntil > now)
+}
+
+export function resolveProfilePoolForRole(
+  role: RoleAffinity,
+  source: readonly ResolvedModelProfile[] | Store = defaultStore(),
+): ResolvedModelProfile[] {
+  const all = 'db' in source
+    ? privateModelProfiles(source)
+    : source.filter(p => p.enabled)
+  if (!all.length) return []
+
+  const sortedAll = [...all].sort((a, b) => b.priority - a.priority)
+  if (role === 'any') return sortedAll
+
+  const exact = sortedAll.filter(p => p.roleAffinity === role)
+  const generic = sortedAll.filter(p => (p.roleAffinity ?? 'any') === 'any')
+  const primaryPool = [...exact, ...generic]
+
+  if (!primaryPool.length) {
+    return sortedAll
+  }
+
+  const now = Date.now()
+  const isHealthy = (p: ResolvedModelProfile) => isProfileHealthy(p, now)
+
+  if (!primaryPool.some(isHealthy)) {
+    const restHealthy = sortedAll.filter(
+      p => p.roleAffinity !== role && (p.roleAffinity ?? 'any') !== 'any' && isHealthy(p),
+    )
+    if (restHealthy.length) return [...restHealthy, ...primaryPool]
+  }
+
+  return primaryPool
+}
+
+/**
+ * The one profile-pool selector shared by the arena scan runtime (`resolveEnabledProfilesFromDataDir`), the in-process
+ * execution seam, and `scripts/preflight-provider-canary.mjs`: enabled and not breaker-`open`, highest priority first,
+ * and (when `profileFilter` is non-empty) only profiles whose name, model, or endpoint contains it. Fails closed: an
+ * explicit filter that matches nothing yields `[]`, never a silent fallback to an unrequested provider.
+ */
+export function selectProfilePool(
+  profiles: readonly ResolvedModelProfile[],
+  profileFilter: string | null = null,
+): ResolvedModelProfile[] {
+  const needle = (profileFilter ?? '').trim().toLowerCase()
+  const matches = (p: ResolvedModelProfile): boolean =>
+    !needle ||
+    p.name.toLowerCase().includes(needle) ||
+    p.model.toLowerCase().includes(needle) ||
+    p.endpoint.toLowerCase().includes(needle)
+  return profiles
+    .filter(p => p.enabled && p.healthState !== 'open' && matches(p))
+    .sort((a, b) => b.priority - a.priority)
+}
+
+export function recordProfileSuccess(profileId: string, storage: Store = defaultStore()): void {
+  transientFailures.delete(profileId)
+  persistWorkspaceProfileFailureMeta(storage, profileId, null)
+  storage.modelProfileRows.setHealth(profileId, { healthState: 'closed', cooldownUntil: null, lastError: null })
+}
+
+export function recordProfileFailure(
+  profileId: string,
+  err: string | Error,
+  hard: boolean,
+  storage: Store = defaultStore(),
+  meta?: {
+    failureKind?: ProviderFailureCode | null
+    status?: number | null
+    retryAfterMs?: number | null
+    cooldownUntilMs?: number | null
+    burstExhausted?: boolean
+  },
+): void {
+  const rawMessage = err instanceof Error ? err.message : String(err)
+  const safeError = redact(rawMessage).slice(0, 300)
+  const now = Date.now()
+  const handedOff = consumeLatestProviderFailureForProfile(profileId, now)
+  const handedOffCooldown = consumeProfileCooldownHandoff(profileId, now)
+  const errKind = typeof err === 'object' && err !== null && 'kind' in err
+    ? (err as { kind?: unknown; status?: unknown; retryAfterMs?: unknown })
+    : null
+  const classifiedAtOrigin = !meta?.failureKind && !(errKind && isProviderFailureCode(errKind.kind)) && !handedOff
+    ? classifyProviderFailure(err, { profileId })
+    : null
+  const resolvedKind: ProviderFailureCode | null = isProviderFailureCode(meta?.failureKind)
+    ? meta.failureKind
+    : errKind && isProviderFailureCode(errKind.kind)
+      ? errKind.kind
+      : handedOff?.kind ?? classifiedAtOrigin?.kind ?? null
+  const resolvedStatus: number | null = typeof meta?.status === 'number'
+    ? meta.status
+    : typeof errKind?.status === 'number'
+      ? errKind.status
+      : handedOff?.status ?? classifiedAtOrigin?.status ?? null
+  const resolvedRetryAfterMs: number | null =
+    typeof meta?.retryAfterMs === 'number' && Number.isFinite(meta.retryAfterMs)
+      ? meta.retryAfterMs
+      : typeof errKind?.retryAfterMs === 'number' && Number.isFinite(errKind.retryAfterMs)
+        ? errKind.retryAfterMs
+        : typeof handedOffCooldown?.retryAfterMs === 'number' && Number.isFinite(handedOffCooldown.retryAfterMs)
+          ? handedOffCooldown.retryAfterMs
+          : null
+  const resolvedCooldownUntilMs: number | null =
+    typeof meta?.cooldownUntilMs === 'number' && Number.isFinite(meta.cooldownUntilMs)
+      ? meta.cooldownUntilMs
+      : typeof handedOffCooldown?.cooldownUntilMs === 'number' && Number.isFinite(handedOffCooldown.cooldownUntilMs)
+        ? handedOffCooldown.cooldownUntilMs
+        : null
+  const isBurstExhausted = Boolean(meta?.burstExhausted || handedOffCooldown?.burstExhausted)
+  // W1-C: the persisted circuit decision is the single `FAILURE_POLICY` cooldown table; only the streak state lives here.
+  const streak = hard ? 0 : (transientFailures.get(profileId) ?? 0) + 1
+  if (hard) transientFailures.delete(profileId)
+  else transientFailures.set(profileId, streak)
+  const { healthState, cooldownUntil } = decideProfileCooldown({
+    now,
+    hard,
+    kind: resolvedKind,
+    burstExhausted: isBurstExhausted,
+    streak,
+    retryAfterMs: resolvedRetryAfterMs,
+    cooldownUntilMs: resolvedCooldownUntilMs,
+  })
+
+  persistWorkspaceProfileFailureMeta(
+    storage,
+    profileId,
+    resolvedKind
+      ? {
+          kind: resolvedKind,
+          hard,
+          status: resolvedStatus,
+          retryAfterMs: resolvedRetryAfterMs,
+          cooldownUntilMs: cooldownUntil,
+          recordedAt: now,
+        }
+      : null,
+  )
+  storage.modelProfileRows.setHealth(profileId, { healthState, cooldownUntil, lastError: safeError })
+}
+
+function findExistingProfile(
+  storage: Store,
+  settings: Pick<ProviderSettings, 'id'>,
+) {
+  if (!settings.id) return undefined
+  return storage.modelProfileRows.find(settings.id)
+}
+
+function resolveUniqueProfileName(
+  storage: Store,
+  requestedName: string,
+  excludeId?: string,
+): string {
+  const base = requestedName.trim()
+  const existingNames = new Set(
+    storage.modelProfileRows.listNames()
+      .filter(row => row.id !== excludeId)
+      .map(row => row.name.trim().toLowerCase()),
+  )
+  if (!existingNames.has(base.toLowerCase())) return base
+  for (let n = 2; n < 10_000; n += 1) {
+    const suffix = ` (${n})`
+    const candidate = `${base.slice(0, 160 - suffix.length)}${suffix}`
+    if (!existingNames.has(candidate.toLowerCase())) return candidate
+  }
+  const fallbackSuffix = ` (${randomUUID().slice(0, 6)})`
+  return `${base.slice(0, 160 - fallbackSuffix.length)}${fallbackSuffix}`
+}
+
+function resolveEffectiveKey(
+  storage: Store,
+  settings: ProviderSettings,
+  existing: ModelProfileRow | undefined,
+): string {
+  if (settings.key) return settings.key
+  if (!existing) throw new Error('API key is required when adding a new model profile.')
+
+  // M-15 / H-7: Bind stored API keys to (normalizedEndpoint, protocol). Never send a previously
+  // stored key to a different endpoint or protocol without re-entering the API key — even for
+  // legacy profiles whose sidecar .pin file is absent.
+  const requestedPin = computeCredentialEndpointPin(settings.endpoint, settings.protocol)
+  const existingPin = computeCredentialEndpointPin(existing.endpoint, existing.protocol)
+  if (!pinsEqual(requestedPin, existingPin)) {
+    throw new Error('Changing a model profile endpoint or protocol requires re-entering the API key.')
+  }
+  const credTarget = resolveCredentialsDir(storage.directory)
+  const storedPin = readCredentialPinFromDir(credTarget.dir, existing.credentialId)
+  if (storedPin.present && !pinsEqual(storedPin.pinSha256, requestedPin)) {
+    throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
+  }
+  const ledger = readPinLedgerFromDir(credTarget.dir)
+  const ledgerPin = ledger.get(assertSafeCredentialId(existing.credentialId))
+  if (ledgerPin !== undefined && !pinsEqual(ledgerPin, requestedPin)) {
+    throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
+  }
+  const localCredDir = resolve(kovoCredentialsDir(storage.directory))
+  if (credTarget.isOverride && localCredDir !== credTarget.dir) {
+    const localLedger = readPinLedgerFromDir(localCredDir)
+    const localPin = localLedger.get(assertSafeCredentialId(existing.credentialId))
+    if (localPin !== undefined && !pinsEqual(localPin, requestedPin)) {
+      throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
+    }
+  }
+
+  return readFileSync(credentialPathInDir(credTarget.dir, existing.credentialId), 'utf8').trim()
+}
+
+
+export async function checkModelConnection(
+  input: z.input<typeof providerSettings>,
+  storage: Store = defaultStore(),
+): Promise<{ ok: true }> {
+  const existing = typeof input.id === 'string' ? findExistingProfile(storage, { id: input.id }) : undefined
+  const normalizedInput = preserveExistingContextWindow(normalizeModelProfilePricingInput(input, { existing }), existing)
+  const parsed = providerSettings.parse(normalizedInput)
+  const resolvedKey = resolveEffectiveKey(storage, parsed, existing)
+  const effective = { ...parsed, key: resolvedKey }
+  const digest = hash(effective)
+  const attempt = ++latestTestAttempt
+  if (lastTest?.digest === digest) lastTest = undefined
+  await testProvider(effective)
+  if (attempt === latestTestAttempt) lastTest = { digest, expires: Date.now() + 5 * 60_000 }
+  if (existing) {
+    let matchesStoredKey = !parsed.key
+    if (!matchesStoredKey) {
+      try {
+        const credTarget = resolveCredentialsDir(storage.directory)
+        matchesStoredKey = resolvedKey === readFileSync(credentialPathInDir(credTarget.dir, existing.credentialId), 'utf8').trim()
+      } catch {
+        matchesStoredKey = false
+      }
+    }
+    const matchesExistingConnection =
+      existing.endpoint === parsed.endpoint &&
+      existing.model === parsed.model &&
+      existing.protocol === parsed.protocol &&
+      matchesStoredKey
+    if (matchesExistingConnection) {
+      recordProfileSuccess(existing.id, storage)
+    }
+  }
+  return { ok: true as const }
+}
+
+export async function saveModelProfile(
+  input: z.input<typeof providerSettings>,
+  storage: Store = defaultStore(),
+  options: { skipConnectionCheck?: boolean; requireExplicitPricing?: boolean } = {},
+): Promise<{ ok: true; id: string }> {
+  const existingPreParse = typeof input.id === 'string' ? findExistingProfile(storage, { id: input.id }) : undefined
+  const normalizedInput = preserveExistingContextWindow(
+    normalizeModelProfilePricingInput(input, {
+      existing: existingPreParse,
+      requireExplicitPricing: options.requireExplicitPricing,
+    }),
+    existingPreParse,
+  )
+  const settings = providerSettings.parse(normalizedInput)
+  const existing = existingPreParse ?? findExistingProfile(storage, settings)
+  const rotatingKey = Boolean(settings.key)
+  const resolvedKey = resolveEffectiveKey(storage, settings, existing)
+  const effective = { ...settings, key: resolvedKey }
+
+  const connectionUnchanged = Boolean(
+    existing &&
+    !rotatingKey &&
+    existing.endpoint === settings.endpoint &&
+    existing.model === settings.model &&
+    existing.protocol === settings.protocol,
+  )
+
+  if (!options.skipConnectionCheck && !connectionUnchanged && (!lastTest || lastTest.expires < Date.now() || lastTest.digest !== hash(effective))) {
+    try {
+      await checkModelConnection(effective, storage)
+    } catch (error) {
+      // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
+      // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
+      if (!(error instanceof QuotaExhaustedError)) throw error
+    }
+  }
+  if (typeof normalizedInput.contextWindow !== 'number') {
+    // Unset window (and no same-model stored window): persist the real one. The live `/models` probe runs only when
+    // the caller allows network egress (`skipConnectionCheck` callers get the offline catalog + default tiers).
+    const discovered = await discoverContextWindow({
+      endpoint: settings.endpoint,
+      model: settings.model,
+      protocol: settings.protocol,
+      key: resolvedKey,
+      allowNetwork: !options.skipConnectionCheck,
+    })
+    if (discovered.liveProbeError !== null) {
+      console.warn(
+        `[model-settings] /models context-window probe for "${settings.model}" failed (${discovered.liveProbeError}); ` +
+          `using ${discovered.source} window ${discovered.contextWindow}`,
+      )
+    }
+    settings.contextWindow = discovered.contextWindow
+  }
+
+  // Validate the credential a key rotation will retire before any write, so cleanup can never target a bad path.
+  const retiredCredentialId = existing && rotatingKey ? assertSafeCredentialId(existing.credentialId) : null
+  const directory = ensureCredentialsDir(storage.directory)
+
+  let credentialId: string
+  let newCredentialPath: string | null = null
+  let newPinPath: string | null = null
+  if (existing && !rotatingKey) {
+    credentialId = assertSafeCredentialId(existing.credentialId)
+    // M-15 lazy-pin: preserve legacy profiles without a pin file yet, and pin on first save/update.
+    if (!existsSync(credentialPinPath(storage.directory, credentialId))) {
+      writeCredentialPin(storage.directory, credentialId, settings.endpoint, settings.protocol)
+    }
+  } else {
+    credentialId = 'model-' + randomUUID()
+    newCredentialPath = join(directory, credentialId)
+    assertNotSymlinkIfExists(newCredentialPath, 'credential')
+    writeFileSync(newCredentialPath, resolvedKey, { mode: 0o600, flag: 'wx' })
+    chmodSync(newCredentialPath, 0o600)
+    newPinPath = writeCredentialPin(storage.directory, credentialId, settings.endpoint, settings.protocol)
+  }
+  const profileId = existing?.id ?? settings.id ?? randomUUID()
+  const finalName = existing ? settings.name : resolveUniqueProfileName(storage, settings.name)
+
+  try {
+    const values = {
+      name: finalName,
+      endpoint: settings.endpoint,
+      model: settings.model,
+      protocol: settings.protocol,
+      credentialId,
+      priority: settings.priority,
+      enabled: settings.enabled,
+      contextWindow: settings.contextWindow,
+      maxTokens: settings.maxTokens,
+      thinkingLevel: settings.thinkingLevel,
+      roleAffinity: settings.roleAffinity,
+      inputCostPerMtok: settings.inputCostPerMtok,
+      cachedInputCostPerMtok: settings.cachedInputCostPerMtok,
+      outputCostPerMtok: settings.outputCostPerMtok,
+      healthState: 'closed' as const,
+      cooldownUntil: null,
+      lastError: null,
+      updatedAt: Date.now(),
+    }
+    if (existing) {
+      storage.modelProfileRows.update(existing.id, values)
+    } else {
+      storage.modelProfileRows.insert(profileId, values)
+    }
+    transientFailures.delete(profileId)
+    persistWorkspaceProfileFailureMeta(storage, profileId, null)
+  } catch {
+    if (newCredentialPath) {
+      try { unlinkSync(newCredentialPath) } catch { /* ignore */ }
+    }
+    if (newPinPath) {
+      try { unlinkSync(newPinPath) } catch { /* ignore */ }
+    }
+    throw new Error('Could not save the workspace model profile.')
+  }
+
+  if (retiredCredentialId) removeCredentialArtifacts(storage.directory, retiredCredentialId)
+  return { ok: true as const, id: profileId }
+}
+
+export const saveModelSettings = saveModelProfile
+
+export function setModelProfileEnabled(
+  profileId: string,
+  enabled: boolean,
+  storage: Store = defaultStore(),
+): { ok: true; id: string; enabled: boolean } {
+  const row = storage.modelProfileRows.find(profileId)
+  if (!row) throw new Error('Model profile not found.')
+  storage.modelProfileRows.update(row.id, {
+    enabled,
+    ...(enabled ? { healthState: 'closed' as const, cooldownUntil: null } : {}),
+    updatedAt: Date.now(),
+  })
+  if (enabled) transientFailures.delete(row.id)
+  return { ok: true as const, id: row.id, enabled }
+}
+
+export function deleteModelProfile(profileId: string, storage: Store = defaultStore()): { ok: true; id: string } {
+  const row = storage.modelProfileRows.find(profileId)
+  if (!row) throw new Error('Model profile not found.')
+  // Fail closed before any mutation: a tampered credential identifier must never reach an unlink path.
+  const credentialId = assertSafeCredentialId(row.credentialId)
+  storage.modelProfileRows.delete(row.id)
+  transientFailures.delete(row.id)
+  removeCredentialArtifacts(storage.directory, credentialId)
+  return { ok: true as const, id: row.id }
+}

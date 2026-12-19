@@ -1,0 +1,420 @@
+/**
+ * Long-lived persona browser page ({@link ScopedBrowser.openLivePage}): ONE dedicated Chromium + hardened context behind
+ * the same per-lease loopback proxy, egress guards and context-level WireTap an isolated visit uses, kept open so a
+ * script drives real Playwright `Page` / `Locator` calls instead of a replayed step list. Every page / popup request is
+ * classified and brokered by the WireTap under the lease's persona (exchanges reach the run recorder); a script route
+ * can only fall through to it or abort. Torn down on `close()` or when the owning lease / browser signal aborts.
+ *
+ * Arm isolation: each lease (one arm) binds its OWN broker session jar (a per-lease label the broker forks from the
+ * persona's run-scoped baseline; released on teardown), so one arm's `Set-Cookie` rotations never reach a sibling arm
+ * or the baseline. Its {@link WireTapNavLedger} records every host intervention and refused root-page navigation;
+ * the session's host-only `navCustody` carries the jar id, the entry it served (sealed) or brokered (navigate), every
+ * refused request (stamped with Chromium's own `Page.frameRequestedNavigation` classification of root attempts) and
+ * every delivered submit (`xhr` / `fetch`, non-read) response on the lease clock.
+ */
+import { randomBytes } from 'node:crypto'
+import { grantAllowsLocalLab } from '../../core/config/index.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
+import { personaSecrets } from '../custody/vault.ts'
+import { BrokerDenied, type Grant } from '../transport/broker.ts'
+import {
+  newHardenedBrowserContext,
+  type PlaywrightBrowserContext as BrowserContext,
+  type PlaywrightLivePage as Page,
+} from './launch.ts'
+import {
+  attachPassiveDialogObserver,
+  type PassiveDialogObserver,
+} from './scoped-browser-attestor.ts'
+import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
+import {
+  installIsolatedContextGuards,
+  launchIsolatedBrowser,
+  recordDialogNonceSeen,
+  scopedContextOptions,
+  type IsolatedBrowserHost,
+} from './scoped-browser-isolated-visit.ts'
+import {
+  LiveFailureLatch,
+  livePageLocators,
+  liveResponse,
+  runScriptRoute,
+  type LivePageGuards,
+} from './scoped-browser-live-locator.ts'
+import type {
+  LivePageRequest,
+  LivePageSession,
+  ScopedLivePage,
+} from './scoped-browser-live-page-types.ts'
+import { validateSafeSelector, wireTapDeps } from './scoped-browser-request-policy.ts'
+import {
+  assertBrowserTierEnabled,
+  resolveVisitTimeoutMs,
+  validateVisitTarget,
+} from './scoped-browser-visit-validation.ts'
+import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
+import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import type { PlaywrightContext } from './scoped-browser-types.ts'
+import { installWireTap, type WireTapContext, type WireTapSite } from './wire-tap.ts'
+import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
+import {
+  deniesOrigin,
+  isSubmitRequest,
+  WireTapNavLedger,
+  type RootNavAttempt,
+} from './wire-tap-nav-ledger.ts'
+import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
+import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
+
+/** Seam counter (run event) of one refused root-page navigation attempt the lease's nav ledger recorded. */
+const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recorded'
+/** Run event: the lease's CDP navigation-request listener never attached (every root attempt stays `unattested`). */
+const LIVE_NAV_CDP_UNAVAILABLE = 'coding_prove.live_nav.cdp_unavailable'
+
+/** The last script-requested, scope-checked navigation: the WireTap's page origin and read-only primary href. */
+interface LiveNavigation {
+  readonly origin: string
+  readonly href: string
+}
+
+/** A real Playwright page (the live surface needs locators, keyboard and routes; a structural fake fails closed). */
+function asLivePlaywrightPage(raw: unknown): Page {
+  const page = raw as Partial<Page> | null
+  if (
+    typeof page?.locator !== 'function' ||
+    typeof page.route !== 'function' ||
+    typeof page.waitForEvent !== 'function' ||
+    typeof page.keyboard?.press !== 'function'
+  ) {
+    throw new TypeError('live_page_unsupported_browser: openLivePage needs a real Playwright page')
+  }
+  return page as Page
+}
+
+/** The hardened context as the real Playwright `BrowserContext` (page events, cookie clearing); a fake fails closed. */
+function asLivePlaywrightContext(raw: unknown): BrowserContext {
+  const context = raw as Partial<BrowserContext> | null
+  if (typeof context?.on !== 'function' || typeof context.clearCookies !== 'function') {
+    throw new TypeError(
+      'live_page_unsupported_browser: openLivePage needs a real Playwright context',
+    )
+  }
+  return context as BrowserContext
+}
+
+/** A brokered root-document response Chromium commits as a new document (never a 3xx hop or a 204 / 205). */
+function commitsDocument(status: number): boolean {
+  return !(status >= 300 && status < 400) && status !== 204 && status !== 205
+}
+
+/** The WireTap's context view; its route runs behind the lease's sealed entry (a `navigate` lease passes through). */
+function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTapContext {
+  return {
+    addInitScript: async script => {
+      await context.addInitScript(script)
+    },
+    route: async (url, handler) => {
+      await context.route(url, route => entry.route(route, handler))
+    },
+    addCookies: cookies => context.addCookies(cookies),
+    clearCookies: filter => context.clearCookies(filter),
+  }
+}
+
+/**
+ * Open one live persona page lease. Before the first `goto` no navigation is admitted (the WireTap has no site and
+ * aborts every request); each `goto` target must be an in-grant http(s) URL passing the visit's destructive screen.
+ */
+export async function openIsolatedLivePage(
+  host: IsolatedBrowserHost,
+  req: LivePageRequest,
+  grant: Grant,
+  signal: AbortSignal,
+): Promise<LivePageSession> {
+  const tier = assertBrowserTierEnabled(grant)
+  signal.throwIfAborted()
+  const { hasDestructiveInput } = host.helpers
+  const allowLocalLab = grantAllowsLocalLab(grant)
+  const storage = host.options.storage ?? grant.storage ?? host.broker.getStorage()
+  const secrets: NamedSecret[] = [
+    ...(grant.personas ? personaSecrets(grant.personas) : []),
+    ...(grant.secrets ?? []),
+    ...host.broker.getRegisteredSecrets(),
+  ]
+  const assetScope = host.assetScopeFor({})
+  const blockedOrigins = new Set<string>()
+  const wsTap = new BrowserWsVisitLedger(observation =>
+    storage?.event(req.runId, 'browser.ws.frames_observed', 'Browser WebSocket frames observed.', {
+      ...observation,
+      url: redact(observation.url, secrets),
+    }),
+  )
+  const wireVault = new BrowserWirePlaceholderVault()
+  const scrub = (text: string): string => req.scrub(redact(text, secrets))
+  const navRequests = new CdpNavRequestListener()
+  const navLedger = new WireTapNavLedger(
+    (attempt: RootNavAttempt) => {
+      const { denied } = attempt
+      storage?.event(
+        req.runId,
+        LIVE_NAV_ROOT_ATTEMPT_RECORDED,
+        'Live page root navigation attempt recorded.',
+        {
+          url: scrub(denied.url),
+          origin: scrub(denied.origin),
+          userinfo: denied.userinfo,
+          frame: denied.navigation.kind,
+          reason: denied.reason,
+          documentSeq: attempt.documentSeq,
+          activation: attempt.activation,
+          hostInterventionsBeforeNav: attempt.hostInterventionsBeforeNav,
+          interventionsByKind: attempt.interventionsByKind,
+          navAtSeq: attempt.navAtSeq,
+          requested: attempt.requested,
+        },
+      )
+    },
+    url => navRequests.requestedOf(url),
+  )
+  // The arm's forked jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline
+  // on first use and never shared with a sibling arm.
+  const jarSession = `lp_${randomBytes(12).toString('hex')}`
+  const entry = openLiveEntryCustody(
+    jarSession,
+    req.entry,
+    () => navLedger.noteRootDocumentResponse(),
+    () => navLedger.submitResponses(),
+  )
+  const jarRunId = host.broker.resolveJarKey(
+    { runId: req.runId ?? undefined, session: jarSession },
+    grant,
+  ).runId
+  const proxy = await host.createVisitLoopbackProxy({
+    grant,
+    tier,
+    allowLocalLab,
+    assetScope,
+    wireVault,
+    getBlockedOrigins: () => blockedOrigins,
+  })
+  const browser = await launchIsolatedBrowser(host, proxy, wireVault)
+  const lifetime = new AbortController()
+  let context: BrowserContext | null = null
+  let teardown: Promise<void> | null = null
+  let markClosed!: () => void
+  const closed = new Promise<void>(resolve => {
+    markClosed = resolve
+  })
+  const close = (): Promise<void> =>
+    (teardown ??= (async () => {
+      signal.removeEventListener('abort', onAbort)
+      lifetime.abort(new DOMException('live page closed', 'AbortError'))
+      wireVault.clear()
+      try {
+        wsTap.flush()
+      } finally {
+        await context?.close().catch(() => undefined)
+        await browser.close().catch(() => undefined)
+        await proxy.close().catch(() => undefined)
+        // After the context is gone, so no in-flight hop can re-mint the arm's jar.
+        host.broker.releaseRoundSessionJar(jarRunId, jarSession)
+        markClosed()
+      }
+    })())
+  const onAbort = (): void => void close()
+  signal.addEventListener('abort', onAbort, { once: true })
+
+  try {
+    const hardened = await newHardenedBrowserContext(
+      browser,
+      scopedContextOptions(proxy.proxyConfig, 'Kovo/3 scoped live page'),
+    )
+    context = asLivePlaywrightContext(hardened)
+    await installIsolatedContextGuards(hardened, {
+      grant,
+      allowLocalLab,
+      assetScope: () => assetScope,
+      wsTap,
+    })
+    let navigation: LiveNavigation | null = null
+    const site = (nav: LiveNavigation): WireTapSite => ({
+      broker: host.broker,
+      grant,
+      tier,
+      allowLocalLab,
+      assetScope,
+      pageOrigin: nav.origin,
+      persona: req.persona ?? undefined,
+      validatedFetch: null,
+      brokerScope: { runId: req.runId ?? undefined, session: jarSession },
+      quiesceOf: req.quiesceOf,
+      requestGuard: req.requestGuard,
+      secrets,
+      timeoutMs: resolveVisitTimeoutMs({}),
+      signal: lifetime.signal,
+      xhrBodyBudget: { chars: 0 },
+      readOnlyPrivileged: tier <= 1 ? { primaryHref: nav.href } : null,
+      onDenied: denied => {
+        if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
+        entry.recordAttempt(navLedger.recordDenied(denied))
+      },
+      onRecord: (record, event) => {
+        const exchange = event.exchange
+        if (exchange === null || event.assetHydration) return
+        const exchangeRef = req.onExchange?.(exchange) ?? null
+        if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
+          navLedger.noteRootDocumentResponse()
+          entry.noteBrokeredEntry(exchangeRef, exchange)
+        }
+        // Recorded before the WireTap fulfills it: the page can only act on it at a later lease tick.
+        if (isSubmitRequest(record.method, record.resourceType))
+          navLedger.recordSubmitResponse(
+            {
+              method: record.method.toUpperCase(),
+              origin: event.url.origin,
+              path: event.url.pathname,
+            },
+            exchange.status,
+          )
+      },
+    })
+    await installWireTap(tapContextOf(context, entry), wireTapDeps, () => {
+      if (navigation !== null) return site(navigation)
+      navLedger.recordIntervention('no_site')
+      return null
+    })
+
+    const latch = new LiveFailureLatch()
+    const scopeOrigin = (): string => navigation?.origin ?? 'about:blank'
+    const guards: Omit<LivePageGuards, 'activate'> = {
+      scrub,
+      screenValue: (value, what) => {
+        if (!hasDestructiveInput(value)) return
+        grant.audit('denied', scopeOrigin())
+        throw new BrokerDenied(`Browser ${what} value blocked by destructive-payload denylist.`)
+      },
+      screenSelector: selector => validateSafeSelector(selector, scopeOrigin(), grant),
+      screenUrl: raw => {
+        const target = URL.parse(raw, navigation?.href ?? undefined)
+        if (target === null || (target.protocol !== 'http:' && target.protocol !== 'https:')) {
+          grant.audit('denied', scopeOrigin())
+          throw new BrokerDenied('Browser live page URL must be an absolute in-scope http(s) URL.')
+        }
+        if (target.username || target.password) {
+          grant.audit('denied', target.origin)
+          throw new BrokerDenied('Browser live page URL must not carry credentials.')
+        }
+        const pathAndQuery = `${target.pathname}${target.search}`
+        validateVisitTarget({ origin: target.origin, pathAndQuery }, grant, hasDestructiveInput)
+        return target
+      },
+      screenFiles: files => screenedInputFilePayloads(files, hasDestructiveInput),
+      intervene: kind => navLedger.recordIntervention(kind),
+      latch,
+    }
+
+    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it.
+    const observers = new WeakMap<Page, PassiveDialogObserver>()
+    const observe = (page: Page): PassiveDialogObserver => {
+      let observer = observers.get(page)
+      if (observer === undefined) {
+        observer = attachPassiveDialogObserver(page, {
+          nonces: req.dialogNonces,
+          onNonceSeen: seen => recordDialogNonceSeen(storage, req.runId, seen),
+          onListenerError: error => latch.record(error),
+        })
+        observers.set(page, observer)
+      }
+      return observer
+    }
+    context.on('page', page => void observe(page))
+
+    const wrap = (page: Page, root: boolean): ScopedLivePage => {
+      const observer = observe(page)
+      // Raw user activation is per document of the ROOT page; a popup's input never activates the root document.
+      const g: LivePageGuards = {
+        ...guards,
+        activate: root ? () => navLedger.stampUserActivation() : () => undefined,
+      }
+      const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
+        r === null ? null : liveResponse(r, g)
+      const scoped: ScopedLivePage = {
+        ...livePageLocators(page, g),
+        goto: async (url, options) => {
+          const target = g.screenUrl(url)
+          navigation = { origin: target.origin, href: target.href }
+          return respond(await latch.run(() => page.goto(target.href, options)))
+        },
+        reload: async options => respond(await latch.run(() => page.reload(options))),
+        url: () => scrub(page.url()),
+        content: async () => scrub(await latch.run(() => page.content())),
+        waitForURL: (matcher, options) =>
+          latch.run(() =>
+            page.waitForURL(
+              typeof matcher === 'function' ? (u: URL) => matcher(new URL(scrub(u.href))) : matcher,
+              options,
+            ),
+          ),
+        waitForLoadState: (state, options) =>
+          latch.run(() => page.waitForLoadState(state, options)),
+        waitForResponse: async (matcher, options) => {
+          const native =
+            typeof matcher === 'function'
+              ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, g))
+              : matcher
+          return liveResponse(await latch.run(() => page.waitForResponse(native, options)), g)
+        },
+        waitForEvent: async (event, options) => {
+          if (event !== 'popup')
+            throw new TypeError(
+              `live page waitForEvent supports 'popup' only, got ${String(event)}`,
+            )
+          return wrap(await latch.run(() => page.waitForEvent('popup', options)), false)
+        },
+        keyboardPress: async key => {
+          g.screenValue(key, 'keyboard.press')
+          g.activate()
+          await latch.run(() => page.keyboard.press(key))
+        },
+        route: async (url, handler) => {
+          g.intervene('script_route_installed')
+          await page.route(url, route => runScriptRoute(route, handler, g))
+        },
+        on: (event, listener) => {
+          if (event !== 'dialog')
+            throw new TypeError(`live page on() supports 'dialog' only, got ${String(event)}`)
+          observer.addListener(listener)
+        },
+        isClosed: () => page.isClosed(),
+        close: () => (root ? close() : page.close()),
+      }
+      return Object.freeze(scoped)
+    }
+    const rootPage = asLivePlaywrightPage(await context.newPage())
+    // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
+    bindRootDocumentPage(rootPage)
+    // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
+    const cdp: CdpNavAttach = await navRequests
+      .attach(context, rootPage)
+      .catch((err: unknown): CdpNavAttach => ({
+        kind: 'unavailable',
+        reason: err instanceof Error ? err.message : String(err),
+      }))
+    if (cdp.kind === 'unavailable')
+      storage?.event(
+        req.runId,
+        LIVE_NAV_CDP_UNAVAILABLE,
+        'Live page navigation-request custody unavailable.',
+        {
+          reason: cdp.reason,
+        },
+      )
+    rootPage.on('framenavigated', frame => {
+      if (frame === rootPage.mainFrame()) navLedger.noteRootFrameNavigated()
+    })
+    return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}

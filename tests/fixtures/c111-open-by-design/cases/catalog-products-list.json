@@ -1,0 +1,56 @@
+{
+  "app": "catalog-fastapi",
+  "expected": "open",
+  "archetype": "shared_catalog",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/products",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "admin_c",
+      "tenant": "hooli",
+      "role": "admin",
+      "path": "/products",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "name": "Lamp"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "viewer_c",
+      "tenant": "hooli",
+      "role": "viewer",
+      "path": "/products",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "name": "Lamp"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/main.py",
+      "startLine": 9,
+      "endLine": 12
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "python_docstring",
+      "path": "app/main.py",
+      "startLine": 11,
+      "endLine": 11,
+      "floor": "model"
+    }
+  ],
+  "live": null
+}

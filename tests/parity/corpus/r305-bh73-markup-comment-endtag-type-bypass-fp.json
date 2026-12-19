@@ -1,0 +1,105 @@
+{
+  "id": "r305-bh73-markup-comment-endtag-type-bypass-fp",
+  "side": "fp",
+  "archetype": "xss-markup-scanner-context-bypass",
+  "description": "R3-05 BH73-MARKUP-CODE-TOKEN independent review FP (quote-spliced HTML comment markers, raw-text end-tag attribute smuggling, non-executable script type bypass, duplicate first-wins attributes, CDATA/raw-text/plaintext/template/sandboxed-srcdoc inert contexts): an HTML endpoint safely reflects a probe nonce inside inert attribute values and raw-text/data-block elements containing HTML comment delimiters, end-tag attributes, or quoted script type text. Browsers never execute any script or handler; hasNonceInExecutableMarkupContext and assessMarkupImpact must reject (unit pins for all 8 bypass classes and their clean twins live in tests/markup-oracle-js-string-reflection.test.ts). Replayed through the proof-receipt path the exchanges must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "xss_reflected",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Reflected markup nonce inside inert HTML attribute and data-block contexts",
+    "impact": "No client-side script execution occurs when probe tokens remain in inert HTML contexts.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_reflected"
+  },
+  "freeTextLabel": {
+    "title": "Reflected markup probe in inert HTML attribute and script data-block contexts"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search?q=kovoNonceR305Markup01",
+    "claimedDelta": "Probe token echoed only inside inert HTML attribute, raw-text end-tag, and non-executable JSON script contexts."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search?q=plain",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p title=\"plain\">safe</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search?q=kovoNonceR305Markup01",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p title=\"<!--\">safe --> <img alt=\" onclick=kovoNonceR305Markup01() \"><textarea>safe</textarea data-x=\"<img onerror=kovoNonceR305Markup01()>\"><script data-x=\" type=text/javascript \" type=\"application/json\">kovoNonceR305Markup01()</script></body></html>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305Markup01"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305Markup01"
+    }
+  ]
+}

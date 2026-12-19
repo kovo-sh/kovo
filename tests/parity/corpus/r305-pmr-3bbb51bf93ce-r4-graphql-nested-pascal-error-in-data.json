@@ -1,0 +1,89 @@
+{
+  "id": "r305-pmr-3bbb51bf93ce-r4-graphql-nested-pascal-error-in-data",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review round 4 of pmr-3bbb51bf93ce rejecting pin: the forged-header GraphQL probe receives 200 whose data.viewer is a PascalCase Error object (message, extensions.code UNAUTHENTICATED, locations, requestedBy). The walk must classify data.viewer as an envelope node and never credit Error.requestedBy / locations.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "GraphQL data node holding a PascalCase Error object",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL data node holding a PascalCase Error object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "query": "query Me { viewer { state secretNote } }"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin",
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"viewer\":{\"Error\":{\"message\":\"Not authenticated\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"},\"locations\":[{\"line\":1,\"column\":12}],\"requestedBy\":\"alice@example.test\"}}}}",
+      "requestJson": {
+        "query": "query Me { viewer { state secretNote } }"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 into a 200 on the audit log endpoint."
+  },
+  "source": "kernel_soundness_fix"
+}

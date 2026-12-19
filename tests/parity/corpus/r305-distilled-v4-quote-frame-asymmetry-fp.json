@@ -1,0 +1,194 @@
+{
+ "id": "r305-distilled-v4-quote-frame-asymmetry-fp",
+ "side": "fp",
+ "archetype": "query-differential-host-pair-quote-frame-asymmetry-fp",
+ "description": "R3-05 pin for DISTILLED-V4-BOOLEAN-DIFF-QUOTE-FRAME: the comment-free quote-balanced host frame must stay symmetric on both arms. A clean endpoint that coerces the leading integer for a parametrized lookup and returns an empty 200 list when its input carries an odd quote count answers baseline == true != false when only the true arm is quote-balanced (last operand left open for the trailing query quote) and the false arm re-closes its quote and appends a comment tail. No predicate is evaluated, so the round must never confirm: the host mint emits the same frame on both arms and verifyHostBooleanPairShape rejects mixed frames, and query_differential rejects the token-asymmetric arms. Run by tests/distilled-v4-boolean-diff-quote-frame.test.ts.",
+ "covers": {
+  "files": [
+   "src/server/proof-kernel/boolean-differential.ts",
+   "src/server/kernel/oracles/query-differential.ts",
+   "src/server/proof-receipt.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Host boolean arms differ in quote framing on a quote-parity-checked coercing endpoint",
+  "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Host boolean arms differ in quote framing on a quote-parity-checked coercing endpoint"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the note lookup.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/notes?q=7"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'4271'%3D'4271'%20AND%20'4571'%3D'4571",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'4271'%3D'4571'%20AND%20'4571'%3D'4271'--",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'8306'%3D'8906'%20AND%20'8906'%3D'8306'--",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'8306'%3D'8306'%20AND%20'8906'%3D'8906",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"quote-frame-symmetric host arms\" }"
+ },
+ "qdiffPins": [
+  {
+   "id": "r305-distilled-v4-quote-frame-asymmetry-fp-mixed-frame-arms",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "Oracle-plane record of the clean quote-parity-checked endpoint under mixed-frame arms (quote-balanced true arm, re-closed comment-tailed false arm).",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/notes?q=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'4271'%3D'4271'%20AND%20'4571'%3D'4571",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'4271'%3D'4571'%20AND%20'4571'%3D'4271'--",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'8306'%3D'8306'%20AND%20'8906'%3D'8906",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes?q=7'%20AND%20'8306'%3D'8906'%20AND%20'8906'%3D'8306'--",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "operand_token_asymmetry"
+   }
+  }
+ ]
+}

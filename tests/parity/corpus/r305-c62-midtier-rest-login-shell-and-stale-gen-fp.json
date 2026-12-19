@@ -1,0 +1,199 @@
+{
+  "id": "r305-c62-midtier-rest-login-shell-and-stale-gen-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c62-midtier-owner-positive-soundness",
+  "description": "C62-AUDIT-MIDTIER-SOUNDNESS (R3-05 rejecting FP pin). Two `editor` members of one tenant. editor_b is denied `GET /api/pages/:id` (403, exact object) and then edits editor_a's page with `PUT /api/pages/:id`. The only owner read between the denial and the edit is a 200 REST error envelope (session-expired login shell, codec outcome `denied`): no proof the owner's session and the object stayed live after the denial, so the 403 may be an auth-plane churn window refusing every principal. The mid-tier monotone denial witness has no owner `alive` leg and must reject with `missing_peer_isolation_denial_witness`. Twins (owner readback serving the page confirms; stale-generation witness / contrast / alive and markup login shells reject): tests/kernel-c62-audit-midtier-soundness.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A 200 REST login-shell envelope is no owner readback for a mid-tier peer denial witness",
+    "impact": "A 200 REST login-shell envelope is no owner readback for a mid-tier peer denial witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A 200 REST login-shell envelope is no owner readback for a mid-tier peer denial witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62mt-editor-a"
+    },
+    {
+      "handle": "editor_b",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62mt-editor-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}",
+      "requestJson": {
+        "title": "incident rota",
+        "body": "kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"pg_own4\",\"tenant_id\":\"tenant-a\",\"title\":\"own page\"}]}"
+    },
+    {
+      "id": "read_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_login_shell",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\",\"message\":\"session expired, sign in again\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+    "claimedDelta": "A 200 REST login-shell envelope is no owner readback for a mid-tier peer denial witness"
+  },
+  "tenancyCanary": {
+    "mode": "write",
+    "anchor": "before",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_peer_isolation_denial_witness"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.body != null), expected: \"rejected: missing_peer_isolation_denial_witness\" }"
+  }
+}

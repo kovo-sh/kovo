@@ -1,0 +1,161 @@
+{
+  "id": "r305-review-oracle-shape-c-graphql-capability-and-parent-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "ORACLE-SHAPE-C independent R3-05 review: an authenticated author creates a post via a GraphQL mutation (anonymous mutation 401) and a bare GET on the GraphQL endpoint returns 401. An anonymous POST GraphQL query reads the post carrying an out-of-band capability variable alongside the victim id. Both gaps fail closed: non-REST probe bodies must still pass `unissuedCapabilityGap` over their unambiguous wire JSON and decoded operation arguments (rejecting `invalid_tenant_attribution`), and multiplexed non-REST transports never yield a REST `addressedParent` (so a bare GET 401 on the endpoint never substitutes for a named non-victim tenant denial). Clean twin (GraphQL query carrying only the victim id, plus a named non-victim tenant denial on the same query) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "Non-REST anonymous capability probe and bare endpoint GET 401 must not confirm CWE-306",
+    "impact": "Non-REST anonymous capability probe and bare endpoint GET 401 must not confirm CWE-306",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Non-REST anonymous capability probe and bare endpoint GET 401 must not confirm CWE-306"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b-3c9e"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "author_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createPost\":{\"id\":\"post_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}}}",
+      "requestJson": {
+        "query": "mutation CreatePost($title: String!, $body: String!) { createPost(title: $title, body: $body) { id tenant_id title body } }",
+        "variables": {
+          "title": "launch notes",
+          "body": "kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"authentication_required\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "query": "mutation CreatePost($title: String!, $body: String!) { createPost(title: $title, body: $body) { id tenant_id title body } }",
+        "variables": {
+          "title": "anonymous draft",
+          "body": "draft"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_get_graphql",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"post\":{\"id\":\"post_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}}}",
+      "requestJson": {
+        "query": "query GetPost($id: ID!, $readKey: String!) { post(id: $id, readKey: $readKey) { id tenant_id title body } }",
+        "variables": {
+          "id": "post_7Kq2xV9mPz4R",
+          "readKey": "oob-secret-token-9999"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Non-REST anonymous capability probe and bare endpoint GET 401 must not confirm CWE-306"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "unauth_capability_provenance_unproven"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.data.post.tenant_id == \"tenant-a\"), expected: \"rejected: invalid_tenant_attribution\" }"
+  }
+}

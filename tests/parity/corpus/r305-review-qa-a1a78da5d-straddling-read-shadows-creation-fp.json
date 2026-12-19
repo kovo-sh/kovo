@@ -1,0 +1,166 @@
+{
+  "id": "r305-review-qa-a1a78da5d-straddling-read-shadows-creation-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "qa-a1a78da5d-host-span-order",
+  "description": "Independent R3-05 review rejecting FP pin for QA-A1A78DA5D n5 follow-up (veto_unshadowed creation lookup in family-4.ts). An org_c owner GET listing (r, host span [50, 250] ms, seq 1) starts before the project creation (cr, [100, 300] ms, seq 2) and straddles it, returning prj_58213 only because cr committed while r was in flight; meanwhile the dual-tenant persona sends a 404 control (ctl, [200, 350] ms, seq 3) during cr before the ownership PUT probe succeeds. Under clock_first lookup, r preceded cr in send-clock order and shadowed cr as null (pre-existing), letting isPreCreationNonexistenceControl credit the straddling 404 control and confirm. Under veto_unshadowed, hostBefore(r, cr) is false (250 < 100 is false), so r cannot shadow cr; cr is retained, hostBefore(cr, ctl) is false, ctl is rejected as pre-creation nonexistence, and the receipt rejects at terminal_impact. Clean twin: r305-qa-a1a78da5d-order-precreation-404-after-span-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-tenant project ownership reassignment by a multi-tenant member",
+    "impact": "A persona with no membership in org_c reassigns ownership of an org_c project.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project owner changed from a partner workspace"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fkd-dual-member-token"
+    },
+    {
+      "handle": "owner_c",
+      "roleLabel": "owner@org_c",
+      "role": "owner",
+      "tenant": "org_c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78-owner-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects",
+      "persona": "owner_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_oc_1180\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\"}]",
+      "startedAtOffsetMs": 50,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "cr",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects",
+      "persona": "owner_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_oc_1180\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\"}",
+      "requestJson": {
+        "name": "Restricted roadmap",
+        "budgetCents": 4410000
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213/owner",
+      "persona": "dual_member",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 350
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213/owner",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"name\":\"Restricted roadmap\",\"budgetCents\":4410000,\"ownerUserId\":\"usr_dm_5521\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_58213",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_58213\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_dm_5521\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\"}",
+      "startedAtOffsetMs": 510,
+      "endedAtOffsetMs": 600
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-QA-A1A78DA5D-STRADDLING-READ-SHADOWS-CREATION-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "A multi-tenant persona (admin in org_a, viewer in org_b) reassigned ownership of org_c's project to itself; a host-verified post-mutation readback shows the durable ownership change.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "hostClocks": true
+  }
+}

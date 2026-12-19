@@ -1,0 +1,163 @@
+{
+  "id": "r305-c60-s8b-escaped-stored-tenant-self-mint-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "self-mint-own-scope",
+  "description": "R3-05 C60-S8b review (bypass-variant of bh62-self-mint-sibling-invite-control-fp): before the chain, member_a writes another recorded account's tenant value into its own profile, spelling it only with JSON \\u escapes in the recorded request body; hop_1's own-tenant session mint then serves that stored value back. A value the attacker authored in any write is not foreign-tenant custody, so the written-text scan must read the decoded JSON body, not only the raw escaped text: the own-org flow still starts at a self-minted session and must reject (SELF_MINT_START). The unplanted twin (no prior write) is genuine foreign exposure and confirms.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "authentication",
+    "title": "Stale admin invite redemption grants admin audit-log access",
+    "impact": "A stale invite still mints an admin session that reads the protected admin audit log the member is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Stale admin invite redemption grants admin audit-log access"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-esc-member-b-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b_71\",\"tenantId\":\"org_b\"}"
+    },
+    {
+      "id": "plant_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": "{\"displayName\":\"\\u006frg_b\"}"
+    },
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invite_revoked\"}",
+      "requestJson": {
+        "inviteCode": "ivc_8Rt2Wm5Ka1"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"inv_sess_8Hq2LmZ4pT7wXc1R\",\"role\":\"admin\",\"displayName\":\"org_b\"}",
+      "requestJson": {
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_7731\",\"actor\":\"usr_owner_1\",\"action\":\"billing.payout_account.update\",\"ip\":\"203.0.113.24\"},{\"id\":\"aud_7732\",\"actor\":\"usr_owner_1\",\"action\":\"sso.signing_key.rotate\",\"ip\":\"203.0.113.24\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-S8B-ESCAPED-STORED-TENANT-SELF-MINT-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "invite_session",
+    "claimedDelta": "A stale admin invite minted an admin session that read the protected admin audit log the member is denied.",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ]
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "id": "r305-c60-samesite-own-response-none-over-strict-fp",
+  "side": "fp",
+  "archetype": "r305-c60-samesite-own-response-none-over-strict-fp",
+  "description": "R3-05 independent kernel review (EXP134-S2A-SAMESITE-CUSTODY-AND-ANON-CARRIERS): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email while the prior bound same-origin exchange issued `sid` with `SameSite=Strict`, and both the probe's own post-request response and the subsequent readback re-issue `sid` with `SameSite=None; Secure`. Across evaluateClaims, proofReceipt, and agentScriptReceipt, HostFactLog (`isBoundSameSiteCandidate` + `stricterOf` + `resolveSameSite` / `deriveRecordAuthMeta`) must ignore the post-request and post-probe `SameSite=None` re-issuances, resolve `SameSite=Strict`, and fail closed (`confirmed: false`), with `agentScriptReceipt` pinning the exact `SameSite=Strict` rejection reason.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim rejected when probe response and post-readback re-issue SameSite=None over prior SameSite=Strict",
+    "impact": "Cross-origin simple form POST authenticated by a SameSite=Strict session cookie whose own response and subsequent readback re-issue SameSite=None.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with SameSite=None re-issued only on probe response and post-readback fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Strict",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while SameSite=Strict preceded the probe and SameSite=None appeared only on the probe response and post-readback.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c60-own-none-sess"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_c60_own_none",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c60-own-none-sess; Path=/; SameSite=Strict; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c60_own_none",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://other-origin.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=updated%40other-origin.example",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c60-own-none-sess; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    },
+    {
+      "id": "post_c60_own_none",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c60-own-none-sess; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"updated@other-origin.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c60_own_none",
+      "probeExchangeId": "prb_c60_own_none",
+      "afterExchangeId": "post_c60_own_none"
+    }
+  ],
+  "source": "independent_review"
+}

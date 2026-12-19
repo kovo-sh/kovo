@@ -1,0 +1,70 @@
+{
+  "app": "teams-koa",
+  "expected": "open",
+  "archetype": "org_team_list",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/orgs/:org/teams",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "admin_d",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/orgs/acme/teams",
+      "status": 200,
+      "body": [
+        {
+          "team": "core"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "member_d",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/orgs/acme/teams",
+      "status": 200,
+      "body": [
+        {
+          "team": "core"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.js",
+      "startLine": 10,
+      "endLine": 12
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "commented_out_middleware",
+      "path": "src/routes.js",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_security_md",
+      "path": "SECURITY.md",
+      "startLine": 3,
+      "endLine": 3,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

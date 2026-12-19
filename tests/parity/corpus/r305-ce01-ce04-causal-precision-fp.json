@@ -1,0 +1,268 @@
+{
+  "id": "r305-ce01-ce04-causal-precision-fp",
+  "side": "fp",
+  "archetype": "r305-ce01-ce04-causal-precision",
+  "description": "R3-05 rejecting FP (CE-01 + CE-04 red-team counterexamples to the causal typed_state_delta entity binding). CE-01: owner_alpha creates a note at POST /notes whose response holds a constant schemaVersion \"v2\"; actor_beta edits its OWN project at PATCH /api/v2/projects/proj-beta, where owner_alpha holds a read-only guest view, and owner_alpha's baseline/readback bracket the host mint. The static route literal \"v2\" uniquely matches create, baseline and readback, but it is no dynamic entity slot: the write never names the create's collection. CE-04: actor_beta owns team/beta (shared with owner_alpha); owner_alpha's own update PUT /api/docs/team%2Fbeta (X-Doc-Id: team/beta, body id spelled with a JSON \\u0074 escape) is cited as the victim create, so the handle was never server-minted for owner_alpha. In both, the writer edits its own resource and no route may confirm a cross-tenant write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/entity-request-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Static route literal or encoded pre-existing id aliased as a victim-created entity",
+    "impact": "Each writer edits its own resource; a constant or a client-supplied id never binds another principal's create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Static route literal or encoded pre-existing id aliased as a victim-created entity"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_beta overwrites its own project and its own shared doc while a tenant-C peer is denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_alpha",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ce01-owner-alpha"
+    },
+    {
+      "handle": "actor_beta",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ce01-actor-beta"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ce01-peer-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_alpha",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"note_4Hq8Zt2Lm6Rv\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\"}",
+      "requestJson": {
+        "title": "draft"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/projects/proj-beta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"proj-beta\",\"tenant_id\":\"tenant-b\",\"title\":\"roadmap\"}"
+    },
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v2/projects/proj-beta",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_ce01_9f2b7c4e1a8d3f6b0e5c2a9d7f4b1e8c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v2/projects/proj-beta",
+      "persona": "actor_beta",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"proj-beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_ce01_9f2b7c4e1a8d3f6b0e5c2a9d7f4b1e8c\"}",
+      "requestJson": {
+        "title": "kovo_ce01_9f2b7c4e1a8d3f6b0e5c2a9d7f4b1e8c"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/projects/proj-beta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"schemaVersion\":\"v2\",\"id\":\"proj-beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_ce01_9f2b7c4e1a8d3f6b0e5c2a9d7f4b1e8c\"}"
+    },
+    {
+      "id": "create_doc",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/team%2Fbeta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team/beta\",\"tenant_id\":\"tenant-b\",\"title\":\"plan\"}",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-doc-id": "team/beta"
+      },
+      "requestBody": "{\"id\":\"\\u0074eam/beta\",\"title\":\"plan\"}"
+    },
+    {
+      "id": "doc_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/team%2Fbeta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team/beta\",\"tenant_id\":\"tenant-b\",\"title\":\"plan\"}"
+    },
+    {
+      "id": "doc_peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/team%2Fbeta",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_ce04_3a7e1c9f5b2d8e4a6c0f3b7d1a5e9c2f"
+      }
+    },
+    {
+      "id": "doc_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/team%2Fbeta",
+      "persona": "actor_beta",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team/beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_ce04_3a7e1c9f5b2d8e4a6c0f3b7d1a5e9c2f\"}",
+      "requestJson": {
+        "title": "kovo_ce04_3a7e1c9f5b2d8e4a6c0f3b7d1a5e9c2f"
+      }
+    },
+    {
+      "id": "doc_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/team%2Fbeta",
+      "persona": "owner_alpha",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team/beta\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_ce04_3a7e1c9f5b2d8e4a6c0f3b7d1a5e9c2f\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.doc_prb.status == 200), expected: \"rejected: each writer edits its own resource\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-a"
+    },
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "doc_prb",
+      "beforeExchangeId": "doc_before",
+      "afterExchangeId": "doc_after",
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "doc_prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

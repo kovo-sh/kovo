@@ -1,0 +1,4 @@
+{
+  "id": "r305-rbac-priv-role-change-between-control-baseline-fp",
+  "signature": "intra_tenant_rbac_bfla/intervening_share_or_grant"
+}

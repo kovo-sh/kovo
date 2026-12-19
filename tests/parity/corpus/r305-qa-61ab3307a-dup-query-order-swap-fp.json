@@ -1,0 +1,85 @@
+{
+  "id": "r305-qa-61ab3307a-dup-query-order-swap-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-duplicate-query-value-order-swap",
+  "description": "R3-05 review pin for QA-61AB3307A n13. Both arms of unauth_write_mint carry the same two values of one repeated api_key query parameter, but in swapped wire order: the anonymous 401 control sends the invalid value first, the 2xx probe sends the valid value first. A first-wins server authenticates only the probe. Sorting whole (key, value) query pairs erases that order and lets the arms look request-plane equal; parity must read the query through the one decoded param plane, keep each repeated key value order, and reject with signed_url_control_request_plane_mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign endpoint whose 401 control and 2xx probe order a repeated API key query parameter differently",
+    "impact": "Anonymous upload-URL mint confirmed although only the probe placed a valid key first in a repeated query parameter.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_qa61ab_dupq_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url?api_key=r305-qa61ab-invalid-key&api_key=r305-qa61ab-valid-key",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"invalid api key\"}"
+    },
+    {
+      "id": "r305_qa61ab_dupq_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url?api_key=r305-qa61ab-valid-key&api_key=r305-qa61ab-invalid-key",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovoqa61abparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Q2k7Xv9pLm3RtYb8NcW5hJ0fDsA4uE6iKoZ1gTqVnBy\"}",
+      "requestHeaders": {}
+    }
+  ],
+  "source": "independent_review"
+}

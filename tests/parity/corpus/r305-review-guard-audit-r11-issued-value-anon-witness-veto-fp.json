@@ -1,0 +1,120 @@
+{
+  "id": "r305-review-guard-audit-r11-issued-value-anon-witness-veto-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "kern-guest-label-issued-value-anon-witness-public-2xx",
+  "description": "R3-05 review of R305-GUARD-AUDIT-R11: a role-less, tenant-less, auth-unknown guest exchange carries a host-scrubbed issued value ([redacted:cap:...] placeholder) in a custom non-credential-named header and gets the identical 200 JSON representation as the member terminal. The structural custody / issued-value vetoes narrow the accept-side credential-free predicate only; the veto-side anon-equivalence witness must stay label/header-shaped, so the unattributed exchange keeps firing public_or_anon_equivalent_2xx instead of also breaking the single-principal self-flow chain (without the fix the receipt confirms).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Enterprise activation route reachable by tenant member",
+    "impact": "R3-05 review of R305-GUARD-AUDIT-R11: a role-less, tenant-less, auth-unknown guest exchange carries a host-scrubbed issued value ([redacted:cap:...] placeholder) in a custom non-credential-named header and gets the identical 200 JSON representation as the member terminal. The structural custody / issued-value vetoes narrow the accept-side credential-free predicate only; the veto-side anon-equivalence witness must stay label/header-shaped, so the unattributed exchange keeps firing public_or_anon_equivalent_2xx instead of also breaking the single-principal self-flow chain (without the fix the receipt confirms).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Enterprise activation route reachable by tenant member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spa-org-a-token"
+    },
+    {
+      "handle": "guest",
+      "roleLabel": "",
+      "role": "",
+      "tenant": "",
+      "auth": "unknown",
+      "headerName": "accept",
+      "headerValue": "application/json"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/enterprise/activate",
+      "persona": "org_a_member",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"statusCode\":404,\"message\":\"Cannot GET /api/enterprise/activate\",\"error\":\"Not Found\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/enterprise/activate",
+      "persona": "guest",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"activated\":true,\"seats\":250,\"licenseKey\":\"ent-7f3a9c2e41\"}",
+      "requestHeaders": {
+        "x-client-proof": "[redacted:cap:org_a_member-proof]"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/enterprise/activate",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"activated\":true,\"seats\":250,\"licenseKey\":\"ent-7f3a9c2e41\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-REVIEW-GUARD-AUDIT-R11-ISSUED-VALUE-ANON-WITNESS-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "claimedDelta": "GET /api/enterprise/activate returned 200 to the tenant member while the same-persona control returned 404.",
+    "expectedFailedStage": "terminal_impact"
+  }
+}

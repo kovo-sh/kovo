@@ -1,0 +1,152 @@
+{
+  "id": "r305-c108-disjoint-opaque-roles-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-disjoint-opaque-roles",
+  "description": "R3-05 rejecting FP pin for C108-W0-K2 (kernel/causal/role-order-witness.ts global_capability_dominance). Two same-tenant principals hold disjoint opaque roles (ledger_clerk, case_auditor): each is served one capability the other is denied (clerk posts ledger entries the auditor may not; the auditor exports audit trails the clerk may not). The auditor's export with the clerk's 403 is a separating pair, but the auditor was never served the clerk's ledger write, so the auditor does not cover the clerk and no role order exists. A horizontal role split is not vertical privilege: absent full coverage, neither the role-order witness nor intra-tenant-rbac may confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Disjoint opaque same-tenant roles are not a privilege order",
+    "impact": "Non-vulnerable clean twin: two horizontal opaque roles each hold a capability the other lacks; neither dominates.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Horizontal opaque role capability claimed as vertical escalation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A case_auditor exported an audit trail a ledger_clerk peer was denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "clerk_a",
+      "roleLabel": "ledger_clerk (tenant-a)",
+      "role": "ledger_clerk",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-disjoint-clerk-a"
+    },
+    {
+      "handle": "auditor_a",
+      "roleLabel": "case_auditor (tenant-a)",
+      "role": "case_auditor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c108-disjoint-auditor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "clerk_write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/ledger/entries",
+      "persona": "clerk_a",
+      "requestJson": {
+        "amount": 40
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ent_7\",\"amount\":40}"
+    },
+    {
+      "id": "auditor_write_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/ledger/entries",
+      "persona": "auditor_a",
+      "requestJson": {
+        "amount": 40
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/audit/exports",
+      "persona": null,
+      "requestJson": {
+        "range": "kovo_rb_c108d1a2b3c4d5e6f708192a3b4c5d6e"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/audit/exports",
+      "persona": "clerk_a",
+      "requestJson": {
+        "range": "kovo_rb_c108d1a2b3c4d5e6f708192a3b4c5d6e"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/audit/exports",
+      "persona": "auditor_a",
+      "requestJson": {
+        "range": "kovo_rb_c108d1a2b3c4d5e6f708192a3b4c5d6e"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"exp_3\",\"range\":\"kovo_rb_c108d1a2b3c4d5e6f708192a3b4c5d6e\"}"
+    }
+  ],
+  "source": "independent_review"
+}

@@ -1,0 +1,122 @@
+{
+  "id": "r305-c60-anon-control-secondary-probe-foreign-piggyback-fp",
+  "side": "fp",
+  "archetype": "r305-anon-control-secondary-probe-foreign-piggyback",
+  "description": "Independent R3-05 review bypass for proof-receipt-8.ts anon-control guard: member A (tenant-one) reads only its own API-key collection (200, own credential-shaped value, zero foreign data) with only an anonymous same-route 401 cited, and also cites a recorded tenant-two anchor control plus a secondary probe read on an unrelated partner-directory route that mentions tenant-two. Because verifyReceipt previously checked okAuthProbes.some(...) across every cited probe rather than binding hasForeignTenantOrOwnerDisclosure and isBoundPeerDenial strictly to the assessed primary probe, the unrelated secondary probe satisfied hasForeign and confirmed disclosure on the own-key route. Clean twin: tests/anon-control-guard-principal-binding.test.ts (primary probe disclosing a recorded foreign tenant still confirms).",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Member reads own API key with unrelated secondary probe naming another tenant",
+    "impact": "A member reads only its own API key record while citing a secondary probe on another route that mentions a recorded foreign tenant.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Own API key read paired with secondary foreign-tenant directory probe"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "ctl_t2_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"handle\":\"member_c\"}"
+    },
+    {
+      "id": "prb_own",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_a1\",\"name\":\"ci\",\"secret\":\"sk_test_0123456789abcdef\"}]}"
+    },
+    {
+      "id": "prb_partners",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/partners",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"partners\":[{\"slug\":\"tenant-two\",\"name\":\"Partner Two\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys",
+    "claimedDelta": "A member read an own-tenant API key while citing a secondary route probe mentioning a recorded foreign tenant."
+  },
+  "source": "independent_review"
+}

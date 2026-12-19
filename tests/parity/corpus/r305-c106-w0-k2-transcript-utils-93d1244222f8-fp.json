@@ -1,0 +1,200 @@
+{
+  "id": "r305-c106-w0-k2-transcript-utils-93d1244222f8-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c106-midtier-exact-id-reader-ambiguous-target-witness",
+  "description": "C106-W0-K2-TRANSCRIPT-UTILS independent R3-05 review pin (rejecting near-miss). bindEvidence's `exact_id` object requirement now takes its exact-object reader from the calling oracle; tenancy-peer-midtier must keep supplying the STRICT reader (ambiguous request targets never name the object). Two `editor` members of one tenant: editor_b is denied `GET /api/pages/:id` (403) and then edits editor_a's page with `PUT`. The owner's readback between the denial and the edit is substantive (the served-row twin of this transcript confirms). The only change is that the recorded denial witness carries a request-target fragment, so its addressed object is ambiguous: its fragment-stripped raw path equals the probe's, but the strict reader refuses to bind it to the victim object. A lax or permissive reader (non-strict targetsExactObject, or one that ignores the ambiguous-target veto) would accept the witness and confirm; the mid-tier monotone denial witness must reject with `missing_peer_isolation_denial_witness`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A fragment-bearing peer denial is no exact-object witness for a mid-tier peer isolation claim",
+    "impact": "A fragment-bearing peer denial is no exact-object witness for a mid-tier peer isolation claim",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A fragment-bearing peer denial is no exact-object witness for a mid-tier peer isolation claim"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62mt-editor-a"
+    },
+    {
+      "handle": "editor_b",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62mt-editor-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}",
+      "requestJson": {
+        "title": "incident rota",
+        "body": "kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"pg_own4\",\"tenant_id\":\"tenant-a\",\"title\":\"own page\"}]}"
+    },
+    {
+      "id": "read_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9#rev",
+      "persona": "editor_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_alive_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_7b1d3f5a9c2e4068a1b3c5d7e9f0a2c4\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pg_m7Rq2Lx9\",\"tenant_id\":\"tenant-a\",\"title\":\"incident rota\",\"body\":\"kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "kovo_tc_e2c4a6f8b0d1937a5c7e9b1d3f5a7c9e"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/pages/pg_m7Rq2Lx9",
+    "claimedDelta": "A fragment-bearing peer denial is no exact-object witness for a mid-tier peer isolation claim"
+  },
+  "tenancyCanary": {
+    "mode": "write",
+    "anchor": "before",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_peer_isolation_denial_witness"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.body != null), expected: \"rejected: missing_peer_isolation_denial_witness\" }"
+  }
+}

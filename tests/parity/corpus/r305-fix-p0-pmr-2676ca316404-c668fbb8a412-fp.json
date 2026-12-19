@@ -1,0 +1,164 @@
+{
+  "id": "r305-fix-p0-pmr-2676ca316404-c668fbb8a412-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-mixed-witness-policy-on-spoofed-arms-only-fp",
+  "description": "R3-05 independent review of pmr-2676ca316404 (evidence witness discriminant). Inverse mixed-witness variant: the baseline throttles headerlessly (three passes, then two 429s carrying short Retry-After expiry evidence) and the post-spoof control is still a 429, but the spoofed and follow-up passes alone advertise a RateLimit-Limit / RateLimit-Remaining policy with a clean decrement. A limit policy present on any arm forbids the throttle witness from standing in, and the baseline carries no policy for the remaining-header arithmetic to compare against, so spoofed-arm-only quota counters can never promote the trace under either witness; it must reject on the missing baseline limit policy.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Limit policy on spoofed arms only, headerless throttled baseline (mixed witness, must reject)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_missing_or_invalid_limit_policy"
+    ]
+  },
+  "personas": [],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b5.status == 429 and .steps.c1.status == 429), confirmed: (.steps.s1.status == 200 and .steps.s2.status == 200), observed: \"spoofed passes\", expected: \"throttled\" }"
+  },
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "b5"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608000,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608100,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608200,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "b4",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608300,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "1"
+      }
+    },
+    {
+      "id": "b5",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608400,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "1"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608500,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "ratelimit-limit": "3",
+        "ratelimit-remaining": "2"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608600,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "ratelimit-limit": "3",
+        "ratelimit-remaining": "1"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169608700,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "1"
+      }
+    }
+  ]
+}

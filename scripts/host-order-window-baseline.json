@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "description": "FIX-QA-282F178E4 + QA-3E3142DEB shrink-only pins of pre-existing raw completion-order (seq / factLogSeq), completion-rank (completionRank / doneRank / rank) and raw host-clock (timestampMs / timestamp) window comparisons per file (scripts/check-host-order-window.ts). New sites fail; order through src/server/kernel/support/host-order.ts or view.order. Prune with --write-baseline (only ever lowers pins). QA-08B119959: indexSites pins pre-existing array-index orderings of one exchange array (xs.indexOf(a) < xs.indexOf(b)); order through compareHostOrder / stepHostOrder ('concurrent' vetoes). c79 Move #7 / QA-D3B9C4FCF: one scope for both axes (src/server/kernel plus every scripts/kernel-manifest.json .ts file plus SCAN_FILES); startedAt / endedAt / receivedAtMs host clock reads count as timestamp sites. QA-55351BC6B: host span bounds (sent / done / sentOrder / doneOrder; property-only, an inter-exchange pair only), Math.min / Math.max aggregates feeding a comparison, and order-aliased properties ({ fl: flOf(ex) } -> r.fl) count too; host-fact-log.ts and oracle-invariants-3.ts pin their pre-existing { start, end } alias reads.",
+  "sites": {
+    "src/server/evidence-provenance.ts": 1,
+    "src/server/host-fact-log.ts": 3,
+    "src/server/kernel/evidence-view/seal.ts": 1,
+    "src/server/kernel/fact-graph/builder.ts": 2,
+    "src/server/kernel/invariants/oracle-invariants-3.ts": 5,
+    "src/server/kernel/oracles/family-3.ts": 3,
+    "src/server/kernel/oracles/family-5.ts": 3,
+    "src/server/kernel/oracles/family-6.ts": 1,
+    "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,
+    "src/server/kernel/receipts/composite-clean-replay.ts": 2,
+    "src/server/kernel/receipts/composite-receipt-1.ts": 1,
+    "src/server/kernel/receipts/composite-receipt-2.ts": 4,
+    "src/server/kernel/receipts/composite-receipt-3.ts": 2,
+    "src/server/kernel/receipts/composite-terminal-1.ts": 5,
+    "src/server/kernel/receipts/composite-terminal-2.ts": 2,
+    "src/server/kernel/receipts/composite-terminal-3.ts": 1,
+    "src/server/kernel/receipts/proof-receipt-10.ts": 3,
+    "src/server/kernel/receipts/proof-receipt-7.ts": 2,
+    "src/server/kernel/support/econ-binding.ts": 1,
+    "src/server/kernel/support/hydrate-3.ts": 1,
+    "src/server/kernel/support/hydrate-5.ts": 2,
+    "src/server/kernel/support/hydrate-6.ts": 3,
+    "src/server/kernel/support/hydrate-7.ts": 2,
+    "src/server/proof-kernel/control-extra-key-custody.ts": 1,
+    "src/server/terminal-oracle-registry.ts": 1
+  },
+  "indexSites": {}
+}

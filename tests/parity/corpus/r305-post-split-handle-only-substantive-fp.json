@@ -1,0 +1,138 @@
+{
+  "id": "r305-post-split-handle-only-substantive-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-post-split-temporal-revocation-handle-only-secondary",
+  "description": "FIX-POST-SPLIT-QA-MONOLITH-CALLERS / QA-03AAD72E4 #5 FP guard (v8 temporal_revocation; family-2 hasSubstantivePayload). alice reads report q3 on REST with PAT gen1 (200), the PAT is revoked (DELETE 200), and the same REST read with gen1 is denied (401). The 'secondary' event-stream (SSE) read presents the SAME gen1 PAT and is answered 200, but the stream carries no event data: the host recorded only a subscription capability handle the response emitted. Every other binding (actor, distinct surface, chronology, the same pre-revocation credential, revocation proven by the baseline -> primary flip) holds. A handle or digest names an artifact, it never is one: with no substantive response payload the temporal_revocation oracle itself fails closed as secondary_success_lacks_substantive_impact. Before the fix the hydrated capability handle counted as a substantive payload, so the case rejected only upstream (terminal_impact_unproven); the pinned signature binds the oracle-level rejection so a reintroduced handle/digest fallback shows as rejecter drift.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Capability-handle-only secondary success must not confirm temporal_revocation",
+    "impact": "A post-revocation 200 on a second surface that returns no data, only a host-recorded capability handle, proves no protected data outlived revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Capability-handle-only secondary success must not confirm temporal_revocation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-alice-pat-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}"
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_1\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"token_revoked\"}"
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "",
+      "emittedCapabilities": [
+        "cap:sse-subscription-q3"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-POST-SPLIT-HANDLE-ONLY-SUBSTANTIVE-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation SSE 200 carrying only a capability handle and no event data must not confirm temporal_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

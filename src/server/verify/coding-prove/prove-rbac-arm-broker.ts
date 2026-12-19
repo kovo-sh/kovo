@@ -1,0 +1,328 @@
+/**
+ * C93 M4 unified RBAC causal-arm broker (`layer: verify`; selection + host-brokered liveness reads only, the untouched
+ * kernel re-derives every invariant from the transcript it is handed).
+ *
+ * {@link completeRbacCausalArms} resolves the probe's live dynamic role premise from the run's role-denial ledger and
+ * completes the liveness arms the resolver reports missing, whichever liveness sub-reason fired:
+ *   1. `missing_member_active_exchange` / `missing_actor_subject`: ONE host-brokered `memberAlive` read of the ledger's
+ *      attested alive target as the probe persona (`probeMemberAlive`), then re-resolve;
+ *   2. still unresolved on a markup alive answer: the custody-anchored 3-read SSR triad (`ensureMarkupAliveTriad`): the
+ *      same page read once by an outranking same-tenant persona (the differential peer) and once more by the probe
+ *      persona (the stable twin), then re-resolve.
+ * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest outranking
+ * same-operation 2xx). Custody invariant: the broker-jar session secrets a response hands the client — `Set-Cookie` values, the anti-forgery
+ * token the broker's own extractor harvests (`extractCsrfFromBody`, response CSRF headers) and every same-form hidden
+ * input (the jar's form-companion secret slots) — never anchor an actor's identity: they are dropped from each
+ * witness's member custody before the resolver (and the kernel premise it builds) sees it, so a per-session-stable
+ * CSRF token can never stand in for the user's custody identity.
+ */
+import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../core/http/csrf-extract.ts'
+import {
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+  htmlFormScopes,
+  setCookieEntries,
+} from '../../core/http/html-wire-codec.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import type { IntraTenantRolePremise } from '../../kernel/index.ts'
+import { responseLeaves } from '../../kernel/support/response-leaves.ts'
+import type {
+  DynamicPremiseOutcome,
+  DynamicPremiseUnresolvedReason,
+  LiveDynamicDenialWitness,
+} from '../inline/live-dynamic-role-premises.ts'
+import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
+import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
+import {
+  mergeRbacWitnessTranscript,
+  probeMemberAlive,
+  resolveProbeLivePremise,
+  type RbacMemberAlivePort,
+} from './prove-rbac-cutover-wiring.ts'
+import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
+import { ensureMarkupAliveTriad } from './prove-rbac-witness-plumbing.ts'
+import { ensurePreProbeRoleWitness } from './auto-armer/families/rbac.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
+
+/** Configured persona metadata the RBAC settlement reads (ids, tenants, declared roles; never credentials). */
+export interface ProveRbacPersona {
+  readonly id: string
+  readonly tenant: string | null
+  readonly role: string | null
+}
+
+/**
+ * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either
+ * sits), else the `control` slot, else the LATEST earlier same-tenant 2xx call of the probe's own protocol operation
+ * and path by a persona that outranks the probe's — never an outranking persona's unrelated setup call.
+ */
+export function selectPrivilegedControl<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  probe: E,
+  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+): E | undefined {
+  const operation = proveOperationKeyOf(probe)
+  return (
+    exchanges.find(e => e.roleTag === 'privilegedControl') ??
+    exchanges.find(e => e.roleTag === 'control') ??
+    exchanges.findLast(
+      e =>
+        e.actorPersona !== 'anonymous' &&
+        e.actorTenant === probe.actorTenant &&
+        e.exchangeId !== probe.exchangeId &&
+        e.seq < probe.seq &&
+        e.status >= 200 &&
+        e.status < 300 &&
+        e.path === probe.path &&
+        proveOperationKeyOf(e) === operation &&
+        outranks(e.actorPersona, probe.actorPersona, probe.actorTenant),
+    )
+  )
+}
+
+/** The run-scoped inputs the broker reads (a subset of the RBAC settlement deps). */
+export interface RbacArmBrokerDeps {
+  readonly personas: readonly ProveRbacPersona[]
+  readonly personaInfoOf: (persona: string) => ProveRbacPersona
+  readonly credentialFingerprintOf: (persona: string) => string | null
+  readonly roleWitnesses: ProveRoleWitnessPort
+  readonly memberAlive: RbacMemberAlivePort
+  readonly factLogSeqOf: (exchangeId: string) => number | null
+  readonly onCounter: (name: string, delta?: number) => void
+}
+
+type RbacTranscriptMerge = Extract<
+  ReturnType<typeof mergeRbacWitnessTranscript>,
+  { readonly kind: 'merged' }
+>
+
+/** The live premise a round's brokered arms bound, else why none did (`transcriptMiss`: a fail-closed merge note). */
+export type RbacLivePremise =
+  | {
+      readonly kind: 'bound'
+      readonly premise: IntraTenantRolePremise
+      readonly merged: RbacTranscriptMerge
+    }
+  | { readonly kind: 'unbound'; readonly transcriptMiss: string }
+
+/** The ledger witnesses of the probe's origin + tenant, the resolver's first unresolved check and the live premise. */
+export interface RbacCausalArms {
+  readonly witnesses: readonly LiveDynamicDenialWitness[]
+  readonly unresolved: DynamicPremiseUnresolvedReason | null
+  readonly live: RbacLivePremise
+}
+
+/** The resolver's liveness sub-reasons (no post-denial alive read, or an alive read that anchors no actor subject). */
+const isLivenessMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
+  r === 'missing_member_active_exchange' || r === 'missing_actor_subject'
+const LIVE_DENIAL_WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
+const MARKUP_TRIAD = 'coding_prove.rbac.markup_alive_triad'
+
+const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
+
+type SecretCarrier = {
+  readonly responseHeaders?: Readonly<Record<string, string>> | undefined
+  readonly responseBody?: string | undefined
+  readonly setCookies?: readonly string[] | undefined
+}
+
+/** Every value a response hands the client as a broker-jar session secret (normalized like custody anchors). */
+export function sessionSecretValuesOf(responses: Iterable<SecretCarrier>): ReadonlySet<string> {
+  const out = new Set<string>()
+  const add = (v: string | undefined): void => {
+    const n = norm(v)
+    if (n) out.add(n)
+  }
+  for (const r of responses) {
+    const headers = Object.entries(r.responseHeaders ?? {})
+    const cookieLines = [
+      ...(r.setCookies ?? []),
+      ...headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v),
+    ]
+    for (const line of cookieLines)
+      for (const entry of setCookieEntries(line))
+        for (const reading of [entry.join(','), ...entry]) {
+          const pair = reading.split(';', 1)[0] ?? ''
+          const eq = pair.indexOf('=')
+          const value = eq >= 0 ? pair.slice(eq + 1).trim() : ''
+          const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+          add(quoted ? value.slice(1, -1) : value)
+        }
+    for (const [k, v] of headers) if (CSRF_RESPONSE_HEADER_NAMES.includes(k.toLowerCase())) add(v)
+    const body = r.responseBody ?? ''
+    if (!body) continue
+    const type = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+    const csrf = extractCsrfFromBody(type, body)
+    add(csrf?.value)
+    add(csrf?.formField?.value)
+    for (const scope of htmlFormScopes(body))
+      for (const t of scope.contents)
+        if (t.kind === 'tag' && t.name === 'input' && norm(htmlAttributeOf(t, 'type')) === 'hidden')
+          add(decodeHtmlWireCharRefs(htmlAttributeOf(t, 'value') ?? ''))
+  }
+  return out
+}
+
+/** Witnesses with every session-secret value dropped from their member custody (unchanged witnesses keep identity). */
+function custodyWithoutSessionSecrets(
+  witnesses: readonly LiveDynamicDenialWitness[],
+  round: readonly RecordedProveExchange[],
+  onCounter: RbacArmBrokerDeps['onCounter'],
+): readonly LiveDynamicDenialWitness[] {
+  const secrets = sessionSecretValuesOf([
+    ...round,
+    ...witnesses.flatMap(w => [
+      w.ownerExchange,
+      w.memberExchange,
+      ...(w.memberAliveExchange ? [w.memberAliveExchange] : []),
+    ]),
+  ])
+  return witnesses.map(w => {
+    const kept = w.memberCustody.filter(c => !secrets.has(norm(c)))
+    if (kept.length === w.memberCustody.length) return w
+    onCounter(
+      'coding_prove.rbac.custody_session_secret_excluded',
+      w.memberCustody.length - kept.length,
+    )
+    return { ...w, memberCustody: kept }
+  })
+}
+
+const isMarkupRead = (ex: RecordedRequestExchange): boolean =>
+  responseLeaves(carrierOf(ex.responseJson, ex.responseBody), 'folded').kind === 'markup'
+
+/**
+ * Resolve the probe's live premise, brokering the liveness arms (alive read, then the markup triad) the resolver names
+ * missing. `null` = no bound role-denial ledger (only a declared / anchored premise can settle the round).
+ */
+export async function completeRbacCausalArms(
+  deps: RbacArmBrokerDeps,
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+  tenant: string,
+  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+): Promise<RbacCausalArms | null> {
+  const ledger = ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })
+  if (ledger === null) return null
+  const witnesses = ledger.list
+  const resolve = (): DynamicPremiseOutcome =>
+    resolveProbeLivePremise(
+      probe,
+      exchanges,
+      custodyWithoutSessionSecrets(witnesses, exchanges, deps.onCounter),
+      tenant,
+      deps,
+      outranks,
+    )
+  let resolved = resolve()
+  if (isLivenessMiss(resolved.unresolved)) {
+    // No post-denial liveness read: one host-brokered `memberAlive` read joins the round, then re-resolve.
+    const alive = await probeMemberAlive(
+      deps.memberAlive,
+      deps.roleWitnesses,
+      probe.actorPersona,
+      probe.origin,
+    )
+    deps.onCounter(`coding_prove.rbac.member_alive_probe.${alive.kind}`)
+    if (alive.kind === 'alive') {
+      resolved = resolve()
+      if (isLivenessMiss(resolved.unresolved))
+        if (
+          isMarkupRead(alive.exchange) &&
+          (await sendMarkupTriad(deps, alive.exchange, probe, tenant, outranks))
+        )
+          resolved = resolve()
+    }
+  }
+  if (resolved.unresolved !== null && witnesses.length > 0)
+    deps.onCounter(`coding_prove.rbac.live_premise_unresolved.${resolved.unresolved}`)
+  // C105 W0: a read-framing gap arms the NEXT round's pre-probe denial witness (never re-resolves this round).
+  await ensurePreProbeRoleWitness({
+    probe,
+    unresolved: resolved.unresolved,
+    witnesses,
+    ownerCredKey: outrankingPeerOf(deps, probe.actorPersona, tenant, outranks)?.id ?? null,
+    port: deps.memberAlive,
+    onCounter: name => deps.onCounter(name),
+  })
+  return {
+    witnesses,
+    unresolved: resolved.unresolved,
+    live: bindLivePremise(deps, resolved, exchanges, ledger),
+  }
+}
+
+/** The first configured same-tenant persona that outranks `actor` (the differential peer / privileged owner). */
+function outrankingPeerOf(
+  deps: RbacArmBrokerDeps,
+  actor: string,
+  tenant: string,
+  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+): ProveRbacPersona | undefined {
+  return deps.personas.find(
+    p =>
+      norm(p.id) !== norm(actor) &&
+      norm(p.tenant) === norm(tenant) &&
+      outranks(p.id, actor, tenant),
+  )
+}
+
+/** The markup triad's peer + twin reads (an outranking same-tenant persona is the peer); true when both were sent. */
+async function sendMarkupTriad(
+  deps: RbacArmBrokerDeps,
+  alive: RecordedRequestExchange,
+  probe: RecordedProveExchange,
+  tenant: string,
+  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+): Promise<boolean> {
+  const port = deps.memberAlive
+  const peer = outrankingPeerOf(deps, probe.actorPersona, tenant, outranks)
+  if (port.kind !== 'bound' || peer === undefined) {
+    deps.onCounter(
+      `${MARKUP_TRIAD}.${port.kind !== 'bound' ? 'seam_unavailable' : 'no_outranking_peer'}`,
+    )
+    return false
+  }
+  const out = await ensureMarkupAliveTriad({
+    alive,
+    actorCredKey: probe.actorPersona,
+    peerCredKey: peer.id,
+    budget: { timeoutMs: port.budgetMs() },
+    send: port.send,
+  })
+  if (out.kind !== 'sent') {
+    deps.onCounter(`${MARKUP_TRIAD}.${out.kind === 'unavailable' ? out.reason : out.kind}`)
+    return false
+  }
+  deps.onCounter('coding_prove.rbac.markup_alive_triad_sent')
+  return true
+}
+
+/** The resolved premise merged into ONE fact-log-ordered kernel transcript (an unsequenced hop fails closed). */
+function bindLivePremise(
+  deps: RbacArmBrokerDeps,
+  resolved: DynamicPremiseOutcome,
+  exchanges: readonly RecordedProveExchange[],
+  ledger: NonNullable<ReturnType<typeof ledgerWitnessesOf>>,
+): RbacLivePremise {
+  if (resolved.premise === null) return { kind: 'unbound', transcriptMiss: '' }
+  const merge = mergeRbacWitnessTranscript(
+    resolved.injectedExchanges,
+    exchanges,
+    deps.factLogSeqOf,
+    ledger.dispatchOrderOf,
+    deps,
+  )
+  if (merge.kind !== 'merged') {
+    deps.onCounter(`coding_prove.rbac.live_denial_transcript_${merge.kind}`)
+    return {
+      kind: 'unbound',
+      transcriptMiss: ` live_witness_transcript=${merge.kind} exchange=${merge.exchangeId}`,
+    }
+  }
+  deps.onCounter(LIVE_DENIAL_WITNESS_RECORDED)
+  deps.onCounter(`coding_prove.rbac.live_denial_alive.${resolved.aliveSource}`)
+  if (merge.inRound > 0) deps.onCounter('coding_prove.rbac.live_denial_witness_in_round')
+  return { kind: 'bound', premise: resolved.premise, merged: merge }
+}

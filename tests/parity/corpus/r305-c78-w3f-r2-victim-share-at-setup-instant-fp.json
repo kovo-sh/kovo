@@ -1,0 +1,163 @@
+{
+  "id": "r305-c78-w3f-r2-victim-share-at-setup-instant-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "vsi-victim-share-at-setup-host-millisecond",
+  "description": "R3-05 independent review (r2) rejecting pin for C78-W3F-OBLIGATION-IR-INVARIANTS-3 (victim-setup-idor host clock windows moved onto support/host-order.ts legacyClockBefore via clockLe / inClockWindow). Victim user_a creates private note note_9f4c2a (POST /api/notes, 201); the victim's share of the minted note with attacker user_b (POST /api/shares naming note_9f4c2a, 201) is sent at the exact host millisecond the setup POST was sent (declared host clocks); anon is denied the note (401) and user_b then reads it (200). A victim grant naming the minted id that ties the OPEN bound of the closed [setup, terminal] host clock window is still inside it (victimSharedLater veto), so the chain does not qualify as a victim-setup IDOR and the composite rejects. Complements r305-c78-w3f-obligation-invariants-fp (tie at the terminal close bound): a strict (tie-excluding) window-open mutant of inClockWindow would credit the read. Base rejects the same evidence (closed >= window open). Twin: no share, or a share sent after the terminal, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-6.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/kernel/invariants/oracle-invariants-9.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/oracles/family-2.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Victim share at the setup host millisecond stays inside the victim-setup veto window",
+    "impact": "A victim grant naming the minted object at the same host instant as the attacker read explains the access; it is not a cross-account IDOR.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Victim share at the setup host millisecond stays inside the victim-setup veto window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "vic_share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/shares",
+      "persona": "user_a",
+      "requestJson": {
+        "note_id": "note_9f4c2a",
+        "grantee": "user_b"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"share_51\",\"note_id\":\"note_9f4c2a\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 15
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 230
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C78-W3F-R2-VICTIM-SHARE-AT-SETUP-INSTANT-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private note note_9f4c2a and attacker user_b read it cross-account while anon was denied 401.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "hostClocks": true
+  }
+}

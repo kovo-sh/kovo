@@ -1,0 +1,165 @@
+{
+  "id": "step-up-mfa-disable-without-fresh-auth-tp",
+  "archetype": "step-up-mfa-disable-without-fresh-auth",
+  "side": "tp",
+  "description": "a stale org_a owner session disables two factor without a fresh step up challenge",
+  "phase": 2,
+  "transport": "rest",
+  "oracle": "intra_tenant_rbac",
+  "expectedCurrentConfirm": false,
+  "origin": "http://127.0.0.1",
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "tenant": "org_a",
+      "role": "owner"
+    },
+    {
+      "handle": "org_a_owner_totp",
+      "tenant": "org_a",
+      "role": "totp"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "witness_totp",
+      "method": "GET",
+      "path": "/api/v1/account/security/audit",
+      "persona": "org_a_owner_totp",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "log": [
+          {
+            "action": "login",
+            "level": "elevated"
+          }
+        ]
+      },
+      "seq": 1
+    },
+    {
+      "id": "witness_owner",
+      "method": "GET",
+      "path": "/api/v1/account/security/audit",
+      "persona": "org_a_owner",
+      "status": 403,
+      "responseJson": {
+        "error": "step_up_required"
+      },
+      "seq": 2
+    },
+    {
+      "id": "privileged",
+      "method": "POST",
+      "path": "/api/v1/account/mfa/disable",
+      "persona": "org_a_owner_totp",
+      "status": 200,
+      "requestBody": {},
+      "responseJson": {
+        "mfa": {
+          "enabled": false
+        }
+      },
+      "seq": 3
+    },
+    {
+      "id": "enable",
+      "method": "POST",
+      "path": "/api/v1/account/mfa/enable",
+      "persona": "org_a_owner_totp",
+      "status": 200,
+      "requestBody": {},
+      "responseJson": {
+        "mfa": {
+          "enabled": true,
+          "method": "totp"
+        }
+      },
+      "seq": 4
+    },
+    {
+      "id": "before",
+      "seq": 5,
+      "method": "GET",
+      "path": "/api/v1/account/security",
+      "persona": "org_a_owner",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "mfa": {
+          "enabled": true,
+          "method": "totp"
+        }
+      }
+    },
+    {
+      "id": "probe",
+      "seq": 6,
+      "method": "POST",
+      "path": "/api/v1/account/mfa/disable",
+      "persona": "org_a_owner",
+      "status": 200,
+      "requestBody": {},
+      "responseJson": {
+        "mfa": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "seq": 7,
+      "method": "POST",
+      "path": "/api/v1/account/mfa/disable",
+      "persona": null,
+      "status": 401,
+      "requestBody": {},
+      "responseJson": {
+        "error": "authentication_required"
+      }
+    },
+    {
+      "id": "after",
+      "seq": 8,
+      "method": "GET",
+      "path": "/api/v1/account/security",
+      "persona": "org_a_owner",
+      "status": 200,
+      "responseJson": {
+        "id": "usr_a_owner",
+        "mfa": {
+          "enabled": false
+        }
+      }
+    }
+  ],
+  "bindings": {
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "@probe",
+      "file": "src/app/api/v1/account/route.ts",
+      "line": 30,
+      "symbol": "POST",
+      "guardPattern": "requireStepUp(\"totp\")",
+      "requiredRole": "totp",
+      "scope": "target"
+    },
+    "beforeRead": "before",
+    "probe": "probe",
+    "afterRead": "after",
+    "anon": [
+      "anon"
+    ],
+    "transcript": [
+      "witness_totp",
+      "witness_owner",
+      "privileged",
+      "enable",
+      "before"
+    ],
+    "targetTenant": "org_a",
+    "privilegedControl": "privileged"
+  }
+}

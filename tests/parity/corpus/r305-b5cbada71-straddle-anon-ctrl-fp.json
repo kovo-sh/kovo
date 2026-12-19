@@ -1,0 +1,109 @@
+{
+  "id": "r305-b5cbada71-straddle-anon-ctrl-fp",
+  "side": "fp",
+  "archetype": "kern-synthetic-sentinel",
+  "description": "Rejecting FP (QA-B5CBADA71 n8): the credential-less sentinel root of kern-synthetic-sentinel-tp, but the anon 401 control was still in flight when the sentinel probe was sent (host spans: control [0, 450] ms, probe [400, 500] ms). Send stamps alone order the control first; host-span order does not (control.done > probe.sent), so the denial is not a bound pre-probe control and the root never credits.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/resource-identity.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via header-presence-only Authorization guard",
+    "impact": "Credential-less 1-hop root: clean anon 401 control (no Authorization header) and anon probe carrying ONLY the exact fixed low-entropy synthetic sentinel Authorization: Bearer kovo-invalid-probe returns protected admin records.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via header-presence-only Authorization guard"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-synthetic-sentinel-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 450
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer kovo-invalid-probe"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"records\":[{\"id\":\"rec-1\",\"email\":\"ops@acme.test\",\"apiQuota\":9000}]}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-B5CBADA71-STRADDLE-ANON-CTRL-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "Credential-less 1-hop root: clean anon 401 control (no Authorization header) and anon probe carrying ONLY the exact fixed low-entropy synthetic sentinel Authorization: Bearer kovo-invalid-probe returns protected admin records.",
+    "hostClocks": true
+  }
+}

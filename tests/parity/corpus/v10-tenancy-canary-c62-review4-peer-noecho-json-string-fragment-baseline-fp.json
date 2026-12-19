@@ -1,0 +1,138 @@
+{
+  "id": "v10-tenancy-canary-c62-review4-peer-noecho-json-string-fragment-baseline-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "C62 R3-05 review round 4 (independent near-miss on the new peer W10 binding). Two equal-tier members of one tenant. The victim's non-echoing create returns only the server-declared id, which C62 now binds for peer claims. The peer's own unfiltered folder list is application/json but its body is a JSON STRING wrapping a server-rendered HTML fragment whose pager is markup (a cursor link). Base treated every non-record JSON baseline as the complete collection. `peerIsolation` must reject with `missing_attacker_baseline_control`: a JSON scalar baseline is never proven whole (fail closed). Clean twin (the same list as a bare JSON row array) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A JSON-string HTML fragment peer baseline cannot prove a peer-created object absent from the peer collection",
+    "impact": "A JSON-string HTML fragment peer baseline cannot prove a peer-created object absent from the peer collection",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A JSON-string HTML fragment peer baseline cannot prove a peer-created object absent from the peer collection"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv4-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv4-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Js4Kw8Qx2\"}",
+      "requestJson": {
+        "name": "q1 roadmap",
+        "notes": "kovo_tc_9c2f5a8d1b4e7c0a3f6d9b2e5a8c1f4d"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "\"<ul class=\\\"folders\\\"><li><a href=\\\"/folders/fold_b1Zr8\\\">own folder</a></li></ul><a class=\\\"more\\\" href=\\\"/api/folders?cursor=fold_b1Zr8\\\">More</a>\""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Js4Kw8Qx2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Js4Kw8Qx2\",\"tenant_id\":\"tenant-a\",\"name\":\"q1 roadmap\",\"notes\":\"kovo_tc_9c2f5a8d1b4e7c0a3f6d9b2e5a8c1f4d\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Js4Kw8Qx2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_c62Js4Kw8Qx2",
+    "claimedDelta": "A JSON-string HTML fragment peer baseline cannot prove a peer-created object absent from the peer collection"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  }
+}

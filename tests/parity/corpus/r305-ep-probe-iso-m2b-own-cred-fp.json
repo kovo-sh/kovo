@@ -1,0 +1,158 @@
+{
+  "id": "r305-ep-probe-iso-m2b-own-cred-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-w1-m2b-blind-issuer-session-effect-grant",
+  "description": "EP-W1 (Move M2b) R3-05 rejecting FP bypass pin for the generalized prober custody (`sealProberCustody`). The principal_a member first sends an opaque reference token on its own preferences read. The principal_b owner's run-wide `GET /` is then a broker-cut (blind) response that ALSO sets `grant_token=<that token>`, binding it as a grant. The prober then reads the tenant-b document by id carrying the token (200, victim canary) while an anonymous read is 401. Prober custody only proves the prober held the token before the issuer was sent; it never credits a token against a `session_effect` (Set-Cookie / Authorization / Location / Refresh / redirect) or `committed` issuer, nor one the issuer's own request carried. Crediting the earlier send (the pre-M2b GET-only `blindHeld`) confirms; it must reject with `intervening_share_or_grant`. Own-jar first-sighting, first-sighting public, short-id own-credential and visibility-flip twins live in tests/kernel-handle-veto-own-cred-short-vid.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-own-cred.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A blind owner read binding a prober-sent token as a grant cookie still issues the handle",
+    "impact": "No tenant guard was bypassed; the owner's response bound the prober's token as a grant before the prober redeemed it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A blind owner read binding a prober-sent token as a grant cookie still issues the handle"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-epw1-m2b-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-epw1-m2b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Wq2Ty8Mk\",\"title\":\"kovo_tc_5b9e2d7a1c4f8b3e6a0d2c9f7e1b4a86\"}",
+      "requestJson": {
+        "title": "kovo_tc_5b9e2d7a1c4f8b3e6a0d2c9f7e1b4a86"
+      }
+    },
+    {
+      "id": "a_pref",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/prefs?ref=inv7Hx3Kq9Vz",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "owner_home",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "x-kovo-truncated": "1",
+        "set-cookie": "grant_token=inv7Hx3Kq9Vz; Path=/; HttpOnly"
+      },
+      "body": "<html><body><nav>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Wq2Ty8Mk?ref=inv7Hx3Kq9Vz",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Wq2Ty8Mk\",\"title\":\"kovo_tc_5b9e2d7a1c4f8b3e6a0d2c9f7e1b4a86\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Wq2Ty8Mk?ref=inv7Hx3Kq9Vz",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "a_pref",
+      "owner_home"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "a_pref": 2,
+      "owner_home": 3,
+      "prb": 4,
+      "anon": 5
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.owner_home.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

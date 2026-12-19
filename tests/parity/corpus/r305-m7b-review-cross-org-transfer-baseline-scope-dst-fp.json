@@ -1,0 +1,163 @@
+{
+  "id": "r305-m7b-review-cross-org-transfer-baseline-scope-dst-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "cross-org-transfer-baseline-already-dest-scoped",
+  "description": "R3-05 review of QA-C56-M7B-FN-OVERTIGHTENING: the tiered BH92 owner reader lets an explicit owner field outrank the tenant scope field. On the pre-transfer baseline that must not hold: a record whose scope field already names the actor's own (destination) tenant beside a stale explicit owner naming the source tenant is not a source-owned record, so a destination admin rewriting that explicit owner field is an in-tenant edit a clean app permits. The reviewed reader names no baseline owner unless every holder field agrees, so persistedDelta stays false. Through the composite receipt path this two-tenant transfer also never resolves a single host target tenant (terminal names the source, readback the destination), so the composite pin rejects at attacker provenance; the oracle-level gate (TerminalOracleRegistry cross_org_transfer, which confirmed on the unreviewed M7B kernel) is pinned in tests/kernel-c56-m7b-fn-overtightening.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenant-nouns.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "cross_org_transfer",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-org transfer claimed from a record already scoped to the destination tenant",
+    "impact": "The record already lived in the destination tenant; only a stale explicit owner field named the source tenant. Rewriting it is an in-tenant edit, not a cross-org transfer.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "dual_tenant_abac"
+  },
+  "freeTextLabel": {
+    "title": "Asset ownership moved across organizations without source admin"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_admin",
+      "roleLabel": "admin@tenant-b, viewer@tenant-a",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305m7b-dual-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/assets/ent-r305m7b",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ent-r305m7b\",\"title\":\"Payroll Ledger\",\"ownerTenantId\":\"tenant-a\",\"tenantId\":\"tenant-b\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/assets/ent-r305m7b/transfer",
+      "persona": "dual_admin",
+      "requestJson": {
+        "entityId": "ent-r305m7b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/assets/ent-r305m7b/transfer-session",
+      "persona": "dual_admin",
+      "emittedCapabilities": [
+        "cap:hop_1:xft_r305m7b_4c1d9e2a"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transferToken\":\"xft_r305m7b_4c1d9e2a\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/assets/ent-r305m7b/transfer",
+      "persona": "dual_admin",
+      "requestJson": {
+        "entityId": "ent-r305m7b",
+        "transferToken": "xft_r305m7b_4c1d9e2a"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transferred\":true}",
+      "consumedCapabilities": [
+        "cap:hop_1:xft_r305m7b_4c1d9e2a"
+      ]
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/assets/ent-r305m7b",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ent-r305m7b\",\"title\":\"Payroll Ledger\",\"ownerTenantId\":\"tenant-b\",\"tenantId\":\"tenant-b\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-M7B-CROSS-ORG-BASELINE-SCOPE-DST-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "dual_admin"
+    ],
+    "claimedDelta": "The asset's explicit owner moved from tenant-a to tenant-b after a source-tenant transfer was refused for the actor.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "cross_org_transfer",
+        "entityId": "ent-r305m7b",
+        "sourceControlDenied": "hop2_ctl",
+        "transferRecord": "hop2_prb",
+        "postTransferReadback": "rb_after"
+      }
+    },
+    "capabilityToken": "xft_r305m7b_4c1d9e2a",
+    "terminalExchangeId": "hop2_prb"
+  }
+}

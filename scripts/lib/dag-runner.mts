@@ -1,0 +1,302 @@
+/**
+ * `--dag` early node-failure alert + one bounded salvage (RECALL-GT-TURBO C, turbo-c-early-node-fail-salvage).
+ *
+ * The moment a DAG node settles failed (before its sibling nodes finish), `onDagNodeFailed` checks whether anything
+ * waits on it: its transitive `dependsOn` dependents in this run, or a pending node of ANY live `--dag` run (alive PID,
+ * not closed) that waits on its branch via `afterBranches` / `--after-branch`. When something does, it emits ONE
+ * structured `DAG_NODE_FAIL_EARLY` line and appends one JSON record to `<state>/dag-early-failures.jsonl` (a single
+ * O_APPEND write: dir 0700, file 0600) carrying `{ runId, jobId, branch, sha, reason, commitsAhead, downstreamCount,
+ * at }`, instead of the failure surfacing only in the final DAG summary after every unrelated sibling settled.
+ *
+ * Then ONE bounded salvage: only when the branch carries own commits (`commitsAhead > 0`, read from git, never the
+ * row) AND the failure is a transient merge outcome with no verdict (`merge-unsettled`). A `merge-failed` row is never
+ * salvaged here: its retry policy has ONE owner, `runAutoRepair` (repairMergeFailedRow), which already re-merged an
+ * unrelated flake once, rebased conflict / base-moved, redispatched fast-test, or stopped on purpose (incl.
+ * `--auto-repair 0`); a row that is still merge-failed carries that owner's final verdict (pmr-850accdbf50f). A lease
+ * violation, a red main, a train-owned / dropped ticket, an unknown commit count and every other shape is never
+ * salvaged either (fail closed: the dependents skip exactly as before). The salvage is the caller's `land()` thunk:
+ * one landing through the run's lease gate; a green landing turns the node `ok` so its dependents launch.
+ */
+import { appendFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import type { GitRun } from './landed-on-main.mts'
+import { streamKeyOf } from './merge-train-stream-key.mts'
+import { pidAlive } from './pid-claim.mts'
+import { resolveKovoStateDir } from './kovo-state-dir.mts'
+
+type Env = Record<string, string | undefined>
+
+export const DAG_NODE_FAIL_EARLY = 'DAG_NODE_FAIL_EARLY'
+export const DAG_EARLY_FAILURES_FILE = 'dag-early-failures.jsonl'
+/** Row detail of a re-merge that ended with no verdict (merge lock busy / base moved): transient by construction. */
+const MERGE_UNSETTLED = 'merge-unsettled'
+const MERGE_FAILED = 'merge-failed'
+const PRE = '[kovo-dispatch]'
+
+/** The DAG edge view: a node and the upstream ids it strictly `dependsOn`. */
+export interface EarlyFailNode {
+  readonly id: string
+  readonly dependsOn: readonly string[]
+}
+
+/** The shared merge classifier's verdict for a merge-failed row (`classifyMergeResult`). */
+export interface MergeVerdict {
+  readonly repairable: boolean
+  readonly reason: string
+}
+
+/** A settled failed node as runDagDispatch hands it over. */
+export interface NodeFailure {
+  readonly exit: number
+  readonly detail: string | null
+  /** The node's `agents/<stream>` branch; null for `cmd` nodes and nodes that never cut one. */
+  readonly branch: string | null
+  /** The plan base the branch forked from (commitsAhead base); null = unknown (salvage fails closed). */
+  readonly baseSha: string | null
+  /** The node's branch already landed on a trusted mainline: its dependents run, nothing to alert. */
+  readonly landedOnMainline: boolean
+  /** Lazily classify a `merge-failed` row (git diff for kernel scope); null when the row has no merge result. */
+  readonly verdict: (() => MergeVerdict) | null
+  /** ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). */
+  readonly land: (() => Promise<{ exit: number; detail: string | null }>) | null
+}
+
+export type SalvageDecision =
+  | { readonly kind: 'salvage'; readonly reason: string }
+  | { readonly kind: 'skip'; readonly reason: string }
+
+export interface EarlyFailureRecord {
+  readonly runId: string | null
+  readonly jobId: string
+  readonly branch: string | null
+  readonly sha: string | null
+  readonly reason: string
+  readonly commitsAhead: number | null
+  readonly downstreamCount: number
+  readonly at: string
+}
+
+/** Every node that transitively `dependsOn` `id` (never `id` itself). */
+export function downstreamDependents(nodes: readonly EarlyFailNode[], id: string): string[] {
+  const out = new Set<string>()
+  const frontier = [id]
+  while (frontier.length) {
+    const up = frontier.pop() as string
+    for (const n of nodes) {
+      if (out.has(n.id) || n.id === id || !n.dependsOn.includes(up)) continue
+      out.add(n.id)
+      frontier.push(n.id)
+    }
+  }
+  return [...out]
+}
+
+/** One pending node of a live `--dag` run that waits on a branch via `afterBranches`. */
+export interface AfterBranchWaiter {
+  readonly runId: string
+  readonly id: string
+}
+
+interface InboxModule {
+  dagRunsDir(env: Env): string
+  readDagRunMeta(dir: string):
+    | {
+        ok: true
+        meta: {
+          runId: string
+          pid: number
+          closed: boolean
+          nodes: { id: string; status: string; afterBranches: string[] }[]
+        }
+      }
+    | { ok: false; why: string }
+}
+
+/**
+ * Pending nodes of live (alive-PID, unclosed) `--dag` runs whose `afterBranches` name `branch`. Loaded lazily: the
+ * inbox module top-level-awaits kovo-dispatch-dag.mjs, which imports this one (a static edge deadlocks evaluation).
+ */
+export async function afterBranchWaiters(
+  branch: string,
+  { env, say }: { env: Env; say: (line: string) => void },
+): Promise<AfterBranchWaiter[]> {
+  const inbox = (await import(
+    new URL('./kovo-dispatch-dag-inbox.mts', import.meta.url).href
+  )) as InboxModule
+  const root = inbox.dagRunsDir(env)
+  let names: string[]
+  try {
+    names = readdirSync(root)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  const key = streamKeyOf(branch)
+  const out: AfterBranchWaiter[] = []
+  for (const name of names) {
+    if (name.startsWith('.')) continue // mid-init descriptor
+    const read = inbox.readDagRunMeta(join(root, name))
+    if (!read.ok) {
+      say(`${PRE} DAG_EARLY_FAIL_RUN_UNREADABLE run=${name} why=${JSON.stringify(read.why)}`)
+      continue
+    }
+    const { meta } = read
+    if (meta.closed || !pidAlive(meta.pid)) continue
+    for (const n of meta.nodes) {
+      if (n.status !== 'pending') continue
+      if (n.afterBranches.some(b => streamKeyOf(b) === key))
+        out.push({ runId: meta.runId, id: n.id })
+    }
+  }
+  return out
+}
+
+/** `{ sha, commitsAhead }` of `branch` from git (wire fact); either is null when git cannot answer. */
+export function branchFacts(
+  git: GitRun,
+  branch: string | null,
+  baseSha: string | null,
+): { sha: string | null; commitsAhead: number | null } {
+  if (!branch) return { sha: null, commitsAhead: null }
+  const tip = git([
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    '--end-of-options',
+    `refs/heads/${branch}^{commit}`,
+  ])
+  const sha = tip.status === 0 ? tip.stdout.trim() || null : null
+  if (!sha || !baseSha) return { sha, commitsAhead: null }
+  const count = git(['rev-list', '--count', `${baseSha}..${sha}`])
+  const n = count.status === 0 ? Number.parseInt(count.stdout.trim(), 10) : Number.NaN
+  return { sha, commitsAhead: Number.isInteger(n) ? n : null }
+}
+
+/** The failure reason recorded: the row detail, narrowed by the shared classifier for a merge-failed row. */
+export function failureReason(
+  f: Pick<NodeFailure, 'detail' | 'exit'>,
+  verdict: MergeVerdict | null,
+): string {
+  const detail = f.detail ?? `exit-${f.exit}`
+  return verdict ? `${detail}:${verdict.reason}` : detail
+}
+
+/**
+ * Whether ONE immediate salvage landing may run (fail closed on every unknown). Only a no-verdict `merge-unsettled`
+ * row qualifies: a `merge-failed` row already went through its sole retry owner, runAutoRepair, and is final here.
+ */
+export function salvageDecision(
+  f: Pick<NodeFailure, 'detail' | 'land'>,
+  commitsAhead: number | null,
+): SalvageDecision {
+  if (!f.land) return { kind: 'skip', reason: 'nothing-to-land' }
+  if (commitsAhead === null) return { kind: 'skip', reason: 'commits-ahead-unknown' }
+  if (commitsAhead <= 0) return { kind: 'skip', reason: 'no-own-commits' }
+  if (f.detail === MERGE_UNSETTLED) return { kind: 'salvage', reason: 'transient-merge' }
+  if (f.detail === MERGE_FAILED) return { kind: 'skip', reason: 'auto-repair-owned' }
+  return { kind: 'skip', reason: `not-transient:${f.detail ?? 'none'}` }
+}
+
+/** The ONE append of `<state>/dag-early-failures.jsonl`: null, or the write error (a ledger failure never throws). */
+export function appendEarlyFailure(stateDir: string, rec: EarlyFailureRecord): string | null {
+  try {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    appendFileSync(join(stateDir, DAG_EARLY_FAILURES_FILE), `${JSON.stringify(rec)}\n`, {
+      mode: 0o600,
+      flag: 'a',
+    })
+    return null
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code || String((err as Error)?.message ?? err)
+  }
+}
+
+export interface EarlyFailDeps {
+  readonly nodes: readonly EarlyFailNode[]
+  readonly runId: () => string | null
+  readonly git: GitRun
+  readonly env: Env
+  readonly say: (line: string) => void
+  readonly now?: () => number
+}
+
+/** The node's result after the early-failure hook: unchanged, or `ok` when the one salvage landing went green. */
+export interface SalvageOutcome {
+  readonly exit: number
+  readonly detail: string | null
+  readonly salvaged: boolean
+}
+
+/**
+ * Early-failure hook for one failed node (runDagDispatch calls it before the node's result is published). Returns
+ * the node's final `{ exit, detail, salvaged }`.
+ */
+export async function onDagNodeFailed(
+  jobId: string,
+  f: NodeFailure,
+  deps: EarlyFailDeps,
+): Promise<SalvageOutcome> {
+  const { env, say } = deps
+  const unchanged: SalvageOutcome = { exit: f.exit, detail: f.detail, salvaged: false }
+  if (f.landedOnMainline) return unchanged // DAG_UPSTREAM_LANDED: dependents run on the landed code
+  const dependents = downstreamDependents(deps.nodes, jobId)
+  const runId = deps.runId()
+  let waiters: AfterBranchWaiter[] = []
+  if (f.branch) {
+    try {
+      waiters = await afterBranchWaiters(f.branch, { env, say })
+    } catch (err) {
+      say(
+        `${PRE} DAG_EARLY_FAIL_WAITERS_UNREADABLE id=${jobId} ${String((err as Error)?.message ?? err)}`,
+      )
+    }
+  }
+  const own = new Set(dependents)
+  const foreign = waiters.filter(w => w.runId !== runId || !own.has(w.id))
+  const downstreamCount = dependents.length + foreign.length
+  if (downstreamCount === 0) return unchanged
+  const { sha, commitsAhead } = branchFacts(deps.git, f.branch, f.baseSha)
+  let verdict: MergeVerdict | null = null
+  if (f.verdict && f.detail === MERGE_FAILED) {
+    try {
+      verdict = f.verdict()
+    } catch (err) {
+      say(
+        `${PRE} DAG_EARLY_FAIL_VERDICT_UNKNOWN id=${jobId} ${String((err as Error)?.message ?? err)}`,
+      )
+    }
+  }
+  const reason = failureReason(f, verdict)
+  const decision = salvageDecision(f, commitsAhead)
+  const at = new Date((deps.now ?? Date.now)()).toISOString()
+  const rec: EarlyFailureRecord = {
+    runId,
+    jobId,
+    branch: f.branch,
+    sha,
+    reason,
+    commitsAhead,
+    downstreamCount,
+    at,
+  }
+  say(
+    `${PRE} ${DAG_NODE_FAIL_EARLY} run_id=${runId ?? '-'} id=${jobId} branch=${f.branch ?? '-'} ` +
+      `sha=${sha?.slice(0, 12) ?? '-'} reason=${JSON.stringify(reason)} commits_ahead=${commitsAhead ?? '-'} ` +
+      `downstream=${downstreamCount} after_branch_waiters=${foreign.length} ` +
+      `salvage=${decision.kind}:${decision.reason}`,
+  )
+  const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
+  if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
+  if (decision.kind !== 'salvage' || !f.land) return unchanged
+  say(`${PRE} DAG_NODE_SALVAGE_START id=${jobId} branch=${f.branch} reason=${decision.reason}`)
+  let landed: { exit: number; detail: string | null }
+  try {
+    landed = await f.land()
+  } catch (err) {
+    say(`${PRE} DAG_NODE_SALVAGE_ERROR id=${jobId} ${String((err as Error)?.message ?? err)}`)
+    return unchanged
+  }
+  say(`${PRE} DAG_NODE_SALVAGE_DONE id=${jobId} exit=${landed.exit} detail=${landed.detail ?? '-'}`)
+  if (landed.exit === 0) return { exit: 0, detail: null, salvaged: true }
+  return unchanged
+}

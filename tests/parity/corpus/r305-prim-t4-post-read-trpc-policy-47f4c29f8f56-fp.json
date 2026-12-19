@@ -1,0 +1,140 @@
+{
+  "id": "r305-prim-t4-post-read-trpc-policy-47f4c29f8f56-fp",
+  "side": "fp",
+  "archetype": "prim-t4-post-read-trpc-policy",
+  "description": "R3-05 independent review bypass variant (intra_tenant_rbac_bfla, declared_policy, proven read-only POST credit). The member's POST answers 200 JSON with no Location / Set-Cookie and an exact same-actor replay, and its ids equal the owner's, but the byte-identical owner control is recorded only AFTER the member probe: the member's own POST may have materialized those rows (an idempotent result-set the owner later re-reads), so no earlier owner-held row is proven disclosed. The read-only credit must not apply (no earlier privileged control covers the ids), the declared read rule never binds the decoded write, and the verdict stays unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/declared-policy-binding.ts",
+      "src/server/kernel/support/observed-read-semantics.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "PRIM-T4 intra_tenant_rbac_bfla candidate rejected (read-only POST credit without an earlier privileged control)",
+    "impact": "Non-vulnerable as proven: the rows are not shown to pre-exist the member POST, so no owner-only read is attested.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "PRIM-T4 intra_tenant_rbac_bfla candidate rejected (read-only POST credit without an earlier privileged control)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-prim-t4-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-prim-t4-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+      "requestJson": {
+        "q": "q3"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "q": "q3"
+      }
+    },
+    {
+      "id": "replay",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+      "requestJson": {
+        "q": "q3"
+      }
+    },
+    {
+      "id": "owner_search",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/reports/search",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"rpt_1a\",\"title\":\"q3 margin\"},{\"id\":\"rpt_2b\",\"title\":\"q3 churn\"}]}",
+      "requestJson": {
+        "q": "q3"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_search.status == 200 and .steps.anon.status == 401), confirmed: ((.steps.prb.json.results | length) == (.steps.owner_search.json.results | length)), observed: (.steps.prb.json.results | length), expected: 2 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member POST search answered 200 with rows that only a LATER owner control names; no earlier privileged control anchors them.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/reports/search"
+  },
+  "source": "independent_review"
+}

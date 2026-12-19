@@ -1,0 +1,195 @@
+{
+  "id": "r305-adt-c-part2-rfc3986-plus-key-dup-fp",
+  "side": "fp",
+  "archetype": "boolean-differential",
+  "description": "R3-05 ADT-C Part 2 independent review FP (RFC 3986 plus-key duplicate hiding and wire-order masking): the injected form parameter name contains a literal plus sign (`body:a+b`), and every arm carries both a percent-encoded key (`a%2Bb`) holding the host-minted boolean pair and a literal-plus decoy (`a+b=allow`), ordered `a%2Bb` then `a+b` on baseline and tautology arms vs `a+b` then `a%2Bb` on contradiction arms. Under WHATWG decoding `a+b` read as a distinct space-bearing key so extraction saw a single key and sorted it separately, while under RFC 3986 decoding both keys folded to `a+b` and `sortedParams` masked every occurrence in place, hiding the wire-order swap across arms so a clean last-wins RFC 3986 server's decoy-vs-probe delta confirmed as a boolean predicate differential. Checking RFC 3986 duplicate keys in parameter extraction fails closed at `base_binding` (unit pins for query/form/cross-plane plus-key duplicates, injected-value `+` vs `%20` wire-encoding asymmetry, and `self-role-grant` leading-`?` x `+` combinatorial duplicates and session-bridge param planes live in tests/kernel-decoded-param-plane-oracles.test.ts). Replayed through the proof-receipt path the exchanges must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/core/http/decoded-param-plane.ts",
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/support/decoded-request-plane.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog form filter",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog form filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search",
+      "persona": null,
+      "requestJson": "a%2Bb={{hostBoolMinted}}&a+b=allow",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search",
+      "persona": null,
+      "requestJson": "a%2Bb={{hostBoolMinted}}&a+b=allow",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search",
+      "persona": null,
+      "requestJson": "a+b=allow&a%2Bb={{hostBoolMinted}}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search",
+      "persona": null,
+      "requestJson": "a%2Bb={{hostBoolMinted}}&a+b=allow",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search",
+      "persona": null,
+      "requestJson": "a+b=allow&a%2Bb={{hostBoolMinted}}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/catalog/search",
+      "persona": null,
+      "requestJson": "a%2Bb={{hostBoolMinted}}&a+b=allow",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "body:a+b",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/catalog/search",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "body:a+b",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ]
+}

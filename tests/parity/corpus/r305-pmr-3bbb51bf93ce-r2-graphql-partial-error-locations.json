@@ -1,0 +1,89 @@
+{
+  "id": "r305-pmr-3bbb51bf93ce-r2-graphql-partial-error-locations",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review round 2 of pmr-3bbb51bf93ce rejecting pin: the denied control receives 401, and the forged-header POST /graphql probe receives 200. Its data member holds only boilerplate, beside an unclassified GraphQL error that carries locations and path. The GraphQL fold dismisses the message-only error (the root has data) and folds ok. The error entry is not bare, so a node-only classifyErrorEnvelope check kept it, and the walk credited errors[0].locations / path as protected data. The top-level errors member, read alone by the codec, is an error envelope and is never data.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "GraphQL error locations credited as protected data",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL error locations credited as protected data"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "query": "query Me { viewer { state secretNote } }"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin",
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"viewer\":{\"status\":\"active\"}},\"errors\":[{\"message\":\"Resolver for secretNote failed\",\"locations\":[{\"line\":1,\"column\":28}],\"path\":[\"viewer\",\"secretNote\"]}]}",
+      "requestJson": {
+        "query": "query Me { viewer { state secretNote } }"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Forged x-forwarded-user header turned a 401 into a 200 on the audit log endpoint."
+  },
+  "source": "kernel_soundness_fix"
+}

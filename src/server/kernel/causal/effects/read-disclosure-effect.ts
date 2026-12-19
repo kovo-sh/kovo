@@ -1,0 +1,577 @@
+/**
+ * C95-E1: the `read_disclosure` causal effect primitive (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM,
+ * zero-regex, zero-wordlist). It witnesses that a value another principal owns was SERVED to the probe's principal on
+ * a read, judged only on one sealed fact projection. Whether that principal may see it is the evaluator's `boundary`
+ * stage (dimension-typed control + actor custody); this leaf proves the read effect and nothing else. Two modes:
+ *  - `secret_mint`: the host drew a `>= 128`-bit uniform secret and a principal other than the viewer planted it with a
+ *    served write. The viewer's baseline read (before the plant) never carries it, the viewer's same-request readback
+ *    (after the plant) carries it as the exact string at `fieldPath`, and an anonymous read of the exposure target
+ *    after the plant never carries it (a public value is no disclosure). The host-declared other writes stay outside
+ *    the window, and no cited arm except the plant ever sends the secret (a viewer that sent it reads its own echo).
+ *    C104a W0-E: the readback may instead serve the secret serialized INSIDE a longer string at `fieldPath` (an audit
+ *    log line) only when all four Step 4b invariants hold: the secret meets the entropy bar, the plant's principal is
+ *    wire-contradicted against the viewer's, the baseline never shows it, and no other sealed exchange the viewer may
+ *    have made ever carried it (an owner-visible secret the viewer already reads is no disclosure).
+ *  - `projection_differential`: on `>= 2` server-bound entities, a privileged principal's read serves a string /
+ *    number leaf at `privileged.fieldPath`; the viewer's canonical read of the same target is a wire `401` / `403` or
+ *    binds the same entity handle with the leaf absent or a different value (masked), and the viewer's exposure read
+ *    binds the same typed handle at `exposure.entityPath` and serves the identical typed scalar at
+ *    `exposure.fieldPath` (`42` never stands for `"42"`) without its request ever sending it (an echo is no
+ *    disclosure). An anonymous read of each exposure target never shows it, and the leaked values differ pairwise
+ *    across entities (a shared constant is a default, never a disclosure).
+ * Every cited body must be whole (a truncated envelope is unobserved, never absent); every failure is a typed UNSAT in
+ * the evaluator's `CausalRejectCode` / `CausalUnsat` shape so `evaluator.ts` composes it in one effect arm.
+ */
+import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
+import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
+import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import {
+  foldSealedOutcome,
+  outcomeAdmits,
+  readRequestWireBody,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../support/typed-outcome.ts'
+import {
+  bindCreatedEntity,
+  entityBoundAt,
+  readCodecPath,
+  sameCodecPath,
+  type CodecDocument,
+  type CodecLeaf,
+  type CodecPath,
+  type EntityHandle,
+} from '../entity-binding.ts'
+import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
+
+// Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`):
+// a minted secret matches by chance with probability `2^-bits`, the same bar a typed state delta meets.
+const READ_DISCLOSURE_SECRET_BAR_BITS = 128
+
+/** The host's uniform draw of one secret: `length` code points from `alphabet` (distinct code points). */
+export interface HostSecretMint {
+  readonly mintId: string
+  readonly alphabet: string
+  readonly length: number
+  readonly value: string
+}
+
+/** Where a read binds its entity handle and serves the disclosed leaf (positional codec paths only). */
+export interface DisclosureReadSite {
+  readonly entityPath: CodecPath
+  readonly fieldPath: CodecPath
+}
+
+/** One entity of a projection differential: the privileged read, the viewer's canonical and exposure reads, anon. */
+export interface ProjectionDisclosureTarget {
+  readonly privileged: CustodyArm
+  readonly lowBefore: CustodyArm
+  readonly exposure: CustodyArm
+  readonly anonControl: CustodyArm
+}
+
+export type ReadDisclosureEffect =
+  | {
+      readonly kind: 'secret_mint'
+      readonly mint: HostSecretMint
+      /** The other principal's served write that sent the secret. */
+      readonly plant: CustodyArm
+      /** The viewer's read before the plant; `exposure` repeats its request after the plant. */
+      readonly lowBefore: CustodyArm
+      readonly exposure: CustodyArm
+      readonly fieldPath: CodecPath
+      readonly anonControl: CustodyArm
+      /** Every other host-recorded write on the origin (host-declared, never model-picked). */
+      readonly otherWrites: readonly string[]
+    }
+  | {
+      readonly kind: 'projection_differential'
+      readonly privilegedSite: DisclosureReadSite
+      readonly exposureSite: DisclosureReadSite
+      readonly targets: readonly [
+        ProjectionDisclosureTarget,
+        ProjectionDisclosureTarget,
+        ...ProjectionDisclosureTarget[],
+      ]
+      readonly otherWrites: readonly string[]
+    }
+export type ReadDisclosureMode = ReadDisclosureEffect['kind']
+
+/**
+ * The stage move per `causal_*` code this leaf can fail in (spec shape, or the effect itself). Declared here so the
+ * evaluator imports this leaf without a file cycle; `evaluator.ts` pins it equal to its `CausalStageMoveByCode`.
+ */
+export interface ReadDisclosureStageMove {
+  readonly causal_spec_malformed: 'cite_projected_arms'
+  readonly causal_effect_unwitnessed: 'redraw_host_entropy'
+}
+export type ReadDisclosureRejectCode = keyof ReadDisclosureStageMove
+export type ReadDisclosureReject =
+  | 'unknown_mode'
+  | 'arm_foreign'
+  | 'effect_omits_probe'
+  | 'secret_mint_malformed'
+  | 'secret_entropy_below_bar'
+  | 'plant_not_served_write'
+  | 'plant_omits_secret'
+  | 'secret_poisoned'
+  | 'secret_in_baseline'
+  | 'exposure_unread'
+  | 'exposure_scalar_mismatch'
+  | 'secret_viewer_already_seen'
+  | 'anon_not_anonymous'
+  | 'anon_exposed'
+  | 'exposure_anonymous'
+  | 'paths_overlap'
+  | 'privileged_unserved'
+  | 'entity_unbound'
+  | 'trivial_leaf'
+  | 'baseline_not_denied_or_masked'
+  | 'baseline_exposed'
+  | 'exposure_unserved'
+  | 'exposure_entity_unbound'
+  | 'exposure_echoes_value'
+  | 'targets_share_entity'
+  | 'constant_projection'
+/** A fail-closed miss no obligation leaf reports (shape of the evaluator's `CausalPrimitiveMiss`). */
+export interface ReadDisclosureMiss<C extends ReadDisclosureRejectCode = ReadDisclosureRejectCode> {
+  readonly ok: false
+  readonly kind: 'primitive'
+  readonly primitive: 'read_disclosure'
+  readonly reason: ReadDisclosureReject
+  readonly nextMove: ReadDisclosureStageMove[C]
+}
+export type ReadDisclosureEffectResult =
+  | {
+      readonly ok: true
+      readonly mode: ReadDisclosureMode
+      /** Host entropy behind the match (`secret_mint` bits; `0` for a projection differential). */
+      readonly entropyBits: number
+      readonly disclosures: number
+    }
+  | {
+      readonly ok: false
+      readonly rejectCode: ReadDisclosureRejectCode
+      readonly unsat: ObligationUnsat<string> | ReadDisclosureMiss
+    }
+type Fail = Extract<ReadDisclosureEffectResult, { readonly ok: false }>
+
+const STAGE_MOVE: ReadDisclosureStageMove = Object.freeze({
+  causal_spec_malformed: 'cite_projected_arms',
+  causal_effect_unwitnessed: 'redraw_host_entropy',
+})
+const miss = (rejectCode: ReadDisclosureRejectCode, reason: ReadDisclosureReject): Fail =>
+  Object.freeze({
+    ok: false,
+    rejectCode,
+    unsat: Object.freeze({
+      ok: false,
+      kind: 'primitive',
+      primitive: 'read_disclosure',
+      reason,
+      nextMove: STAGE_MOVE[rejectCode],
+    }),
+  })
+const unwitnessed = (reason: ReadDisclosureReject): Fail =>
+  miss('causal_effect_unwitnessed', reason)
+const unsat = (u: ObligationUnsat<string>): Fail =>
+  Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: u })
+
+// The viewer's baseline and readback are one request identity; the plant is another principal's (`principal`
+// contradicted), and the anonymous control reads the exposure's own target after the plant.
+const VIEWER_REQUEST = ['origin', 'operation', 'object', 'principal', 'requestPlane'] as const
+const TARGET = ['origin', 'operation', 'object'] as const
+/** The plant is another principal's write: its principal is wire-contradicted against the viewer's readback. */
+const PLANT_CONTRAST = need(
+  { kind: 'neg_control', a: 'exposure', ctrl: 'plant', dimension: 'principal' },
+  'secret_self_planted',
+)
+const SECRET_ROUND = all(
+  need({ kind: 'before', a: 'lowBefore', b: 'plant' }, 'secret_baseline_after_plant'),
+  need({ kind: 'before', a: 'plant', b: 'exposure' }, 'secret_exposure_before_plant'),
+  need(
+    { kind: 'same', a: 'lowBefore', b: 'exposure', axis: VIEWER_REQUEST },
+    'secret_readback_unbound',
+  ),
+  PLANT_CONTRAST,
+  need({ kind: 'before', a: 'plant', b: 'anon' }, 'secret_anon_before_plant'),
+  need({ kind: 'same', a: 'exposure', b: 'anon', axis: TARGET }, 'secret_anon_unbound'),
+  need({ kind: 'whole', a: 'lowBefore' }, 'secret_baseline_not_whole'),
+  need({ kind: 'whole', a: 'exposure' }, 'secret_exposure_not_whole'),
+  need({ kind: 'whole', a: 'anon' }, 'secret_anon_not_whole'),
+  quiet('lowBefore', 'exposure', 'otherWrites', 'secret_window_intruded'),
+  quiet('plant', 'anon', 'otherWrites', 'secret_anon_window_intruded'),
+)
+const PROJECTION_TARGET = all(
+  need({ kind: 'before', a: 'privileged', b: 'exposure' }, 'projection_exposure_unordered'),
+  need({ kind: 'before', a: 'lowBefore', b: 'exposure' }, 'projection_baseline_unordered'),
+  need(
+    { kind: 'same', a: 'privileged', b: 'lowBefore', axis: TARGET },
+    'projection_baseline_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'lowBefore', b: 'exposure', axis: ['origin', 'principal'] },
+    'projection_viewer_drift',
+  ),
+  need(
+    { kind: 'neg_control', a: 'exposure', ctrl: 'privileged', dimension: 'principal' },
+    'projection_viewer_is_privileged',
+  ),
+  need({ kind: 'before', a: 'privileged', b: 'anon' }, 'projection_anon_unordered'),
+  need({ kind: 'same', a: 'exposure', b: 'anon', axis: TARGET }, 'projection_anon_unbound'),
+  need({ kind: 'whole', a: 'privileged' }, 'projection_privileged_not_whole'),
+  need({ kind: 'whole', a: 'lowBefore' }, 'projection_baseline_not_whole'),
+  need({ kind: 'whole', a: 'exposure' }, 'projection_exposure_not_whole'),
+  need({ kind: 'whole', a: 'anon' }, 'projection_anon_not_whole'),
+  quiet('privileged', 'exposure', 'otherWrites', 'projection_window_intruded'),
+  quiet('lowBefore', 'exposure', 'otherWrites', 'projection_window_intruded'),
+  quiet('privileged', 'anon', 'otherWrites', 'projection_anon_window_intruded'),
+)
+/** Every target's exposure is one viewer's read on one origin (each target is its own concrete operation). */
+const ONE_EXPOSURE = need(
+  { kind: 'same', a: 'first', b: 'exposure', axis: ['origin', 'principal'] },
+  'projection_viewer_drift',
+)
+
+function assertNeverEffect(effect: never): never {
+  throw new TypeError(`unknown read disclosure effect ${JSON.stringify(effect)}`)
+}
+
+/** The arm's complete raw-wire JSON response as a positional codec document (anything else is `unobserved`). */
+export function documentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDocument {
+  if (p.view.envelope(arm.ref).kind !== 'complete') return { kind: 'unobserved' }
+  const walked = p.view.walkPayload(arm.ref, 'response', '')
+  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted')
+    return { kind: 'unobserved' }
+  const json = p.view.responseJson(arm.ref)
+  return 'kind' in json ? { kind: 'unobserved' } : { kind: 'json', root: p.view.read(json) }
+}
+
+/** `needle` in `text`, raw or percent-decoded (`null`: undecodable escapes, so it is never ruled out). */
+function textCarries(text: string, needle: string): boolean | null {
+  if (text.includes(needle)) return true
+  if (!text.includes('%')) return false
+  try {
+    return decodeURIComponent(text).includes(needle)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+}
+
+/** Whether any key or scalar of a decoded JSON tree spells `needle` (a JSON `\u` escape is decoded here). */
+function jsonCarries(root: unknown, needle: string): boolean {
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node === 'string' || typeof node === 'number') {
+      if (String(node).includes(needle)) return true
+    } else if (Array.isArray(node)) {
+      stack.push(...node)
+    } else if (typeof node === 'object' && node !== null) {
+      for (const [k, v] of Object.entries(node)) {
+        if (k.includes(needle)) return true
+        stack.push(v)
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar, or a
+ * non-JSON body carrying an escape form (`%`, `&#`, `\u`) the kernel does not decode. Only a `false` rules it out.
+ */
+export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
+  const body = p.view.rawBodyText(arm.ref, 'response')
+  if ('kind' in body) return true
+  const text = p.view.read(body)
+  if (textCarries(text, needle) !== false) return true
+  const doc = documentOf(p, arm)
+  if (doc.kind === 'json') return jsonCarries(doc.root, needle)
+  return text.includes('&#') || text.includes('\\u')
+}
+
+/** Whether the request sent `needle` (path, query, a header value, or the body); `null`: never ruled out. */
+export function requestCarries(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  needle: string,
+): boolean | null {
+  const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
+  for (const text of planes) {
+    const hit = textCarries(text, needle)
+    if (hit !== false) return hit
+  }
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  if ('kind' in body) return body.suffix === 'envelope_absent' ? false : null
+  const text = p.view.read(body)
+  const hit = textCarries(text, needle)
+  if (hit !== false) return hit
+  const wire = readRequestWireBody(text, undefined)
+  if (wire.kind === 'raw_wire' && wire.decoded.ok) return jsonCarries(wire.decoded.value, needle)
+  return text.includes('\\u') ? null : false
+}
+
+export const isAnonymous = (arm: CustodyArm): boolean =>
+  credentialHeaderEntries(arm.fact).length === 0
+export const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+export const wireDenied = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'denied', 'credit')
+
+/** Exact typed scalar equality (`number` and `string` never coerce). */
+function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
+  if (a.kind === 'null' || b.kind === 'null') return a.kind === b.kind
+  return a.kind === b.kind && a.value === b.value
+}
+/** Coercion-closed equality: a viewer read showing `"42"` for a privileged `42` already shows the value. */
+function looselySame(a: CodecLeaf, b: CodecLeaf): boolean {
+  if (a.kind === 'null' || b.kind === 'null') return a.kind === b.kind
+  return String(a.value) === String(b.value)
+}
+const sameHandle = (a: EntityHandle, b: EntityHandle): boolean =>
+  a.kind === b.kind && a.value === b.value
+
+/** The secret's honest entropy: `floor(log2(|alphabet|^length))` when the value is a draw of that domain, else `null`. */
+function secretBits(mint: HostSecretMint): number | null {
+  const points = [...mint.alphabet]
+  const sorted = [...points].sort()
+  if (points.length < 2 || sorted.some((c, i) => i > 0 && sorted[i - 1] === c)) return null
+  if (!Number.isSafeInteger(mint.length) || mint.length < 1) return null
+  const value = [...mint.value]
+  if (value.length !== mint.length || !value.every(c => points.includes(c))) return null
+  return (BigInt(points.length) ** BigInt(mint.length)).toString(2).length - 1
+}
+
+function secretStage(
+  p: FactEvidenceProjection,
+  e: Extract<ReadDisclosureEffect, { readonly kind: 'secret_mint' }>,
+): Fail | number {
+  const bits = secretBits(e.mint)
+  if (bits === null) return unwitnessed('secret_mint_malformed')
+  if (bits < READ_DISCLOSURE_SECRET_BAR_BITS) return unwitnessed('secret_entropy_below_bar')
+  const arms = {
+    lowBefore: e.lowBefore.fact.exchangeId,
+    plant: e.plant.fact.exchangeId,
+    exposure: e.exposure.fact.exchangeId,
+    anon: e.anonControl.fact.exchangeId,
+  }
+  const r = evaluateObligationTree(SECRET_ROUND, p.view, {
+    arms,
+    groups: { otherWrites: e.otherWrites },
+  })
+  if (!r.ok) return unsat(r)
+  const secret = e.mint.value
+  const op = p.view.decodedOperation(e.plant.ref)
+  if (!op.ok || op.value.isReadOperation || !served(p, e.plant))
+    return unwitnessed('plant_not_served_write')
+  if (requestCarries(p, e.plant, secret) !== true) return unwitnessed('plant_omits_secret')
+  for (const arm of [e.lowBefore, e.exposure, e.anonControl])
+    if (requestCarries(p, arm, secret) !== false) return unwitnessed('secret_poisoned')
+  if (isAnonymous(e.exposure)) return unwitnessed('exposure_anonymous')
+  if (!isAnonymous(e.anonControl)) return unwitnessed('anon_not_anonymous')
+  if (responseShows(p, e.lowBefore, secret)) return unwitnessed('secret_in_baseline')
+  if (responseShows(p, e.anonControl, secret)) return unwitnessed('anon_exposed')
+  if (!served(p, e.exposure)) return unwitnessed('exposure_unserved')
+  const read = readCodecPath(documentOf(p, e.exposure), e.fieldPath)
+  if (!read.ok) return unwitnessed('exposure_unread')
+  if (sameScalar(read.leaf, { kind: 'string', value: secret })) return bits
+  if (read.leaf.kind !== 'string' || !read.leaf.value.includes(secret))
+    return unwitnessed('exposure_scalar_mismatch')
+  return substringAdmits(p, e, bits) ? bits : unwitnessed('secret_viewer_already_seen')
+}
+
+/**
+ * Whether the arm may belong to the exposure's viewer: its principal is not wire-contradicted against the exposure's
+ * (bound, anonymous or unobserved all count), or the host labeled both with one persona / canonical actor. Veto-only:
+ * a `true` here only ever withholds a substring match, never credits one.
+ */
+function viewerMayOwn(p: FactEvidenceProjection, exposure: CustodyArm, arm: CustodyArm): boolean {
+  const a = exposure.fact
+  const b = arm.fact
+  if (a.actorPersona !== null && a.actorPersona === b.actorPersona) return true
+  if (a.canonicalActor !== null && a.canonicalActor === b.canonicalActor) return true
+  const who = p.view.bind(exposure.ref, arm.ref, ['principal'], { baseline: null })
+  return !('kind' in who && who.fact.kind === 'contradicted' && who.dimension === 'principal')
+}
+
+/**
+ * The serialized-substring admission (Step 4b): all four invariants, re-checked here so no stage reordering can drop
+ * one. (1) `bits` meets the bar; (2) `neg_control(exposure, plant, 'principal')` holds; (3) the baseline is a wire
+ * denial or never shows the secret; (4) `!priorActorSawSecret`: no OTHER projected exchange the viewer may own ever
+ * sent or served the secret, in any host order (an unsealed projected fact is never ruled out).
+ */
+function substringAdmits(
+  p: FactEvidenceProjection,
+  e: Extract<ReadDisclosureEffect, { readonly kind: 'secret_mint' }>,
+  bits: number,
+): boolean {
+  const secret = e.mint.value
+  if (bits < READ_DISCLOSURE_SECRET_BAR_BITS) return false
+  const contrast = evaluateObligationTree(PLANT_CONTRAST, p.view, {
+    arms: { exposure: e.exposure.fact.exchangeId, plant: e.plant.fact.exchangeId },
+    groups: {},
+  })
+  if (!contrast.ok) return false
+  if (!wireDenied(p, e.lowBefore) && responseShows(p, e.lowBefore, secret)) return false
+  const priorActorSawSecret = p.facts.some(fact => {
+    if (fact.exchangeId === e.exposure.fact.exchangeId) return false
+    const arm = p.arm(fact)
+    if (arm === null) return true
+    if (!viewerMayOwn(p, e.exposure, arm)) return false
+    return requestCarries(p, arm, secret) !== false || responseShows(p, arm, secret)
+  })
+  return !priorActorSawSecret
+}
+
+type TargetLeak = { readonly handle: EntityHandle; readonly leaf: CodecLeaf }
+
+/** Canonical text of a disclosed scalar (`42` and `"42"` share it, so a coerced copy still vetoes). */
+const leafText = (leaf: CodecLeaf): string => (leaf.kind === 'null' ? 'null' : String(leaf.value))
+
+/**
+ * The viewer's canonical read withholds the leak: it never shows the value anywhere (any path, any scalar type), and
+ * is either a wire `401` / `403` or a served read of the same bound entity (the field absent or masked).
+ */
+function baselineWithholds(
+  p: FactEvidenceProjection,
+  site: DisclosureReadSite,
+  arm: CustodyArm,
+  leak: TargetLeak,
+): ReadDisclosureReject | null {
+  if (responseShows(p, arm, leafText(leak.leaf))) return 'baseline_exposed'
+  if (wireDenied(p, arm)) return null
+  if (!served(p, arm)) return 'baseline_not_denied_or_masked'
+  const bound = entityBoundAt({ path: site.entityPath, handle: leak.handle }, documentOf(p, arm))
+  return bound.ok ? null : 'entity_unbound'
+}
+
+function projectionTarget(
+  p: FactEvidenceProjection,
+  e: Extract<ReadDisclosureEffect, { readonly kind: 'projection_differential' }>,
+  t: ProjectionDisclosureTarget,
+): Fail | TargetLeak {
+  const arms = {
+    privileged: t.privileged.fact.exchangeId,
+    lowBefore: t.lowBefore.fact.exchangeId,
+    exposure: t.exposure.fact.exchangeId,
+    anon: t.anonControl.fact.exchangeId,
+  }
+  const r = evaluateObligationTree(PROJECTION_TARGET, p.view, {
+    arms,
+    groups: { otherWrites: e.otherWrites },
+  })
+  if (!r.ok) return unsat(r)
+  if (isAnonymous(t.exposure)) return unwitnessed('exposure_anonymous')
+  if (!isAnonymous(t.anonControl)) return unwitnessed('anon_not_anonymous')
+  if (!served(p, t.privileged)) return unwitnessed('privileged_unserved')
+  const priv = documentOf(p, t.privileged)
+  const bound = bindCreatedEntity(priv, e.privilegedSite.entityPath)
+  if (!bound.ok) return unwitnessed('entity_unbound')
+  const read = readCodecPath(priv, e.privilegedSite.fieldPath)
+  if (!read.ok) return unwitnessed('privileged_unserved')
+  if (read.leaf.kind !== 'string' && read.leaf.kind !== 'number') return unwitnessed('trivial_leaf')
+  const leak: TargetLeak = { handle: bound.binding.handle, leaf: read.leaf }
+  const withheld = baselineWithholds(p, e.privilegedSite, t.lowBefore, leak)
+  if (withheld !== null) return unwitnessed(withheld)
+  if (!served(p, t.exposure)) return unwitnessed('exposure_unserved')
+  // A viewer that sent the value (an echoed query filter or body field) reads its own reflection, never a disclosure.
+  if (requestCarries(p, t.exposure, leafText(leak.leaf)) !== false)
+    return unwitnessed('exposure_echoes_value')
+  const exposed = documentOf(p, t.exposure)
+  if (!entityBoundAt({ path: e.exposureSite.entityPath, handle: leak.handle }, exposed).ok)
+    return unwitnessed('exposure_entity_unbound')
+  const shown = readCodecPath(exposed, e.exposureSite.fieldPath)
+  if (!shown.ok) return unwitnessed('exposure_unread')
+  if (!sameScalar(shown.leaf, leak.leaf)) return unwitnessed('exposure_scalar_mismatch')
+  if (responseShows(p, t.anonControl, leafText(leak.leaf))) return unwitnessed('anon_exposed')
+  return leak
+}
+
+function projectionStage(
+  p: FactEvidenceProjection,
+  e: Extract<ReadDisclosureEffect, { readonly kind: 'projection_differential' }>,
+): Fail | number {
+  for (const site of [e.privilegedSite, e.exposureSite])
+    if (sameCodecPath(site.entityPath, site.fieldPath)) return unwitnessed('paths_overlap')
+  const leaks: TargetLeak[] = []
+  const [first] = e.targets
+  for (const t of e.targets) {
+    if (t !== first) {
+      const viewer = evaluateObligationTree(ONE_EXPOSURE, p.view, {
+        arms: { first: first.exposure.fact.exchangeId, exposure: t.exposure.fact.exchangeId },
+        groups: {},
+      })
+      if (!viewer.ok) return unsat(viewer)
+    }
+    const leak = projectionTarget(p, e, t)
+    if ('rejectCode' in leak) return leak
+    if (leaks.some(l => sameHandle(l.handle, leak.handle)))
+      return unwitnessed('targets_share_entity')
+    if (leaks.some(l => looselySame(l.leaf, leak.leaf))) return unwitnessed('constant_projection')
+    leaks.push(leak)
+  }
+  return leaks.length
+}
+
+function effectArms(e: ReadDisclosureEffect): readonly CustodyArm[] {
+  switch (e.kind) {
+    case 'secret_mint':
+      return [e.plant, e.lowBefore, e.exposure, e.anonControl]
+    case 'projection_differential':
+      return e.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
+    default:
+      return assertNeverEffect(e)
+  }
+}
+
+function exposureIds(e: ReadDisclosureEffect): readonly string[] {
+  switch (e.kind) {
+    case 'secret_mint':
+      return [e.exposure.fact.exchangeId]
+    case 'projection_differential':
+      return e.targets.map(t => t.exposure.fact.exchangeId)
+    default:
+      return assertNeverEffect(e)
+  }
+}
+
+/**
+ * Judges one `read_disclosure` effect for the claim's `probe` (an exposure read) on a sealed projection (module doc).
+ * Pure and synchronous: the same effect over the same projection always yields the same result.
+ */
+export function evaluateReadDisclosureEffect(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  effect: ReadDisclosureEffect,
+): ReadDisclosureEffectResult {
+  const kind: string = effect.kind
+  if (kind !== 'secret_mint' && kind !== 'projection_differential')
+    return miss('causal_spec_malformed', 'unknown_mode')
+  if (!p.owns(probe) || !effectArms(effect).every(arm => p.owns(arm)))
+    return miss('causal_spec_malformed', 'arm_foreign')
+  if (!exposureIds(effect).includes(probe.fact.exchangeId))
+    return miss('causal_spec_malformed', 'effect_omits_probe')
+  const r = effect.kind === 'secret_mint' ? secretStage(p, effect) : projectionStage(p, effect)
+  if (typeof r !== 'number') return r
+  return Object.freeze({
+    ok: true,
+    mode: effect.kind,
+    entropyBits: effect.kind === 'secret_mint' ? r : 0,
+    disclosures: effect.kind === 'secret_mint' ? 1 : r,
+  })
+}
+
+/** The discovered `read_disclosure` module (`generated-effects-index.ts`): judged for the claim's probe read. */
+export const readDisclosureEffectModule = definePureEffectModule({
+  kind: 'read_disclosure',
+  boundary: 'dimension',
+  evaluate: (
+    ctx,
+    disclosure: ReadDisclosureEffect,
+  ): EffectDischarge<ObligationUnsat<string> | ReadDisclosureMiss> => {
+    const r = evaluateReadDisclosureEffect(ctx.projection, ctx.probe, disclosure)
+    return r.ok ? Object.freeze({ ok: true, entropyBits: r.entropyBits }) : r
+  },
+})

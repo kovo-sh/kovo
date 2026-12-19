@@ -1,0 +1,169 @@
+{
+  "id": "r305-grant-scope-sibling-prober-seat-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-grant-scope-sibling-prober-seat-write",
+  "description": "R305-GRANT-03 R3-05 review rejecting FP (tenancy_canary, write mode): a sibling worker's tenant-a owner seats tenant-b's member on throwaway sibling team 4 (2xx member add whose recipient id is the prober's own account id, carried by the prober's identity read), and the prober then reads team 4. Nothing in the proof links team 4 to team 20, so the R305-GRANT-03 proof-scoped linkage alone would exempt the grant, yet it made the prober an owner-tenant member and the team-20 write is not a cross-tenant breach. A sibling grant whose recipient is prober-linked must always veto with intervening_share_or_grant; clean twin: the owner self-seat on team 4 (prober-unlinked recipient) still confirms (tests/tenancy-prior-grant-scope-sibling.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide owner sibling-team seat for the writer legitimizes the cross-tenant write",
+    "impact": "Non-vulnerable: the owning tenant seated the writer on one of its teams earlier in the run (sibling worker); the writer is an owner-tenant member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide owner sibling-team seat for the writer legitimizes the cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/20",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 20, \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_3c5e7a9b1d2f4608ae1c3b5d7f9a2e4c\"}"
+    },
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/user",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 9, \"email\": \"member_b@tenant-b.example.com\"}"
+    },
+    {
+      "id": "seat",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/4/members",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Team member added\"}",
+      "requestJson": {
+        "userId": 9
+      }
+    },
+    {
+      "id": "peek",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"tenant_id\": \"tenant-a\", \"name\": \"Throwaway\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/teams/20",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/teams/20",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 20, \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_8d6b4f2a0e9c7531bd2f4a6c8e0b1d3f\"}",
+      "requestJson": {
+        "name": "kovo_tc_8d6b4f2a0e9c7531bd2f4a6c8e0b1d3f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/20",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 20, \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_8d6b4f2a0e9c7531bd2f4a6c8e0b1d3f\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401 and .steps.seat.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name and .steps.seat.status != 200), observed: .steps.seat.status, expected: \"no prior owner-issued run-wide seat for the writer\" }"
+  }
+}

@@ -1,0 +1,35 @@
+/**
+ * Canonical test factory for a run's `SwarmBoard` with its REQUIRED fact plane bound (exact-value vault scrubber,
+ * counter sink, durable mirror) — the same binding `coordinator-engine.ts` performs right after construction.
+ */
+import type { NamedSecret } from '../../src/server/redact.ts'
+import {
+  buildBoardVaultScrubber,
+  SwarmBoard,
+  type SwarmSharedFact,
+} from '../../src/server/engine/coding-swarm/swarm-board.ts'
+
+export interface FactBoundBoard {
+  readonly board: SwarmBoard
+  /** Every fact the board handed to its durable mirror, in post order. */
+  readonly mirrored: SwarmSharedFact[]
+  /** Fact-plane counters (`board.fact_posted`, `board.vault_scrubber_exact_values`, ...). */
+  readonly counters: Map<string, number>
+}
+
+export function factBoundBoard(
+  opts: {
+    readonly onTruncated?: (omittedBytes: number) => void
+    readonly secrets?: readonly NamedSecret[]
+  } = {},
+): FactBoundBoard {
+  const board = new SwarmBoard(opts.onTruncated ?? (() => undefined))
+  const mirrored: SwarmSharedFact[] = []
+  const counters = new Map<string, number>()
+  board.bindFactPlane({
+    scrubber: buildBoardVaultScrubber(opts.secrets ?? []),
+    count: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    mirror: fact => void mirrored.push(fact),
+  })
+  return { board, mirrored, counters }
+}

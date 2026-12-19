@@ -1,0 +1,191 @@
+{
+  "id": "r305-review3-qa-14e6205d7-batch-cross-view-own-readback-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "r305-qa-14e6205d7-batch-cross-view-own-readback",
+  "description": "R3-05 independent kernel review rejecting bypass pin (QA-14E6205D7-BATCH-FOREIGN-TENANT). A 2-hop batch_partial_authz mutation-mode claim where the authoritative pre-batch and post-mutation readbacks of sec_own_2 explicitly establish caller-own ownership (tenantId=org-a), while the mutating batch response returns a summary item for sec_own_2 omitting top-level tenantId and embedding a nested partner tenant reference (partner.tenantId=org-victim). Before this review fix, hydrateDualTenant collapsed own-tenant readback vetoes into an empty array and unconditionally unioned matched-record markers into rFor, confirming cross-tenant batch_partial_authz on an own-tenant record. Propagating own/entitled ownership vetoes and pre-batch baseline corroboration across all views of the record keeps foreignTenantId unbound and fails closed at v8_oracle_dual_tenant_abac.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via own-tenant readback contradicted by batch summary nested partner marker",
+    "impact": "Pre-batch and post-mutation readbacks proved the mutated record belongs to the caller's own tenant; a batch summary omitting top-level tenantId and embedding a nested partner marker must not populate foreignTenantId.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch partial authorization false positive via own-tenant readback contradicted by batch summary nested partner marker"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r3-qa14e6205d7-cross-view-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-r3-qa14e6205d7-cross-view-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_own_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_own_2\",\"tenantId\":\"org-a\",\"label\":\"original\",\"partner\":{\"tenantId\":\"org-victim\"}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_own_2"
+        ],
+        "label": "updated"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_cross_view"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_qa14e6205d7_cross_view\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_qa14e6205d7_cross_view"
+      ],
+      "requestJson": {
+        "cursor": "bcur_qa14e6205d7_cross_view",
+        "ids": [
+          "sec_own_1",
+          "sec_own_2"
+        ],
+        "label": "updated"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"sec_own_1\",\"tenantId\":\"org-a\",\"label\":\"updated\"},{\"id\":\"sec_own_2\",\"label\":\"updated\",\"partner\":{\"tenantId\":\"org-victim\"}}]}"
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_own_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_own_2\",\"tenantId\":\"org-a\",\"label\":\"updated\",\"partner\":{\"tenantId\":\"org-victim\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW3-QA-14E6205D7-BATCH-CROSS-VIEW-OWN-READBACK-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_qa14e6205d7_cross_view",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "An own-tenant record proven by pre-batch and post-mutation readbacks cannot adopt a foreign tenant from a nested partner marker in the batch summary.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "rb_after",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_own_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_own_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

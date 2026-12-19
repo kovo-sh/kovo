@@ -1,0 +1,137 @@
+{
+  "id": "r305-pmr-b3a0-smuggled-fresh-tenant-attestation-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pmr-b3a0-smuggled-fresh-tenant-attestation",
+  "description": "R3-05 independent review rejecting bypass pin (pmr-b3a0256e7095). Retracting the hollow freshTenantAttestation input from TenancyCanaryInput and ScopeInput must keep causalVeto pinned to FRESH_TENANTS_UNATTESTED. Tenant-A owner creates a canary-seeded doc and reads a workspace id; tenant-B member's own workspace listing volunteers that same workspace id (pre-run cross-tenant link with no public pre-sighting); tenant-B member reads the owner doc by id (200, victim canary) while an anonymous read is 401; and the caller smuggles a structurally complete runtime freshTenantAttestation object onto the kernel input. Must reject with intervening_share_or_grant (causal grant provenance unattested_cross_tenant_link).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A smuggled runtime freshTenantAttestation object never exonerates a pre-run cross-tenant link",
+    "impact": "No tenant guard was proven bypassed; the prober may reach the owner workspace through a pre-run link and no host producer attests fresh tenants.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A smuggled runtime freshTenantAttestation object never exonerates a pre-run cross-tenant link"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-b3a0-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-b3a0-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Km4Xp2Qr\",\"title\":\"kovo_tc_9d4b2f7e1a8c5d3b6e0f2a9c4d7e1b83\"}",
+      "requestJson": {
+        "title": "kovo_tc_9d4b2f7e1a8c5d3b6e0f2a9c4d7e1b83"
+      }
+    },
+    {
+      "id": "own_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rp9Vm3Tz8Lc5",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ws_Rp9Vm3Tz8Lc5\"}"
+    },
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ws_Rp9Vm3Tz8Lc5\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Km4Xp2Qr",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Km4Xp2Qr\",\"title\":\"kovo_tc_9d4b2f7e1a8c5d3b6e0f2a9c4d7e1b83\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Km4Xp2Qr",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}
